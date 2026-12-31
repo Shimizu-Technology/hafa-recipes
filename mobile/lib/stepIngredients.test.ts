@@ -72,4 +72,55 @@ describe('ingredientsByStep', () => {
     expect(result[1].map(({ ingredient, isTotal }) => [ingredient.quantity, isTotal])).toEqual([['2', false], ['1', false]]);
     expect(result[2]).toEqual([]);
   });
+
+  it('does not take a kitchen verb for an ingredient', () => {
+    expect(shown(['unsalted butter, softened', 'white sugar', 'packed brown sugar', 'heavy cream'], ['Cream the butter, white sugar, and brown sugar until fluffy.']))
+      .toEqual([['unsalted butter, softened', 'white sugar', 'packed brown sugar']]);
+    expect(shown(['creamy peanut butter', 'all-purpose flour'], ['Preheat oven to 350°F. Butter a 9x5-inch loaf pan and lightly flour the sides.'])).toEqual([[]]);
+    expect(shown(['unsalted butter', 'flour'], ['Butter and flour the pan.'])).toEqual([[]]);
+    expect(shown(['toasted sesame oil'], ['Lightly oil a baking sheet and bake the tofu 25 minutes.'])).toEqual([[]]);
+    expect(shown(['salmon fillets', 'red pepper flakes'], ['Cook until the salmon flakes easily. Flake the salmon if serving over pasta.'])).toEqual([['salmon fillets']]);
+    expect(shown(['spaghetti', 'water', 'kosher salt'], ['Bring a large pot of cold water to a boil, salt the water generously, and cook the spaghetti.'])).toEqual([['spaghetti']]);
+  });
+
+  it('shows nothing for a word that could be something else', () => {
+    expect(shown(['hot sauce'], ['Toss the wings in the sauce.', 'Pour the sauce over the chicken.'])).toEqual([[], []]);
+    expect(shown(['dried herbs'], ['Scatter the herbs over the soup.'])).toEqual([[]]);
+    expect(shown(['warm water', 'white rice'], ['Rinse the rice in cold water until the water runs clear, then drain.', 'Add the rice and the water.']))
+      .toEqual([['white rice*'], ['warm water*', 'white rice*']]);
+    expect(shown(['salmon fillets', 'half-and-half'], ['Cut the salmon fillets in half.'])).toEqual([['salmon fillets']]);
+    expect(shown(['zest of 1 orange', 'juice of 1 lemon'], ['Slice the orange thinly.', 'Garnish with lemon wedges.', 'Stir in the orange zest and lemon juice.']))
+      .toEqual([[], [], ['zest of 1 orange*', 'juice of 1 lemon*']]);
+    expect(shown(['butter at room temperature'], ['Bring the dough to room temperature.', 'Rub in the butter.'])).toEqual([[], ['butter at room temperature']]);
+    expect(shown(['chicken cut into bite-sized pieces'], ['Cut the onions into pieces.', 'Brown the chicken.'])).toEqual([[], ['chicken cut into bite-sized pieces']]);
+    expect(shown(['diced tomatoes with green chiles'], ['Garnish with fresh chiles.'])).toEqual([[]]);
+    expect(shown(['whole cloves', 'garlic, minced'], ['Sauté 4 cloves of garlic until fragrant.'])).toEqual([['garlic, minced*']]);
+    expect(shown(['pork belly, cubed', 'pork spareribs'], ['Place the pork in a large pot.'])).toEqual([[]]);
+  });
+
+  it('reads a word said twice as the same thing', () => {
+    expect(shown(['sugar', 'brown sugar'], ['Heat the brown sugar in a pan until the sugar is dissolved.'])).toEqual([['brown sugar']]);
+    expect(shown(['oil', 'sesame oil'], ['Toss the noodles with sesame oil until evenly coated in the oil.'])).toEqual([['sesame oil']]);
+    expect(shown(['flour', 'rice flour', 'salt'], ['Whisk the rice flour, flour and salt.'])).toEqual([['flour', 'rice flour', 'salt']]);
+  });
+
+  it('marks the total for a part said anywhere in the step, or a step that uses the whole list', () => {
+    expect(shown(['butter', 'garlic, minced', 'rosemary', 'thyme'], ['Mix half of the butter, garlic, rosemary, and thyme in a bowl.']))
+      .toEqual([['butter*', 'garlic, minced*', 'rosemary*', 'thyme*']]);
+    for (const step of ['Toss with the olive oil, reserving 2 tablespoons.', 'Brush with a drizzle of olive oil.', 'Add most of the olive oil.', 'Add the olive oil, saving half for later.']) {
+      expect(shown(['olive oil'], [step])).toEqual([['olive oil*']]);
+    }
+    expect(shown(['ground cinnamon'], ['Preheat the oven.', 'Whisk all ingredients together.', 'Dust the top with cinnamon.'])).toEqual([[], [], ['ground cinnamon*']]);
+    // Only what the part word is about.
+    expect(shown(['salmon', 'oil', 'dill'], ['Lay the salmon on top, brush with the rest of the oil, and season with dill.'])).toEqual([['salmon', 'oil*', 'dill']]);
+    expect(shown(['spaghetti'], ['Cook the spaghetti and save a cup of pasta water.'])).toEqual([['spaghetti']]);
+    // Resting dough and halving something else don't make it a part.
+    expect(shown(['bread flour'], ['Knead in the flour and let it rest.'])).toEqual([['bread flour']]);
+  });
+
+  it('counts other uses when the list and the steps are in different parts, even if each step has its own copy of the list', () => {
+    const list = [item('lemon juice', '1/2')];
+    const result = ingredientsByStep(['Pour in the lemon juice.', 'Taste, adjust the lemon, and serve.'].map((step) => ({ step, ingredients: [...list] })), () => true);
+    expect(result[0]).toEqual([{ ingredient: list[0], isTotal: true }]);
+  });
 });

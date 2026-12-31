@@ -40,7 +40,7 @@ import { CookTimerStrip } from '@/components/CookTimerStrip';
 import { CookIngredientsList } from '@/components/CookIngredientsList';
 import { RecipeIngredientGroup } from '@/components/RecipeIngredientGroup';
 import { ingredientsByStep } from '@/lib/stepIngredients';
-import { getIngredientAmount, hasStatedIngredientAmount } from '@/lib/recipeTrust';
+import { getIngredientAmount } from '@/lib/recipeTrust';
 import { lightHaptic, mediumHaptic, successHaptic, heavyHaptic } from '@/utils/haptics';
 import Colors, { brand, fontFamily, layout, spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 import type { Ingredient, RecipeComponent } from '@/types/recipe';
@@ -188,7 +188,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
   const displayedServings = currentServings ?? recipe?.extracted?.servings;
   const isScaled = scaleFactor !== 1 && currentServings !== null;
   
-  const [currentStepIndex, setCurrentStepIndex] = useState(0);
+  const [stepIndex, setCurrentStepIndex] = useState(0);
   const [showComplete, setShowComplete] = useState(false);
   const [showIngredients, setShowIngredients] = useState(false);
   const [showCustomTimer, setShowCustomTimer] = useState(false);
@@ -263,13 +263,14 @@ function CookModeScreenContent({ generation }: { generation: string }) {
     let stepCounter = 0;
 
     if (components && components.length > 0) {
+      // Some recipes list every ingredient in one part and every step in another.
+      const everyIngredient = components.flatMap((c) => c.ingredients ?? []);
       components.forEach((component: RecipeComponent) => {
         component.steps?.forEach((step: string) => {
           stepCounter++;
           allSteps.push({
             step,
-            // Some recipes list every ingredient in one part and every step in another.
-            ingredients: component.ingredients?.length ? component.ingredients : components.flatMap((c) => c.ingredients ?? []),
+            ingredients: component.ingredients?.length ? component.ingredients : everyIngredient,
             componentName: components.length > 1 ? component.name : null,
             stepNumber: stepCounter,
             totalSteps: 0,
@@ -294,14 +295,20 @@ function CookModeScreenContent({ generation }: { generation: string }) {
 
     return allSteps;
   }, [recipe]);
-  // The last step stands in if the recipe was edited to fewer steps while this screen was open.
-  const currentStep = steps[currentStepIndex] ?? steps[steps.length - 1];
+  // Stay on a real step if the recipe was edited to fewer steps while this screen was open.
+  const currentStepIndex = Math.min(stepIndex, Math.max(0, steps.length - 1));
+  const currentStep = steps[currentStepIndex];
   const nextStep = steps[currentStepIndex + 1];
   const stepIngredients = useMemo(() => ingredientsByStep(steps,
-    (ingredient) => hasStatedIngredientAmount(getIngredientAmount(ingredient).quantity)), [steps]);
+    // "To taste" is not an amount to read off while cooking.
+    (ingredient) => /[\d⅛¼⅓⅜½⅝⅔¾⅞]/.test(getIngredientAmount(ingredient).quantity ?? '')), [steps]);
   const forThisStep = stepIngredients[currentStepIndex] ?? [];
   const detectedTime = currentStep ? extractTimeFromStep(currentStep.step) : null;
   const currentTimer = activeTimers.get(currentStepIndex);
+  // Room for a running timer from the start, so starting or stopping one moves nothing below it:
+  // the card and one line under it, or two rows and two lines once large text wraps them.
+  const textScale = fontScale * appTextScale;
+  const timerHeight = spacing.md + 4 + (textScale < 1.3 ? 60 + 20 * textScale : 68 + 28 * textScale + 40 * textScale);
   const isLastStep = currentStepIndex === steps.length - 1;
 
   // Get all ingredients
@@ -430,7 +437,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
     if (currentStepIndex < steps.length - 1) {
       lightHaptic();
       animateTransition('next', () => {
-        setCurrentStepIndex(prev => Math.min(prev + 1, steps.length - 1));
+        setCurrentStepIndex(Math.min(currentStepIndex + 1, steps.length - 1));
       });
     } else if (currentStepIndex === steps.length - 1) {
       // Show completion screen
@@ -443,7 +450,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
     if (currentStepIndex > 0) {
       lightHaptic();
       animateTransition('prev', () => {
-        setCurrentStepIndex(prev => Math.max(prev - 1, 0));
+        setCurrentStepIndex(Math.max(currentStepIndex - 1, 0));
       });
     }
   }, [currentStepIndex]);
@@ -758,7 +765,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
           </Text>
 
           {/* The timer belongs to the step, so it sits right under it. */}
-          <RNView style={[styles.timerSection, (currentTimer || detectedTime) && { minHeight: 68 + 20 * fontScale * appTextScale }]}>
+          <RNView style={[styles.timerSection, (currentTimer || detectedTime) && { minHeight: timerHeight }]}>
             {currentTimer ? (
               <RNView style={styles.timerCard}>
                 {/* Timer Display */}
@@ -822,7 +829,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
                     </>
                   ) : (
                     <TouchableOpacity onPress={resetTimer} style={styles.timerRestartButton} accessibilityRole="button">
-                      <Ionicons name="refresh" size={20} color={cook.text} />
+                      <Ionicons name="refresh" size={20} color={cook.onTint} />
                       <Text style={styles.timerRestartText}>Restart Timer</Text>
                     </TouchableOpacity>
                   )}
@@ -851,7 +858,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
             )}
             {currentTimer && currentTimer.remaining > 0 ? (
               <Text style={styles.timerNote} accessibilityLiveRegion="polite">
-                {currentTimer.isPaused ? 'Clock paused' : 'Clock running'}{' · '}
+                {ONE_SIDE.test(currentStep.step) ? 'Times one side' : currentTimer.isPaused ? 'Clock paused' : 'Clock running'}{' · '}
                 {currentTimer.isPaused ? 'Alert paused' : alertStatus(currentStepIndex) === 'scheduling' ? 'Setting up alert…' : hasPermission !== false && hasScheduledNotification(currentStepIndex) ? 'Alert scheduled' : 'No alert scheduled'}
               </Text>
             ) : detectedTime && ONE_SIDE.test(currentStep.step) ? (
@@ -1301,6 +1308,7 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
     lineHeight: 20,
   },
   timerButton: {
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1312,6 +1320,7 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
     minHeight: 44,
   },
   timerButtonText: {
+    flexShrink: 1,
     color: cook.actionText,
     fontSize: fontSize.md,
     fontWeight: fontWeight.medium,
@@ -1337,6 +1346,7 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
     padding: 8,
   },
   timerDisplay: {
+    flexShrink: 1, minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1344,6 +1354,7 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
     marginBottom: 0,
   },
   timerText: {
+    flexShrink: 1,
     color: cook.actionText,
     fontSize: 22,
     lineHeight: 28,
@@ -1379,6 +1390,7 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
     alignItems: 'center',
   },
   timerRestartButton: {
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

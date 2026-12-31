@@ -332,7 +332,7 @@ describe('CookModeScreen', () => {
     const all = textOf(r.root);
     expect(all.indexOf('Simmer for 1 minute.')).toBeLessThan(all.indexOf('Start 1 min timer'));
     expect(all.indexOf('Start 1 min timer')).toBeLessThan(all.indexOf('Next  Rest the rice.'));
-    const height = () => r.root.findAll((node) => [node.props.style].flat(3).some((style: any) => style?.minHeight === 88)).length;
+    const height = () => r.root.findAll((node) => [node.props.style].flat(3).some((style: any) => style?.minHeight === 100)).length;
     expect(height()).toBeGreaterThan(0);
     await act(async () => buttonByText(r, 'Start 1 min timer').props.onPress());
     expect(height()).toBeGreaterThan(0);
@@ -355,7 +355,7 @@ describe('CookModeScreen', () => {
       ingredients: [
         { quantity: '3', unit: 'cups', name: 'medium-grain rice' },
         { quantity: '1/2', unit: null, name: 'onion, finely chopped' },
-        { quantity: null, unit: null, name: 'salt' },
+        { quantity: null, unit: null, name: 'salt, to taste' },
       ],
       steps: ['Rinse the rice.', 'Add the onion, rice and salt. Sear 2 minutes per side.', 'Serve.'],
     }] } };
@@ -367,6 +367,10 @@ describe('CookModeScreen', () => {
     expect(textOf(r.root)).not.toContain('chopped For');
     expect(textOf(r.root)).toContain('Times one side. Restart it when you turn.');
     expect(textOf(r.root)).not.toContain('Amount not stated');
+    expect(textOf(r.root)).not.toContain('to taste');
+    await act(async () => buttonByText(r, 'Start 2 min timer').props.onPress());
+    expect(textOf(r.root)).toContain('Times one side · ');
+    await act(async () => buttonByLabel(r, 'Stop timer').props.onPress());
     await act(async () => buttonByLabel(r, 'Next step').props.onPress());
     expect(textOf(r.root)).not.toContain('For this step');
     await act(async () => r.unmount());
@@ -378,6 +382,9 @@ describe('CookModeScreen', () => {
     mocks.recipeQuery.data = { ...RECIPE, extracted: { ...RECIPE.extracted, components: [{ name: 'Main', ingredients: [], steps: ['Only step.'] }] } };
     await act(async () => r.update(<TimerProvider><TimerProbe /><CookModeScreen /></TimerProvider>));
     expect(textOf(r.root)).toContain('Only step.');
+    expect(textOf(r.root)).toContain('Step 1 of 1');
+    expect(buttonByLabel(r, 'Previous step').props.disabled).toBe(true);
+    expect(buttonByLabel(r, 'Finish recipe')).toBeTruthy();
     await act(async () => r.unmount());
   });
 
