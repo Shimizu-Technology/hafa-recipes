@@ -29,7 +29,6 @@ describe('bottom overlay placement', () => {
   it('clears a bar the tab screen pins above the tab bar', () => {
     const base = { inTabs: true, tabInset: 83, windowInset: 34, clearance: 16 };
     expect(overlayBottom({ ...base, dock: 66 })).toBe(overlayBottom(base) + 66);
-    // The bar belongs to a tab screen, so it changes nothing elsewhere.
     // The next screen's own clearance already covers a low bar.
     expect(overlayBottom({ ...base, inTabs: false, clearance: 80, dock: 66 })).toBe(overlayBottom({ ...base, inTabs: false, clearance: 80 }));
   });
