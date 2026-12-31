@@ -26,6 +26,7 @@ import { useCollectionRecipes, useCollections, useRemoveFromCollection } from '@
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { CollectionRecipe, Collection } from '@/types/recipe';
 import { layout, spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
+import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import { haptics } from '@/utils/haptics';
 import { getRecipeSourcePresentation } from '@/lib/recipeSource';
 import { AnimatedListItem, ScalePressable } from '@/components/Animated';
@@ -127,6 +128,7 @@ export default function CollectionDetailScreen() {
   }, [committedScope]);
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const pillRoom = useTimerPillRoom();
   const largeText = useWindowDimensions().fontScale >= 1.3;
 
   const [showEditModal, setShowEditModal] = useState(false);
@@ -275,7 +277,7 @@ export default function CollectionDetailScreen() {
         </RNView>
         </>}
         ListEmptyComponent={!isLoading && !isError ? ListEmpty : null}
-        contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + spacing.xl }]}
+        contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + spacing.xl + pillRoom }]}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl

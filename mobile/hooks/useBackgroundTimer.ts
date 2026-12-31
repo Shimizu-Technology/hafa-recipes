@@ -35,7 +35,7 @@ interface ScheduledNotification {
 // in cook mode), so leaving and re-entering cook mode — which remounts the
 // screen while its timers keep running — can still pause, cancel, and
 // recognize notifications that were scheduled before the remount.
-type AlertAttempt = { endTime: number; stepText: string; sound: TimerSoundOption };
+type AlertAttempt = { endTime: number; stepText: string; sound: TimerSoundOption; recipeTitle?: string };
 const attempts = new Map<string, Map<number, AlertAttempt>>();
 
 const scheduledByScope = new Map<string, Map<number, ScheduledNotification>>();
@@ -109,7 +109,7 @@ async function scheduleAlert(
   attempt: AlertAttempt,
   allowed: () => Promise<boolean>,
 ): Promise<string | null> {
-  const { endTime, stepText, sound } = attempt;
+  const { endTime, stepText, sound, recipeTitle } = attempt;
   const generation = advance(scope, stepIndex);
   const owner = recipeScope();
   // A newer action on this step, or a change of account, ends this attempt.
@@ -129,7 +129,8 @@ async function scheduleAlert(
     const data: CookAlertData = { kind: 'cook-timer', recipeId, stepIndex, endTime };
     const notificationId = await Notifications.scheduleNotificationAsync({
       content: {
-        title: 'Timer complete!',
+        // Two recipes can be going at once.
+        title: recipeTitle ? `Timer done: ${recipeTitle}` : 'Timer done',
         body: stepText.length > 100 ? stepText.substring(0, 97) + '...' : stepText,
         data: { ...data },
         sound: sound !== 'none' ? getSoundFileName(sound) : undefined,
@@ -245,7 +246,7 @@ offlineRecipes.onRetire(previous => {
   }
 });
 
-export function useBackgroundTimer(scope = 'default', recipeId = '') {
+export function useBackgroundTimer(scope = 'default', recipeId = '', recipeTitle = '') {
   const ownerScope = recipeScope();
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
   const scopeRef = useRef(scope);
@@ -287,12 +288,12 @@ export function useBackgroundTimer(scope = 'default', recipeId = '') {
     if (ownerScope !== recipeScope()) return null;
     const activeScope = scopeRef.current;
     const endTime = deadline ?? Date.now() + remainingSeconds * 1000;
-    return scheduleAlert(activeScope, recipeId, stepIndex, { endTime, stepText, sound: soundPreference }, async () => {
+    return scheduleAlert(activeScope, recipeId, stepIndex, { endTime, stepText, sound: soundPreference, recipeTitle }, async () => {
       const granted = await requestNotificationPermissions();
       if (scopeRef.current === activeScope) setHasPermission(granted);
       return granted;
     });
-  }, [ownerScope, recipeId]);
+  }, [ownerScope, recipeId, recipeTitle]);
 
   const retryFailedAlerts = useCallback(async () => {
     const activeScope = scopeRef.current;

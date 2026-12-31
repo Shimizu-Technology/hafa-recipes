@@ -17,6 +17,7 @@ import Ionicons from '@/components/Icon';
 import { BrandMark } from '@/components/BrandMark';
 import { Button, Input, Text, useColors, View } from '@/components/Themed';
 import { fontFamily, fontSize, layout, radius, spacing } from '@/constants/Colors';
+import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import { clerkErrorMessage, shouldNavigateAfterSessionActivation } from '@/lib/accountAccess';
 import { useFailureMessage, useRevealMessage } from '@/hooks/useRevealMessage';
 import {
@@ -50,6 +51,7 @@ export default function RecoverAccountScreen() {
   const router = useRouter();
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const pillRoom = useTimerPillRoom();
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -201,7 +203,7 @@ export default function RecoverAccountScreen() {
         <ScrollView {...reveal.scrollProps} contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={[
             styles.content,
-            { paddingTop: layout.underHeader, paddingBottom: insets.bottom + spacing.xl },
+            { paddingTop: layout.underHeader, paddingBottom: insets.bottom + spacing.xl + pillRoom },
           ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}

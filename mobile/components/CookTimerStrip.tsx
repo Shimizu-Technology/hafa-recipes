@@ -7,7 +7,7 @@ import Ionicons from '@/components/Icon';
 import { PINNED_TEXT_SCALE, Text, useColors } from '@/components/Themed';
 import { formatTime } from '@/components/CookTimerAccessory';
 import { fontWeight, layout, radius } from '@/constants/Colors';
-import { cookTimerPlace, type CookTimer } from '@/lib/cookModeTimers';
+import { cookTimerPlace, orderCookTimers, type CookTimer } from '@/lib/cookModeTimers';
 
 export function CookTimerStrip({ timers, recipeId, onOpen, onDismiss }: {
   timers: CookTimer[];
@@ -20,11 +20,9 @@ export function CookTimerStrip({ timers, recipeId, onOpen, onDismiss }: {
   const colors = useColors();
   const { fontScale, width } = useWindowDimensions();
   if (timers.length === 0) return null;
-  // Finished first, then whichever ends soonest.
-  const ordered = [...timers].sort((a, b) => a.remaining - b.remaining);
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.strip} contentContainerStyle={styles.content}>
-      {ordered.map(timer => {
+      {orderCookTimers(timers).map(timer => {
         const done = timer.remaining === 0;
         const place = cookTimerPlace(timer, recipeId);
         const time = formatTime(timer.remaining);

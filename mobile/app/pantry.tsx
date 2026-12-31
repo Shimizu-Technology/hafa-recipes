@@ -14,6 +14,7 @@ import { formatIngredientAmount, spokenQuantity } from '@/lib/quantityPresentati
 
 import { Text, useColors } from '@/components/Themed';
 import { fontSize, fontWeight, layout, radius, spacing } from '@/constants/Colors';
+import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import { useCopyPersonalPantry, usePantrySnapshot, usePantryWrite } from '@/hooks/usePantry';
 import { appRoutes } from '@/lib/routes';
 import { showToast } from '@/lib/toast';
@@ -38,6 +39,7 @@ function PantryScreenContent() {
   const colors = useColors();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const pillRoom = useTimerPillRoom();
   const { isSignedIn } = useAuth();
   const active = usePantrySnapshot('active', Boolean(isSignedIn));
   const personal = usePantrySnapshot('personal', Boolean(isSignedIn) && active.data?.scope === 'household');
@@ -157,7 +159,7 @@ function PantryScreenContent() {
       <RNView style={styles.center}><ActivityIndicator color={colors.actionText} /><Text style={{ color: colors.textSecondary }}>Loading pantry…</Text></RNView>
     ) : active.isError ? (
       <RNView style={styles.center}><Text style={styles.heading}>Couldn’t load your pantry</Text><Text style={{ color: colors.textSecondary }}>Check your connection and try again.</Text><TouchableOpacity accessibilityRole="button" onPress={() => active.refetch()} style={[styles.primary, { backgroundColor: colors.tint }]}><Text style={[styles.primaryText, { color: colors.onTint }]}>Try again</Text></TouchableOpacity></RNView>
-    ) : <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xxl }]} keyboardShouldPersistTaps="handled">
+    ) : <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xxl + pillRoom }]} keyboardShouldPersistTaps="handled">
       <Text style={[styles.subheading, { color: colors.textSecondary }]}>
         {active.data?.scope === 'household'
           ? 'Household pantry. Everyone on your shared grocery list sees it.'

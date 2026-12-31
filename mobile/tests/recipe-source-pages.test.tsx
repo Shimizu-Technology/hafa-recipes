@@ -4,6 +4,7 @@ import { createRoot } from 'test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ refetch: vi.fn(async () => undefined), options: null as any, updatedAt: Date.now(), remove: vi.fn().mockResolvedValue(undefined), removeQueries: vi.fn(), alert: vi.fn(), pages: [{ page: 1, url: 'signed-a' }, { page: 2, url: 'signed-b' }] }));
 vi.mock('react-native', () => ({ View: 'View', ScrollView: 'ScrollView', Image: 'Image', Alert: { alert: mocks.alert }, useWindowDimensions: () => ({ width: 390 }) }));
+vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock('expo-router', () => ({ Stack: { Screen: 'StackScreen' }, useLocalSearchParams: () => ({ id: 'recipe' }) }));
 vi.mock('@tanstack/react-query', () => ({ useQuery: (options: any) => { mocks.options = options; return { data: { pages: mocks.pages }, isSuccess: true, dataUpdatedAt: mocks.updatedAt, refetch: mocks.refetch }; }, useQueryClient: () => ({ removeQueries: mocks.removeQueries }) }));
 vi.mock('@/components/Themed', () => ({ Button: 'Button', Text: 'Text', useColors: () => ({ background: '#fff' }) }));

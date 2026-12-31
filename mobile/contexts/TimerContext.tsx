@@ -24,8 +24,6 @@ interface TimerContextValue {
   /** Start or change the timer for one step of one recipe. */
   setTimer: (timer: CookTimer) => void;
   removeTimer: (recipeId: string, stepIndex: number) => void;
-  /** Whether any timer still has time on it. */
-  hasActiveTimers: boolean;
 }
 
 const TimerContext = createContext<TimerContextValue | null>(null);
@@ -54,9 +52,7 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
   }
   const pathname = usePathname();
   const isInCookMode = pathname?.startsWith('/cook-mode') ?? false;
-  const active = [...timers.values()].filter(timer => timer.remaining > 0);
-  const hasActiveTimers = active.length > 0;
-  const isCounting = active.some(timer => !timer.isPaused);
+  const isCounting = [...timers.values()].some(timer => timer.remaining > 0 && !timer.isPaused);
 
   // Bring back timers from before the app closed, then match each one to the alert the phone still holds.
   useEffect(() => {
@@ -124,12 +120,12 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
     });
   }, [generation]);
 
-  const value = useMemo(() => ({ timers, isInCookMode, setTimer, removeTimer, hasActiveTimers }),
-    [timers, isInCookMode, setTimer, removeTimer, hasActiveTimers]);
+  const value = useMemo(() => ({ timers, isInCookMode, setTimer, removeTimer }),
+    [timers, isInCookMode, setTimer, removeTimer]);
 
   return (
     <TimerContext.Provider value={value}>
-      <CookTimerRunningContext.Provider value={hasActiveTimers && !isInCookMode}>
+      <CookTimerRunningContext.Provider value={timers.size > 0 && !isInCookMode}>
         {children}
       </CookTimerRunningContext.Provider>
     </TimerContext.Provider>

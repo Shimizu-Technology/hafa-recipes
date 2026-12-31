@@ -1,7 +1,9 @@
 import { fontFamily, layout } from '@/constants/Colors';
+import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
 import { useState } from 'react';
-import { ScrollView, View, ActivityIndicator } from 'react-native';
+import { ActivityIndicator, Platform, ScrollView, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CollectionGrid } from '@/components/CollectionGrid';
 import { Stack, useRouter } from 'expo-router';
 import { useAuth } from '@clerk/expo';
@@ -19,12 +21,14 @@ function CollectionsScreenContent() {
   const router = useRouter();
   const colors = useColors();
   const { isSignedIn } = useAuth();
+  const insets = useSafeAreaInsets();
+  const pillRoom = useTimerPillRoom() + (Platform.OS === 'android' ? insets.bottom : 0);
   const [showCreateCollectionModal, setShowCreateCollectionModal] = useState(false);
   const { data: collections, isLoading: isLoadingCollections, isError: isCollectionsError,
     isFetching: isFetchingCollections, refetch: refetchCollections } = useCollections(Boolean(isSignedIn));
   return <View style={{ flex: 1, backgroundColor: colors.background }}>
     <Stack.Screen options={{ headerLargeTitleEnabled: true, headerLargeTitleStyle: { fontFamily: fontFamily.display, color: colors.text, fontSize: 34 }, title: 'Collections' }} />
-    {!isSignedIn ? <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: 16, paddingTop: layout.underHeader }}><SignInBanner message="Sign in to open your collections" /></ScrollView> : <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: 16, paddingTop: layout.underHeader, gap: 12, paddingBottom: 40 }}>
+    {!isSignedIn ? <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: 16, paddingTop: layout.underHeader, paddingBottom: 16 + pillRoom }}><SignInBanner message="Sign in to open your collections" /></ScrollView> : <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: 16, paddingTop: layout.underHeader, gap: 12, paddingBottom: 40 + pillRoom }}>
       {isLoadingCollections && <ActivityIndicator accessibilityLabel="Loading collections" />}
       {isCollectionsError && <View>
         <Text accessibilityRole="alert">{collections === undefined

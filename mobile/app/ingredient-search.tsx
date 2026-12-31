@@ -21,6 +21,7 @@ import { useAuth } from '@clerk/expo';
 import { View, Text, useColors } from '@/components/Themed';
 import { useSearchByIngredients } from '@/hooks/useRecipes';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
+import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import { haptics } from '@/utils/haptics';
 import { showToast } from '@/lib/toast';
 import {
@@ -46,6 +47,7 @@ function IngredientSearchScreenContent() {
   const router = useRouter();
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const pillRoom = useTimerPillRoom();
   const { isSignedIn } = useAuth();
 
   const [inputText, setInputText] = useState('');
@@ -467,7 +469,7 @@ function IngredientSearchScreenContent() {
             ListEmptyComponent={ListEmpty}
             contentContainerStyle={[
               styles.listContent,
-              { paddingBottom: insets.bottom + spacing.xl }
+              { paddingBottom: insets.bottom + spacing.xl + pillRoom }
             ]}
             showsVerticalScrollIndicator={false}
           />

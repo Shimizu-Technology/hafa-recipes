@@ -22,6 +22,7 @@ import Ionicons from '@/components/Icon';
 import { View, Text, Input, Button, useColors } from '@/components/Themed';
 import { BrandMark } from '@/components/BrandMark';
 import { layout, spacing, fontSize, fontWeight, radius, fontFamily } from '@/constants/Colors';
+import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import { clerkErrorMessage, isCancelledAppleSignIn, shouldNavigateAfterSessionActivation } from '@/lib/accountAccess';
 import { postSignInRoute } from '@/lib/authProtection';
 import { CLERK_ENVIRONMENT } from '@/lib/clerkMigration';
@@ -47,6 +48,7 @@ export default function SignInScreen() {
   const { entry } = useLocalSearchParams<{ entry?: string }>();
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const pillRoom = useTimerPillRoom();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -272,7 +274,7 @@ export default function SignInScreen() {
         <ScrollView {...reveal.scrollProps} contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={[
             styles.scrollContent,
-            { paddingTop: layout.underHeader, paddingBottom: insets.bottom + spacing.xl }
+            { paddingTop: layout.underHeader, paddingBottom: insets.bottom + spacing.xl + pillRoom }
           ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}

@@ -29,6 +29,8 @@ import {
   type RecipeVisibility,
 } from '@/components/RecipeVisibilitySelector';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
+import { useScreenBar } from '@/hooks/useScreenBar';
+import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import { useSaveCapturedRecipe } from '@/hooks/useRecipes';
 import { usePublishingDisclosure } from '@/hooks/usePublishingDisclosure';
 import { formatPublishDisclosure } from '@/lib/recipePublishing';
@@ -50,6 +52,9 @@ function OCRReviewContent({ originalOwner }: { originalOwner: string | null }) {
   const router = useRouter();
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  // The cook timer pill and toasts sit above this screen's own bar.
+  const bar = useScreenBar();
+  const pillRoom = useTimerPillRoom();
   const {
     recipe: recipeParam,
     location,
@@ -272,7 +277,7 @@ function OCRReviewContent({ originalOwner }: { originalOwner: string | null }) {
       />
       
       <ScrollView
-        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 136 }]}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: Math.max(insets.bottom + 136, bar.height + spacing.lg) + pillRoom }]}
         showsVerticalScrollIndicator={false}
       >
         {/* Review Banner */}
@@ -396,6 +401,7 @@ function OCRReviewContent({ originalOwner }: { originalOwner: string | null }) {
 
       {/* Bottom Action Bar */}
       <RNView
+        onLayout={bar.onLayout}
         style={[
           styles.bottomBar,
           {

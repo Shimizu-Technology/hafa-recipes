@@ -60,6 +60,7 @@ import { formatPublishDisclosure, getPublishDisclosure } from '@/lib/recipePubli
 import { usePublishingDisclosure } from '@/hooks/usePublishingDisclosure';
 import { showToast } from '@/lib/toast';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
+import { useTimerPillRoom } from '@/lib/bottomOverlay';
 
 interface IngredientInput {
   id: string;
@@ -147,6 +148,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
   const { id } = useLocalSearchParams<{ id: string }>();
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const pillRoom = useTimerPillRoom();
   const queryClient = useQueryClient();
   const { requestPublishing, isCheckingDisclosure, didChoosePrivate } = usePublishingDisclosure();
   const alive = useRef(false);
@@ -959,7 +961,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
         >
           <ScrollView
             showsVerticalScrollIndicator={false}
-            contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + spacing.xl }]}
+            contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + spacing.xl + pillRoom }]}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
           >

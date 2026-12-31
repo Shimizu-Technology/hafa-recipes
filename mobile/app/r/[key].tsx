@@ -9,6 +9,7 @@ import { useAuth } from '@clerk/expo';
 import { Button, Text, useColors } from '@/components/Themed';
 import { RecipeDetailRow } from '@/components/RecipeDetailRow';
 import { fontFamily, layout, radius, spacing } from '@/constants/Colors';
+import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import { useRecipeQuery as useQuery } from '@/hooks/useRecipeQuery';
 import { retryWait, sharedSaveProblem, useSaveSharedRecipe, type SharedSaveProblem } from '@/hooks/useSaveSharedRecipe';
 import { api, API_BASE_URL } from '@/lib/api';
@@ -36,6 +37,7 @@ const UNAVAILABLE = { unavailable: true } as const;
 function UnlistedRecipe({ linkKey }: { linkKey: string | null }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const pillRoom = useTimerPillRoom();
   const router = useRouter();
   const [photoFailed, setPhotoFailed] = useState(false);
   const { userId, sessionId } = useAuth();
@@ -121,7 +123,7 @@ function UnlistedRecipe({ linkKey }: { linkKey: string | null }) {
   const estimated = components.some(component => component.ingredients.some(ingredient => formatShareIngredient(ingredient).startsWith('≈')));
 
   return (
-    <ScrollView style={{ backgroundColor: colors.background }} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xl }]}>
+    <ScrollView style={{ backgroundColor: colors.background }} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xl + pillRoom }]}>
       {header}
       {!photoFailed && (
         // Memory only: an unlisted recipe's image shouldn't persist in the shared disk cache.

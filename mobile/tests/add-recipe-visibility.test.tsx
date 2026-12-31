@@ -40,6 +40,7 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
+vi.mock('expo-router/react-navigation', () => ({ useIsFocused: () => true }));
 vi.mock('react-native', async () => {
   const ReactModule = await import('react');
   const host = (name: string) => (props: Record<string, unknown>) =>

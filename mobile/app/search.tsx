@@ -4,6 +4,7 @@ import { useIsFocused } from 'expo-router/react-navigation';
 import { useAuth } from '@clerk/expo';
 import { ActivityIndicator, FlatList, Platform, Pressable, View } from 'react-native';
 import type { SearchBarCommands } from 'react-native-screens';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RecipeThumbnail } from '@/components/RecipeThumbnail';
 import { Card, Input, Text, Button, useColors } from '@/components/Themed';
 import { SignInBanner } from '@/components/SignInBanner';
@@ -11,6 +12,7 @@ import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
 import { useRecipeCount, useSearchRecipes, useSearchPublicRecipes, useSavedRecipes } from '@/hooks/useRecipes';
 import { useDebouncedSearchQuery } from '@/hooks/useDebouncedSearchQuery';
 import { layout, typography } from '@/constants/Colors';
+import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import type { RecipeListItem } from '@/types/recipe';
 import { getRecipeSourcePresentation } from '@/lib/recipeSource';
 
@@ -27,6 +29,9 @@ function rowDetails(row: { id: string; recipe: RecipeListItem }): string {
 
 function LibrarySearch() {
   const colors = useColors();
+  // iOS adds the home indicator's room itself; Android doesn't.
+  const insets = useSafeAreaInsets();
+  const pillRoom = useTimerPillRoom() + (Platform.OS === 'android' ? insets.bottom : 0);
   const router = useRouter();
   const active = useIsFocused();
   const { isSignedIn } = useAuth();
@@ -64,7 +69,7 @@ function LibrarySearch() {
     {Platform.OS !== 'web' && <Stack.SearchBar ref={bar} autoFocus placement="stacked" placeholder={placeholder} hideWhenScrolling={false} onChangeText={event => setQuery(event.nativeEvent.text)} onSearchButtonPress={remember} onCancelButtonPress={() => setQuery('')} />}
     <FlatList<SearchRow>
       contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled"
-      style={{ flex: 1, backgroundColor: colors.background }} contentContainerStyle={{ width: '100%', maxWidth: 720, alignSelf: 'center', padding: layout.margin, gap: 12, paddingBottom: 32 }}
+      style={{ flex: 1, backgroundColor: colors.background }} contentContainerStyle={{ width: '100%', maxWidth: 720, alignSelf: 'center', padding: layout.margin, gap: 12, paddingBottom: 32 + pillRoom }}
       data={rows} keyExtractor={item => item.id}
       ListHeaderComponent={<View style={{ gap: 16 }}>
         {Platform.OS === 'web' && <Input value={query} onChangeText={setQuery} onSubmitEditing={remember} accessibilityLabel="Search library recipes" placeholder={placeholder} autoFocus returnKeyType="search" />}

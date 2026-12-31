@@ -12,9 +12,11 @@ import {
   cookTimerPlacement,
   isTabRoute,
   overlayBottom,
+  reportRecipeWithoutPhoto,
   reportScreenDock,
   reportTabScreenBottomInset,
   scrollEndPadding,
+  useRecipeWithoutPhoto,
   useScreenDockHeight,
   useTabScreenBottomInset,
 } from './bottomOverlay';
@@ -64,10 +66,30 @@ describe('bottom overlay placement', () => {
     } finally { await act(async () => root.unmount()); }
   });
 
-  it('docks a running cook timer above the tab bar on every OS and under the header elsewhere', () => {
-    expect(cookTimerPlacement({ running: false, inTabs: true })).toBe('hidden');
-    expect(cookTimerPlacement({ running: true, inTabs: true })).toBe('dock');
-    expect(cookTimerPlacement({ running: true, inTabs: false })).toBe('top');
+  it("keeps the cook timer off every title: at the bottom, except over a recipe's photo", () => {
+    expect(cookTimerPlacement({ running: false, segments: ['(tabs)'] })).toBe('hidden');
+    expect(cookTimerPlacement({ running: true, segments: ['(tabs)', 'grocery'] })).toBe('dock');
+    for (const screen of ['pantry', 'settings', 'ingredient-search', 'collection']) expect(cookTimerPlacement({ running: true, segments: [screen] })).toBe('bottom');
+    expect(cookTimerPlacement({ running: true, segments: ['recipe', '[id]'] })).toBe('top');
+    // No photo: the title is where the pill would go.
+    expect(cookTimerPlacement({ running: true, segments: ['recipe', '[id]'], withoutPhoto: true })).toBe('bottom');
+    expect(cookTimerPlacement({ running: true, segments: ['(tabs)', 'recipes'], withoutPhoto: true })).toBe('dock');
+  });
+
+  it('knows a recipe without a photo only while it is on screen', async () => {
+    let bare = false;
+    const Probe = () => { bare = useRecipeWithoutPhoto(); return null; };
+    const root = createRoot(), first = {}, second = {};
+    try {
+      await act(async () => root.render(React.createElement(Probe)));
+      await act(async () => reportRecipeWithoutPhoto(first, true));
+      expect(bare).toBe(true);
+      // The next recipe has none either, and the one before leaving doesn't clear it.
+      await act(async () => { reportRecipeWithoutPhoto(second, true); reportRecipeWithoutPhoto(first, false); });
+      expect(bare).toBe(true);
+      await act(async () => reportRecipeWithoutPhoto(second, false));
+      expect(bare).toBe(false);
+    } finally { await act(async () => root.unmount()); }
   });
 
   it('pads tab lists only for their own spacing and a docked timer', () => {

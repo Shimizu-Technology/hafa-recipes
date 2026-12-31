@@ -247,7 +247,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
     pauseTimerNotification,
     resumeTimerNotification,
     hasScheduledNotification,
-  } = useBackgroundTimer(cookTimerScope(generation, id), id);
+  } = useBackgroundTimer(cookTimerScope(generation, id), id, recipe?.extracted?.title);
   useEffect(() => offlineRecipes.onRetire(() => { void cancelAllTimerNotifications(); }), [cancelAllTimerNotifications]);
   
   // Track app state for syncing timers

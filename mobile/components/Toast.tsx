@@ -23,6 +23,7 @@ import {
   cookTimerPlacement,
   isTabRoute,
   overlayBottom,
+  useRecipeWithoutPhoto,
   useScreenDockHeight,
   useTabScreenBottomInset,
 } from '@/lib/bottomOverlay';
@@ -68,12 +69,15 @@ export function ToastHost({ announce = true }: { announce?: boolean } = {}) {
   const tabInset = useTabScreenBottomInset();
   const dock = useScreenDockHeight(inTabs ? 'tab' : 'window');
   const timerRunning = useCookTimerRunning();
-  const timerDocked = cookTimerPlacement({ running: timerRunning, inTabs }) === 'dock';
+  const timer = cookTimerPlacement({ running: timerRunning, segments, withoutPhoto: useRecipeWithoutPhoto() });
+  const timerRoom = DOCKED_TIMER_HEIGHT + OVERLAY_GAP;
   const askPill = showsAskPill(segments, Boolean(isSignedIn));
-  const bottom = overlayBottom({
-    inTabs, tabInset, windowInset: insets.bottom, clearance: BOTTOM_CLEARANCE, dock,
-    stacked: (timerDocked ? DOCKED_TIMER_HEIGHT + OVERLAY_GAP : 0) + (askPill ? ASK_PILL_HEIGHT + OVERLAY_GAP : 0),
-  });
+  const place = { inTabs, tabInset, windowInset: insets.bottom, dock };
+  const bottom = Math.max(
+    overlayBottom({ ...place, clearance: BOTTOM_CLEARANCE,
+      stacked: (timer === 'dock' ? timerRoom : 0) + (askPill ? ASK_PILL_HEIGHT + OVERLAY_GAP : 0) }),
+    timer === 'bottom' ? overlayBottom({ ...place, clearance: OVERLAY_GAP, stacked: timerRoom }) : 0,
+  );
   const progress = useSharedValue(0);
 
   // Action toasts wait for screen reader users instead of timing out.
