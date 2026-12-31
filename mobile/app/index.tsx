@@ -151,7 +151,7 @@ function ExtractScreenContent() {
   const [isSavingSourceDraft, setIsSavingSourceDraft] = useState(false);
   const [selectedImages, setSelectedImages] = useState<RecipeImageUpload[]>([]); // Multi-image support
   const [showImageGallery, setShowImageGallery] = useState(false);
-  const galleryBar = useScreenBar(showImageGallery && selectedImages.length > 0);
+  const galleryBar = useScreenBar(showImageGallery && selectedImages.length > 0 && !isOcrExtracting);
   const pillRoom = useTimerPillRoom();
   const [selectedInboxId, setSelectedInboxId] = useState<string | null>(null);
   useEffect(() => {
@@ -827,7 +827,7 @@ function ExtractScreenContent() {
     <RNView style={[styles.container, { backgroundColor: colors.background }]}>
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         keyboardVerticalOffset={insets.top + 64}>
-        <ScrollView ref={importScroll} contentContainerStyle={[styles.scrollContent, { paddingBottom: spacing.md + pillRoom }]}
+        <ScrollView ref={importScroll} contentContainerStyle={[styles.scrollContent, { paddingBottom: spacing.md + (pillRoom && pillRoom + insets.bottom) }]}
           keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           {!isSignedIn && <SignInBanner message="Sign in to extract recipes" onSignIn={signInToImport} />}
           <RNView onLayout={(event) => { composerTop.current = event.nativeEvent.layout.y; }}
