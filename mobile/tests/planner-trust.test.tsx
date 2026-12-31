@@ -43,7 +43,7 @@ vi.mock('react-native-safe-area-context', () => ({
 }));
 vi.mock('@clerk/expo', () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: true, userId: reviewMocks.session, sessionId: reviewMocks.session }) }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: 'Ionicons' }));
-vi.mock('@/components/Themed', async () => ({ TextInput: 'TextInput', TextScaleContext: (await import('react')).createContext(1),
+vi.mock('@/components/Themed', async () => ({ TextInput: 'TextInput', PINNED_TEXT_SCALE: 1.6, TextScaleContext: (await import('react')).createContext(1),
   IconButton: 'IconButton',
   Button: 'Button',
   Text: 'Text',
