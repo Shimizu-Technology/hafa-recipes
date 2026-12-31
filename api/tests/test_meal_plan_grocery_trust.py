@@ -594,12 +594,13 @@ def test_what_a_recipe_says_about_an_ingredient_is_never_an_amount():
 def test_a_shared_row_says_when_part_of_an_amount_was_missing():
     items = [_item("1", "Stew"), _item(None, "Stew"), _item("1", "Soup"), _item(None, "Rice")]
     (row,) = list_rows(items)
-    assert row["notes"] == (
-        "1 for Stew · 1 for Soup · some for Rice\nplus some with no amount given"
-    )
-    assert _again(items, items) and _again(items, items[2:])
-    # The note doesn't say whose amount was missing.
+    assert row["notes"] == "1 + some for Stew · 1 for Soup · some for Rice"
+    assert _again(items, items)
+    # Nothing is read back from a share it can't add up, and the same amounts for other recipes aren't these.
     assert not _again(items, items[:2])
+    assert not _again(items, [items[0], items[2], _item(None, "Soup"), items[3]])
+    (row,) = list_rows([_item("1", "Stew", unit="tbsp"), _item(None, "Stew", unit="tbsp"), _item("1", "Soup", unit="tbsp")])
+    assert row["notes"] == "1 tbsp + some for Stew · 1 tbsp for Soup"
 
 
 def test_an_unstated_amount_is_not_covered_by_a_stated_one():
@@ -607,6 +608,9 @@ def test_an_unstated_amount_is_not_covered_by_a_stated_one():
     assert not _again([stated], [stated, unstated])
     assert not _again([stated, _item("1", "Soup")], [stated, unstated])
     assert _again([unstated], [unstated]) and _again([stated, unstated], [stated, unstated])
+    # Salt to taste, for a recipe cooked twice, is still one "some salt" to buy. Another recipe's isn't.
+    assert _again([unstated], [unstated] * 2) and _again([unstated] * 2, [unstated] * 2)
+    assert not _again([unstated], [unstated, _item(None, "Soup")])
 
 
 def test_recipes_without_a_name_are_never_taken_for_each_other():
@@ -620,8 +624,11 @@ def test_recipes_without_a_name_are_never_taken_for_each_other():
 
     assert waiting([_item("1", "Kelaguen", "r1")])
     assert not waiting([_item("2", "Kelaguen", "r1")])
-    unnamed = [{**_item("1", recipe="r1"), "recipe_title": None}] * 2
-    assert not _again(unnamed, [{**item, "recipe_id": "r2"} for item in unnamed])
+    for blank in (None, "   "):
+        one, other = ({**_item("1", recipe=recipe), "recipe_title": blank} for recipe in ("r1", "r2"))
+        assert not _again([one] * 2, [other] * 2)
+        soup = _item("1", "Soup")
+        assert not _again([one, soup], [other, soup])
 
 
 def test_a_cut_off_note_is_not_read_back():
