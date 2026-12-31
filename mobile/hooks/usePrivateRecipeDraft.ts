@@ -15,7 +15,10 @@ export function usePrivateRecipeDraft<T>(owner: string | null, kind: RecipeDraft
   const [error, setError] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
   const leaveWaiters = useRef<Array<() => void>>([]);
-  const allowLeave = () => leaving ? Promise.resolve() : new Promise<void>(resolve => { leaveWaiters.current.push(resolve); setLeaving(true); });
+  const canLeave = useRef(leaving);
+  canLeave.current = leaving;
+  // Read when called: Discard asks twice, and the second time nothing changes that would answer it.
+  const allowLeave = () => canLeave.current ? Promise.resolve() : new Promise<void>(resolve => { leaveWaiters.current.push(resolve); setLeaving(true); });
   const lease = useMemo(() => owner ? privateRecipeDrafts.lease(owner) : null, [owner, authority]);
   const finished = useRef(false);
   const ownWrite = useRef(false);

@@ -5,7 +5,7 @@ import { StackActions, StackRouter } from 'expo-router/build/react-navigation/ro
 import { ImportCloseButton } from './ImportCloseButton';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const mocks = vi.hoisted(() => ({ dismissTo: vi.fn() }));
+const mocks = vi.hoisted(() => ({ dismissTo: vi.fn(), back: vi.fn(), canGoBack: vi.fn() }));
 vi.mock('expo-router', () => ({ useRouter: () => mocks }));
 vi.mock('@/components/chrome/HeaderButton', () => ({ HeaderIconButton: 'HeaderIconButton' }));
 
@@ -28,14 +28,20 @@ describe('Import escape to tabs', () => {
       expect(href).toBe('/(tabs)/recipes');
       state = router.getRehydratedState(router.getStateForAction(state, StackActions.popTo('(tabs)', { screen: 'recipes' }), options)!, options);
     });
+    mocks.canGoBack.mockImplementation(() => state.routes.length > 1);
+    mocks.back.mockClear().mockImplementation(() => {
+      state = router.getRehydratedState(router.getStateForAction(state, StackActions.pop(), options)!, options);
+    });
     const renderer = createRoot();
     try {
       await act(async () => renderer.render(<ImportCloseButton />));
       const close = renderer.container.queryAll(node => node.type === 'HeaderIconButton')[0];
-      expect(close.props.accessibilityLabel).toBe('Close Import and open Library');
+      expect(close.props.accessibilityLabel).toBe('Close Import');
       await act(async () => close.props.onPress());
       expect(state.routes.map(route => route.name)).toEqual(['(tabs)']);
-      expect(state.routes[state.index].params).toMatchObject({ screen: 'recipes' });
+      // From a tab, that tab is still showing underneath.
+      expect(mocks.back).toHaveBeenCalledTimes(entry === 'tab action' ? 1 : 0);
+      if (entry !== 'tab action') expect(state.routes[state.index].params).toMatchObject({ screen: 'recipes' });
     } finally {
       await act(async () => renderer.unmount());
     }

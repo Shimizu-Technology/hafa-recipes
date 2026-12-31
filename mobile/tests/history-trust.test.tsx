@@ -44,7 +44,8 @@ vi.mock('@clerk/expo', () => ({
   useAuth: () => ({ userId: 'viewer-1', isSignedIn: library.signedIn }),
 }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: 'Ionicons' }));
-vi.mock('@/components/Themed', () => ({
+vi.mock('@/components/Themed', async () => ({
+  TextScaleContext: (await import('react')).createContext(1),
   Button: 'Button',
   Chip: 'Chip',
   Input: 'Input',

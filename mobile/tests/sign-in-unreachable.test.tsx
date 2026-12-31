@@ -100,6 +100,7 @@ vi.mock('@/components/Skeleton', () => ({ AppLoadingSkeleton: 'AppLoadingSkeleto
 vi.mock('@/components/OfflineBanner', () => ({ OfflineBanner: () => null }));
 vi.mock('@/components/EnvironmentBanner', () => ({ EnvironmentBanner: () => null }));
 vi.mock('@/components/FloatingTimerOverlay', () => ({ FloatingTimerOverlay: () => null }));
+vi.mock('@/components/CookTimerDoneNotice', () => ({ CookTimerDoneNotice: () => null }));
 vi.mock('@/components/Toast', () => ({ ToastHost: () => null }));
 vi.mock('@/components/AuthProtection', () => ({ AuthProtection: ({ children }: { children: React.ReactNode }) => children }));
 // The signed-in app, as far as this test goes: what's under the gate once Clerk has loaded.

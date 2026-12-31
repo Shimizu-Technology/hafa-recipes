@@ -26,6 +26,18 @@ describe('private draft recovery and dismissal', () => {
       expect(restore).toHaveBeenCalledWith({ title: 'Family recipe' });
     } finally { await act(async () => renderer.unmount()); vi.useRealTimers(); }
   });
+  it('leaves as soon as Discard is chosen, with the draft gone', async () => {
+    const renderer = createRoot();
+    mocks.dispatch.mockClear(); mocks.remove.mockClear();
+    try {
+      await act(async () => renderer.render(<Harness title="Rice" />));
+      await act(async () => mocks.guard({ data: { action: { type: 'GO_BACK' } } }));
+      const discard = mocks.alert.mock.calls.at(-1)![2].find((item: any) => item.text === 'Discard');
+      await act(async () => discard.onPress());
+      expect(mocks.remove).toHaveBeenCalledOnce();
+      expect(mocks.dispatch).toHaveBeenCalledWith({ type: 'GO_BACK' });
+    } finally { await act(async () => renderer.unmount()); vi.useRealTimers(); }
+  });
   it('flushes on background and guarded leave, then clears on confirmed completion', async () => {
     const renderer = createRoot();
     try {
