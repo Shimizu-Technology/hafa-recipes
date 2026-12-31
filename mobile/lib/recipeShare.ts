@@ -1,3 +1,4 @@
+import { shortDate } from './shortDate';
 import type { Recipe } from '@/types/recipe';
 import { formatQuantity, joinAmountAndUnit, parseQuantity } from './quantityPresentation';
 import { getCookingNotes, getIngredientAmount } from './recipeTrust';
@@ -172,9 +173,7 @@ export function getShareFootnote(mode: RecipeShareMode, { linkActive, contributo
 export function formatLinkCreated(createdAt: string | null | undefined, now = new Date()): string {
   const date = createdAt ? new Date(createdAt) : null;
   if (!date || Number.isNaN(date.getTime())) return 'Link active';
-  const sameYear = date.getFullYear() === now.getFullYear();
-  const label = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
-  return `Link active · created ${label}`;
+  return `Link active · created ${shortDate(date, now)}`;
 }
 
 /** `error`: the status check failed, so whether a link exists is unknown (never read it as "no link"). */

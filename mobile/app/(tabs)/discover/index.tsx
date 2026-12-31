@@ -42,12 +42,14 @@ function getContributorId(value: { contributor_id?: string | null; user_id?: str
 // Save/Bookmark button reflects confirmed server state.
 export function SaveButton({
   recipeId,
+  title,
   initialIsSaved,
   active = true,
   colors,
   isOwner,
 }: {
   recipeId: string;
+  title: string;
   initialIsSaved?: boolean | null;
   active?: boolean;
   colors: ReturnType<typeof useColors>;
@@ -101,7 +103,7 @@ export function SaveButton({
       disabled={isPending}
       hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
       accessibilityRole="button"
-      accessibilityLabel={isSaved ? 'Remove recipe from saved' : 'Save recipe'}
+      accessibilityLabel={isSaved ? `Remove ${title} from saved` : `Save ${title}`}
       accessibilityState={{ selected: isSaved, disabled: isPending }}
     >
       <RNView>
@@ -147,7 +149,7 @@ function GridRecipeCard({
         author: recipe.extractor_display_name,
       })}
       imagePriority={imagePriority}
-      imageAdornment={showSaveButton ? <RNView style={styles.gridSaveButtonContainer}><SaveButton active={active} recipeId={recipe.id} initialIsSaved={recipe.is_saved} colors={colors} isOwner={isOwner} /></RNView> : null}
+      imageAdornment={showSaveButton ? <RNView style={styles.gridSaveButtonContainer}><SaveButton active={active} recipeId={recipe.id} title={recipe.title} initialIsSaved={recipe.is_saved} colors={colors} isOwner={isOwner} /></RNView> : null}
       footer={<Text style={{ fontSize: 13, lineHeight: 18, color: colors.textSecondary }} numberOfLines={1}>{[recipe.extractor_display_name || getRecipeSourcePresentation(recipe.source_type).label, recipe.total_time].filter(Boolean).join(' · ')}</Text>}
     />
   );
@@ -169,7 +171,7 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
   const [isRandomLoading, setIsRandomLoading] = useState(false);
   const randomRequestPending = useRef(false);
   const [showSurpriseModal, setShowSurpriseModal] = useState(false);
-  const [chooseFromLibrary, setChooseFromLibrary] = useState(true);
+  const [chooseFromLibrary, setChooseFromLibrary] = useState(false);
   const fromLibrary = !!isSignedIn && chooseFromLibrary;
 
   // User filter state (for "recipes by user" feature)
@@ -478,7 +480,7 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
   // Search, filter and tools stay usable while the first page loads.
   const openSurprise = () => {
     if (randomRequestPending.current) return;
-    setChooseFromLibrary(true);
+    setChooseFromLibrary(false);
     setShowSurpriseModal(true);
   };
 
@@ -536,8 +538,8 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
 
             {showSurpriseModal && isSignedIn && (
               <RNView style={styles.surprisePools} accessibilityLabel="Recipe source">
-                <Chip label="From my recipes" selected={fromLibrary} onPress={() => setChooseFromLibrary(true)} />
                 <Chip label="Discover" selected={!fromLibrary} onPress={() => setChooseFromLibrary(false)} />
+                <Chip label="From my recipes" selected={fromLibrary} onPress={() => setChooseFromLibrary(true)} />
               </RNView>
             )}
 

@@ -226,7 +226,7 @@ describe('PlannerRecipeHandoffCard', () => {
         });
 
         expect(textNodes(renderer).some(
-          (text) => text.props.children === 'Choose a day, then tap a meal slot.',
+          (text) => text.props.children === 'Tap Add on the day you want.',
         )).toBe(true);
         expect(renderer.container.queryAll(
           (instance) => instance.props.accessibilityLabel?.startsWith('Recipe needs'),

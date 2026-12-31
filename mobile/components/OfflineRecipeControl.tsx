@@ -1,3 +1,4 @@
+import { shortDate } from '@/lib/shortDate';
 import { api } from '@/lib/api';
 import { CaptureAccountChangedError } from '@/lib/captureAccount';
 import { useEffect, useState } from 'react';
@@ -39,6 +40,6 @@ export function OfflineRecipeControl({ recipeId, eligible }: { recipeId: string;
         })().catch((error: Error) => { if (current()) Alert.alert('Could not update offline recipe', error.message); })
           .finally(() => { if (current()) setBusy(false); });
       }} />} />
-    {row?.pinned && <Text style={{ color: colors.textSecondary, paddingHorizontal: 16, paddingBottom: 12, fontSize: 13, lineHeight: 18 }}>Offline copy · Updated {new Date(row.savedAt).toLocaleString()}. Changes may be missing while offline.</Text>}
+    {row?.pinned && <Text style={{ color: colors.textSecondary, paddingHorizontal: 16, paddingBottom: 12, fontSize: 13, lineHeight: 18 }}>Offline copy · Updated {shortDate(row.savedAt)}. Changes may be missing while offline.</Text>}
   </View>;
 }

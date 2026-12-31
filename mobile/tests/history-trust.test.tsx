@@ -606,6 +606,9 @@ describe('Library collection recovery', () => {
       const list = library_.container.queryAll(n => n.type === 'FlatList')[0];
       expect(list.queryAll(n => n.type === 'SignInBanner')).toHaveLength(1);
       expect(library_.container.queryAll(n => n.type === 'SignInBanner')).toHaveLength(1);
+      // What the app does, and nothing to search or filter until there are recipes of theirs.
+      expect(list.queryAll(n => n.type === 'SignInBanner')[0].props.detail).toContain('turns cooking videos');
+      expect(library_.container.queryAll(n => n.type === 'SearchRow')).toHaveLength(0);
       const scroll = collections.container.queryAll(n => n.type === 'ScrollView')[0];
       expect(scroll.props.contentInsetAdjustmentBehavior).toBe('automatic');
       expect(scroll.queryAll(n => n.type === 'SignInBanner')).toHaveLength(1);

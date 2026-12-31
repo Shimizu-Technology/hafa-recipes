@@ -306,7 +306,7 @@ export default function RecipePickerModal({
           <RNView style={styles.tabRow} accessibilityRole="radiogroup">
             {([['all', 'All library'], ['mine', 'Mine'], ['saved', 'Saved'], ['discover', 'Discover']] as const).map(([scope, label]) => (
               <Chip key={scope} label={label} selected={activeTab === scope}
-                accessibilityRole="radio" accessibilityLabel={`${label} recipes`}
+                accessibilityRole="radio" accessibilityLabel={scope === 'mine' ? 'My recipes' : `${label} recipes`}
                 onPress={() => setActiveTab(scope)} />
             ))}
           </RNView>
@@ -314,7 +314,7 @@ export default function RecipePickerModal({
         </RNView>
 
         {results.isError && <RNView style={{ padding: spacing.md }}>
-          <Text style={{ color: colors.text }}>Couldn’t load {activeTab === 'all' ? 'your library' : activeTab} recipes. {filteredRecipes.length > 0 ? 'Showing loaded recipes.' : ''}</Text>
+          <Text style={{ color: colors.text }}>Couldn’t load {activeTab === 'all' ? 'your library' : activeTab === 'mine' ? 'your' : activeTab} recipes. {filteredRecipes.length > 0 ? 'Showing loaded recipes.' : ''}</Text>
           <TouchableOpacity style={styles.closeButton} accessibilityRole="button" accessibilityLabel="Retry recipe search"
             disabled={results.isFetching} onPress={() => results.isFetchNextPageError ? results.fetchNextPage() : results.refetch()}>
             <Text style={{ color: colors.actionText }}>{results.isFetching ? 'Retrying…' : 'Retry'}</Text>

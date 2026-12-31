@@ -110,7 +110,7 @@ export function PlannerRecipeHandoffCard({
             <Text style={[styles.instructions, { color: colors.textMuted }]}>
               {reviewState && reviewState !== 'ready'
                 ? 'You can plan this now. Uncertain details stay marked.'
-                : 'Choose a day, then tap a meal slot.'}
+                : 'Tap Add on the day you want.'}
             </Text>
           </RNView>
           <TouchableOpacity

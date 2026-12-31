@@ -14,6 +14,8 @@ import { radius, spacing, typography } from '@/constants/Colors';
 
 interface SignInBannerProps {
   message?: string;
+  /** A line under it, such as what the app is for. */
+  detail?: string;
   onSignIn?: () => void;
   style?: StyleProp<ViewStyle>;
 }
@@ -22,7 +24,7 @@ interface SignInBannerProps {
  * Guest account prompt shown inline at the top of a screen's content.
  * It scrolls with the content so it never sits under the native tab bar.
  */
-export function SignInBanner({ message = 'Sign in to use this feature', onSignIn, style }: SignInBannerProps) {
+export function SignInBanner({ message = 'Sign in to use this feature', detail, onSignIn, style }: SignInBannerProps) {
   const colors = useColors();
   const router = useRouter();
   const { fontScale } = useWindowDimensions();
@@ -33,6 +35,7 @@ export function SignInBanner({ message = 'Sign in to use this feature', onSignIn
       accessibilityRole="summary"
     >
       <Text style={[styles.message, { color: colors.text }]}>{message}</Text>
+      {detail ? <Text style={[styles.detail, { color: colors.textSecondary }]}>{detail}</Text> : null}
       <View style={[styles.actions, usesLargeTextLayout && styles.actionsLargeText]}>
         <TouchableOpacity
           style={[styles.signInButton, { backgroundColor: colors.tint }]}
@@ -68,6 +71,7 @@ const styles = StyleSheet.create({
   message: {
     ...typography.headline,
   },
+  detail: { ...typography.subhead, marginTop: -4 },
   actions: {
     flexDirection: 'row',
     alignItems: 'center',

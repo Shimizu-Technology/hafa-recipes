@@ -1437,7 +1437,7 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
     borderRadius: radius.md,
   },
   navButtonDisabled: {
-    opacity: 0.45,
+    opacity: 0.7,
   },
   navButtonText: {
     flexShrink: 1,

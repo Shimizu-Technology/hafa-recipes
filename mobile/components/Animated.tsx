@@ -86,6 +86,8 @@ interface ScalePressableProps extends Omit<PressableProps, 'style'> {
   style?: StyleProp<ViewStyle>;
   /** @deprecated Press feedback uses the same 0.97 scale on every control. */
   scaleValue?: number;
+  /** For a control that already draws its own disabled colors, so it isn't dimmed twice. */
+  disabledOpacity?: number;
 }
 
 /**
@@ -96,6 +98,7 @@ export function ScalePressable({
   children,
   style,
   scaleValue: _scaleValue,
+  disabledOpacity = 0.5,
   onPressIn,
   onPressOut,
   ...props
@@ -120,7 +123,7 @@ export function ScalePressable({
       style={[
         style,
         {
-          opacity: props.disabled ? 0.5 : progress.interpolate({ inputRange: [0, 1], outputRange: [1, 0.85] }),
+          opacity: props.disabled ? disabledOpacity : progress.interpolate({ inputRange: [0, 1], outputRange: [1, 0.85] }),
           transform: [{ scale: reduceMotion ? 1 : progress.interpolate({ inputRange: [0, 1], outputRange: [1, 0.97] }) }],
         },
       ]}

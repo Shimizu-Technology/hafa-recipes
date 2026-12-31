@@ -180,8 +180,11 @@ describe('Discover accessibility', () => {
     await act(async () => { renderer = create(<DiscoverScreen />); });
     try {
       await act(async () => renderer.root.findAllByType('button' as any).find(n => n.props.accessibilityLabel === 'Surprise me')!.props.onPress());
-      const library = renderer.root.findByProps({ accessibilityLabel: 'From my recipes' });
-      expect(library.props.accessibilityState).toEqual({ selected: true });
+      // On Discover it starts on Discover; her own recipes are one tap away.
+      const pool = (label: string) => renderer.root.findByProps({ accessibilityLabel: label });
+      expect(pool('Discover').props.accessibilityState).toEqual({ selected: true });
+      await act(async () => pool('From my recipes').props.onPress());
+      expect(pool('From my recipes').props.accessibilityState).toEqual({ selected: true });
       const option = byText(renderer, 'Random Dinner');
       await act(async () => { void option.props.onPress(); void option.props.onPress(); });
       expect(api.getRandomRecipe).toHaveBeenCalledExactlyOnceWith('dinner', undefined, 'library');
@@ -199,9 +202,7 @@ describe('Discover accessibility', () => {
     await act(async () => { renderer = create(<DiscoverScreen />); });
     try {
       await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Surprise me' }).props.onPress());
-      if (signedIn) {
-        await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Discover' }).props.onPress());
-      } else {
+      if (!signedIn) {
         expect(renderer.root.findAllByProps({ accessibilityLabel: 'From my recipes' })).toHaveLength(0);
       }
       await act(async () => byText(renderer, 'Anything! (Fully Random)').props.onPress());
@@ -222,6 +223,7 @@ describe('Discover accessibility', () => {
     await act(async () => { renderer = create(<DiscoverScreen />); });
     try {
       await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Surprise me' }).props.onPress());
+      await act(async () => renderer.root.findByProps({ accessibilityLabel: 'From my recipes' }).props.onPress());
       await act(async () => byText(renderer, option).props.onPress());
       expect(Alert.alert).toHaveBeenCalledWith(title, expect.any(String), expect.any(Array));
       expect(mocks.push).not.toHaveBeenCalled();
@@ -349,10 +351,10 @@ it('shows a guest Save action and records only the recipe intent before authenti
   mocks.push.mockClear(); mocks.save.mockClear(); guestRecipeIntent.clear();
   let renderer!: ReactTestRenderer;
   try {
-    await act(async () => { renderer = create(<SaveButton recipeId="recipe-a" isOwner={false}
+    await act(async () => { renderer = create(<SaveButton recipeId="recipe-a" title="Red rice" isOwner={false}
       colors={{ text: '#111', textMuted: '#666' } as React.ComponentProps<typeof SaveButton>['colors']} />); });
     await act(async () => renderer.root.findAllByType('TouchableOpacity' as unknown as React.ComponentType)
-      .find(node => node.props.accessibilityLabel === 'Save recipe')!.props.onPress());
+      .find(node => node.props.accessibilityLabel === 'Save Red rice')!.props.onPress());
     expect(mocks.save).not.toHaveBeenCalled();
     expect(mocks.push).toHaveBeenCalledWith('/(auth)/sign-in');
     expect(guestRecipeIntent.bind('session-a')).toMatchObject({ recipeId: 'recipe-a', action: 'save' });
@@ -377,17 +379,17 @@ it('keeps the 30-point Discover save circle in a 44-point target and preserves s
   const colors = { text: '#111', textMuted: '#666' } as React.ComponentProps<typeof SaveButton>['colors'];
   const stopPropagation = vi.fn();
   try {
-    await act(async () => { renderer = create(<SaveButton recipeId="public-a" initialIsSaved={false} isOwner={false} colors={colors} />); });
+    await act(async () => { renderer = create(<SaveButton recipeId="public-a" title="Red rice" initialIsSaved={false} isOwner={false} colors={colors} />); });
     expect(renderer.root.findAllByType('NativeView' as any).some(node => node.props.style?.width === 44 && node.props.style?.height === 44)).toBe(true);
-    const save = byLabel(renderer, 'Save recipe')!;
+    const save = byLabel(renderer, 'Save Red rice')!;
     expect(save.props.style).toMatchObject({ width: 30, height: 30 });
     await act(async () => save.props.onPress({ stopPropagation }));
     expect(stopPropagation).toHaveBeenCalledOnce(); expect(mocks.save).toHaveBeenCalledWith('public-a'); expect(mocks.push).not.toHaveBeenCalled();
-    await act(async () => renderer.update(<SaveButton recipeId="public-a" initialIsSaved isOwner={false} colors={colors} />));
-    const unsave = byLabel(renderer, 'Remove recipe from saved')!;
+    await act(async () => renderer.update(<SaveButton recipeId="public-a" title="Red rice" initialIsSaved isOwner={false} colors={colors} />));
+    const unsave = byLabel(renderer, 'Remove Red rice from saved')!;
     expect(unsave.props.accessibilityState.selected).toBe(true);
     await act(async () => unsave.props.onPress({ stopPropagation })); expect(mocks.unsave).toHaveBeenCalledWith('public-a');
-    await act(async () => renderer.update(<SaveButton recipeId="public-a" initialIsSaved isOwner colors={colors} />));
+    await act(async () => renderer.update(<SaveButton recipeId="public-a" title="Red rice" initialIsSaved isOwner colors={colors} />));
     expect(touchables(renderer)).toHaveLength(0);
   } finally { await act(async () => renderer.unmount()); }
 });
