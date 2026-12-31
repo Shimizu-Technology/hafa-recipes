@@ -585,6 +585,21 @@ def test_what_a_recipe_says_about_an_ingredient_is_never_an_amount():
     assert not _again(oil, oil * 2)
 
 
+def test_a_shared_row_says_when_part_of_an_amount_was_missing():
+    items = [_item("1", "Stew"), _item(None, "Stew"), _item("1", "Soup"), _item(None, "Rice")]
+    (row,) = list_rows(items)
+    assert row["notes"] == (
+        "1 for Stew · 1 for Soup · some for Rice\nplus some with no amount given"
+    )
+    assert _again(items, items[:2])
+
+
+def test_a_cut_off_note_is_not_read_back():
+    items = [_item("2", f"{n} " + "long name " * 6) for n in range(5)]
+    assert _again(items, items)
+    assert not _again(items, items[:1], quantity="8")
+
+
 def test_one_recipe_with_two_names_or_two_copies_counts_once():
     monday, renamed = _item("1", "Old", "r1"), _item("1", "New", "r1")
     assert not _again([monday], [monday, renamed])

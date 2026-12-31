@@ -307,17 +307,17 @@ def list_rows(items):
             amounts = ([line["quantity"]] if line["quantity"] else []) + line["apart"]
             unit = f" {line['unit']}" if line["unit"] else ""
             rest = [f"plus {amount}{unit}" for amount in amounts[1:]]
-            row.update(
-                name=line["name"],
-                quantity=amounts[0] if amounts else None,
-                notes=_notes(
-                    # Each share already says all its recipe's amounts.
-                    _shares(line, items)
-                    if shared
-                    else rest + ([MISSING_NOTE] if amounts and line["missing"] else []),
-                    [" ".join(str(item.get("notes") or "").split()) for item in joined],
-                ),
-            )
+            missing = [MISSING_NOTE] if amounts and line["missing"] else []
+            cooking = [" ".join(str(item.get("notes") or "").split()) for item in joined]
+            if shared:
+                shares = _shares(line, items)
+                # "some for Stew" says it already; a recipe with both kinds doesn't.
+                if line["missing"] > sum(share.startswith(f"{NO_AMOUNT} for") for share in shares):
+                    cooking = missing + cooking
+                notes = _notes(shares, cooking)
+            else:
+                notes = _notes(rest + missing, cooking)
+            row.update(name=line["name"], quantity=amounts[0] if amounts else None, notes=notes)
             if shared:
                 row.update(recipe_id=None, recipe_title=SHARED_TITLE)
         rows.append({**row, "unscaled": any(item["unscaled"] for item in joined)})
@@ -328,7 +328,10 @@ def _read_shares(item):
     """Each recipe's part of a shared row, or nothing unless every part is certain and the row still asks for them all."""
     found = {}
     total = None
-    for part in str(item.notes or "").split("\n")[0].split(" · "):
+    line = str(item.notes or "").split("\n")[0]
+    if line.endswith("…"):  # Cut off, so some shares are missing.
+        return {}
+    for part in line.split(" · "):
         # The row's own unit first ("1 14 oz can"), then the same one spelled another way.
         match = re.fullmatch(SHARE.format(unit=re.escape(item.unit or "")), part) or re.fullmatch(
             SHARE.format(unit=".+?"), part
@@ -347,7 +350,7 @@ def _read_shares(item):
     if total is not None:
         have, _ = _total([item.quantity] if item.quantity else [])
         # Someone lowered the amount: what's left can't be shared out again.
-        if have is None or have + ROUNDING * len(found) < total:
+        if have is None or have + ROUNDING * line.count(".") < total:
             return {}
     return found
 
