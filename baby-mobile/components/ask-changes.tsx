@@ -3,7 +3,7 @@ import { AccessibilityInfo, Alert, View, useWindowDimensions } from "react-nativ
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { kindName, messageFor, type AskChange, type BabyRecord, type Bootstrap } from "@/lib/models";
-import { callFor, changeStatus, editorDraft, editSlot, fellThrough, holds, keptAsCopy, leftInEditor, knownGone, removeAskChange, saveAskChanges, standsAsAdded, startsFeed, stuckChange, undoAskChanges, undoFor, undoableChanges, waitingChange, whoSees, type ChangeStatus } from "../lib/ask-changes";
+import { callFor, changeStatus, editorDraft, editSlot, fellThrough, holds, keptAsCopy, leftInEditor, knownGone, removeAskChange, saveAskChanges, secondDoses, standsAsAdded, startsFeed, stuckChange, undoAskChanges, undoFor, undoableChanges, waitingChange, whoSees, type ChangeStatus } from "../lib/ask-changes";
 import { friendlyDate, friendlyTime } from "../lib/care-format";
 import { spitUpCallLine, spitUpCallTitle } from "../lib/medical-wording";
 import { heldUntil, pendingRecords } from "../lib/outbox";
@@ -13,6 +13,7 @@ import { askToNotify } from "../lib/reminder-permission";
 import { undoGrace, undoShown, undoWindow } from "../lib/running-feed";
 import { babyLabel } from "../lib/spaces";
 import { recordDay } from "../lib/tracker";
+import { anotherDose } from "./another-dose";
 import { StoolLine } from "./doctor-line";
 import { FeverCall } from "./fever-call";
 import { recordIcon } from "./record-row";
@@ -99,6 +100,9 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
     const timer = setTimeout(() => redraw((n) => n + 1), Math.max(0, until - undoGrace - Date.now()) + 20);
     return () => clearTimeout(timer);
   }, [until]);
+  // Still the card to answer: not one a newer answer has replaced, or whose chat has closed.
+  const answering = useRef(active);
+  useEffect(() => { answering.current = active; return () => { answering.current = false; }; }, [active]);
   // One write at a time, so a second tap can't save while the first is still being written.
   async function once(action: () => Promise<void>) {
     if (working.current) return;
@@ -107,8 +111,17 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
     finally { working.current = false; setBusy(false); }
   }
   const save = () => once(async () => {
+    // A dose from Ask asks as one from Today or Add does, before anything in the card is saved. One the other phone logs
+    // while she's being asked is asked about too, and a card that's no longer the one to answer saves nothing.
+    const shown = b.latest?.() ?? b.state, agreed = new Set<string>();
+    for (;;) {
+      const doses = secondDoses(b.latest?.() ?? b.state, open, b.owner).filter((dose) => !agreed.has(dose.key));
+      if (!doses.length) break;
+      if (!(await anotherDose(doses, b.state.bootstrap?.profile.timezone)) || !answering.current) return;
+      doses.forEach((dose) => agreed.add(dose.key));
+    }
     const reader = await AccessibilityInfo.isScreenReaderEnabled().catch(() => false), waits = open.filter((change) => change.action === "delete" || change.action === "tap").map((change) => change.id);
-    await saveAskChanges(b, open, undoWindow(reader));
+    await saveAskChanges(b, open, undoWindow(reader), undefined, shown);
     // As every delete and timer tap here: Undo's time starts once it's written, and what it takes back waits a moment past it.
     if (waits.length) await holdLonger(b, waits, Date.now() + undoShown(reader) + undoGrace).catch(() => undefined);
     toast(open.every((change) => change.action === "delete") ? "Deleted." : "Saved.");
