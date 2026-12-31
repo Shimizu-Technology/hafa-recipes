@@ -150,7 +150,8 @@ it("gives SyncMark a 44×44 touch and accessibility frame without growing the da
   // Its words end the date's line, and start right after a name.
   expect(button.props.style.alignItems).toBe("flex-end");
   await act(async () => view.update(<SyncMark start />));
-  expect(view.root.findAll((n) => String(n.type) === "PressTarget")[0].props.style.alignItems).toBe("flex-start");
+  expect(view.root.findAll((n) => String(n.type) === "PressTarget")[0].props.style).toMatchObject({ left: 0, alignItems: "flex-start" });
+  expect(view.root.findAll((n) => String(n.type) === "PressTarget")[0].props.style.right).toBeUndefined();
 });
 it("keeps the line's room the same size with and without words, snug to what's around it (UI-07)", async () => {
   await render();

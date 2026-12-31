@@ -570,6 +570,20 @@ it("shows what's on the phone when it can't reach the service", async () => {
   expect(titles().join(" ")).toContain("Diaper · Pee");
 });
 
+it.each([[true, 1], [false, 0]])("says an empty past day may only be missing from this phone while offline (not read: %s)", async (unread, shown) => {
+  mock.params = { day: "2026-11-01", at: "1" }; mock.unread = unread; mock.baby.online = false;
+  try {
+    await mount();
+    const said = () => renderer!.root.findAll((n) => String(n.type) === "Notice").map((n) => n.props.children);
+    expect(said()).toEqual(shown ? ["Showing what’s on this phone. Older logs will come back when you reconnect."] : []);
+    // Its error, arriving after, changes nothing.
+    mock.error = "Could not connect.";
+    await act(async () => renderer!.unmount());
+    await mount();
+    expect(said()).toHaveLength(shown);
+  } finally { mock.unread = false; mock.error = ""; }
+});
+
 describe("each view has its own things, once", () => {
   const expecting = () => { mock.baby.state.bootstrap.children = [{ id: "baby", name: "Mia", revision: 1, due_date: "2026-12-10" }]; };
   const quiet = () => renderer!.root.findAll((n) => String(n.type) === "QuietRow").map((n) => n.props.title);

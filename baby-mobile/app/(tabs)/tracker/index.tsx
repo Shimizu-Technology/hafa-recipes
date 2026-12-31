@@ -205,6 +205,9 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
       {leadWithPlaces && child && <OlderChildPlaces child={child.id} />}
       {day === today && <LegacyTimer />}
       {!!care.error && b.online !== false && !b.unreachable && <Notice>Showing what’s on this phone. {care.error}</Notice>}
+      {/* An empty past day while offline may only be a day this phone doesn't have, and the quiet line is far below. It
+        comes with the day, never after its error, so nothing under it moves (UI-07). */}
+      {(b.online === false || !!b.unreachable) && logging && !future && day !== today && !care.read && !timeline.length && <Notice>Showing what’s on this phone. Older logs will come back when you reconnect.</Notice>}
       {!dockQuickLog && quickLog}
       {/* Before the birth these are the page's log buttons, so they come first. */}
       {!logging && more}

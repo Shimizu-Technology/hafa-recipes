@@ -58,7 +58,7 @@ export function SyncMark({ start }: { start?: boolean }) {
     {mark("Not sent yet", true)}
     {!!message && <PressTarget accessibilityRole="button" accessibilityLabel={`${message}. Review sync status`}
       onPress={() => router.push("/sync")}
-      style={{ position: "absolute", top: 0, right: 0, bottom: 0, minWidth: lineHeight, minHeight: lineHeight, alignItems: start ? "flex-start" : "flex-end", justifyContent: "center" }}>
+      style={{ position: "absolute", top: 0, bottom: 0, ...(start ? { left: 0 } : { right: 0 }), minWidth: lineHeight, minHeight: lineHeight, alignItems: start ? "flex-start" : "flex-end", justifyContent: "center" }}>
       {mark(words)}
     </PressTarget>}
   </View>;

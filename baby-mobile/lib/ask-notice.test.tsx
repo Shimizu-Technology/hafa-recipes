@@ -119,8 +119,8 @@ it.each([["she has typed", { question: "How" }, "idle"], ["she's speaking", {}, 
 it("caps the lines over the questions to try, so a whole question shows at the largest text", async () => {
   scope.fontScale = 3.1;
   await act(async () => { renderer = create(<AskScreen />); });
-  const lines = renderer!.root.findAll((n) => (n.type as unknown) === "Screen")[0].findAll((n) => (n.type as unknown) === "Copy" && n.props.tone === "muted").filter((n) => /your entries|Ask/.test(String([n.props.children].flat().join(""))));
-  expect(lines.length).toBeGreaterThan(0);
+  const lines = renderer!.root.findAll((n) => (n.type as unknown) === "Screen")[0].findAll((n) => (n.type as unknown) === "Copy" && n.props.tone === "muted").filter((n) => /your entries|Try one of these/.test(String([n.props.children].flat().join(""))));
+  expect(lines.length).toBe(2);
   expect(lines.map((n) => n.props.limit)).toEqual(lines.map(() => 2));
 });
 it("keeps the age offer off a first question on its way, and off a failed one", async () => {
