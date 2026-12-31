@@ -104,6 +104,7 @@ vi.mock('@/hooks/useRecipes', () => ({
     isError: mocks.countError,
     refetch: mocks.refetchCount,
   }),
+  useSavedRecipes: () => ({ data: { pages: [] }, total: 3, isError: false, refetch: vi.fn() }),
 }));
 vi.mock('@/lib/api', () => ({
   API_BASE_URL: 'https://api.example.test',
@@ -431,11 +432,11 @@ describe('SettingsScreen accessibility', () => {
     expect(mocks.refetchCount).toHaveBeenCalledOnce();
   });
 
-  it('shows the added recipe total as a quiet account line', async () => {
+  it('shows the Library total as a quiet account line', async () => {
     const renderer = await renderSettings();
     const all = renderer.root.findAll(() => true);
 
-    expect(all.filter((node) => node.type === ('ThemedText' as unknown) && textOf(node) === '7 recipes added by you'))
+    expect(all.filter((node) => node.type === ('ThemedText' as unknown) && textOf(node) === '10 recipes in your library'))
       .toHaveLength(1);
     expect(all.filter((node) => node.type === ('SectionHeader' as unknown) && textOf(node) === 'Statistics'))
       .toHaveLength(0);

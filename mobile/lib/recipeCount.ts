@@ -5,7 +5,7 @@ export function formatRecipeCount(total: number, shown?: number): string {
   return `${total} ${noun}`;
 }
 
-/** The Settings total. It counts recipes this account added, not ones saved from other people. */
-export function formatAddedRecipeCount(total: number): string {
-  return `${formatRecipeCount(total)} added by you`;
+/** The Settings total: everything Library shows, the account's own recipes and the ones saved from Discover. */
+export function formatLibraryRecipeCount(own: number, saved: number): string {
+  return `${formatRecipeCount(own + saved)} in your library`;
 }

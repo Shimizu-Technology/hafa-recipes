@@ -545,7 +545,7 @@ describe('Library browse controls', () => {
       expect(header.container.queryAll(n => n.props.accessibilityLabel === 'Clear library filters')).toHaveLength(1);
       expect(header.container.queryAll(n => n.type === 'FilterButton')[0].props.count).toBe(4);
       expect(header.container.queryAll(n => typeof n.props.children === 'string' && n.props.children.startsWith('Showing: '))[0].props.children)
-        .toBe('Showing: Your own, Under 30 min, dinner, Saved');
+        .toBe('Showing: Written in Håfa, Under 30 min, dinner, Saved');
       await act(async () => header.container.queryAll(n => n.props.accessibilityLabel === 'Clear library filters')[0].props.onPress());
       expect(sheet().props.initialFilters).toMatchObject({ sourceFilter: 'all', timeFilter: 'all', selectedTags: [], ownershipFilter: 'all' });
     } finally { await act(async () => header.unmount()); await act(async () => renderer.unmount()); }
