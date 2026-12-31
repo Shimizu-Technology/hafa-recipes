@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   headerTitleStyle: undefined as any,
   params: { id: 'recipe-1' } as Record<string, string>,
   replace: vi.fn(),
+  pauseAlert: vi.fn(async () => undefined),
   storage: new Map<string, string>(),
   appStateListeners: [] as ((state: string) => void)[],
   vibrate: vi.fn(),
@@ -154,6 +155,7 @@ vi.mock('@/hooks/useTimerSound', () => ({
 vi.mock('@/hooks/useBackgroundTimer', () => ({
   cookTimerScope: (_generation: string, id: string) => id,
   hasScheduledAlert: () => false,
+  cancelTimerAlert: vi.fn(async () => undefined),
   restoreTimerAlerts: async () => undefined,
   useBackgroundTimer: () => ({
     hasPermission: mocks.permission,
@@ -163,7 +165,7 @@ vi.mock('@/hooks/useBackgroundTimer', () => ({
     scheduleTimerNotification: mocks.scheduleTimerNotification,
     cancelTimerNotification: vi.fn(async () => undefined),
     cancelAllTimerNotifications: mocks.cancelAllTimerNotifications,
-    pauseTimerNotification: vi.fn(async () => undefined),
+    pauseTimerNotification: mocks.pauseAlert,
     resumeTimerNotification: vi.fn(async () => undefined),
     hasScheduledNotification: mocks.hasScheduledNotification,
   }),
@@ -337,6 +339,7 @@ describe('CookModeScreen', () => {
 
   describe('timers beyond the step on screen', () => {
     beforeEach(async () => { await offlineRecipes.bindSubject(null); });
+    afterEach(async () => { await offlineRecipes.clear(); });
 
     it('keeps a running timer in view on every step and in Ingredients, and goes back to its step', async () => {
       const r = await renderOnTimedStep();
@@ -378,12 +381,32 @@ describe('CookModeScreen', () => {
       await act(async () => r.unmount());
     });
 
-    it('shows a timer from another recipe and opens that recipe', async () => {
+    it('shows a timer from another recipe and opens that recipe at the timer\'s step', async () => {
+      mocks.storage.set('cook_mode_step_recipe-2', '3');
       const r = await renderScreen();
+      await act(async () => r.root.findByType('SegmentedControl' as any).props.onChange('ingredients'));
       await act(async () => timerContext.setTimer({ recipeId: 'recipe-2', recipeTitle: 'Kelaguen', stepIndex: 1, stepText: 'Rest', sound: 'default',
         remaining: 30, total: 30, isPaused: false, endTime: Date.now() + 30_000, scaleFactor: 2, servings: 8 }));
       await act(async () => buttonByLabel(r, 'Kelaguen timer, 0:30 left').props.onPress());
       expect(mocks.replace).toHaveBeenCalledWith({ pathname: '/cook-mode/[id]', params: { id: 'recipe-2', scaleFactor: '2', servings: '8' } });
+      // Expo Router reuses the screen; it must not carry over the Ingredients view or the old step.
+      mocks.params = { id: 'recipe-2' };
+      await act(async () => r.update(<TimerProvider><TimerProbe /><CookModeScreen /></TimerProvider>));
+      await flush();
+      expect(stepCounter(r)).toBe('Step 2 of 4');
+      expect(textOf(r.root)).toContain('0:30');
+      await act(async () => r.unmount());
+    });
+
+    it('pauses at once, so a slow phone cannot bring back a stopped timer', async () => {
+      const r = await renderOnTimedStep();
+      let finish!: () => void;
+      mocks.pauseAlert.mockImplementationOnce(() => new Promise<undefined>(done => { finish = () => done(undefined); }));
+      await act(async () => { buttonByLabel(r, 'Pause timer').props.onPress(); });
+      expect(textOf(r.root)).toContain('Clock paused');
+      await act(async () => buttonByLabel(r, 'Stop timer').props.onPress());
+      await act(async () => finish());
+      expect(timerContext.timers.size).toBe(0);
       await act(async () => r.unmount());
     });
 

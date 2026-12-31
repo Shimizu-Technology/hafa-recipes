@@ -47,6 +47,7 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
   const [restoredFor, setRestoredFor] = useState<string | null>(null);
   // Steps changed while the saved timers were still being read; the change wins over the saved copy.
   const touched = useRef(new Set<string>());
+  const lastSaved = useRef<string | null>(null);
 
   if (contentGeneration !== generation) {
     setContentGeneration(generation); setTimers(new Map()); setRestoredFor(null);
@@ -63,12 +64,14 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
     if (!canStoreCookTimers()) return;
     let cancelled = false;
     void (async () => {
-      let saved: CookTimers = new Map();
+      let saved: CookTimers;
+      // A failed read says nothing about the timers, so leave the saved copy and the alerts alone.
       try { saved = await readCookTimers(generation); }
-      catch (error) { console.warn('Failed to restore cook timers:', error); }
+      catch (error) { console.warn('Failed to restore cook timers:', error); return; }
       if (cancelled || generation !== recipeScope()) return;
-      for (const key of touched.current) saved.delete(key);
-      await restoreTimerAlerts([...saved.values()], generation);
+      lastSaved.current = serializeCookTimers(saved);
+      await restoreTimerAlerts([...saved.values()], generation,
+        (recipeId, stepIndex) => touched.current.has(cookTimerKey(recipeId, stepIndex)));
       if (cancelled || generation !== recipeScope()) return;
       setTimers(current => {
         const next = new Map(saved);
@@ -83,10 +86,10 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
 
   const saved = useMemo(() => serializeCookTimers(timers), [timers]);
   useEffect(() => {
-    if (restoredFor !== generation) return;
-    writeCookTimers(timers, generation).catch(error => console.warn('Failed to save cook timers:', error));
     // `saved` changes when a timer starts, pauses or stops, not on every tick.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (restoredFor !== generation || saved === lastSaved.current) return;
+    lastSaved.current = saved;
+    writeCookTimers(saved, generation).catch(error => console.warn('Failed to save cook timers:', error));
   }, [saved, restoredFor, generation]);
 
   // The clock runs from each timer's end time, so a slow or suspended app catches up.
@@ -121,8 +124,11 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
     });
   }, [generation]);
 
+  const value = useMemo(() => ({ timers, isInCookMode, setTimer, removeTimer, hasActiveTimers }),
+    [timers, isInCookMode, setTimer, removeTimer, hasActiveTimers]);
+
   return (
-    <TimerContext.Provider value={{ timers, isInCookMode, setTimer, removeTimer, hasActiveTimers }}>
+    <TimerContext.Provider value={value}>
       <CookTimerRunningContext.Provider value={hasActiveTimers && !isInCookMode}>
         {children}
       </CookTimerRunningContext.Provider>

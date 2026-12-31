@@ -9,7 +9,8 @@ vi.mock('@react-native-async-storage/async-storage', () => { const values = disk
   getItem: async (key: string) => values.get(key) ?? null, setItem: async (key: string, value: string) => { values.set(key, value); },
   getAllKeys: async () => [...values.keys()], multiRemove: async (keys: string[]) => keys.forEach(key => values.delete(key)),
 } }; });
-vi.mock('@/hooks/useBackgroundTimer', () => ({ restoreTimerAlerts: async () => undefined }));
+const restoreAlerts = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock('@/hooks/useBackgroundTimer', () => ({ restoreTimerAlerts: restoreAlerts }));
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { CookTimer } from '@/lib/cookModeTimers';
 import { offlineRecipes } from '@/lib/offlineRecipes';
@@ -91,5 +92,39 @@ it('waits to know whose phone this is before reading timers', async () => {
   await act(async () => { await next.offlineRecipes.bindSubject('subject'); });
   await settle();
   try { expect(shown.timers.has('a:0')).toBe(true); }
-  finally { await act(async () => root.unmount()); await offlineRecipes.clear(); }
+  finally { await act(async () => root.unmount()); await next.offlineRecipes.clear(); await offlineRecipes.clear(); }
+});
+
+it('leaves the saved timers and alerts alone when reading them fails', async () => {
+  await offlineRecipes.bindSubject('subject'); await offlineRecipes.verify('subject', 'a');
+  let root = await open();
+  await act(async () => shown.setTimer(timer()));
+  await settle();
+  await act(async () => root.unmount());
+  const saved = [...disk].find(([key]) => key.startsWith('cook_timers_'))!;
+  const read = vi.spyOn(AsyncStorage, 'getItem').mockRejectedValueOnce(new Error('disk busy'));
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  restoreAlerts.mockClear();
+  root = await open();
+  try {
+    expect(warn).toHaveBeenCalled();
+    expect(restoreAlerts).not.toHaveBeenCalled();
+    expect(disk.get(saved[0])).toBe(saved[1]);
+  } finally { read.mockRestore(); warn.mockRestore(); await act(async () => root.unmount()); await offlineRecipes.clear(); }
+});
+
+it('writes only when a timer starts, pauses or stops', async () => {
+  await offlineRecipes.bindSubject('subject'); await offlineRecipes.verify('subject', 'a');
+  vi.useFakeTimers();
+  const write = vi.spyOn(AsyncStorage, 'setItem');
+  const root = await open();
+  try {
+    expect(write).not.toHaveBeenCalled();
+    await act(async () => shown.setTimer(timer()));
+    await settle();
+    await act(async () => { vi.advanceTimersByTime(30_000); });
+    await settle();
+    expect(shown.timers.get('a:0')!.remaining).toBe(570);
+    expect(write).toHaveBeenCalledOnce();
+  } finally { vi.useRealTimers(); write.mockRestore(); await act(async () => root.unmount()); await offlineRecipes.clear(); }
 });

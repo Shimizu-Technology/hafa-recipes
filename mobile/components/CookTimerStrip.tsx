@@ -1,7 +1,7 @@
 /** The cook timers that belong to other steps, or other recipes, kept in view wherever the cook is in cook mode. */
 
 import React from 'react';
-import { ScrollView, StyleSheet, TouchableOpacity, View as RNView } from 'react-native';
+import { ScrollView, StyleSheet, TouchableOpacity, useWindowDimensions } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { Text, useColors } from '@/components/Themed';
@@ -18,6 +18,7 @@ export function CookTimerStrip({ timers, recipeId, onOpen, onDismiss }: {
   onDismiss: (timer: CookTimer) => void;
 }) {
   const colors = useColors();
+  const { fontScale } = useWindowDimensions();
   if (timers.length === 0) return null;
   // Finished first, then whichever ends soonest.
   const ordered = [...timers].sort((a, b) => a.remaining - b.remaining);
@@ -37,9 +38,11 @@ export function CookTimerStrip({ timers, recipeId, onOpen, onDismiss }: {
             accessibilityHint={done ? 'Puts this timer away' : timer.recipeId === recipeId ? 'Goes to that step' : 'Goes to that recipe'}
           >
             {!done && <Ionicons name={timer.isPaused ? 'pause-circle' : 'timer-outline'} size={18} color={colors.actionText} />}
-            <Text style={[styles.place, { color: done ? colors.onTint : colors.text }]} numberOfLines={1}>{place}</Text>
+            <Text style={[styles.place, { color: done ? colors.onTint : colors.text },
+              // A long title gives way; a step number never does.
+              timer.recipeId !== recipeId && { maxWidth: 160 * Math.max(1, fontScale) }]} numberOfLines={1}>{place}</Text>
             <Text style={[styles.time, { color: done ? colors.onTint : colors.actionText }]}>{done ? 'Done' : time}</Text>
-            {done && <RNView><Ionicons name="close" size={16} color={colors.onTint} /></RNView>}
+            {done && <Ionicons name="close" size={16} color={colors.onTint} />}
           </TouchableOpacity>
         );
       })}
@@ -52,8 +55,8 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: layout.margin, paddingVertical: 8, gap: 8 },
   chip: {
     flexDirection: 'row', alignItems: 'center', gap: 8,
-    minHeight: 44, paddingHorizontal: 16, borderRadius: radius.full, borderWidth: StyleSheet.hairlineWidth,
+    minHeight: 44, paddingHorizontal: 16, paddingVertical: 8, borderRadius: radius.full, borderWidth: StyleSheet.hairlineWidth,
   },
-  place: { fontSize: 15, lineHeight: 20, maxWidth: 160 },
+  place: { fontSize: 15, lineHeight: 20 },
   time: { fontSize: 15, lineHeight: 20, fontWeight: fontWeight.bold, fontVariant: ['tabular-nums'] },
 });

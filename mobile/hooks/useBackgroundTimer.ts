@@ -151,28 +151,57 @@ async function scheduleAlert(
   }
 }
 
+const cancelAll = (identifiers: string[]) => Promise.all(
+  identifiers.map(id => Notifications.cancelScheduledNotificationAsync(id).catch(() => undefined)));
+
+/** Cancel every cook alert the phone holds that this launch did not set or adopt, such as a previous person's. */
+async function cancelUnknownAlerts(): Promise<void> {
+  const held = await Notifications.getAllScheduledNotificationsAsync();
+  const known = new Set([...attempts.values()].flatMap(steps => [...steps.values()].map(attempt => attempt.endTime)));
+  await cancelAll(held.filter(({ content }) => {
+    const data = content.data as Partial<CookAlertData> | null | undefined;
+    return data?.kind === 'cook-timer' && !known.has(data.endTime!);
+  }).map(alert => alert.identifier));
+}
+
+/** Stop looking after one step's alert, and cancel it if it hasn't gone off. */
+export async function cancelTimerAlert(scope: string, step: number): Promise<void> {
+  advance(scope, step);
+  attempts.get(scope)?.delete(step);
+  setStatus(scope, step);
+  try { await cancelExisting(scope, step); }
+  catch (error) { console.error('Failed to cancel notification:', error); }
+}
+
 /**
  * After the app reopens, match the alerts the phone still holds to the timers that came back:
  * adopt the ones that belong, cancel the ones whose timer is gone, and set any that are missing.
  * Never asks for permission; that only happens when someone starts a timer.
  */
-export async function restoreTimerAlerts(timers: CookTimer[], generation: string): Promise<void> {
+export async function restoreTimerAlerts(
+  timers: CookTimer[],
+  generation: string,
+  /** Steps the cook has started, paused or stopped since the app opened. What they did wins over the saved timer. */
+  isTouched: (recipeId: string, stepIndex: number) => boolean = () => false,
+): Promise<void> {
   try {
     const running = timers.filter(timer => !timer.isPaused && timer.endTime > Date.now());
     const held = await Notifications.getAllScheduledNotificationsAsync();
     if (generation !== recipeScope()) return;
+    const cancel: string[] = [];
     for (const { identifier, content } of held) {
       const data = content.data as Partial<CookAlertData> | null | undefined;
       if (data?.kind !== 'cook-timer' || typeof data.recipeId !== 'string' || typeof data.stepIndex !== 'number') continue;
       const { recipeId, stepIndex } = data;
       const scope = cookTimerScope(generation, recipeId);
       const attempt = attempts.get(scope)?.get(stepIndex);
-      // Started since the app opened: that alert is already looked after.
-      if (attempt && attempt.endTime === data.endTime) continue;
-      const timer = attempt ? undefined
+      const known = scheduledFor(scope).get(stepIndex)?.notificationId;
+      // Started since the app opened: that alert is already looked after. A second copy of it is not.
+      if (attempt && attempt.endTime === data.endTime && (known === undefined || known === identifier)) continue;
+      const timer = attempt || isTouched(recipeId, stepIndex) ? undefined
         : running.find(item => item.recipeId === recipeId && item.stepIndex === stepIndex && item.endTime === data.endTime);
       if (!timer) {
-        void Notifications.cancelScheduledNotificationAsync(identifier).catch(() => undefined);
+        cancel.push(identifier);
         continue;
       }
       advance(scope, stepIndex);
@@ -181,9 +210,10 @@ export async function restoreTimerAlerts(timers: CookTimer[], generation: string
       scheduledFor(scope).set(stepIndex, { stepIndex, notificationId: identifier, endTime: timer.endTime });
       setStatus(scope, stepIndex, 'scheduled');
     }
+    await cancelAll(cancel);
     await Promise.all(running.map(timer => {
       const scope = cookTimerScope(generation, timer.recipeId);
-      if (attempts.get(scope)?.has(timer.stepIndex)) return;
+      if (attempts.get(scope)?.has(timer.stepIndex) || isTouched(timer.recipeId, timer.stepIndex)) return;
       return scheduleAlert(scope, timer.recipeId, timer.stepIndex, timer,
         async () => (await Notifications.getPermissionsAsync()).granted);
     }));
@@ -197,7 +227,10 @@ export async function restoreTimerAlerts(timers: CookTimer[], generation: string
  */
 // Timer alerts can outlive the route. Retire their private text even when
 // Cook Mode is no longer mounted, and invalidate pending scheduling attempts.
-offlineRecipes.onRetire(() => {
+offlineRecipes.onForget(() => { void cancelUnknownAlerts().catch(() => undefined); });
+offlineRecipes.onRetire(previous => {
+  // Alerts from before a force-close may not be in memory yet, so ask the phone as well.
+  if (previous) void cancelUnknownAlerts().catch(() => undefined);
   for (const [scope, steps] of generations) for (const step of steps.keys()) advance(scope, step);
   for (const scheduled of scheduledByScope.values()) for (const item of scheduled.values()) {
     void Notifications.cancelScheduledNotificationAsync(item.notificationId).catch(() => undefined);
@@ -267,14 +300,8 @@ export function useBackgroundTimer(scope = 'default', recipeId = '') {
     }));
   }, [scheduleTimerNotification]);
 
-  const cancelTimerNotification = useCallback(async (stepIndex: number) => {
-    const activeScope = scopeRef.current;
-    advance(activeScope, stepIndex);
-    attempts.get(activeScope)?.delete(stepIndex);
-    setStatus(activeScope, stepIndex);
-    try { await cancelExisting(activeScope, stepIndex); }
-    catch (error) { console.error('Failed to cancel notification:', error); }
-  }, []);
+  const cancelTimerNotification = useCallback(
+    (stepIndex: number) => cancelTimerAlert(scopeRef.current, stepIndex), []);
 
   /**
    * Cancel all scheduled timer notifications

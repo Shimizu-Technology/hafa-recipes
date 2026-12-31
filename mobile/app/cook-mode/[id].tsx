@@ -34,7 +34,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { View, Text, useColors, TextScaleContext } from '@/components/Themed';
 import { useRecipe } from '@/hooks/useRecipes';
 import { useTimerSoundPreference, getTimerSoundFile } from '@/hooks/useTimerSound';
-import { cookTimerScope, hasScheduledAlert, useBackgroundTimer } from '@/hooks/useBackgroundTimer';
+import { cancelTimerAlert, cookTimerScope, hasScheduledAlert, useBackgroundTimer } from '@/hooks/useBackgroundTimer';
 import { useTimerContext } from '@/contexts/TimerContext';
 import { CookTimerStrip } from '@/components/CookTimerStrip';
 import { CookIngredientsList } from '@/components/CookIngredientsList';
@@ -136,7 +136,9 @@ function extractTimeFromStep(step: string): { time: number; unit: string; displa
 
 export default function CookModeScreen() {
   const generation = useRecipeOwnerGeneration();
-  return <CookModeScreenContent key={generation} generation={generation} />;
+  const { id } = useLocalSearchParams<{ id: string }>();
+  // Another recipe starts from a fresh screen, not this one's step, view or dialogs.
+  return <CookModeScreenContent key={`${generation}:${id}`} generation={generation} />;
 }
 
 function CookModeScreenContent({ generation }: { generation: string }) {
@@ -528,9 +530,9 @@ function CookModeScreenContent({ generation }: { generation: string }) {
       
       if (nowPaused) {
         // Pausing - cancel the notification
-        await pauseTimerNotification(currentStepIndex);
         // Keep remaining time as-is (will resume from here)
         setTimer({ ...currentTimer, isPaused: true });
+        await pauseTimerNotification(currentStepIndex);
       } else {
         // Resuming - reschedule notification with remaining time
         const newEndTime = Date.now() + (currentTimer.remaining * 1000);
@@ -567,10 +569,13 @@ function CookModeScreenContent({ generation }: { generation: string }) {
   const stopTimer = async () => {
     lightHaptic();
     
-    // Cancel the notification
-    await cancelTimerNotification(currentStepIndex);
-    
     if (id) removeTimer(id, currentStepIndex);
+    await cancelTimerNotification(currentStepIndex);
+  };
+
+  const putAway = (timer: CookTimer) => {
+    removeTimer(timer.recipeId, timer.stepIndex);
+    void cancelTimerAlert(cookTimerScope(generation, timer.recipeId), timer.stepIndex);
   };
 
   const openTimer = (timer: CookTimer) => {
@@ -580,6 +585,8 @@ function CookModeScreenContent({ generation }: { generation: string }) {
       if (timer.stepIndex < steps.length) setCurrentStepIndex(timer.stepIndex);
       return;
     }
+    // The new screen reads its place from here, after this write.
+    void writeCookModeStep(timer.recipeId, String(timer.stepIndex), generation).catch(() => undefined);
     router.replace({ pathname: '/cook-mode/[id]', params: {
       id: timer.recipeId,
       ...(timer.scaleFactor !== undefined && { scaleFactor: String(timer.scaleFactor) }),
@@ -603,7 +610,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
     clearSavedStep(); // Clear progress when recipe is completed
     // A timer still counting keeps going, with its alert, in the floating pill. Finished and paused ones go.
     activeTimers.forEach(timer => {
-      if (timer.isPaused || timer.remaining === 0) removeTimer(timer.recipeId, timer.stepIndex);
+      if (timer.isPaused || timer.remaining === 0) putAway(timer);
     });
     router.back();
   };
@@ -647,9 +654,9 @@ function CookModeScreenContent({ generation }: { generation: string }) {
   const progress = ((currentStepIndex + 1) / steps.length) * 100;
 
   // The step on screen shows its own timer; every other one stays in view here.
+  const otherTimers = [...timers.values()].filter(timer => showIngredients || timer.recipeId !== id || timer.stepIndex !== currentStepIndex);
   const timerStrip = <CookTimerStrip recipeId={id} onOpen={openTimer}
-    onDismiss={timer => { lightHaptic(); removeTimer(timer.recipeId, timer.stepIndex); }}
-    timers={[...timers.values()].filter(timer => showIngredients || timer.recipeId !== id || timer.stepIndex !== currentStepIndex)} />;
+    onDismiss={timer => { lightHaptic(); putAway(timer); }} timers={otherTimers} />;
 
   // Sits above Back and Next, which stay pinned to the bottom when it appears after a timer starts (UI-07).
   const alertsRow = (!showIngredients || activeTimers.size > 0) && (hasPermission === false || hasAlertFailure) && (
@@ -683,7 +690,8 @@ function CookModeScreenContent({ generation }: { generation: string }) {
           {`${displayedServings} ${displayedServings === 1 ? 'serving' : 'servings'}${isScaled ? ' (scaled)' : ''}`}
         </Text>}
         <CookIngredientsList ingredients={allIngredients} components={recipe.extracted.components} scaleFactor={scaleFactor} isScaled={isScaled}
-        warningColor={colors.warning} scaleFontSize={scaleFontSize} />{timerStrip}{alertsRow}</> : <>
+        warningColor={colors.warning} scaleFontSize={scaleFontSize} />
+        {(otherTimers.length > 0 || alertsRow) && <RNView style={{ paddingBottom: insets.bottom }}>{timerStrip}{alertsRow}</RNView>}</> : <>
       {/* Step Counter & Progress */}
       <RNView style={[styles.progressSection, largeText && { paddingBottom: 4 }]}>
         <Text style={[styles.stepCounter, largeText && { marginBottom: 4 }]}>

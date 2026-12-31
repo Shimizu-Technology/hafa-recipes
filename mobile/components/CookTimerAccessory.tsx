@@ -4,6 +4,7 @@ import React from 'react';
 import { useRouter } from 'expo-router';
 
 import { useTimerContext } from '@/contexts/TimerContext';
+import { currentCookModeScope, suggestCookModeStep } from '@/lib/cookModeProgress';
 import { lightHaptic } from '@/utils/haptics';
 
 export function formatTime(seconds: number): string {
@@ -29,6 +30,7 @@ export function useCookTimerSummary() {
 
   const resume = () => {
     lightHaptic();
+    void suggestCookModeStep(primaryTimer.recipeId, primaryTimer.stepIndex, currentCookModeScope()).catch(() => undefined);
 
     // Push recipe detail first, then cook mode
     // Stack becomes: [current] → Recipe Detail → Cook Mode

@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { restoreCookTimers, serializeCookTimers, type CookTimers } from './cookModeTimers';
+import { restoreCookTimers, type CookTimers } from './cookModeTimers';
 import { offlineRecipes } from './offlineRecipes';
 import { assertRecipeScope } from './recipeQueryScope';
 
@@ -35,10 +35,10 @@ export function readCookTimers(scope: string): Promise<CookTimers> {
   });
 }
 
-export function writeCookTimers(timers: CookTimers, scope: string): Promise<void> {
-  // Freeze the key and content as well as authority before joining the queue.
+/** `value` comes from `serializeCookTimers`. */
+export function writeCookTimers(value: string, scope: string): Promise<void> {
+  // Freeze the key as well as authority before joining the queue.
   const key = storageKey();
-  const value = serializeCookTimers(timers);
   return run(async () => {
     assertRecipeScope(scope);
     if (key) await AsyncStorage.setItem(key, value);
@@ -46,4 +46,6 @@ export function writeCookTimers(timers: CookTimers, scope: string): Promise<void
 }
 
 // Timers carry recipe text, so they leave the phone with the account.
-offlineRecipes.onRetire(previous => { if (previous) void run(() => removeOthers()).catch(() => undefined); });
+const erase = () => { void run(() => removeOthers()).catch(() => undefined); };
+offlineRecipes.onRetire(previous => { if (previous) erase(); });
+offlineRecipes.onForget(erase);

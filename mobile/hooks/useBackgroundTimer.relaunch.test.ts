@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import type { CookTimer } from '@/lib/cookModeTimers';
 
 // The phone's own list of scheduled alerts, which outlives the app.
-const phone = vi.hoisted(() => ({ alerts: [] as { identifier: string; content: any; trigger: any }[], next: 1, granted: true, asked: 0 }));
+const phone = vi.hoisted(() => ({ storage: new Map<string, string>(), alerts: [] as { identifier: string; content: any; trigger: any }[], next: 1, granted: true, asked: 0 }));
 vi.mock('expo-notifications', () => ({
   setNotificationHandler: () => undefined,
   getPermissionsAsync: async () => ({ granted: phone.granted }),
@@ -14,20 +14,25 @@ vi.mock('expo-notifications', () => ({
 }));
 vi.mock('react-native', () => ({ AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } }));
 vi.mock('./useTimerSound', () => ({}));
-vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null, setItem: async () => undefined, getAllKeys: async () => [], multiRemove: async () => undefined } }));
+vi.mock('@react-native-async-storage/async-storage', () => ({ default: {
+  getItem: async (key: string) => phone.storage.get(key) ?? null, setItem: async (key: string, value: string) => { phone.storage.set(key, value); },
+  getAllKeys: async () => [...phone.storage.keys()], multiRemove: async (keys: string[]) => keys.forEach(key => phone.storage.delete(key)),
+} }));
 vi.stubGlobal('__DEV__', false);
 
 /** A fresh process: nothing the app remembered in memory survives. */
 async function launch() {
   vi.resetModules();
   const [timer, scope, offline] = await Promise.all([import('./useBackgroundTimer'), import('@/lib/recipeQueryScope'), import('@/lib/offlineRecipes')]);
+  await import('@/lib/cookTimerStorage');
   const generation = scope.recipeScope();
   return { ...timer, ...offline, generation, scope: (id: string) => timer.cookTimerScope(generation, id) };
 }
 const simmer = (over: Partial<CookTimer> = {}): CookTimer => ({
   recipeId: 'r1', recipeTitle: 'Kådun Pika', stepIndex: 2, stepText: 'Simmer', sound: 'chime', remaining: 600, total: 600, isPaused: false, endTime: Date.now() + 600_000, ...over,
 });
-beforeEach(() => { phone.alerts = []; phone.next = 1; phone.granted = true; phone.asked = 0; });
+const settle = async () => { for (let i = 0; i < 30; i += 1) await Promise.resolve(); };
+beforeEach(() => { phone.storage.clear(); phone.alerts = []; phone.next = 1; phone.granted = true; phone.asked = 0; });
 
 it('adopts the alert the phone kept, so nothing is scheduled twice', async () => {
   const timer = simmer();
@@ -69,6 +74,55 @@ it('cancels adopted alerts when the account leaves the phone', async () => {
   app = await launch();
   await app.restoreTimerAlerts([simmer({ endTime: phone.alerts[0].content.data.endTime })], app.generation);
   await app.offlineRecipes.bindSubject(null);
-  await Promise.resolve();
+  await settle();
   expect(phone.alerts).toHaveLength(0);
+});
+
+it('keeps one of two identical alerts, and can still cancel it', async () => {
+  const timer = simmer();
+  const data = { kind: 'cook-timer', recipeId: 'r1', stepIndex: 2, endTime: timer.endTime };
+  phone.alerts = ['one', 'two'].map(identifier => ({ identifier, content: { data }, trigger: null }));
+  const app = await launch();
+  await app.restoreTimerAlerts([timer], app.generation);
+  expect(phone.alerts.map(alert => alert.identifier)).toEqual(['one']);
+  await app.cancelTimerAlert(app.scope('r1'), 2);
+  expect(phone.alerts).toHaveLength(0);
+});
+
+it('lets what the cook did while alerts were being restored win', async () => {
+  let app = await launch();
+  await app.restoreTimerAlerts([simmer()], app.generation);
+  const saved = simmer({ endTime: phone.alerts[0].content.data.endTime });
+  app = await launch();
+  // Started and stopped again before the phone answered, so no alert should be left.
+  await app.restoreTimerAlerts([saved, simmer({ stepIndex: 5 })], app.generation, () => true);
+  expect(phone.alerts).toHaveLength(0);
+});
+
+it.each([
+  ['a different person is signed in and still unverified', (app: any) => app.offlineRecipes.bindSubject('someone-else')],
+  ['the account turns out to be revoked', async (app: any) => { await app.offlineRecipes.bindSubject('cook'); await app.offlineRecipes.clear(); }],
+])('erases private timers and alerts after a force-close when %s', async (_name, next) => {
+  let app = await launch();
+  await app.offlineRecipes.bindSubject('cook'); await app.offlineRecipes.verify('cook', 'owner');
+  phone.storage.set('cook_timers_saved', '[]');
+  await app.restoreTimerAlerts([simmer()], app.offlineRecipes.scope());
+  expect(phone.alerts).toHaveLength(1);
+  app = await launch();
+  await next(app);
+  await settle();
+  expect(phone.alerts).toHaveLength(0);
+  expect([...phone.storage.keys()].filter(key => key.startsWith('cook_timers_'))).toEqual([]);
+});
+
+it('leaves timers and alerts alone when the same person comes back', async () => {
+  let app = await launch();
+  await app.offlineRecipes.bindSubject('cook'); await app.offlineRecipes.verify('cook', 'owner');
+  phone.storage.set('cook_timers_saved', '[]');
+  await app.restoreTimerAlerts([simmer()], app.offlineRecipes.scope());
+  app = await launch();
+  await app.offlineRecipes.bindSubject('cook'); await app.offlineRecipes.verify('cook', 'owner');
+  await settle();
+  expect(phone.alerts).toHaveLength(1);
+  expect(phone.storage.has('cook_timers_saved')).toBe(true);
 });

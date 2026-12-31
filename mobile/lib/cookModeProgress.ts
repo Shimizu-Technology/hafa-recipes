@@ -21,6 +21,14 @@ export function writeCookModeStep(id: string, value: string | null, scope: strin
     assertRecipeScope(scope);
   });
 }
+/** Open cook mode on this step unless the cook already has a place in the recipe. */
+export function suggestCookModeStep(id: string, step: number, scope: string) {
+  const key = cookModeStepKey(id);
+  return run(async () => {
+    assertRecipeScope(scope);
+    if (await AsyncStorage.getItem(key) === null) await AsyncStorage.setItem(key, String(step));
+  });
+}
 offlineRecipes.onRetire(previous => {
   if (!previous) return;
   void run(async () => {
