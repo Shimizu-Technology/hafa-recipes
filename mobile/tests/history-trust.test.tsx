@@ -89,10 +89,10 @@ const library = vi.hoisted(() => ({
     data: [] as Collection[] | undefined,
     isLoading: false, isError: false, isFetching: false, refetch: vi.fn(),
   },
-  refetchRecipes: vi.fn(), refetchSaved: vi.fn(), accountFailed: false, checkAccount: vi.fn(),
+  refetchRecipes: vi.fn(), refetchSaved: vi.fn(), accountFailed: false, account: undefined as { id: string } | undefined, checkAccount: vi.fn(),
 }));
 vi.mock('@/hooks/useRecipes', () => ({
-  useCurrentUserIdentity: (enabled: boolean) => ({ isError: enabled && library.accountFailed, refetch: library.checkAccount }),
+  useCurrentUserIdentity: (enabled: boolean) => ({ data: library.account, isError: enabled && library.accountFailed, refetch: library.checkAccount }),
   useRecipes: (sourceType?: string) => ({ error: library.error, isError: Boolean(library.error), isSuccess: library.loaded, recipes: library.own, total: sourceType ? 10 : library.ownTotal, fetchNextPage: library.moreOwn, hasNextPage: library.hasMoreOwn, isFetchingNextPage: library.fetchingOwn, refetch: library.refetchRecipes, isLoading: library.loading }),
   useSavedRecipes: () => ({ isSuccess: library.loaded, recipes: library.cached, total: library.savedTotal ?? library.cached.length, fetchNextPage: library.moreSaved, hasNextPage: library.hasMoreSaved, isFetchingNextPage: library.fetchingSaved, refetch: library.refetchSaved }),
   useSearchRecipes: (filters: Record<string, unknown>) => {
@@ -666,7 +666,16 @@ describe('Library browse controls', () => {
       await act(async () => failed.empty.container.queryAll(n => n.type === 'TouchableOpacity')[0].props.onPress());
       expect(library.checkAccount).toHaveBeenCalledOnce();
       expect(library.refetchRecipes).not.toHaveBeenCalled();
-    } finally { await failed.end(); library.accountFailed = false; library.loaded = true; }
+    } finally { await failed.end(); }
+
+    // An account this phone already knows, in an outage: the lists failed themselves, so one Try Again reloads them.
+    library.account = { id: 'owner' }; library.error = new Error('down'); library.checkAccount.mockClear();
+    const outage = await show();
+    try {
+      await act(async () => outage.empty.container.queryAll(n => n.type === 'TouchableOpacity')[0].props.onPress());
+      expect(library.refetchRecipes).toHaveBeenCalledOnce();
+      expect(library.checkAccount).not.toHaveBeenCalled();
+    } finally { await outage.end(); library.accountFailed = false; library.account = undefined; library.error = null; library.loaded = true; }
 
     library.signedIn = false;
     const guest = await show();

@@ -217,8 +217,9 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
     isFetchingNextPage: isFetchingNextSaved,
     isFetching: isFetchingSaved,
   } = useSavedRecipes(isAuthenticated);
-  // Both lists wait for the account check, so while they do, its failure is theirs.
-  const { isError: accountFailed, refetch: checkAccount } = useCurrentUserIdentity(isAuthenticated && !(recipesLoaded && savedLoaded));
+  // On a phone that doesn't know the account yet, both lists wait for its check, so its failure is theirs. Once it's known, they load without it.
+  const { data: account, isError: accountError, refetch: checkAccount } = useCurrentUserIdentity(isAuthenticated && !(recipesLoaded && savedLoaded));
+  const accountFailed = accountError && !account;
 
   const isLoading = (showOwnRecipes && isLoadingRecipes) || (showSavedRecipes && isLoadingSaved);
   const hasPrimaryLoadError = hasActiveFilters
