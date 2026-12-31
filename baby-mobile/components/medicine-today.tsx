@@ -32,7 +32,7 @@ export function MedicineToday({ child, rows, now }: { child: Child; rows: BabyRe
     try {
       const dose = againData(line) as unknown as RecordData,
         near = doseNear(rows, { kind: "medicine", child_id: child.id, title: line.name, data: dose, occurred_at: new Date().toISOString() });
-      if (near && !(await anotherDose(line.name, near))) return;
+      if (near && !(await anotherDose([{ name: line.name, last: near }], timeZone))) return;
       // It goes at once, so the other phone sees the dose in seconds. Undo takes it back, or deletes it once it's gone.
       const shown = undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false)),
         record = { ...careWrite("medicine", child.id, dose), title: line.name },

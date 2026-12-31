@@ -28,7 +28,7 @@ import { doseNear } from "../lib/medicine-checks";
 import { anotherDose } from "./another-dose";
 import { feelingWhere, noteWhere } from "../lib/writing-places";
 
-type Flow = ReturnType<typeof useLogFlow<string>>;
+type Flow = ReturnType<typeof useLogFlow<string>> & { /** Its sheet has saved and is closing. */ leaving?: () => boolean };
 type PanelProps = Omit<React.ComponentProps<typeof Panel>, "title" | "detail" | "children">;
 
 /**
@@ -177,9 +177,10 @@ function PanelFor({ tracker, child, now, pastDay, flow }: TrackerPanelProps) {
     lastWords = (at: string) => `Last ${friendlyTime(at, now, timeZone)} · ${timeAgo(at, now).replace(/ /g, "\u00a0")}`,
     // A visit's measurement follows its clinic calendar, as on the growth screen.
     visitInfo = useVisitInfo(b, id === "growth" ? rows.map((row) => row.data.event_id as string | undefined) : [], care.answer?.seq),
-    asking = useRef(false),
+    asking = useRef(false), open = useRef<string | null | undefined>(null),
     // This render's one instant, so a reading that just arrived is both counted and labelled against the same now.
     current = new Date();
+  useEffect(() => { open.current = pastDay?.key; return () => { open.current = null; }; }, [pastDay?.key]);
   function log(data: RecordData, title: string, label: string, body = "") {
     const time = flow.when();
     if (!time) return;
@@ -188,11 +189,14 @@ function PanelFor({ tracker, child, now, pastDay, flow }: TrackerPanelProps) {
       reading = data as { value?: unknown; unit?: unknown },
       temperature = id === "temperature" && childId ? { childId, value: reading.value, unit: reading.unit } : undefined;
     const save = () => flow.save(baby ? `${label}, for ${baby}` : label, () => logCare(b, record, undefined, undefined, true), { recordId: record.id, at: record.occurred_at, ...(body ? {} : { follow: "note" as const }), ...(temperature ? { temperature } : {}) });
+    // On its way out, the first Save's dose is there already: a second tap isn't another one.
+    if (flow.leaving?.()) return;
     if (!near) return save();
     // The form stays as it was behind the question, and once is enough to ask it.
     if (asking.current) return;
     asking.current = true;
-    return anotherDose(title, near).then((yes) => (yes ? save() : undefined)).finally(() => { asking.current = false; });
+    // Answered after the sheet has gone, or for another baby or day, it was never this form's to save.
+    return anotherDose([{ name: title, last: near }], timeZone).then((yes) => (yes && open.current === pastDay?.key ? save() : undefined)).finally(() => { asking.current = false; });
   }
   const saveForm = (form: LogForm, label: (data: Record<string, any>) => string) => {
     const data = dataFrom(id, form);

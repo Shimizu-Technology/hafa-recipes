@@ -28,14 +28,16 @@ const medicineDose = (row: BabyRecord) => (row.data as { dose?: string }).dose?.
 /** A second dose this close to another is far more likely a double tap or a second parent than a plan, so it asks first. */
 export const doseRecheck = 30 * 60_000;
 type Dose = Pick<BabyRecord, "kind" | "child_id" | "title" | "data" | "occurred_at"> & { id?: string };
+/** iOS types a curly apostrophe and dictation can double a space, so the same drops still match from another phone or Ask. */
+const plainName = (name: string) => medicineKey(name).replace(/[‘’ʼ]/g, "'").replace(/\s+/g, " ");
 /** What a dose is of: the baby's medicine, or one in a parent's own vitamins and medicine. Nothing for any other log. */
-const doseOf = (row: Pick<Dose, "kind" | "title" | "data">) => row.kind === "medicine" ? medicineKey(medicineName(row))
-  : row.kind === "custom" && row.data.label === ownMedicine ? medicineKey(row.title) : "";
+const doseOf = (row: Pick<Dose, "kind" | "title" | "data">) => row.kind === "medicine" ? plainName(medicineName(row))
+  : row.kind === "custom" && row.data.label === ownMedicine ? plainName(row.title) : "";
 /** The newest dose of the same medicine for the same person within half an hour either side of this one's time, so one logged late is caught too. */
-export function doseNear(rows: readonly BabyRecord[], dose: Dose): BabyRecord | undefined {
+export function doseNear<Row extends Dose>(rows: readonly Row[], dose: Dose): Row | undefined {
   const name = doseOf(dose), at = new Date(dose.occurred_at).getTime();
   return !name ? undefined : rows.filter((row) => row.id !== dose.id && row.kind === dose.kind && (row.child_id ?? null) === (dose.child_id ?? null) && doseOf(row) === name
-    && Math.abs(new Date(row.occurred_at).getTime() - at) < doseRecheck).sort(newestFirst)[0];
+    && Math.abs(new Date(row.occurred_at).getTime() - at) < doseRecheck).sort((one, two) => instant(two.occurred_at) - instant(one.occurred_at))[0];
 }
 
 export interface MedicineLine {

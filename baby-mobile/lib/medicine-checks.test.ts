@@ -126,6 +126,10 @@ describe("a second dose", () => {
     expect(doseNear([given], one({ occurred_at: at(-50) }))?.id).toBe("a");
     expect(doseNear([given], one({ occurred_at: at(1) }))).toBeUndefined();
   });
+  it("is the same medicine with a curly apostrophe or a doubled space, from another phone or Ask", () => {
+    const given = { ...dose("a", at(-5)), title: "Children’s  Tylenol", data: { name: "Children’s  Tylenol" } as never };
+    expect(doseNear([given], one({ title: "children's tylenol", data: { name: "children's tylenol" } }))?.id).toBe("a");
+  });
   it("isn't another medicine, another baby's, the entry itself or another kind of log", () => {
     const given = { ...dose("a", at(-5)), title: "Tylenol", data: { name: "Tylenol" } as never };
     expect(doseNear([given], one({ title: "Vitamin D", data: { name: "Vitamin D" } }))).toBeUndefined();
