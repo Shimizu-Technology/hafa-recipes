@@ -119,14 +119,16 @@ function describe(ingredient: Ingredient): Listed {
   const core = vague ? full : kept;
   let short: string | null = null;
   const last = core[core.length - 1];
-  if (core.length > 1) {
+  // "Salt and pepper" on one line is only itself.
+  const pair = core.includes('and') || core.includes('or');
+  if (core.length > 1 && !pair) {
     if (MEATS.has(core[0]) && core.slice(1).every((word) => MEAT_CUTS.has(word))) short = core[0];
     else if (FORMS.has(last) && NAMED_BY_FIRST.has(core[core.length - 2])) short = core[core.length - 2];
     else if (MEATS.has(last) || (!GENERAL.has(last) && !CUTS.has(last) && !core.includes('of') && (!VERBS.has(last) || VERB_TOO.has(last))
       && (!SHORT_ONLY_AS[last] || core.slice(0, -1).every((word) => SHORT_ONLY_AS[last].has(word)))
       && !(last === 'onion' && /^(green|spring)$/.test(core[core.length - 2])))) short = last;
   }
-  return { full, core, tail: core.length > 2 && !core.includes('of') ? core.slice(-2) : null, short, all: new Set(tokenize(ingredient.name).map((token) => token.word)) };
+  return { full, core, tail: core.length > 2 && !pair && !core.includes('of') ? core.slice(-2) : null, short, all: new Set(tokenize(ingredient.name).map((token) => token.word)) };
 }
 
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((word, i) => word === b[i]);
@@ -166,7 +168,7 @@ function findPlain(tokens: Token[], phrase: string[], listed: Listed, others: Li
     const before = tokens[start].breakBefore ? undefined : tokens[start - 1]?.word;
     const next = tokens[end];
     const after = !next || next.breakBefore ? undefined : next.word;
-    const namesOther = (word: string) => !listed.all.has(word) && others.some((other) => other.core.includes(word));
+    const namesOther = (word: string) => word !== 'and' && word !== 'or' && !listed.all.has(word) && others.some((other) => other.core.includes(word));
     const beforeFits = before === undefined || listed.full.includes(before)
       || (!namesOther(before) && (LINKING.has(before) || VERBS.has(before) || DESCRIBING.has(before) || AMOUNT_WORDS.has(before) || NUMBER.test(before)));
     const afterFits = after === undefined || LINKING.has(after) || NUMBER.test(after) || CUTS.has(after) || /(ly|wise)$/.test(after)
@@ -260,7 +262,7 @@ export function ingredientsByStep(steps: StepSource[], hasAmount: (ingredient: I
   const maybe = (ingredient: Ingredient, stepIndex: number) => {
     if (steps[stepIndex].ingredients.includes(ingredient) && plain[stepIndex].has(ingredient)) return true;
     const { core } = listedOf(ingredient);
-    const own = core.filter((word) => !GENERAL.has(word));
+    const own = core.filter((word) => !GENERAL.has(word) && word !== 'and' && word !== 'or');
     const telling = own.length ? own : core;
     const elsewhere = !steps[stepIndex].ingredients.includes(ingredient);
     // Another part of the recipe that lists its own is talking about that one.

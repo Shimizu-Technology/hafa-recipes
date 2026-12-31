@@ -200,4 +200,9 @@ describe('ingredientsByStep', () => {
     expect(shown(['yellow onion, sliced', 'green onions'], ['Simmer the onion 5 minutes.', 'Top with green onions.'])).toEqual([['yellow onion, sliced'], ['green onions']]);
     expect(shown(['red bell pepper', 'green bell pepper'], ['Add the bell pepper.'])).toEqual([[]]);
   });
+
+  it('keeps a pair on one line from getting in the way of the others', () => {
+    expect(shown(['salt and pepper', 'baby spinach', 'parmesan'], ['Stir in the parmesan and spinach.', 'Season with salt and pepper.'])).toEqual([['baby spinach', 'parmesan'], ['salt and pepper']]);
+    expect(shown(['mac and cheese'], ['Top with onions and cheese.'])).toEqual([[]]);
+  });
 });
