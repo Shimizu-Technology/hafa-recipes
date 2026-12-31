@@ -3,7 +3,7 @@ import { offlineRecipes } from '@/lib/offlineRecipes';
 import { recipeScope } from '@/lib/recipeQueryScope';
 import { useEffect, useState, type ComponentProps, type ReactNode } from 'react';
 import { StyleSheet, View as RNView, type StyleProp, type ViewStyle } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import { Image, type ImageErrorEventData } from 'expo-image';
 
 import { useColors } from '@/components/Themed';

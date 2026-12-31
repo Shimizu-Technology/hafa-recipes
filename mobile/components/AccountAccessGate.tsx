@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore
 import { ActivityIndicator, Alert, StyleSheet, TouchableOpacity, View as RNView } from 'react-native';
 import { useAuth, useClerk, useUser } from '@clerk/expo';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import * as WebBrowser from 'expo-web-browser';
 
 import { BrandMark } from '@/components/BrandMark';

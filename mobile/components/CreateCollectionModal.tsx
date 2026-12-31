@@ -14,7 +14,7 @@ import {
   Platform,
   Alert,
 } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 
 import { View, Text, Input, Button, useColors } from '@/components/Themed';
 import { spacing, fontSize, fontWeight, radius, fontFamily } from '@/constants/Colors';
@@ -152,7 +152,7 @@ export default function CreateCollectionModal({
                   <Text style={[styles.title, { color: colors.text }]}>
                     {isEditing ? 'Edit Collection' : 'New Collection'}
                   </Text>
-                  <TouchableOpacity onPress={close} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" onPress={close} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
                     <Ionicons name="close" size={24} color={colors.textMuted} />
                   </TouchableOpacity>
                 </RNView>
@@ -187,6 +187,7 @@ export default function CreateCollectionModal({
                 <RNView style={styles.actions}>
                   {isEditing && (
                     <TouchableOpacity
+                      accessibilityRole="button"
                       style={[styles.deleteButton, { borderColor: colors.error }]}
                       onPress={handleDelete}
                       disabled={isPending}

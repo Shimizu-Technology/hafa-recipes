@@ -1,6 +1,6 @@
 import { useContext, type ReactNode } from 'react';
 import { Pressable, StyleSheet, TouchableOpacity, View, useWindowDimensions, type TouchableOpacityProps } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import { Text, TextScaleContext, useColors } from '@/components/Themed';
 
 type RecipeDetailRowProps = Omit<TouchableOpacityProps, 'children' | 'style'> & {

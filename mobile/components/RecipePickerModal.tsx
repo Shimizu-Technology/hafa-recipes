@@ -20,7 +20,7 @@ import {
   ScrollView,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 
 import { View, Text, Chip, useColors } from '@/components/Themed';
 import { usePlannerRecipeSearch, usePopularTags } from '@/hooks/useRecipes';
@@ -58,6 +58,7 @@ const TIME_FILTERS = [
 export function RecipePickerRow({ item, colors, onPress }: RecipePickerRowProps) {
   return (
     <TouchableOpacity
+      accessibilityRole="button"
       style={[
         styles.recipeItem,
         { backgroundColor: colors.card, borderColor: colors.cardBorder },
@@ -204,12 +205,13 @@ export default function RecipePickerModal({
                 autoCorrect={false}
               />
               {search.length > 0 && (
-                <TouchableOpacity onPress={() => setSearch('')}>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setSearch('')}>
                   <Ionicons name="close-circle" size={18} color={colors.textMuted} />
                 </TouchableOpacity>
               )}
             </RNView>
             <TouchableOpacity
+              accessibilityRole="button" accessibilityLabel={showFilters ? 'Hide filters' : 'Show filters'} accessibilityState={{ expanded: showFilters }}
               style={[
                 styles.filterButton,
                 { backgroundColor: hasActiveFilters ? colors.tint : colors.card, borderColor: colors.cardBorder },
@@ -233,6 +235,7 @@ export default function RecipePickerModal({
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterScroll}>
                   {TIME_FILTERS.map((filter) => (
                     <TouchableOpacity
+                      accessibilityRole="button" accessibilityState={{ selected: timeFilter === filter.value }}
                       key={filter.label}
                       style={[
                         styles.filterChip,
@@ -263,6 +266,8 @@ export default function RecipePickerModal({
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterScroll}>
                     {popularTags.slice(0, 8).map((tagItem) => (
                       <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: selectedTags.includes(tagItem.tag) }}
                         key={tagItem.tag}
                         style={[
                           styles.filterChip,
@@ -289,7 +294,7 @@ export default function RecipePickerModal({
 
               {/* Clear Filters */}
               {hasActiveFilters && (
-                <TouchableOpacity style={styles.clearFilters} onPress={clearFilters}>
+                <TouchableOpacity accessibilityRole="button" style={styles.clearFilters} onPress={clearFilters}>
                   <Text style={[styles.clearFiltersText, { color: colors.error }]}>
                     Clear Filters
                   </Text>
@@ -337,7 +342,7 @@ export default function RecipePickerModal({
                   {results.isError ? 'Recipes are unavailable' : search || hasActiveFilters ? 'No recipes match in this scope' : 'No recipes in this scope yet'}
                 </Text>
                 {hasActiveFilters && (
-                  <TouchableOpacity style={styles.clearFiltersButton} onPress={clearFilters}>
+                  <TouchableOpacity accessibilityRole="button" style={styles.clearFiltersButton} onPress={clearFilters}>
                     <Text style={[styles.clearFiltersButtonText, { color: colors.actionText }]}>
                       Clear Filters
                     </Text>

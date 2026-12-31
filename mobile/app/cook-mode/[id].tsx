@@ -29,7 +29,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
 import { writeCookModeStep } from '@/lib/cookModeProgress';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 
 import { View, Text, useColors, TextScaleContext } from '@/components/Themed';
 import { useRecipe } from '@/hooks/useRecipes';
@@ -641,7 +641,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
           <Text style={styles.errorText}>
             {steps.length === 0 ? 'No steps found for this recipe' : 'Failed to load recipe'}
           </Text>
-          <TouchableOpacity onPress={handleClose} style={styles.closeErrorButton}>
+          <TouchableOpacity accessibilityRole="button" onPress={handleClose} style={styles.closeErrorButton}>
             <Text style={styles.closeErrorText}>Go Back</Text>
           </TouchableOpacity>
         </RNView>
@@ -1016,7 +1016,8 @@ function CookModeScreenContent({ generation }: { generation: string }) {
                 <Text style={styles.startCustomButtonText}>Start Timer</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity 
+              <TouchableOpacity
+                accessibilityRole="button" 
                 style={styles.customTimerCancel} 
                 onPress={() => {
                   setShowCustomTimer(false);
@@ -1114,7 +1115,8 @@ function CookModeScreenContent({ generation }: { generation: string }) {
                 <Text style={styles.startCustomButtonText}>Start Timer</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity 
+              <TouchableOpacity
+                accessibilityRole="button" 
                 style={styles.customTimerCancel} 
                 onPress={() => {
                   setShowEditTimer(false);

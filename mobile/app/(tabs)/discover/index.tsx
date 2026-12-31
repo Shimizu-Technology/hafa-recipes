@@ -5,7 +5,7 @@ import { Chip, ChipRow } from '@/components/chrome/Chips';
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
 import { guestRecipeIntent } from '@/lib/guestRecipeIntent';
 import { useAuth } from '@clerk/expo';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import { useRouter } from 'expo-router';
 import { useIsFocused } from 'expo-router/react-navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -431,6 +431,7 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
         The community library is unavailable right now. Check the API connection and try again.
       </Text>
       <TouchableOpacity
+        accessibilityRole="button"
         style={[styles.retryButton, { backgroundColor: colors.tint }]}
         onPress={refreshDiscover}
         activeOpacity={0.8}
@@ -451,6 +452,7 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
     return (
       <RNView style={styles.footerContainer}>
         <TouchableOpacity
+          accessibilityRole="button"
           style={[styles.loadMoreButton, { borderColor: colors.border }]}
           onPress={handleLoadMore}
           activeOpacity={0.7}
@@ -539,6 +541,7 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
 
             <ScrollView contentContainerStyle={styles.surpriseModalOptions}>
               <TouchableOpacity
+                accessibilityRole="button"
                 style={[styles.surpriseOption, { backgroundColor: colors.warning + '15' }]}
                 onPress={() => handleRandomRecipe(undefined)}
               >
@@ -551,6 +554,7 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
               <RNView style={[styles.surpriseDivider, { backgroundColor: colors.border }]} />
 
               <TouchableOpacity
+                accessibilityRole="button"
                 style={[styles.surpriseOption, { backgroundColor: colors.backgroundSecondary }]}
                 onPress={() => handleRandomRecipe('breakfast')}
               >
@@ -561,6 +565,7 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
               </TouchableOpacity>
 
               <TouchableOpacity
+                accessibilityRole="button"
                 style={[styles.surpriseOption, { backgroundColor: colors.backgroundSecondary }]}
                 onPress={() => handleRandomRecipe('lunch')}
               >
@@ -571,6 +576,7 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
               </TouchableOpacity>
 
               <TouchableOpacity
+                accessibilityRole="button"
                 style={[styles.surpriseOption, { backgroundColor: colors.backgroundSecondary }]}
                 onPress={() => handleRandomRecipe('dinner')}
               >
@@ -581,6 +587,7 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
               </TouchableOpacity>
 
               <TouchableOpacity
+                accessibilityRole="button"
                 style={[styles.surpriseOption, { backgroundColor: colors.backgroundSecondary }]}
                 onPress={() => handleRandomRecipe('snack')}
               >
@@ -591,6 +598,7 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
               </TouchableOpacity>
 
               <TouchableOpacity
+                accessibilityRole="button"
                 style={[styles.surpriseOption, { backgroundColor: colors.backgroundSecondary }]}
                 onPress={() => handleRandomRecipe('dessert')}
               >
@@ -602,6 +610,7 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
             </ScrollView>
 
             <TouchableOpacity
+              accessibilityRole="button"
               style={[styles.surpriseCancelButton, { borderColor: colors.border }]}
               onPress={() => setShowSurpriseModal(false)}
             >

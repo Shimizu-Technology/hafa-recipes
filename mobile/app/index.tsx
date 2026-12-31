@@ -24,7 +24,7 @@ import {
 } from 'react-native';
 import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import { useAuth } from '@clerk/expo';
 import * as ImagePicker from 'expo-image-picker';
 import { ShareIntentModule } from 'expo-share-intent';
@@ -759,7 +759,7 @@ function ExtractScreenContent() {
         <RNView style={styles.galleryContainer}>
           {/* Header */}
           <RNView style={styles.galleryHeader}>
-            <TouchableOpacity onPress={clearImages} style={styles.galleryBackButton}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Discard these photos and go back" onPress={clearImages} style={styles.galleryBackButton}>
               <Ionicons name="arrow-back" size={24} color={colors.text} />
             </TouchableOpacity>
             <Text style={[styles.galleryTitle, { color: colors.text }]}>
@@ -798,6 +798,7 @@ function ExtractScreenContent() {
             {/* Add More Button */}
             {selectedImages.length < 10 && (
               <TouchableOpacity
+                accessibilityRole="button"
                 style={[styles.galleryAddButton, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}
                 onPress={handleScanRecipe}
               >

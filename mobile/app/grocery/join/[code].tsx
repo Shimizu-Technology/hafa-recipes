@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import { useAuth } from '@clerk/expo';
 
 import { View, Text, useColors } from '@/components/Themed';
@@ -63,12 +63,14 @@ export default function JoinGroceryListScreen() {
             You need to sign in before you can join a shared grocery list.
           </Text>
           <TouchableOpacity
+            accessibilityRole="button"
             style={[styles.primaryButton, { backgroundColor: colors.tint }]}
             onPress={() => router.push('/(auth)/sign-in')}
           >
             <Text style={[styles.primaryButtonText, { color: colors.onTint }]}>Sign In</Text>
           </TouchableOpacity>
           <TouchableOpacity
+            accessibilityRole="button"
             style={[styles.secondaryButton, { borderColor: colors.border }]}
             onPress={handleCancel}
           >
@@ -106,6 +108,7 @@ export default function JoinGroceryListScreen() {
             This invite link is invalid or has expired. Ask for a new invite link.
           </Text>
           <TouchableOpacity
+            accessibilityRole="button"
             style={[styles.primaryButton, { backgroundColor: colors.tint }]}
             onPress={() => router.replace('/(tabs)/grocery')}
           >
@@ -129,6 +132,7 @@ export default function JoinGroceryListScreen() {
             You're already a member of this grocery list.
           </Text>
           <TouchableOpacity
+            accessibilityRole="button"
             style={[styles.primaryButton, { backgroundColor: colors.tint }]}
             onPress={() => router.replace('/(tabs)/grocery')}
           >
@@ -177,6 +181,7 @@ export default function JoinGroceryListScreen() {
         </Text>
 
         <TouchableOpacity
+          accessibilityRole="button"
           style={[styles.primaryButton, { backgroundColor: colors.tint }]}
           onPress={handleJoin}
           disabled={joinMutation.isPending}
@@ -198,6 +203,7 @@ export default function JoinGroceryListScreen() {
         )}
 
         <TouchableOpacity
+          accessibilityRole="button"
           style={[styles.secondaryButton, { borderColor: colors.border }]}
           onPress={handleCancel}
           disabled={joinMutation.isPending}

@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { ScrollView, StyleSheet, TouchableOpacity, useWindowDimensions } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 
 import { Text, useColors } from '@/components/Themed';
 import { formatTime } from '@/components/CookTimerAccessory';

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import { StyleSheet, TouchableOpacity, View as RNView } from 'react-native';
 
 import { Card, Text, useColors } from '@/components/Themed';

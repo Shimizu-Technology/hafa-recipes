@@ -1,5 +1,5 @@
 import { Pressable, StyleSheet, View } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import { Text, useColors } from '@/components/Themed';
 
 export type ChatScope = 'recipe' | 'all';

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ActionSheetIOS, Modal, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import { Text, useColors } from '@/components/Themed';
 
 export const HEADER_BUTTON_SIZE = 36;

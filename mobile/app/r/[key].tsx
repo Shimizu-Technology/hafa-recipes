@@ -3,7 +3,7 @@ import { ActivityIndicator, ScrollView, StyleSheet, View as RNView } from 'react
 import { Redirect, Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import { useAuth } from '@clerk/expo';
 
 import { Button, Text, useColors } from '@/components/Themed';

@@ -10,7 +10,7 @@ import {
   View as RNView,
 } from 'react-native';
 import { Stack } from 'expo-router';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import { useAuth } from '@clerk/expo';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -113,6 +113,7 @@ export default function SafetyCenterScreen() {
               Your recipes remain available to you but are hidden from public surfaces while the hold is active.
             </Text>
             <TouchableOpacity
+              accessibilityRole="button"
               onPress={() => setShowAccountAppeal(true)}
               style={[styles.secondaryButton, { borderColor: colors.tint }]}
             >
@@ -240,7 +241,7 @@ function ErrorCard({ message, onRetry }: { message: string; onRetry: () => void 
   return (
     <RNView style={[styles.emptyCard, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}>
       <Text style={[styles.emptyText, { color: colors.textSecondary }]}>{message}</Text>
-      <TouchableOpacity onPress={onRetry}>
+      <TouchableOpacity accessibilityRole="button" onPress={onRetry}>
         <Text style={[styles.retryText, { color: colors.actionText }]}>Try again</Text>
       </TouchableOpacity>
     </RNView>

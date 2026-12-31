@@ -8,7 +8,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useUser, useClerk, useAuth } from '@clerk/expo';
 import { Stack, useRouter } from 'expo-router';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import Constants from 'expo-constants';
 
 import { View, Text, Card, Divider, useColors, TextScaleContext } from '@/components/Themed';
@@ -873,6 +873,7 @@ export default function SettingsScreen() {
         {/* Share App */}
         <RNView style={styles.section}>
           <TouchableOpacity
+            accessibilityRole="button"
             style={[styles.shareAppButton, { backgroundColor: colors.tint }]}
             onPress={handleShareApp}
             activeOpacity={0.7}
@@ -888,6 +889,7 @@ export default function SettingsScreen() {
             <SectionHeader title="Account actions" />
             <RNView style={[styles.accountActionsCard, groupSheet]}>
               <TouchableOpacity
+                accessibilityRole="button"
                 style={styles.accountActionRow}
                 onPress={handleSignOut}
                 activeOpacity={0.7}
@@ -902,6 +904,7 @@ export default function SettingsScreen() {
               <RNView style={[styles.accountDivider, { backgroundColor: colors.hairline }]} />
 
               <TouchableOpacity
+                accessibilityRole="button"
                 style={styles.accountActionRow}
                 onPress={handleDeleteAccount}
                 activeOpacity={0.7}
@@ -925,6 +928,7 @@ export default function SettingsScreen() {
 
         {/* Developer Attribution Footer */}
         <TouchableOpacity
+          accessibilityRole="button"
           style={styles.developerFooter}
           onPress={async () => {
             try {

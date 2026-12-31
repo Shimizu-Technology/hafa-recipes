@@ -11,7 +11,7 @@ import {
   View as RNView,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import { inflectUnit, joinAmountAndUnit, spokenQuantity } from '@/lib/quantityPresentation';
 
 import { Text, View, useColors } from './Themed';
@@ -122,7 +122,7 @@ export default function AddIngredientsModal({
       <View style={[styles.container, { paddingTop: insets.top }]}>
         {/* Header */}
         <RNView style={[styles.header, { borderBottomColor: colors.hairline }]}>
-          <TouchableOpacity onPress={onClose} style={styles.headerButton}>
+          <TouchableOpacity accessibilityRole="button" onPress={onClose} style={styles.headerButton}>
             <Text style={[styles.headerButtonText, { color: colors.actionText }]}>Cancel</Text>
           </TouchableOpacity>
           <RNView style={styles.headerTitleContainer}>
@@ -131,7 +131,10 @@ export default function AddIngredientsModal({
               {recipeTitle}{isScaled && currentServings ? ` (${currentServings} servings)` : ''}
             </Text>
           </RNView>
-          <TouchableOpacity 
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={`Add ${selectedCount} ${selectedCount === 1 ? 'ingredient' : 'ingredients'} to the grocery list`}
+            accessibilityState={{ disabled: selectedCount === 0 || isLoading, busy: isLoading }}
             onPress={handleConfirm} 
             style={styles.headerButton}
             disabled={selectedCount === 0 || isLoading}
@@ -147,7 +150,7 @@ export default function AddIngredientsModal({
 
         {/* Select All / Deselect All */}
         <RNView style={[styles.selectAllRow, { borderBottomColor: colors.hairline }]}>
-          <TouchableOpacity onPress={allSelected ? deselectAll : selectAll}>
+          <TouchableOpacity accessibilityRole="button" onPress={allSelected ? deselectAll : selectAll}>
             <Text style={[styles.selectAllText, { color: colors.actionText }]}>
               {allSelected ? 'Deselect All' : 'Select All'}
             </Text>
@@ -172,6 +175,8 @@ export default function AddIngredientsModal({
             const cookingNotes = getCookingNotes(ingredient.notes);
             return (
               <TouchableOpacity
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: isSelected }}
                 key={index}
                 style={[
                   styles.ingredientRow,

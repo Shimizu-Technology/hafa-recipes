@@ -29,7 +29,7 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import { spokenQuantity } from '@/lib/quantityPresentation';
 
 import { Button, Text, View, Card, Divider, useColors } from '@/components/Themed';
@@ -120,6 +120,7 @@ function SimilarRecipeCard({
 
   return (
     <TouchableOpacity
+      accessibilityRole="button"
       style={[styles.similarCard, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}
       onPress={onPress}
       activeOpacity={0.7}
@@ -1204,6 +1205,7 @@ function RecipeDetailScreenContent() {
           accessibilityLabel="Close recipe options"
         >
           <Pressable
+            accessible={false}
             style={[
               styles.optionsSheet,
               {

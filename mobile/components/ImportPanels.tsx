@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import { Input, Text, useColors } from '@/components/Themed';
 import { RecipeVisibilitySelector } from '@/components/RecipeVisibilitySelector';
 import { fontFamily, fontSize, radius, spacing } from '@/constants/Colors';

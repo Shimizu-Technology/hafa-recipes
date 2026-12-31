@@ -1,5 +1,5 @@
 import { StyleSheet, View, useWindowDimensions } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 
 import { PressScale } from '@/components/chrome/motion';
 import { RecipeThumbnail } from '@/components/RecipeThumbnail';

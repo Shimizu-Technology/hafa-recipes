@@ -42,7 +42,7 @@ import {
 import { useRouter, Stack, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import { formatIngredientAmount, spokenQuantity } from '@/lib/quantityPresentation';
 import { hasStatedIngredientAmount } from '@/lib/recipeTrust';
 
@@ -918,8 +918,8 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
   if (!recipe || !owner) {
     return <View style={styles.loadingContainer}>
       <Text>{owner ? 'Couldn’t load this recipe.' : 'Sign in to edit this recipe.'}</Text>
-      {owner && isError && <TouchableOpacity onPress={() => { void refetch(); }}><Text>Try again</Text></TouchableOpacity>}
-      <TouchableOpacity onPress={() => router.back()}><Text>Go back</Text></TouchableOpacity>
+      {owner && isError && <TouchableOpacity accessibilityRole="button" onPress={() => { void refetch(); }}><Text>Try again</Text></TouchableOpacity>}
+      <TouchableOpacity accessibilityRole="button" onPress={() => router.back()}><Text>Go back</Text></TouchableOpacity>
     </View>;
   }
 
@@ -930,6 +930,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
           headerTitle: capture ? 'Edit captured recipe' : 'Edit Recipe',
           headerRight: () => (
             <TouchableOpacity
+              accessibilityRole="button"
               onPress={handleSubmit}
               disabled={editMutation.isPending || isCheckingDisclosure}
               style={styles.saveButton}
@@ -963,7 +964,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
             {capture && <RecipeDraftNotice draft={localDraft} />}
             {newerRecipeAvailable && <RNView style={{ paddingBottom: spacing.md }} accessibilityRole="alert">
               <Text>This recipe changed elsewhere. Your edits are kept.</Text>
-              <TouchableOpacity accessibilityLabel="Reload latest recipe" onPress={() => Alert.alert(
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Reload latest recipe" onPress={() => Alert.alert(
                 'Reload recipe?', 'This replaces your unsaved changes with the latest saved recipe.', [
                   { text: 'Keep editing', style: 'cancel' },
                   { text: 'Reload', style: 'destructive', onPress: () => {
@@ -974,6 +975,8 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
             </RNView>}
             {/* Image Section */}
             <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={newImageUri || thumbnailUrl ? 'Change recipe photo' : 'Add a recipe photo'}
               style={[styles.imageSection, { backgroundColor: colors.backgroundSecondary }]}
               onPress={capture ? undefined : showImageOptions}
               activeOpacity={0.7}
@@ -1189,6 +1192,8 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
                         accessibilityLabel={`Ingredient ${index + 1} unit`}
                       />
                       <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityLabel={`Choose a unit for ingredient ${index + 1}`}
                         style={styles.unitDropdownButton}
                         onPress={() => {
                           Alert.alert(
@@ -1278,6 +1283,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
               ))}
               
               <TouchableOpacity
+                accessibilityRole="button"
                 style={[styles.addButton, { borderColor: colors.tint }]}
                 onPress={() => selectComponent('Add ingredient', addIngredient)}
               >
@@ -1325,6 +1331,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
               ))}
               
               <TouchableOpacity
+                accessibilityRole="button"
                 style={[styles.addButton, { borderColor: colors.tint }]}
                 onPress={() => selectComponent('Add instruction', addStep)}
               >
@@ -1338,6 +1345,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
               <RNView style={styles.sectionHeader}>
                 <Text style={[styles.sectionTitle, { color: colors.text }]}>Tags</Text>
                 <TouchableOpacity
+                  accessibilityRole="button"
                   style={[styles.aiButton, { backgroundColor: colors.tint }]}
                   onPress={handleSuggestTags}
                   disabled={isGeneratingTags}
@@ -1366,6 +1374,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
               <RNView style={styles.sectionHeader}>
                 <Text style={[styles.sectionTitle, { color: colors.text }]}>Nutrition</Text>
                 <TouchableOpacity
+                  accessibilityRole="button"
                   style={[styles.aiButton, { backgroundColor: colors.tint }]}
                   onPress={handleEstimateNutrition}
                   disabled={isEstimatingNutrition}
@@ -1457,6 +1466,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
             {/* Restore Original Button (for extracted recipes that have been edited) */}
             {originalStatus?.has_original && (
               <TouchableOpacity
+                accessibilityRole="button"
                 style={[styles.restoreButton, { borderColor: colors.warning }]}
                 onPress={handleRestoreOriginal}
                 disabled={restoreMutation.isPending}

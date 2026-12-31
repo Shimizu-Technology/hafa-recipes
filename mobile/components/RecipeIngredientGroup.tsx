@@ -1,7 +1,7 @@
 import { useContext } from 'react';
 import { TextScaleContext } from '@/components/Themed';
 import { Alert, StyleSheet, TouchableOpacity, View, useWindowDimensions } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import { joinAmountAndUnit, spokenQuantity } from '@/lib/quantityPresentation';
 import { Card, Text, useColors } from '@/components/Themed';
 import { scaleQuantity } from '@/hooks/useScaledServings';
@@ -52,7 +52,8 @@ export function RecipeIngredientGroup({ title, ingredients, scaleFactor, isScale
               {ingredient.name}
             </Text>
             {notes ? <Text selectable={selectable} style={[styles.secondary, { color: colors.textSecondary, fontSize: scaleFontSize(15), lineHeight: scaleFontSize(21) }]}>{notes}</Text> : null}
-            {uncertainty ? amount.isEstimate && amount.reason ? <TouchableOpacity accessibilityRole="button"
+            {uncertainty ? amount.isEstimate && amount.reason ? <TouchableOpacity
+              accessibilityRole="button"
               accessibilityLabel={`Why this AI estimate for ${ingredient.name}?`}
               onPress={() => Alert.alert('AI estimate', amount.reason!)} style={styles.estimate}>
               <Text style={[styles.secondary, { color: colors.actionText, fontSize: scaleFontSize(13), lineHeight: scaleFontSize(18) }]}>{uncertainty} · Why?</Text>

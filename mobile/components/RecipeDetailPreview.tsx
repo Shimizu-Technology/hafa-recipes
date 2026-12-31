@@ -1,5 +1,5 @@
 import { StyleSheet, View as RNView } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 
 import { RecipeHero } from '@/components/RecipeHero';
 import { RecipeDetailScroll } from '@/components/RecipeDetailChrome';

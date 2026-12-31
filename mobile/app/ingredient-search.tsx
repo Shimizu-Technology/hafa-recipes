@@ -15,7 +15,7 @@ import {
 } from 'react-native';
 import { useRouter, Stack, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import { useAuth } from '@clerk/expo';
 
 import { View, Text, useColors } from '@/components/Themed';
@@ -236,7 +236,7 @@ function IngredientSearchScreenContent() {
                 {pantry.isLoading ? 'Loading what you have…' : `${pantryNames.length} usable item${pantryNames.length === 1 ? '' : 's'} · ${pantry.data?.scope === 'household' ? 'household' : 'personal'}`}
               </Text>
             </RNView>
-            <TouchableOpacity onPress={() => router.push(appRoutes.pantry)} style={styles.sourceAction} accessibilityLabel="Manage pantry"><Text style={{ color: colors.actionText, fontWeight: fontWeight.semibold }}>Manage</Text></TouchableOpacity>
+            <TouchableOpacity accessibilityRole="button" onPress={() => router.push(appRoutes.pantry)} style={styles.sourceAction} accessibilityLabel="Manage pantry"><Text style={{ color: colors.actionText, fontWeight: fontWeight.semibold }}>Manage</Text></TouchableOpacity>
           </RNView>
           {pantryNames.length > 0 && <TouchableOpacity onPress={() => { if (useSavedPantry && !searchIngredients.length) setShowEditor(true); setUseSavedPantry(!useSavedPantry); }} style={styles.usePantryRow} accessibilityRole="checkbox" accessibilityLabel="Use pantry ingredients in recipe search" accessibilityState={{ checked: useSavedPantry }}>
             <Ionicons name={useSavedPantry ? 'checkbox' : 'square-outline'} size={21} color={colors.actionText} />
@@ -260,7 +260,7 @@ function IngredientSearchScreenContent() {
               <Text style={[styles.searchTitle, { color: colors.text }]}>Cook with what you have</Text>
               <Text style={[styles.searchHint, { color: colors.textMuted }]}>Paste a list or add ingredients a few at a time.</Text>
             </RNView>
-            <TouchableOpacity onPress={() => setShowEditor(false)} style={styles.sourceAction} accessibilityLabel="Collapse ingredient editor"><Ionicons name="chevron-up" size={20} color={colors.textMuted} /></TouchableOpacity>
+            <TouchableOpacity accessibilityRole="button" onPress={() => setShowEditor(false)} style={styles.sourceAction} accessibilityLabel="Collapse ingredient editor"><Ionicons name="chevron-up" size={20} color={colors.textMuted} /></TouchableOpacity>
           </RNView>
 
           <RNView style={[styles.inputContainer, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}>

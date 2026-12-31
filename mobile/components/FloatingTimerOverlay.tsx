@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 import { useSegments } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import Animated, {
   useAnimatedStyle,
   withSpring,

@@ -17,7 +17,7 @@ import {
   Platform,
   Keyboard,
 } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 
 import { View, Text, Button, Input, useColors } from '@/components/Themed';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
@@ -242,9 +242,9 @@ export default function AddToCollectionModal({
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.keyboardView}
       >
-        <TouchableWithoutFeedback onPress={close}>
+        <TouchableWithoutFeedback accessible={false} onPress={close}>
           <RNView style={styles.overlay}>
-            <TouchableWithoutFeedback>
+            <TouchableWithoutFeedback accessible={false}>
               <RNView style={[styles.modal, { backgroundColor: colors.background }]}>
               {/* Header */}
               <RNView style={styles.header}>
@@ -256,7 +256,7 @@ export default function AddToCollectionModal({
                     {recipeTitle}
                   </Text>
                 </RNView>
-                <TouchableOpacity onPress={close} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" onPress={close} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
                   <Ionicons name="close" size={24} color={colors.textMuted} />
                 </TouchableOpacity>
               </RNView>
@@ -361,6 +361,7 @@ export default function AddToCollectionModal({
                         </RNView>
                         {!justCreated && (
                           <TouchableOpacity
+                            accessibilityRole="button" accessibilityLabel="Cancel new collection"
                             onPress={() => {
                               if (!current() || working.current) return;
                               setShowCreateNew(false);
@@ -378,6 +379,7 @@ export default function AddToCollectionModal({
                     </RNView>
                   ) : (
                     <TouchableOpacity
+                      accessibilityRole="button"
                       style={[styles.createNewButton, { borderColor: colors.border }]}
                       onPress={() => { if (current() && !working.current) setShowCreateNew(true); }}
                       accessibilityLabel="Create new collection"

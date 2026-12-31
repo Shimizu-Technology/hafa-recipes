@@ -1,6 +1,6 @@
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import { Text, useColors } from '@/components/Themed';
 import { MIN_TOUCH, touchInset } from '@/components/chrome/touch';
 import { PressScale } from '@/components/chrome/motion';

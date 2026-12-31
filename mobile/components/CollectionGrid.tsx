@@ -1,5 +1,5 @@
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import { RecipeThumbnail } from '@/components/RecipeThumbnail';
 import { Text, useColors } from '@/components/Themed';
 import { fontFamily, layout } from '@/constants/Colors';
