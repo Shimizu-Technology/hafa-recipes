@@ -312,7 +312,7 @@ describe("Add", () => {
     expect(scope.toast.mock.calls.at(-1)![0]).toBe("Undone.");
   });
   it("closes the same way after a diaper, a bottle and a sleep", async () => {
-    for (const [first, second, kind] of [["Diaper", "Pee", "diaper"], ["Bottle", "Formula", "feeding"], ["Sleep", "Start", "sleep"]]) {
+    for (const [first, second, kind] of [["Diaper", "Pee", "diaper"], ["Bottle", "Save formula", "feeding"], ["Sleep", "Start", "sleep"]]) {
       setup([newborn]);
       scope.back.mockClear();
       await mount();
@@ -422,7 +422,7 @@ describe("Add", () => {
       expect(above("Bottle")).toBe(upTo);
       expect(labels().slice(0, at + 1)).toEqual(labels().slice(0, at).concat("Bottle"));
       expect(texts()).toContain("For Mia");
-      expect(labels().indexOf("Formula")).toBeGreaterThan(at);
+      expect(labels().indexOf("Save formula")).toBeGreaterThan(at);
     });
   });
   it("sends the timers, shots and milestones to their own screens", async () => {

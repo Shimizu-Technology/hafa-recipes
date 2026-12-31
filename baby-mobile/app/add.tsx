@@ -80,7 +80,7 @@ function Track({ child, now, stage, opening, openKey }: { opening?: string; open
       const across = tilesPerRow(fontScale, big);
       return Array.from({ length: Math.ceil(trackers.length / across) }, (_, at) => trackers.slice(at * across, (at + 1) * across)).flatMap((row, at) => [
         <View key={`row:${at}`} style={tileRow}>{row.map((tracker) => tile(tracker, big))}</View>,
-        ...(row.some((tracker) => tracker.id === panel) ? [<View key="panel" onTouchStart={quick.flow.track}><QuickPanels quick={quick} section="panel" /></View>] : []),
+        ...(row.some((tracker) => tracker.id === panel) ? [<View key="panel"><QuickPanels quick={quick} section="panel" /></View>] : []),
       ]);
     },
     group = (title: string, trackers: Tracker[]) => !!trackers.length && <View style={{ gap: 8 }}>
@@ -101,7 +101,7 @@ function Track({ child, now, stage, opening, openKey }: { opening?: string; open
       <Copy kind="heading">{who ? `Track for ${who}` : "Track"}</Copy>
       <LegacyTimer />
       {/* What's under way and what just saved were there before she tapped, so they don't move the tiles. */}
-      {(quick.flow.saved || quick.running || quick.openSleep) && <View onTouchStart={quick.flow.track} style={{ gap: 8 }}><QuickPanels quick={quick} section="status" /></View>}
+      {(quick.flow.saved || quick.running || quick.openSleep) && <View style={{ gap: 8 }}><QuickPanels quick={quick} section="status" /></View>}
       {tiles(on, true)}
     </View>
     <Keep child={child} />

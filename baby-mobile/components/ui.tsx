@@ -1318,8 +1318,11 @@ export function Row({
   // Sibling controls keep tapping and VoiceOver activation separate from row navigation.
   return thumb ? <View>{main}<View style={{ position: "absolute", right: 16, top: 14, marginTop: iconTop }}>{thumb}</View></View> : main;
 }
-/** Undo ignores taps for this long after it appears, so the second tap of a double tap can't land on it. */
-export const undoSettle = 350;
+/**
+ * Undo ignores taps for this long after it appears, so the second tap of a double tap can't land on it. Long enough for a
+ * slow one: Undo is always on the right, where Done, End and Save formula were a moment before.
+ */
+export const undoSettle = 600;
 /** How far a finger goes on a toast before it's a swipe rather than a tap, down or to either side. Up starts nothing. */
 const swipeSlop = 10;
 const swipeStarts = ({ dx, dy }: Pick<PanResponderGestureState, "dx" | "dy">) => Math.abs(dx) > swipeSlop || dy > swipeSlop;

@@ -3,7 +3,7 @@ import { FeedEnded } from "./feed-ended";
 import { FinishedFeed, type FinishedChoice } from "./finished-feed";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useFocusEffect } from "expo-router";
-import { AccessibilityInfo, Animated, Keyboard, ScrollView, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from "react-native";
+import { AccessibilityInfo, Animated, Keyboard, ScrollView, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { useBaby } from "@/lib/context";
 import { pendingRecords, undoable } from "../lib/outbox";
 import { messageFor, type BabyRecord, type Child } from "@/lib/models";
@@ -51,13 +51,13 @@ export const statusTextLimit = 2;
  * in from each edge. Without the time or without Undo it fits on any phone; with both, at 100% text, a clock time
  * ("10:40 PM") needs a 402 pt phone or wider.
  */
-export function savedRowFits({ width, fontScale, time, undo, undoLeft }: { width: number; fontScale: number; time?: string; undo: boolean; undoLeft?: boolean }) {
+export function savedRowFits({ width, fontScale, time, undo }: { width: number; fontScale: number; time?: string; undo: boolean }) {
   const text = Math.min(fontScale, statusTextLimit),
     // Two lines of "Saved · Tap to fix" at 100% text.
     words = 66 * text,
     chip = time ? rowGap + 36 + time.length * 7.4 * Math.min(fontScale, 1.4) : 0,
     undoBox = undo ? undoClearance + 32 + 40 * text : 0,
-    close = (undo && !undoLeft ? undoClearance : rowGap) + 44;
+    close = (undo ? undoClearance : rowGap) + 44;
   return 12 + 28 + rowGap + words + chip + undoBox + close <= width - 32;
 }
 const rowGap = 10;
@@ -69,8 +69,6 @@ export type Saved = { key: number; label: string;
   until?: number;
   /** What a held tap queued. Undo shows only while all of it can still be taken back (`undoable`). */
   held?: string[];
-  /** Her finger was on the right half of the screen, so Undo goes on the left, away from where a second tap would land. */
-  undoLeft?: boolean;
   /** Faded out, but still holding its place, so the tiles under it don't jump. See `keepPlace`. */
   faded?: boolean;
   /** A baby's temperature, as typed. Whether it's a fever under 12 weeks is worked out from the reading as it is now (`readingFever`). */
@@ -102,19 +100,25 @@ export const twoAcrossTextLimit = 1.6;
 // the same write guard, including a panel opened while another tap is pending.
 const QuickWritePending = createContext(false);
 
-/** One big choice inside a panel or running card. `strong` marks the suggested one. */
-export function Option({ label, detail, spoken, hint, strong, height = 76, wraps, twoColumns, singleLine, disabled: unavailable, pending, onPress }: { label: string; detail?: string;
+/**
+ * One big choice inside a panel or running card. The dark fill (`strong`) says one thing: chosen, or the one button that
+ * saves. `suggested` is only a tint: what's likely next, not chosen yet.
+ */
+export function Option({ label, detail, spoken, hint, strong, suggested, capped, height = 76, wraps, twoColumns, singleLine, disabled: unavailable, pending, onPress }: { label: string; detail?: string;
   /** What VoiceOver reads, when label and detail together don't read as one phrase. */
-  spoken?: string; hint?: string; strong?: boolean; height?: number;
+  spoken?: string; hint?: string; strong?: boolean; suggested?: boolean; height?: number;
+  /** Its words stop growing where two across do, so a long label stays whole in the large-text dock. */
+  capped?: boolean;
   /** One of too many for a row, so it wraps rather than splitting a word. */
   wraps?: boolean; twoColumns?: boolean; singleLine?: boolean; disabled?: boolean; pending?: string; onPress: () => void }) {
   const disabled = useContext(QuickWritePending) || !!unavailable,
-    c = useColors(), { fontScale } = useWindowDimensions(), limit = twoColumns ? twoAcrossTextLimit : 0;
+    c = useColors(), { fontScale } = useWindowDimensions(), limit = twoColumns || capped ? twoAcrossTextLimit : 0,
+    ink = strong ? c.onAction : suggested ? c.accentText : c.text;
   return <PressTarget accessibilityRole="button" accessibilityState={{ busy: !!pending, disabled: !!disabled }} accessibilityLabel={pending ?? spoken ?? (detail ? `${label}, ${detail}` : label)} accessibilityHint={hint} disabled={disabled} onPress={onPress}
     style={{ flexGrow: 1, flexBasis: twoColumns ? "45%" : fontScale >= 1.5 ? "100%" : wraps ? "30%" : 0, minWidth: 0, minHeight: Math.max(quickTarget, height), borderRadius: 20, paddingVertical: 8, paddingHorizontal: 6,
-      alignItems: "center", justifyContent: "center", backgroundColor: strong ? c.action : c.tile }}>
-    <Text key={fontScale} maxFontSizeMultiplier={limit} style={{ fontFamily: fonts.semibold, fontSize: 18, lineHeight: 23, textAlign: "center", color: strong ? c.onAction : c.text }} numberOfLines={pending || singleLine ? 1 : undefined} adjustsFontSizeToFit={!!pending || singleLine}>{pending ?? label}</Text>
-    {!!detail && <Text key={`d:${fontScale}`} accessibilityElementsHidden={!!pending} maxFontSizeMultiplier={limit} style={{ opacity: pending ? 0 : 1, fontFamily: fonts.semibold, fontSize: 12, lineHeight: 15, textAlign: "center", color: strong ? c.onAction : c.muted }}>{detail}</Text>}
+      alignItems: "center", justifyContent: "center", backgroundColor: strong ? c.action : suggested ? c.accentTint : c.tile }}>
+    <Text key={fontScale} maxFontSizeMultiplier={limit} style={{ fontFamily: fonts.semibold, fontSize: 18, lineHeight: 23, textAlign: "center", color: ink }} numberOfLines={pending || singleLine ? 1 : undefined} adjustsFontSizeToFit={!!pending || singleLine}>{pending ?? label}</Text>
+    {!!detail && <Text key={`d:${fontScale}`} accessibilityElementsHidden={!!pending} maxFontSizeMultiplier={limit} style={{ opacity: pending ? 0 : 1, fontFamily: fonts.semibold, fontSize: 12, lineHeight: 15, textAlign: "center", color: strong || suggested ? ink : c.muted }}>{detail}</Text>}
   </PressTarget>;
 }
 
@@ -124,7 +128,9 @@ export function Option({ label, detail, spoken, hint, strong, height = 76, wraps
  */
 export const dockTextLimit = 2;
 /** The dock's four tiles, in the thumb's reach just above the tab bar. */
-function Tile({ icon, label, hint, primary, open, many, twoColumns, docked, onPress }: { icon: IconName; label: string; hint?: string; primary?: boolean; open?: boolean;
+function Tile({ icon, label, hint, primary, open, many, twoColumns, docked, onPress }: { icon: IconName; label: string; hint?: string;
+  /** The one she taps most, in a tint that stays dim at night. */
+  primary?: boolean; open?: boolean;
   /** More than a row's worth, so they wrap rather than squeeze. */
   many?: boolean; twoColumns?: boolean;
   /** In the dock at large text: icon beside the word, a quick target tall, words up to `dockTextLimit`. */
@@ -133,12 +139,12 @@ function Tile({ icon, label, hint, primary, open, many, twoColumns, docked, onPr
   return <PressTarget accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint} accessibilityState={{ expanded: !!open }} onPress={onPress}
     style={{ flexGrow: 1, flexBasis: twoColumns || (fontScale >= 1.3 && fontScale < 2) ? "45%" : fontScale >= 2 ? "100%" : many ? "22%" : 0, minWidth: 0, minHeight: docked ? quickTarget : 76,
       paddingVertical: docked ? 6 : 10, paddingHorizontal: docked ? 8 : 4, borderRadius: radii.tile, flexDirection: docked ? "row" : "column",
-      alignItems: "center", justifyContent: "center", gap: docked ? 8 : 5, backgroundColor: primary ? c.action : c.surface,
+      alignItems: "center", justifyContent: "center", gap: docked ? 8 : 5, backgroundColor: primary ? c.accentTint : c.surface,
       borderWidth: 2, borderColor: open ? c.accent : "transparent" }}>
-    <Icon name={icon} size={24} color={primary ? c.onAction : c.accentText} />
+    <Icon name={icon} size={24} color={c.accentText} />
     {/* One word stays whole, a little smaller if four tiles share the row, or beside its icon in a half-width docked tile on an SE. */}
     <Text key={fontScale} maxFontSizeMultiplier={docked ? dockTextLimit : 0} numberOfLines={label.includes(" ") ? undefined : 1} adjustsFontSizeToFit={!label.includes(" ")} minimumFontScale={docked ? 0.7 : 0.8}
-      style={{ flexShrink: docked ? 1 : undefined, fontFamily: fonts.semibold, fontSize: 13, lineHeight: 16, textAlign: "center", color: primary ? c.onAction : c.text }}>{label}</Text>
+      style={{ flexShrink: docked ? 1 : undefined, fontFamily: fonts.semibold, fontSize: 13, lineHeight: 16, textAlign: "center", color: primary ? c.accentText : c.text }}>{label}</Text>
   </PressTarget>;
 }
 
@@ -299,7 +305,7 @@ function Follow({ colors, color, texture, note, textureNote, onNoteChange, onTex
   useEffect(() => () => onFocusChange(false), []);
   const noteStyle = { minHeight: 52, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 16, backgroundColor: c.tile, color: c.text, fontFamily: fonts.regular, fontSize: 16, lineHeight: 21 };
   return <View style={{ gap: 8, paddingHorizontal: 12, paddingBottom: 12 }}>
-    {colors && <View accessibilityRole="radiogroup" accessibilityLabel="Colour" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+    {colors && <View accessibilityRole="radiogroup" accessibilityLabel="Color" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
       {swatches.map((swatch) => {
         const on = swatch.value ? color === swatch.value : other;
         return <PressTarget key={swatch.label} accessibilityRole="radio" accessibilityLabel={swatch.label} accessibilityState={{ selected: on }}
@@ -330,7 +336,7 @@ function Follow({ colors, color, texture, note, textureNote, onNoteChange, onTex
         onChangeText={onTextureNoteChange} onFocus={() => onFocusChange(true)} onSubmitEditing={() => onNoteDone(true)}
         onBlur={() => { onNoteDone(); onFocusChange(false); }} style={noteStyle} />}
     </>}
-    <TextInput key={fontScale} ref={input} accessibilityLabel="Add a note" value={note} onChangeText={onNoteChange} placeholder={other ? "What colour? (optional)" : "Add a note (optional)"} placeholderTextColor={c.muted} selectionColor={c.accentText}
+    <TextInput key={fontScale} ref={input} accessibilityLabel="Add a note" value={note} onChangeText={onNoteChange} placeholder={other ? "What color? (optional)" : "Add a note (optional)"} placeholderTextColor={c.muted} selectionColor={c.accentText}
       returnKeyType="done" maxLength={1000} maxFontSizeMultiplier={0} onFocus={() => onFocusChange(true)} onSubmitEditing={() => onNoteDone(true)}
       onBlur={() => { onNoteDone(); onFocusChange(false); }}
       style={noteStyle} />
@@ -434,7 +440,7 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
   // night target (56 pt) and Undo a full clearance from the ×, so below the largest text only the top padding tightens.
   const time = saved.at ? friendlyTime(saved.at, now, timeZone) : undefined,
     large = fontScale >= 2,
-    stacked = large || !savedRowFits({ width, fontScale, time, undo: !!saved.undo, undoLeft: saved.undoLeft }),
+    stacked = large || !savedRowFits({ width, fontScale, time, undo: !!saved.undo }),
     said = (detail: string) => <>
       <View style={{ width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: c.addFill }}>
         <Icon name="checkmark" size={17} color={c.onAdd} />
@@ -448,9 +454,9 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
       // After a ×, still in its place (nothing moves), but dimmed and doing nothing: she chose to keep the entry.
       disabled={keptShown} accessibilityState={keptShown ? { disabled: true } : undefined}
       onPress={() => { if (!settled() || undone.current || dismissed.current || kept.current) return; undone.current = true; stopFix.current?.(); onUndo(); }}
-      // Whatever sits beside it that takes a tap (the words, or the time) stays a full clearance away, on either side.
+      // Always on the right, as on every toast. Whatever sits beside it that takes a tap (the words, or the time) stays a full clearance away.
       style={{ minHeight: quickTarget, minWidth: quickTarget, paddingHorizontal: 16, alignItems: "center", justifyContent: "center",
-        ...(stacked ? {} : saved.recordId || saved.at ? saved.undoLeft ? { marginRight: undoClearance - rowGap } : { marginLeft: undoClearance - rowGap } : {}) }}>
+        ...(!stacked && (saved.recordId || saved.at) ? { marginLeft: undoClearance - rowGap } : {}) }}>
       <Text key={`u:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ fontFamily: fonts.bold, fontSize: 16, lineHeight: 20, color: c.accentText }}>Undo</Text>
     </PressTarget>;
   /**
@@ -496,7 +502,7 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
   }
   // A full clearance from Undo when it's beside it, as everything else that takes a tap is.
   const close = <PressTarget accessibilityRole="button" accessibilityLabel="Dismiss" onPress={dismiss}
-    style={{ width: 44, minHeight: quickTarget, alignItems: "center", justifyContent: "center", ...(!stacked && saved.undo && !saved.undoLeft ? { marginLeft: undoClearance - rowGap } : {}) }}>
+    style={{ width: 44, minHeight: quickTarget, alignItems: "center", justifyContent: "center", ...(!stacked && saved.undo ? { marginLeft: undoClearance - rowGap } : {}) }}>
     <Icon name="close" size={20} color={c.muted} />
   </PressTarget>;
   /** Opens what saved, the same one, once what she wrote is written. */
@@ -533,7 +539,7 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
       : <View style={{ flex: stacked ? undefined : 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: rowGap }}>{said("Saved")}</View>,
     chip = !!time && <TimeChip label={time} open={choosing} onPress={() => { if (!settled() || dismissed.current || undone.current) return; tap(); setChoosing(!choosing); }}
       // Nothing of the chip reaches toward Undo.
-      hitSlop={{ top: 8, bottom: 8, left: stacked && saved.undoLeft && saved.undo ? 0 : 8, right: saved.undoLeft || !saved.undo ? 8 : 0 }} />;
+      hitSlop={{ top: 8, bottom: 8, left: 8, right: saved.undo ? 0 : 8 }} />;
   return <Animated.View pointerEvents={saved.faded ? "none" : undefined} accessibilityElementsHidden={saved.faded ? true : undefined} importantForAccessibility={saved.faded ? "no-hide-descendants" : undefined}
     style={{ opacity: fade, borderRadius: radii.toast, backgroundColor: c.surface, borderWidth: 1, borderColor: c.outline }}>
     {stacked
@@ -542,17 +548,15 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
       // wraps under Undo rather than pushing out of the card.
       ? <View style={{ paddingTop: large ? 8 : 4, paddingHorizontal: 12, paddingBottom: 4, gap: undoClearance }}>
         <View style={{ flexDirection: "row", alignItems: "flex-start", gap: rowGap }}><View style={{ flex: 1, minWidth: 0 }}>{words}</View>{close}</View>
-        {(chip || undo) && <View style={{ flexDirection: "row", alignItems: "center", justifyContent: chip && undo ? "space-between" : saved.undoLeft ? "flex-start" : "flex-end", flexWrap: "wrap", gap: undoClearance }}>
-          {saved.undoLeft && undo}
+        {(chip || undo) && <View style={{ flexDirection: "row", alignItems: "center", justifyContent: chip && undo ? "space-between" : "flex-end", flexWrap: "wrap", gap: undoClearance }}>
           {chip}
-          {!saved.undoLeft && undo}
+          {undo}
         </View>}
       </View>
-      : <View style={{ flexDirection: "row", alignItems: "center", gap: rowGap, minHeight: quickTarget, paddingLeft: saved.undoLeft && saved.undo ? 0 : 12, paddingRight: saved.undoLeft ? 4 : 0 }}>
-        {saved.undoLeft && undo}
+      : <View style={{ flexDirection: "row", alignItems: "center", gap: rowGap, minHeight: quickTarget, paddingLeft: 12 }}>
         {words}
         {chip}
-        {!saved.undoLeft && undo}
+        {undo}
         {close}
       </View>}
     {choosing && !compact && !!saved.at && <View style={{ paddingHorizontal: 12, paddingBottom: 12 }}>
@@ -760,7 +764,7 @@ function BottlePanel({ start, usual, rows, childId, detail, at, now, day, timeZo
     {/* A new source starts its own Drank, so what she typed for the other can't stay on screen. */}
     <AmountStepper key={drawn} amount={bottle} onChange={(next) => { setBottle(next); setHers(true); }} label={formula ? "Drank" : "Amount"} note={invalid ? "Enter a valid amount" : same ? "Same as last time" : undefined} keep="Same as last time" />
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      {(["breast_milk", "formula"] as const).map((contents) => <Option key={contents} label={contentWords[contents]} strong={formula ? contents === "formula" : start.contents === contents} height={64} twoColumns={twoColumns}
+      {(["breast_milk", "formula"] as const).map((contents) => <Option key={contents} label={`Save ${contentWords[contents].toLowerCase()}`} height={64} twoColumns={twoColumns}
         disabled={invalid} onPress={() => { if (!invalid) onSave({ ...bottle, contents, ...(contents === "formula" ? { made, from_bottle: fromLeft ? leftover!.bottleId : null } : {}) }); }} />)}
     </View>
   </Panel>;
@@ -769,7 +773,7 @@ function BottlePanel({ start, usual, rows, childId, detail, at, now, day, timeZo
 export function useLogFlow<P extends string>(pastDay?: PastDay,
   /** Takes over from the row that says it saved, for a page that closes when something's logged. `current` is whether she's still on what she saved from. */
   afterSave?: (saved: Saved, current: boolean) => void) {
-  const b = useBaby(), toast = useToast(), { width } = useWindowDimensions(),
+  const b = useBaby(), toast = useToast(),
     [panel, setPanel] = useState<P | null>(null),
     [at, setAt] = useState<string | null>(null),
     [saved, setSaved] = useState<Saved | null>(null),
@@ -781,9 +785,6 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
     [needTime, setNeedTime] = useState(false),
     // A ref, not state, so two taps in the same frame cannot both start a write.
     writing = useRef(false),
-    /** Where her finger last came down on the log. What she tapped can go, and Undo mustn't take its place. */
-    finger = useRef<number | null>(null),
-    track = (event: GestureResponderEvent) => { finger.current = event.nativeEvent.pageX; },
     keys = useRef(0),
     /** Moves on whenever what's open changes, so a save finishing late leaves what she's doing now alone. */
     views = useRef(0),
@@ -797,13 +798,7 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
     },
     change = (iso: string | null) => { setAt(iso); setNeedTime(false); };
   /** `action` answers null when, by the time it ran, there was nothing it could do: then nothing shows as saved. */
-  /** Which side Undo goes, from where her finger came down for this tap. Read once, so a later touch can't move it. */
-  function side() {
-    const left = finger.current !== null && finger.current > width / 2;
-    finger.current = null;
-    return left;
-  }
-  async function save(label: string, action: () => Promise<(() => Promise<unknown>) | null>, { onError, ...details }: Pick<Saved, "recordId" | "at" | "follow" | "until" | "temperature" | "undoLeft"> & { onError?: (message: string) => void } = {},
+  async function save(label: string, action: () => Promise<(() => Promise<unknown>) | null>, { onError, ...details }: Pick<Saved, "recordId" | "at" | "follow" | "until" | "temperature"> & { onError?: (message: string) => void } = {},
     /** What's only known once the write is done, such as when Undo's time ends. */
     after?: () => Pick<Saved, "until" | "held">) {
     if (writing.current) {
@@ -811,7 +806,7 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
       return;
     }
     writing.current = true;
-    const view = views.current, undoLeft = details.undoLeft ?? side();
+    const view = views.current;
     try {
       const undo = await action(), current = view === views.current;
       if (!undo) return;
@@ -821,7 +816,7 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
         setAt(null);
         setNeedTime(false);
       }
-      const done = { key: ++keys.current, label, undo, ...details, ...after?.(), undoLeft };
+      const done = { key: ++keys.current, label, undo, ...details, ...after?.() };
       if (current && done.temperature) setNotice(done);
       if (afterSave) afterSave(done, current); else setSaved(done);
     } catch (e) { (onError ?? toast)(messageFor(e)); }
@@ -861,7 +856,7 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
     setNeedTime(false);
     setSaved(placeBack);
   }
-  return { panel, at, saved, setSaved, notice, setNotice, needTime, when, change, save, amend, undo, toggle, close, track, side };
+  return { panel, at, saved, setSaved, notice, setNotice, needTime, when, change, save, amend, undo, toggle, close };
 }
 
 type QuickProps = {
@@ -994,7 +989,6 @@ export function useQuickLog({ child, rows, absentFeeds, dayRows, now, pastDay, w
   }
   /** A timer tap waits on this phone as long as Undo is offered, however long that is for her. Tapping what saved opens the record. */
   async function heldTap(label: string, action: (hold: number) => Promise<{ ids: string[]; undo: () => Promise<unknown> } | null>, tap: PendingTap) {
-    const undoLeft = flow.side();
     let until = 0, held: string[] = [];
     // Claim the write before the first await, including the VoiceOver check.
     return save(label, async () => {
@@ -1009,7 +1003,7 @@ export function useQuickLog({ child, rows, absentFeeds, dayRows, now, pastDay, w
         await holdLonger(b, held, until + undoGrace);
         return queued.undo;
       } finally { setPending(undefined); }
-    }, { recordId: tap.id, undoLeft }, () => ({ until, held }));
+    }, { recordId: tap.id }, () => ({ until, held }));
   }
   return { child, rows, dayRows, bottleRows, now, pastDay, who, flow, timeZone, legacyTimer, running, next, openSleep, openSleeps, last, savedRow, finishing, setFinishing, toggle, side, finish, finished, bottle, diaper, diaperDetails, sleepFor, sleep, endSleeps, heldTap };
 }
@@ -1084,7 +1078,7 @@ export function QuickPanels({ quick, keepsPlace, section = "all", pageSays, twoC
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {(["left", "right", "both"] as const).map((choice) => {
           const detail = choice === next ? "Next" : "";
-          return <Option key={choice} label={word[choice]} strong={choice === next} detail={detail || undefined} twoColumns={twoColumns}
+          return <Option key={choice} label={word[choice]} suggested={choice === next} detail={detail || undefined} twoColumns={twoColumns}
             onPress={() => void side(choice)} />;
         })}
       </View>
@@ -1101,7 +1095,7 @@ export function QuickPanels({ quick, keepsPlace, section = "all", pageSays, twoC
       </View>
       {/* On its own row under the four, so a quick tap still saves in one, and none of them moves. */}
       <View style={{ flexDirection: "row" }}>
-        <Option label={photos() ? "Add photo & details" : "Add details"} detail={photos() ? "Photo, colour or a note, then Save" : "Colour or a note, then Save"} height={quickTarget}
+        <Option capped={twoColumns} label={photos() ? "Add photo & details" : "Add details"} detail={photos() ? "Photo, color or a note, then Save" : "Color or a note, then Save"} height={quickTarget}
           hint="Nothing is saved until you tap Save" onPress={diaperDetails} />
       </View>
     </Panel>}
@@ -1154,18 +1148,18 @@ export function QuickLog({ tiles = quickTiles, renderDock, docked = !!renderDock
   const coreTiles = tiles.filter((tracker) => tracker.opens === "quick-log");
   const isDocked = docked && (!renderDock || coreTiles.length > 0);
   if (renderDock && isDocked && largeText) {
-    const footer = quick.flow.panel ? <View onTouchStart={quick.flow.track} style={{ gap: 4 }}>
+    const footer = quick.flow.panel ? <View style={{ gap: 4 }}>
       <ScrollView style={{ flexGrow: 0, maxHeight: height * 0.52 }} keyboardShouldPersistTaps="handled">
         <GrowsUp.Provider value><QuickPanels quick={quick} section="panel" twoColumns /></GrowsUp.Provider>
       </ScrollView>
       <Button title="Close" accessibilityLabel="Close quick log" variant="ghost" maxFontSizeMultiplier={1.6} onPress={quick.flow.close} />
     </View> : tileGrid(coreTiles, true);
-    const status = (quick.flow.saved || quick.running || quick.openSleep) && <View onTouchStart={quick.flow.track} style={{ gap: 8 }}>
+    const status = (quick.flow.saved || quick.running || quick.openSleep) && <View style={{ gap: 8 }}>
       <QuickPanels quick={quick} section="status" pageSays />
     </View>;
     return renderDock(footer, status, tileGrid(tiles.filter((tracker) => tracker.opens !== "quick-log")), arrivals.count);
   }
-  const log = (shown: readonly Tracker[]) => <View onTouchStart={quick.flow.track} style={{ gap: 8 }}>
+  const log = (shown: readonly Tracker[]) => <View style={{ gap: 8 }}>
     <QuickPanels quick={quick} keepsPlace={!isDocked} pageSays={!!renderDock && !isDocked} />
     {tileGrid(shown)}
   </View>;
