@@ -14,15 +14,16 @@ it.each([
   ["Search", "app/search.tsx"],
   ["Doctor summary", "app/doctor-summary.tsx"],
   ["Medicine check", "app/medicine-check.tsx"],
-  ["Journal", "app/journal.tsx"],
-  ["Milestones", "app/milestones.tsx"],
-  ["Well visits", "app/well-visits.tsx"],
+  ["Journal", "app/journal.tsx", 2],
+  ["Milestones", "app/milestones.tsx", 2],
+  ["Well visits", "app/well-visits.tsx", 2],
   ["the Baby page", "components/baby-overview.tsx"],
   ["Settings", "app/settings.tsx"],
-])("puts Help in %s's header", (_, file) => {
+] as [string, string, number?][])("puts Help in %s's header", (_, file, branches = 1) => {
+  // A page that returns early draws one header per branch, never two at once.
   const text = source(file);
-  expect(helps(text)).toBeGreaterThanOrEqual(1);
-  expect(count(text, "CareActions")).toBeGreaterThanOrEqual(1);
+  expect(count(text, "CareActions")).toBe(branches);
+  expect(helps(text)).toBe(branches);
 });
 it("gives Tracker its one Help on a pushed Day and the tab header's Help on the tab", () => {
   // Tracker's header carries Search everything (D6): a pushed Day's with its one Help, the tab's with the tab header's.

@@ -657,8 +657,9 @@ export function Button({
     plain = variant === "ghost" || variant === "destructive",
     outlined = variant === "discard" || variant === "delete",
     quiet = secondary || plain || outlined,
-    // Disabled buttons use quieter fill and muted ink instead of wrapper opacity so labels keep ≥4.5:1.
-    ink = variant === "destructive" || variant === "delete" ? c.error : off ? c.muted : plain || outlined ? c.action : quiet ? c.text : c.onAction;
+    red = variant === "destructive" || variant === "delete",
+    // Disabled buttons use quieter fill and muted ink instead of wrapper opacity so labels keep ≥4.5:1. A delete under way stays red.
+    ink = off && !(busy && red) ? c.muted : red ? c.error : plain || outlined ? c.action : quiet ? c.text : c.onAction;
   const button = (
     <PressTarget
       accessibilityRole="button"
@@ -677,7 +678,7 @@ export function Button({
         alignItems: "center",
         justifyContent: "center",
         gap: 9,
-        backgroundColor: plain ? "transparent" : variant === "delete" ? c.errorBg : variant === "discard" ? (on && !off ? c.soft : "transparent") : off ? c.disabledFill : quiet ? c.soft : c.action,
+        backgroundColor: plain ? "transparent" : variant === "delete" ? (disabled && !busy ? c.disabledFill : c.errorBg) : variant === "discard" ? (on && !off ? c.soft : "transparent") : off ? c.disabledFill : quiet ? c.soft : c.action,
         // The border is inside the same height, so an outlined button lines up with a filled one.
         ...outlined && { borderWidth: 1.5, borderColor: ink },
       })}

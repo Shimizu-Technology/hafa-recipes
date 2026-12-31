@@ -1500,6 +1500,9 @@ describe("contrast floors across light and dark themes", () => {
       <Button variant="delete" title="Delete" disabled onPress={() => {}} />
       <Button secondary title="Enabled secondary" onPress={() => {}} />
       <Button title="Enabled primary" onPress={() => {}} />
+      <Button variant="delete" title="Enabled delete" onPress={() => {}} />
+      <Button variant="destructive" title="Enabled leave" onPress={() => {}} />
+      <Button variant="destructive" title="Leave" disabled onPress={() => {}} />
     </View>);
     const pressables = renderer!.root.findAllByType("AnimatedPressable" as React.ElementType);
     // Disabled buttons do not dim their text via wrapper opacity, and every label reaches >= 4.5:1.
@@ -1517,6 +1520,10 @@ describe("contrast floors across light and dark themes", () => {
     expect(disabledSecondary.props.style[0].backgroundColor).not.toBe(enabledSecondary.props.style[0].backgroundColor);
     expect(disabledSecondary.findByType("Text" as React.ElementType).props.style.color)
       .not.toBe(enabledSecondary.findByType("Text" as React.ElementType).props.style.color);
+    // A Delete or Leave that can't be pressed yet doesn't look ready.
+    const [, , , , off, , , on, leave, leaveOff] = pressables, inkOf = (node: typeof off) => node.findByType("Text" as React.ElementType).props.style.color;
+    expect([inkOf(on), on.props.style[0].backgroundColor, inkOf(leave)]).toEqual([c.error, c.errorBg, c.error]);
+    expect([inkOf(off), off.props.style[0].backgroundColor, inkOf(leaveOff)]).toEqual([c.muted, c.disabledFill, c.muted]);
     // Enabled buttons keep their exact existing look.
     expect(enabledSecondary.props.style[0].backgroundColor).toBe(c.soft);
     expect(enabledSecondary.findByType("Text" as React.ElementType).props.style.color).toBe(c.text);

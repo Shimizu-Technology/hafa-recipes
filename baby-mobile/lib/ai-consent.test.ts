@@ -77,6 +77,8 @@ it("names OpenAI, web search, family sharing and the private journal", () => {
   expect(ASK_CONSENT_BODY).not.toMatch(/names removed|none of your records/);
   expect(ASK_CONSENT_BODY).toMatch(/every parent's Ask can use what's shared/);
   expect(ASK_CONSENT_BODY).toMatch(/private journal goes only to your own Ask/);
+  // Privacy & data leaves its own line out when it shows this, so it has to be here, once.
+  expect(ASK_CONSENT_BODY.match(/Recipes and Workouts data are not included\./g)).toHaveLength(1);
 });
 
 it("shows the old words until the new Ask is on", () => {

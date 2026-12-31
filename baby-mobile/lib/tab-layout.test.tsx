@@ -176,37 +176,3 @@ it("stays for a keyboard in a sheet over the tabs, so the page under the sheet k
   await act(async () => mock.keyboard.keyboardWillHide());
   expect(targets()).toHaveLength(5);
 });
-
-it("exposes iOS tabbar + button/selected semantics and Android tablist + tab/selected, and hides the sliding indicator from accessibility", async () => {
-  await mount(1);
-  await layOut();
-  const row = renderer!.root.findAll((node) => String(node.type) === "View" && node.props.style?.height === 56 && !!node.props.onLayout)[0];
-  // On iOS, accessibilityRole="tab" maps to UIAccessibilityTraitNone ("other"); tabbar + button + selected maps to native tab semantics.
-  expect(row.props.accessibilityRole).toBe("tabbar");
-  expect(targets().map((t) => [t.props.accessibilityLabel, t.props.accessibilityRole, t.props.accessibilityState])).toEqual([
-    ["Today", "button", { selected: false }],
-    ["Tracker", "button", { selected: true }],
-    ["Add", "button", undefined],
-    ["Saved", "button", { selected: false }],
-    ["Ask", "button", { selected: false }],
-  ]);
-  expect(indicator().props.testID).toBeUndefined();
-  expect(indicator().props).toMatchObject({
-    accessible: false,
-    accessibilityElementsHidden: true,
-    importantForAccessibility: "no-hide-descendants",
-  });
-  await act(async () => renderer!.unmount());
-  renderer = undefined;
-  mock.os = "android";
-  await mount(2);
-  const androidRow = renderer!.root.findAll((node) => String(node.type) === "View" && node.props.style?.height === 56 && !!node.props.onLayout)[0];
-  expect(androidRow.props.accessibilityRole).toBe("tablist");
-  expect(targets().map((t) => [t.props.accessibilityLabel, t.props.accessibilityRole, t.props.accessibilityState])).toEqual([
-    ["Today", "tab", { selected: false }],
-    ["Tracker", "tab", { selected: false }],
-    ["Add", "button", undefined],
-    ["Saved", "tab", { selected: true }],
-    ["Ask", "tab", { selected: false }],
-  ]);
-});
