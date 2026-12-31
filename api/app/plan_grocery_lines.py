@@ -11,10 +11,10 @@ from collections import Counter
 from app.plan_quantities import format_plan_quantity, parse_plan_quantity
 
 # What people do to it at home. Left out: words that can change what is bought, such as dried, ground, crushed (tomatoes,
-# pepper), shredded and grated (coconut, cheese), slivered (almonds) and drained (canned beans).
+# pepper), shredded, grated and crumbled (coconut, cheese), slivered (almonds) and drained (canned beans).
 PREPARATION = set(
     """
-    beaten chopped cored crumbled cubed cut deseeded deveined diced divided fluffed garnish halved juiced julienned
+    beaten chopped cored cubed cut deseeded deveined diced divided fluffed garnish halved juiced julienned
     melted minced optional patted peeled pounded pressed quartered rinsed scrubbed seeded separated serving sliced
     smashed softened squeezed stemmed taste temperature torn trimmed washed zested
     """.split()
@@ -22,15 +22,15 @@ PREPARATION = set(
 # Say how or how much. Alone they don't make it preparation: "shrimp, large" is what to buy.
 AROUND = set(
     """
-    about and as at bite chunk cm coarsely crosswise cube desired extra finely for freshly from half if in inch into
-    large lengthwise lightly matchstick more needed of or piece plus quarter ring room roughly round serve size sized
-    slice small strip the thick thickly thin thinly to wedge well with
+    about and as at bite chunk cm coarsely crosswise cube desired dice extra finely for freshly from half if in inch into
+    lengthwise lightly matchstick more needed of or piece plus quarter ring room roughly round serve size sized
+    slice strip the thick thickly thin thinly to wedge well with
     """.split()
 )
-# "1/2-inch", "2 to 3 cm", "4 wedges". Any other number, such as 2% or 80/20, says what to buy.
+# "1/2-inch", "2 to 3 cm", "large chunks". Any other number or size, such as 2%, 80/20 or "large", says what to buy.
 CUT_SIZE = re.compile(
-    r"[\d¼½¾⅓⅔⅛][\d¼½¾⅓⅔⅛\s./–-]*(?:to\s+[\d¼½¾⅓⅔⅛\s./–-]+)?"
-    r"(?=(?:inch|cm|piece|wedge|strip|slice|chunk|cube|ring|round|quarter))"
+    r"(?:\b(?:large|small|medium)\s+|[\d¼½¾⅓⅔⅛⅜⅝⅞][\d¼½¾⅓⅔⅛⅜⅝⅞\s./–-]*(?:to\s+[\d¼½¾⅓⅔⅛⅜⅝⅞\s./–-]+)?)"
+    r"(?=(?:inch|cm|piece|wedge|strip|slice|chunk|cube|ring|round|quarter|dice))"
 )
 UNITS = {
     alias: unit
@@ -102,14 +102,12 @@ def _words(text):
 def shopping_name(name):
     """The thing to buy: "onion, finely chopped" is "onion"; "tomatoes, canned" keeps its last word."""
     name = str(name or "").strip()
-    if _is_water(name):
-        return "water"
     head, *tail = re.split(r"[,;(]", name, maxsplit=1)
     if tail and head.strip():
         words = set(_words(CUT_SIZE.sub(" ", _plain(tail[0]))))
         if words & PREPARATION and words <= PREPARATION | AROUND:
-            return head.strip()
-    return name
+            name = head.strip()
+    return "water" if _is_water(name) else name
 
 
 def _is_water(name):
@@ -123,7 +121,9 @@ def shopping_key(name):
 
 
 def _unit_key(unit):
-    text = str(unit or "").replace(".", "").strip()
+    text = re.sub(
+        r"(?<=[A-Za-z])\.", "", str(unit or "")
+    ).strip()  # "fl. oz.", but not "1.5 lb bag"
     if text in ("T", "t"):  # A tablespoon and a teaspoon.
         return "tbsp" if text == "T" else "tsp"
     plain = "_".join(_plain(text).split())
@@ -152,7 +152,8 @@ def shopping_lines(items):
             },
         )
         if line["name"] != item["name"]:
-            line["name"] = shopping_name(line["name"])
+            # The longer spelling is the plural: "2 onions", not "2 onion".
+            line["name"] = max(shopping_name(line["name"]), shopping_name(item["name"]), key=len)
         line["items"].append(position)
         source = next((s for s in line["sources"] if s["recipe_id"] == item["recipe_id"]), None)
         if not source:
@@ -190,8 +191,9 @@ def lines_on_list(lines, items, grocery_items):
         ] += 1
     found = []
     for position, line in enumerate(lines):
-        on_list = waiting.get(shopping_key(line["name"]))
-        if on_list:
+        key = shopping_key(line["name"])
+        on_list = waiting.get(key)
+        if key and on_list:
             # Counted by amount, so a second batch or more servings isn't taken for the first one.
             needed = Counter(
                 (items[i]["recipe_id"], items[i]["quantity"], items[i]["unit"])

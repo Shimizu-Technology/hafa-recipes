@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.models.grocery import GroceryItem
-from app.plan_grocery_lines import shopping_key
+from app.plan_grocery_lines import shopping_key, shopping_lines
 from app.routers import meal_plans
 
 
@@ -301,13 +301,13 @@ async def test_review_lines_join_only_the_same_thing_in_the_same_unit(monkeypatc
     lines = {(line["name"], line["unit"]): line for line in preview["lines"]}
     assert list(lines) == [
         ("boneless chicken thighs", "lb"),
-        ("onion", ""),
+        ("Onions", ""),
         ("green onions, sliced", ""),
         ("water", "cup"),
         ("onion", "cups"),
         ("salt", None),
     ]
-    onions = lines["onion", ""]
+    onions = lines["Onions", ""]
     assert (onions["quantity"], onions["items"]) == ("2 1/2", [1, 4, 8])
     assert [(s["recipe_title"], s["meals"]) for s in onions["sources"]] == [
         ("Kelaguen", 2),
@@ -419,7 +419,7 @@ async def test_amounts_that_cannot_be_added_are_listed_next_to_the_sum(monkeypat
         {"name": "salt", "quantity": "2-3", "unit": "tablespoons"},
         {"name": "salt", "quantity": None, "unit": "tbsp"},
         {"name": "cold water", "quantity": "1", "unit": "cup"},
-        {"name": "water, warm", "quantity": "1/2", "unit": "cup"},
+        {"name": "warm water, divided", "quantity": "1/2", "unit": "cup"},
         {"name": "🍅", "quantity": "2", "unit": None},
         {"name": "🧅", "quantity": "3", "unit": None},
         {"name": None, "quantity": "1", "unit": 2},
@@ -449,6 +449,8 @@ async def test_amounts_that_cannot_be_added_are_listed_next_to_the_sum(monkeypat
         ("beef, cut into 1 1/2-inch cubes", "beef", True),
         ("carrots, cut into 2 to 3 inch pieces", "carrot", True),
         ("chilies, seeded", "chili", True),
+        ("carrots, cut into 3/8-inch dice", "carrot", True),
+        ("carrots, ⅜-inch pieces, cut", "carrot", True),
         ("jalapeños, seeded and diced", "jalapeno", True),
         ("ginger, cut into large chunks", "ginger", True),
         ("bay leaves", "bay leaf", True),
@@ -456,6 +458,8 @@ async def test_amounts_that_cannot_be_added_are_listed_next_to_the_sum(monkeypat
         ("tomatoes, diced", "crushed tomatoes", False),
         ("tomatoes, canned", "tomatoes", False),
         ("shrimp, large", "shrimp", False),
+        ("shrimp (large), peeled and deveined", "shrimp", False),
+        ("feta (crumbled)", "feta", False),
         ("chiles, dried", "chiles", False),
         ("chicken thighs, bone-in", "chicken thighs", False),
         ("coconut milk", "milk", False),
@@ -472,3 +476,18 @@ async def test_amounts_that_cannot_be_added_are_listed_next_to_the_sum(monkeypat
 )
 def test_shopping_names_join_preparation_not_different_things(one, other, together):
     assert (shopping_key(one) == shopping_key(other)) is together
+
+
+def test_a_size_in_the_unit_keeps_its_decimal_point():
+    bags = [
+        {
+            "name": "rice",
+            "quantity": "1",
+            "unit": unit,
+            "recipe_id": "a",
+            "recipe_title": "A",
+            "meal": 0,
+        }
+        for unit in ("1.5 lb bag", "15 lb bag", "1.5 lb. bags")
+    ]
+    assert [line["quantity"] for line in shopping_lines(bags)] == ["2", "1"]
