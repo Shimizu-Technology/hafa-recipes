@@ -69,6 +69,9 @@ async function replayAudio(player: AudioPlayer | null): Promise<void> {
   player.play();
 }
 
+/** Back and Next stay on screen, so they keep to one line and leave the room to the step. */
+const ONE_LINE = { numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.6, maxFontSizeMultiplier: 1.6 } as const;
+
 /** A short step is read from across the kitchen; a long one still has to fit. */
 function stepTextSize(step: string, largeText: boolean): { fontSize: number; lineHeight: number } {
   if (largeText || step.length > 180) return { fontSize: 24, lineHeight: 32 };
@@ -890,7 +893,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
           accessibilityState={{ disabled: currentStepIndex === 0 }}
         >
           {!largeText && <Ionicons name="chevron-back" size={28} color={currentStepIndex === 0 ? cook.textMuted : cook.text} />}
-          <Text style={[styles.navButtonText, currentStepIndex === 0 && styles.navButtonTextDisabled]}>
+          <Text {...ONE_LINE} style={[styles.navButtonText, currentStepIndex === 0 && styles.navButtonTextDisabled]}>
             Back
           </Text>
         </TouchableOpacity>
@@ -901,7 +904,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
           accessibilityRole="button"
           accessibilityLabel={isLastStep ? 'Finish recipe' : 'Next step'}
         >
-          <Text style={[styles.navButtonText, { color: cook.onTint }]}>
+          <Text {...ONE_LINE} style={[styles.navButtonText, { color: cook.onTint }]}>
             {isLastStep ? 'Finish' : 'Next'}
           </Text>
           {!largeText && <Ionicons
