@@ -6,7 +6,9 @@ import { describe, expect, it, vi } from 'vitest';
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
 
+const phone = vi.hoisted(() => ({ fontScale: 1 }));
 vi.mock('react-native', () => ({
+  useWindowDimensions: () => phone,
   ActivityIndicator: 'ActivityIndicator',
   Image: 'Image',
   StyleSheet: { create: (styles: unknown) => styles },
@@ -14,7 +16,8 @@ vi.mock('react-native', () => ({
   View: 'View',
 }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: 'Ionicons' }));
-vi.mock('@/components/Themed', () => ({
+vi.mock('@/components/Themed', async () => ({
+  TextScaleContext: (await import('react')).createContext(1),
   Text: 'Text',
   useColors: () => ({
     backgroundSecondary: '#fff',
@@ -38,6 +41,24 @@ function textNodes(renderer: ReturnType<typeof createRoot>) {
 }
 
 describe('PlannerRecipeHandoffCard', () => {
+  it("gives the title the photo's width, and every line it needs, at the largest text sizes", async () => {
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    const page = () => React.createElement(PlannerRecipeHandoffCard, {
+      title: 'Chicken Kelaguen', isLoading: false, hasError: false, isRetrying: false, onRetry: vi.fn(), onDismiss: vi.fn(),
+    });
+    const photo = () => renderer.container.queryAll((node) => node.props.accessibilityLabel === 'Recipe thumbnail unavailable');
+    const title = () => textNodes(renderer).find((text) => text.props.children === 'Chicken Kelaguen')!;
+    try {
+      await act(async () => renderer.render(page()));
+      expect(photo().length).toBeGreaterThan(0);
+      expect(title().props.numberOfLines).toBe(2);
+      phone.fontScale = 3.1;
+      await act(async () => renderer.render(page()));
+      expect(photo()).toHaveLength(0);
+      expect(title().props.numberOfLines).toBeUndefined();
+    } finally { phone.fontScale = 1; await act(async () => renderer.unmount()); }
+  });
+
   it('shows a loading state while the recipe or authentication is resolving', async () => {
     const renderer = createRoot({ textComponentTypes: ['Text'] });
 
