@@ -8,7 +8,7 @@ vi.mock('react-native', () => ({ useWindowDimensions: () => phone, StyleSheet: {
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 34 }) }));
 vi.mock('@/components/Animated', () => ({ ScalePressable: host('Button') }));
 vi.mock('@/components/Icon', () => ({ default: host('Icon') }));
-vi.mock('@/components/Themed', async () => ({ TextScaleContext: (await import('react')).createContext(1), Text: host('Text'), useColors: () => ({}) }));
+vi.mock('@/components/Themed', async () => ({ PINNED_TEXT_SCALE: 1.6, TextScaleContext: (await import('react')).createContext(1), Text: host('Text'), useColors: () => ({}) }));
 import { RecipeCookBar } from './RecipeCookBar';
 
 it('names both actions for VoiceOver and keeps Save the same width when it becomes Saved', async () => {

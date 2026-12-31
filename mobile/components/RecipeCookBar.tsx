@@ -3,11 +3,8 @@ import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ScalePressable } from '@/components/Animated';
 import Ionicons from '@/components/Icon';
-import { Text, TextScaleContext, useColors } from '@/components/Themed';
+import { PINNED_TEXT_SCALE, Text, TextScaleContext, useColors } from '@/components/Themed';
 import { layout, radius, spacing } from '@/constants/Colors';
-
-/** A pinned bar stays one line at every text size, like the system's own bars. */
-const MAX_TEXT_SCALE = 1.6;
 
 type Props = {
   /** "Start cooking", or "Add instructions" on your own recipe without steps. */
@@ -33,13 +30,13 @@ export function RecipeCookBar({ primary, save }: Props) {
       <Ionicons name={save.saved ? 'bookmark' : 'bookmark-outline'} size={20} color={colors.text} />
       {/* The wider word sets the width, so nothing moves when it changes. */}
       {!iconOnly && <View>
-        <Text accessible={false} numberOfLines={1} maxFontSizeMultiplier={MAX_TEXT_SCALE} style={[styles.label, { color: colors.text }, !save.saved && styles.hidden]}>Saved</Text>
-        {!save.saved && <Text numberOfLines={1} maxFontSizeMultiplier={MAX_TEXT_SCALE} style={[styles.label, styles.over, { color: colors.text }]}>Save</Text>}
+        <Text accessible={false} numberOfLines={1} maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.label, { color: colors.text }, !save.saved && styles.hidden]}>Saved</Text>
+        {!save.saved && <Text numberOfLines={1} maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.label, styles.over, { color: colors.text }]}>Save</Text>}
       </View>}
     </ScalePressable>}
     {primary && <ScalePressable onPress={primary.onPress} accessibilityRole="button" accessibilityLabel={primary.title}
       style={[styles.button, styles.fill, { backgroundColor: colors.tint }]}>
-      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} maxFontSizeMultiplier={MAX_TEXT_SCALE} style={[styles.label, { color: colors.onTint }]}>{primary.title}</Text>
+      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.label, { color: colors.onTint }]}>{primary.title}</Text>
     </ScalePressable>}
   </View>;
 }
