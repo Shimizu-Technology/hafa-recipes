@@ -86,25 +86,34 @@ it("offers to include the baby's age in one line of its own", async () => {
   renderer!.root.findAll((n) => n.props.accessibilityLabel === "Review whether searches include your baby’s age")[0].props.onPress();
   expect(onReview).toHaveBeenCalledTimes(1);
 });
-it.each([[1, true, false, 1], [1, false, true, 0], [1.5, false, false, 1], [1.5, true, false, 0]])("keeps the age offer off History, and off answers at large text (%s, answer %s, history %s)", async (fontScale, answered, history, shown) => {
+it.each([[1, false, false, 1], [1, true, false, 0], [1, false, true, 0], [1.5, false, false, 1], [1.5, true, false, 0]])("offers the age on an empty chat's own page only, never pinned over it (%s, answer %s, history %s)", async (fontScale, answered, history, shown) => {
   const bootstrap = scope.baby.state.bootstrap;
   scope.age = true; scope.fontScale = fontScale; scope.chat.showHistory = history;
   scope.baby.state.bootstrap = { ...bootstrap, ai_available: true, profile: { ai_consent: true } };
   if (answered) scope.chat.messages = [{ role: "user", content: "Q" }, { role: "assistant", content: "An answer." }];
   try {
     await act(async () => { renderer = create(<AskScreen />); });
-    expect(renderer!.root.findAllByType(AskUpdateNotice)).toHaveLength(shown);
+    const offers = renderer!.root.findAllByType(AskUpdateNotice);
+    expect(offers).toHaveLength(shown);
+    // Pinned above the box, it covered half of "Check with your doctor".
+    if (shown) {
+      let at = offers[0].parent;
+      while (at && !at.props.title) at = at.parent;
+      expect(at!.props.title).toBe("Ask");
+      // The page's own children come first here, then its footer.
+      expect([at!.props.children[0]].flat().some((one: { type?: unknown } | null) => one?.type === AskUpdateNotice)).toBe(true);
+    }
   } finally { scope.age = false; scope.chat.showHistory = false; scope.baby.state.bootstrap = bootstrap; }
 });
-it("keeps the age offer off a first question on its way at large text, and off a failed one", async () => {
+it("keeps the age offer off a first question on its way, and off a failed one", async () => {
   const bootstrap = scope.baby.state.bootstrap;
   scope.age = true;
   scope.baby.state.bootstrap = { ...bootstrap, ai_available: true, profile: { ai_consent: true } };
   try {
-    for (const [fontScale, state, shown] of [[1, "working", 1], [1.5, "working", 0], [1, "failed", 0], [1.5, "failed", 0]] as const) {
+    for (const [fontScale, state] of [[1, "working"], [1.5, "working"], [1, "failed"], [1.5, "failed"]] as const) {
       scope.fontScale = fontScale; scope.chat.turn = { text: "Q", state };
       await act(async () => { renderer = create(<AskScreen />); });
-      expect(renderer!.root.findAllByType(AskUpdateNotice), `${state} at ${fontScale}`).toHaveLength(shown);
+      expect(renderer!.root.findAllByType(AskUpdateNotice), `${state} at ${fontScale}`).toHaveLength(0);
       act(() => renderer!.unmount());
     }
   } finally { scope.age = false; scope.baby.state.bootstrap = bootstrap; }
@@ -122,11 +131,11 @@ it("shows a History error while a failed question is still held", async () => {
     expect(renderer!.root.findAllByType(CantAnswer).map((n) => n.props.error)).toEqual(["History didn't load."]);
   } finally { scope.chat.showHistory = false; }
 });
-it.each([[undefined, 1], ["cant_answer", 0], ["baby_unwell", 0]])("in Ask, offers the baby's age unless the last answer points to help (%s)", async (help, shown) => {
+it.each([["none yet", 1], [undefined, 0], ["cant_answer", 0], ["baby_unwell", 0]])("in Ask, offers the baby's age before a question, never beside an answer (%s)", async (help, shown) => {
   const profile = scope.baby.state.bootstrap;
   scope.age = true;
   scope.baby.state.bootstrap = { ...profile, ai_available: true, profile: { ai_consent: true } };
-  scope.chat.messages = [{ role: "user", content: "Q" }, { role: "assistant", content: "An answer.", help }];
+  if (!shown) scope.chat.messages = [{ role: "user", content: "Q" }, { role: "assistant", content: "An answer.", help }];
   try {
     await act(async () => { renderer = create(<AskScreen />); });
     const notices = renderer!.root.findAllByType(AskUpdateNotice);

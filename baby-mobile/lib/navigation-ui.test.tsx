@@ -3,7 +3,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => ({
   fontScale: 1, width: 390, ask: {} as any, keyboard: {} as Record<string, () => void>, removed: [] as string[],
-  params: {} as Record<string, string>, stack: [] as any[], baby: null as any, views: [] as any[], picker: null as any, toasts: [] as any[], childFilter: null as any,
+  params: {} as Record<string, string>, stack: [] as any[], baby: null as any, views: [] as any[], picker: null as any, toasts: [] as any[], hidden: [] as string[], childFilter: null as any,
   /** Every search Journal's field and its history were drawn with, render by render. */
   searched: [] as string[], histories: [] as string[],
 }));
@@ -85,7 +85,7 @@ vi.mock("./use-history-page", async () => {
   return { useHistoryPage: (filter: string, q: string, child?: string | null) => (mock.histories.push(q), real.useHistoryPage(filter, q, child)) };
 });
 vi.mock("@/components/tab-stack", () => import("../components/tab-stack"));
-vi.mock("@/components/ui", async () => ({ ...(await import("../components/ui")), useToast: () => (message: string, action?: unknown) => mock.toasts.push([message, action]) }));
+vi.mock("@/components/ui", async () => ({ ...(await import("../components/ui")), useToast: () => (message: string, action?: unknown) => { mock.toasts.push([message, action]); return () => mock.hidden.push(message); } }));
 vi.mock("@/components/disclosure", () => import("../components/disclosure"));
 vi.mock("./ai-consent", () => ({ ensureAiConsent: async () => true }));
 vi.mock("../components/ask-changes", () => ({ AskChanges: "AskChanges" }));
@@ -146,7 +146,7 @@ async function press(label: string) {
 }
 beforeEach(() => {
   vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  mock.params = {}; mock.stack = []; mock.views = []; mock.picker = null; mock.toasts = []; mock.searched = []; mock.histories = [];
+  mock.params = {}; mock.stack = []; mock.views = []; mock.picker = null; mock.toasts = []; mock.hidden = []; mock.searched = []; mock.histories = [];
   mock.fontScale = 1; mock.width = 390; mock.ask = {}; mock.keyboard = {}; mock.removed = [];
   const records = [row("Journal observation", "journal"), row("Bottle observation", "feeding"), row("Doctor question", "question"), row("Saved source", "source")];
   mock.baby = {
@@ -698,6 +698,27 @@ it("has no general scope chips on Ask, and keeps New chat beside History in ever
   await mount(<AskEntry />);
   await press("New chat");
   expect(startNew).toHaveBeenCalledOnce();
+});
+it("offers Undo when New chat clears a question, and says nothing when there was none", async () => {
+  let still = true;
+  const putBack = vi.fn(), startNew = vi.fn((): { valid: () => boolean; putBack: () => void } | undefined => ({ valid: () => still, putBack }));
+  mock.ask = { startNew };
+  await mount(<AskEntry />);
+  await press("New chat");
+  const [message, action] = mock.toasts.at(-1)!;
+  expect([message, action.label]).toEqual(["Question cleared", "Undo"]);
+  action.onPress();
+  expect(putBack).toHaveBeenCalledOnce();
+  startNew.mockReturnValue(undefined);
+  await press("New chat");
+  expect(mock.toasts).toHaveLength(1);
+  // Opened again with something to put back, it goes once it has nowhere to put it.
+  startNew.mockReturnValue({ valid: () => still, putBack });
+  await press("New chat");
+  mock.hidden = [];
+  still = false;
+  await act(async () => renderer!.update(<AskEntry />));
+  expect(mock.hidden).toContain("Question cleared");
 });
 it("reaches Help from Ask's header, in one tap", async () => {
   await mount(<AskEntry />);

@@ -4,7 +4,7 @@ import { stoolCall } from "../lib/doctor-line";
 import { StoolLine } from "../components/doctor-line";
 import { savedInEditor } from "../lib/ask-changes";
 import { feedsBeforeSpitUp, spitUpCall, spitUpFlags, validSpitUpTime } from "../lib/spit-up";
-import { FeedTiming } from "../components/feed-timing";
+import { FeedTiming, onMinute } from "../components/feed-timing";
 import { feedInterval, prepareFeed, timingForEdit } from "../lib/feed-timing";
 import { PhotoPreview } from "../components/photo-preview";
 import { SavedThumb } from "../components/saved-thumb";
@@ -1654,6 +1654,40 @@ export default function Edit() {
         {!!draft.data.paste_origin && (!row?.created_by || row.created_by === b.owner) && <Button secondary title="Remove original words" disabled={busy} onPress={() => data({ paste_origin: null })} />}
       </>} />;
   }
+  // A saved log's time is what's most often put right, so it's the first thing on its form, in the same place whatever
+  // else changes there: a finished breast feed's Started is the same field, with its length under Side as before.
+  const dateFirst = !!draft.existing && !spitUp && (isCare(draft.kind) || draft.kind === "kick_session" || moreKinds.includes(draft.kind)),
+    timing = finishedBreast ? timingForEdit(draft) : undefined,
+    // "It just ended" works the start out from the length: that one shows here, and none until there's a length.
+    started = timing && (timing.start || feedInterval(timing, new Date(), undefined, undefined, draft.data).start || null),
+    whenFields = <>
+      {dateFirst && timing && <DateField label="Started" value={started} initialValue={new Date().toISOString()} keepsSteps disabled={busy} timeZone={b.state.bootstrap!.profile.timezone}
+        nudges={() => ({ latest: new Date() })}
+        onChange={(iso) => { const start = onMinute(iso); setError(""); change({ feed_timing: { ...timing, start, endedNow: undefined }, occurred_at: start }); }} />}
+      {!spitUp && draft.kind !== "collection" && draft.kind !== "milestone" && (!writing || showDetails) && !timesLocked && !finishedBreast && <DateField
+        label={draft.kind === "feeding" && draft.data.method === "breast" ? "Started" : draft.kind === "sleep" ? "Sleep started" : draft.kind === "contraction" ? "Started" : "Date and time"}
+        value={draft.occurred_at}
+        timeZone={isCare(draft.kind) || moreKinds.includes(draft.kind) ? b.state.bootstrap!.profile.timezone : undefined}
+        onChange={(occurred_at) => change({ occurred_at })}
+        // A log's time is fixed a few minutes at a time, and never past its own end or now. A contraction lasts at least a second.
+        nudges={isCare(draft.kind) || moreKinds.includes(draft.kind) || draft.kind === "contraction"
+          ? () => ({ latest: new Date(Math.min(Date.now(), draft.data.end_at ? new Date(draft.data.end_at).getTime() - (draft.kind === "contraction" ? 1000 : 0) : Infinity)) }) : undefined}
+      />}
+      {draft.kind === "sleep" && (
+        <>
+          <Choice
+            label="Sleep has ended"
+            detail="Leave off to keep this sleep open. You can finish it from its entry."
+            selected={!!draft.data.end_at}
+            onPress={() => data({ end_at: draft.data.end_at ? undefined : new Date().toISOString() })}
+          />
+          {draft.data.end_at && (
+            <DateField label="Sleep ended" value={draft.data.end_at} timeZone={b.state.bootstrap!.profile.timezone} onChange={(end_at) => data({ end_at })}
+              nudges={() => ({ earliest: new Date(draft.occurred_at), latest: new Date() })} />
+          )}
+        </>
+      )}
+    </>;
   const renderEditor = (spitUpFeeds?: SpitUpHistory) => (
     <Screen
       title={
@@ -1668,9 +1702,11 @@ export default function Edit() {
       back
       footerBelow
       footer={<Button title={draft.existing ? "Save changes" : draft.kind === "collection" ? "Save category" : draft.kind === "source" ? "Save post" : "Save " + kindWord(draft.kind).toLowerCase()} icon="checkmark" size="lg" busy={busy} onPress={() => void save()} />}
-      subtitle={spitUp ? undefined : saved ? "Draft saved privately on this device." : "Your draft stays here while you write."}
+      // Said once there's a change to keep: a saved entry only opened has none.
+      subtitle={spitUp ? undefined : saved && (!draft.existing || hasEdits || !!logFormProblem.current) ? "Draft saved privately on this device." : "Your draft stays here while you write."}
     >
       {/* For a question, a post or a category it's an optional detail, so it opens under the toggle that shows it. */}
+      {dateFirst && whenFields}
       {!detailsOnly && whoShown}
       {!!keptNotice && <Notice>{keptNotice}</Notice>}
       {!!params.assign && draft.existing && !b.records.find((one) => one.id === draft.id)?.child_id && <Copy kind="small" tone="muted">Choose who this is for, then save. You’ll confirm before anything changes.</Copy>}
@@ -1749,7 +1785,7 @@ export default function Edit() {
                 ]}
                 onChange={(side) => data({ side: side as RecordData["side"] })}
               />
-              {finishedBreast && <FeedTiming editor input={timingForEdit(draft)} side={draft.data.side ?? "both"}
+              {finishedBreast && <FeedTiming editor startShown={dateFirst} input={timingForEdit(draft)} side={draft.data.side ?? "both"}
                 change={feed_timing => { setError(""); change({ feed_timing, occurred_at: feed_timing.start || draft.occurred_at }); }}
                 busy={busy} now={new Date()} timeZone={b.state.bootstrap!.profile.timezone} timerEnd={draft.data.actions?.length ? draft.data.end_at : undefined}
                 interval={feedInterval(timingForEdit(draft), new Date(), undefined, undefined, draft.data)} />}
@@ -1794,7 +1830,7 @@ export default function Edit() {
       {sendsCareDetails && draft.kind === "diaper" && hasPoo(draft.data.type) && <>
         <Chips
           value={draft.data.color ?? ""}
-          label="Colour"
+          label="Color"
           options={[{ value: "", label: "Not set" }, ...Object.entries(colorWords)
             .map(([value, label]) => ({ value, label }))]}
           onChange={(color) => data({ color: (color || null) as RecordData["color"] })}
@@ -1847,29 +1883,7 @@ export default function Edit() {
         maximumDate={profileToday(new Date(), b.state.bootstrap!.profile.timezone)}
         minimumDate={(birth => birth ? keyDate(birth) : undefined)(b.state.bootstrap!.children.find((one) => one.id === draft.child_id)?.birth_date)}
         onChange={(day) => change({ occurred_at: milestoneInstant(day, b.state.bootstrap!.profile.timezone).toISOString() })} />}
-      {!spitUp && draft.kind !== "collection" && draft.kind !== "milestone" && (!writing || showDetails) && !timesLocked && !finishedBreast && <DateField
-        label={draft.kind === "feeding" && draft.data.method === "breast" ? "Started" : draft.kind === "sleep" ? "Sleep started" : draft.kind === "contraction" ? "Started" : "Date and time"}
-        value={draft.occurred_at}
-        timeZone={isCare(draft.kind) || moreKinds.includes(draft.kind) ? b.state.bootstrap!.profile.timezone : undefined}
-        onChange={(occurred_at) => change({ occurred_at })}
-        // A log's time is fixed a few minutes at a time, and never past its own end or now. A contraction lasts at least a second.
-        nudges={isCare(draft.kind) || moreKinds.includes(draft.kind) || draft.kind === "contraction"
-          ? () => ({ latest: new Date(Math.min(Date.now(), draft.data.end_at ? new Date(draft.data.end_at).getTime() - (draft.kind === "contraction" ? 1000 : 0) : Infinity)) }) : undefined}
-      />}
-      {draft.kind === "sleep" && (
-        <>
-          <Choice
-            label="Sleep has ended"
-            detail="Leave off to keep this sleep open. You can finish it from its entry."
-            selected={!!draft.data.end_at}
-            onPress={() => data({ end_at: draft.data.end_at ? undefined : new Date().toISOString() })}
-          />
-          {draft.data.end_at && (
-            <DateField label="Sleep ended" value={draft.data.end_at} timeZone={b.state.bootstrap!.profile.timezone} onChange={(end_at) => data({ end_at })}
-              nudges={() => ({ earliest: new Date(draft.occurred_at), latest: new Date() })} />
-          )}
-        </>
-      )}
+      {!dateFirst && whenFields}
       {draft.kind === "contraction" && (() => {
         const stored = b.records.find((r) => r.id === draft.id) ?? draft, timezone = b.state.bootstrap!.profile.timezone;
         const endField = draft.data.end_at && (() => {

@@ -96,11 +96,11 @@ describe("a row's name", () => {
   });
   it("gives Today's diaper row a second line in a family, before the first change too", () => {
     const baby = { space_id: family };
-    expect(lastChangeLine(row("a", "them"), baby, boot(), "me")).toBe("Last by Leon");
-    expect(lastChangeLine(row("a", undefined), baby, boot(), "me")).toBe("Last by You");
+    expect(lastChangeLine(row("a", "them"), baby, boot(), "me")).toBe("Leon logged the last one");
+    expect(lastChangeLine(row("a", undefined), baby, boot(), "me")).toBe("You logged the last one");
     expect(lastChangeLine(undefined, baby, boot(), "me")).toBe("No changes yet");
     // The fallbacks stay plain words mid-sentence.
-    expect(lastChangeLine(row("a", null), baby, boot(), "me")).toBe("Last by a former member");
+    expect(lastChangeLine(row("a", null), baby, boot(), "me")).toBe("A former member logged the last one");
     expect(lastChangeLine(row("a", "me", { space_id: personal }), { space_id: personal }, boot(), "me")).toBe("");
     expect(lastChangeLine(undefined, {}, boot(), "me")).toBe("");
     expect(lastChangeLine(row("a", "them"), baby, { ...boot(), spaces: undefined }, "me")).toBe("");
