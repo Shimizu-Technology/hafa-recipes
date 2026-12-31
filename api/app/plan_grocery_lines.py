@@ -242,18 +242,39 @@ def _readable(amount):
     return f"{float(amount):.2f}".rstrip("0").rstrip(".")
 
 
-def _title(item):
+def _title(title):
     """A recipe's name as a share writes it, on one line and without the mark between shares."""
-    return " ".join(str(item["recipe_title"] or "").replace("·", "-").split()) or "a recipe"
+    return " ".join(str(title or "").replace("·", "-").split()) or "a recipe"
+
+
+def recipe_name(title):
+    """What makes two copies one recipe to a shopper: a saved recipe and the one it came from have the same name."""
+    return _title(title).casefold()
+
+
+def _recipes(line, items):
+    """The recipes a line is for: (ids, names, amounts). One recipe can have two copies or two names."""
+    recipes = []
+    for item in (items[i] for i in line["items"]):
+        found = ({str(item["recipe_id"])}, {recipe_name(item["recipe_title"])}, [item["quantity"]])
+        apart = []
+        for recipe in recipes:
+            if recipe[0] & found[0] or recipe[1] & found[1]:
+                found = (recipe[0] | found[0], recipe[1] | found[1], recipe[2] + found[2])
+            else:
+                apart.append(recipe)
+        recipes = [*apart, found]
+    return recipes
 
 
 def _shares(line, items):
     """What each recipe needs of a line, as "1 1/2 lb for Kelaguen"."""
     needed = {}
     for item in (items[i] for i in line["items"]):
-        needed.setdefault(_title(item), []).append(item["quantity"])
+        title = _title(item["recipe_title"])
+        needed.setdefault(title.casefold(), (title, []))[1].append(item["quantity"])
     shares = []
-    for title, amounts in needed.items():
+    for title, amounts in needed.values():
         total, apart = _total(amount for amount in amounts if amount is not None)
         words = " + ".join(([_readable(total)] if total is not None else []) + apart)
         unit = f" {line['unit']}" if words and line["unit"] else ""
@@ -281,7 +302,7 @@ def list_rows(items):
             for key in ("name", "quantity", "unit", "notes", "recipe_id", "recipe_title")
         }
         if len(joined) > 1:
-            shared = len(line["sources"]) > 1
+            shared = len(_recipes(line, items)) > 1
             # A sum stays a plain number, so it can still be edited, converted and moved to the pantry.
             amounts = ([line["quantity"]] if line["quantity"] else []) + line["apart"]
             unit = f" {line['unit']}" if line["unit"] else ""
@@ -322,7 +343,7 @@ def _read_shares(item):
                 total = (total or 0) + parse_plan_quantity(amount)
             except (ValueError, ZeroDivisionError):
                 return {}
-        found.setdefault(match[3], []).append(amount)
+        found.setdefault(recipe_name(match[3]), []).append(amount)
     if total is not None:
         have, _ = _total([item.quantity] if item.quantity else [])
         # Someone lowered the amount: what's left can't be shared out again.
@@ -352,9 +373,9 @@ def lines_on_list(lines, items, grocery_items):
     own, shared, waiting = {}, {}, set()
     for item in grocery_items:
         key = (shopping_key(item.name), _unit_key(item.unit))
-        waiting.add((*key, item.quantity, item.notes, str(item.recipe_id or ""), item.recipe_title))
+        waiting.add((*key, item.quantity, item.notes, item.recipe_title))
         if item.recipe_id:
-            own.setdefault((*key, str(item.recipe_id)), []).append(item.quantity)
+            own.setdefault(key, []).append(item)
         elif item.recipe_title == SHARED_TITLE:
             for title, amounts in _read_shares(item).items():
                 shared.setdefault((*key, title), []).extend(amounts)
@@ -364,11 +385,6 @@ def lines_on_list(lines, items, grocery_items):
         if not name or name not in names:
             continue
         key = (name, _unit_key(line["unit"]))
-        needed, titles = {}, {}
-        for item in (items[i] for i in line["items"]):
-            recipe = str(item["recipe_id"])
-            needed.setdefault(recipe, []).append(item["quantity"])
-            titles.setdefault(_title(item), set()).add(recipe)
         # The very row this line would add.
         same = (
             len(line["items"]) > 1
@@ -376,7 +392,6 @@ def lines_on_list(lines, items, grocery_items):
                 *key,
                 row["quantity"],
                 row["notes"],
-                str(row["recipe_id"] or ""),
                 row["recipe_title"],
             )
             in waiting
@@ -388,16 +403,15 @@ def lines_on_list(lines, items, grocery_items):
                 or all(
                     _covered(
                         amounts,
-                        own.get((*key, recipe), []),
                         [
-                            amount
-                            for title, recipes in titles.items()
-                            # Two recipes with one name can't be told apart.
-                            if recipes == {recipe}
-                            for amount in shared.get((*key, title), [])
+                            item.quantity
+                            for item in own.get(key, [])
+                            if str(item.recipe_id) in ids
+                            or recipe_name(item.recipe_title) in titles
                         ],
+                        [amount for title in titles for amount in shared.get((*key, title), [])],
                     )
-                    for recipe, amounts in needed.items()
+                    for ids, titles, amounts in _recipes(line, items)
                 ),
             }
         )

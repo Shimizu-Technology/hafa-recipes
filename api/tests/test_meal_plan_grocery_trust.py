@@ -50,6 +50,10 @@ class _Session:
 
     async def execute(self, statement):
         if statement.column_descriptions[0]["entity"] is GroceryItem:
+            if len(statement.column_descriptions) == 2:  # The groups already on the list.
+                return _Result(
+                    [(item.recipe_title, item.recipe_id) for item in self.listed if item.recipe_id]
+                )
             return _Result(self.listed)
         return _Result(self.entries)
 
@@ -581,18 +585,44 @@ def test_what_a_recipe_says_about_an_ingredient_is_never_an_amount():
     assert not _again(oil, oil * 2)
 
 
-def test_recipes_are_told_apart_by_what_they_are_not_by_name():
+def test_one_recipe_with_two_names_or_two_copies_counts_once():
     monday, renamed = _item("1", "Old", "r1"), _item("1", "New", "r1")
     assert not _again([monday], [monday, renamed])
     assert _again([monday, renamed], [monday, renamed])
-    # Two recipes both called Pasta.
-    assert not _again(
-        [_item("2", "Pasta", "r1")], [_item("1", "Pasta", "r1"), _item("1", "Pasta", "r3")]
-    )
+    # Their own copy and the one it came from.
+    mine, original = _item("1", "Red Rice", "r1"), _item("1", "red  rice", "r3")
+    assert not _again([mine], [mine, original])
+    assert _again([mine, original], [original])
+    (row,) = list_rows([mine, original])
+    assert (row["recipe_title"], row["quantity"], row["notes"]) == ("Red Rice", "2", None)
     # The marks between shares, inside a name.
     dotted = [_item("1", "Pork · Rice"), _item("1", "Beans for\nSoup")]
     assert _again(dotted, dotted[:1]) and _again(dotted, dotted[1:])
     assert not _again(dotted, [_item("1", "Pork")])
+
+
+@pytest.mark.asyncio
+async def test_another_copy_of_a_recipe_joins_its_group_on_the_list(monkeypatch):
+    """Two copies of Red Rice in the plan, and one of them already on the list (Neon, round 2)."""
+    copy, title = uuid4(), "CHamoru Red Rice"
+    rice = [{"name": n, "quantity": "2", "unit": "cup"} for n in ("rice", "oil", "salt", "achiote")]
+    meals = [
+        (copy, title, [*rice, {"name": "garlic", "quantity": "1", "unit": None}]),
+        (RECIPE_A, title, rice),
+        (RECIPE_B, "Kelaguen", rice[2:3]),
+    ]
+    waiting = [
+        _listed("Medium-grain rice", RECIPE_A, "3", "cups", title),
+        _listed("achiote", RECIPE_A, "2", "cup", title),
+    ]
+    rows, preview = await _added(monkeypatch, meals, waiting)
+    assert len(rows) == len(preview["lines"]) == 5
+    assert {(r.recipe_id, r.recipe_title) for r in rows} == {
+        (RECIPE_A, title),
+        (None, SHARED_TITLE),
+    }
+    assert [(r.name, r.quantity) for r in rows if r.recipe_id is None] == [("salt", "6")]
+    assert (await _added(monkeypatch, meals, [*waiting, *rows]))[0] == []
 
 
 def test_a_long_note_fits_its_column():

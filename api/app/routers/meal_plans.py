@@ -19,7 +19,7 @@ from app.models.grocery import GroceryItem, GroceryMutationReceipt
 from app.models.meal_plan import MealPlanEntry
 from app.models.recipe import Recipe
 from app.moderation import accessible_recipe_conditions, is_publicly_viewable
-from app.plan_grocery_lines import lines_on_list, list_rows, shopping_lines
+from app.plan_grocery_lines import lines_on_list, list_rows, recipe_name, shopping_lines
 from app.plan_quantities import format_plan_quantity, parse_plan_quantity, scaled_plan_quantity
 from app.plan_schema import (
     load_planned_servings,
@@ -595,6 +595,14 @@ async def add_plan_to_grocery(request: AddToGroceryRequest, db: AsyncSession = D
         db.add(GroceryMutationReceipt(list_id=grocery_list.id, mutation_id=request.mutation_id,
             actor_user_id=user.id, operation="add", request_hash=request_hash))
     from_plan = {"added_from_plan": True} if await supports_grocery_measure(db) else {}
+    if request.skip is not None:
+        # The list groups by recipe id, so another copy of a recipe joins the group that's there.
+        groups = {recipe_name(title): recipe_id for title, recipe_id in (await db.execute(
+            select(GroceryItem.recipe_title, GroceryItem.recipe_id).where(GroceryItem.list_id == grocery_list.id, GroceryItem.archived.is_(False),
+                GroceryItem.recipe_id.is_not(None)).order_by(GroceryItem.created_at.desc(), GroceryItem.id))).all()}
+        for item in rows:
+            if item["recipe_id"]:
+                item["recipe_id"] = str(groups.setdefault(recipe_name(item["recipe_title"]), item["recipe_id"]))
     for item in rows:
         db.add(GroceryItem(user_id=user.id, list_id=grocery_list.id, checked=False, added_by_name=user.display_name,
             **from_plan, **{key: UUID(value) if key == "recipe_id" and value else value for key, value in item.items() if key != "unscaled"}))
