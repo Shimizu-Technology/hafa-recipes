@@ -82,13 +82,24 @@ it("suggests the other side after a one-sided breastfeed and keeps bottle detail
   expect(nextFeed()).toEqual({ method: "breast", side: "both" });
 });
 
-it("omits missing or invalid awake facts without dangling separators", () => {
+it("omits missing or invalid sleep times without dangling separators", () => {
+  const clock = new Date(at(20, 15)).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
   expect(sleepGlanceDetail({ lastSleep: row("sleep", at(20, 13), { end_at: "invalid" }) }, now)).toBe("Sleep recorded");
-  expect(sleepGlanceDetail({ lastSleep: row("sleep", "invalid", { end_at: at(20, 15) }) }, now)).toBe("Woke 3 h 30 min ago");
+  expect(sleepGlanceDetail({ lastSleep: row("sleep", "invalid", { end_at: at(20, 15) }) }, now)).toBe(`Last sleep ended ${clock}`);
   expect(sleepGlanceDetail({ lastSleep: row("sleep", at(20, 13)) }, now)).toBe("Sleep recorded");
-  expect(sleepGlanceDetail({ lastSleep: row("sleep", at(20, 13), { end_at: at(20, 15) }) }, now)).toBe("Woke 3 h 30 min ago · Last sleep 2 h");
-  expect(sleepGlanceDetail({ openSleep: row("sleep", at(20, 17)) }, now)).toBe("1 h 30 min");
+  expect(sleepGlanceDetail({ lastSleep: row("sleep", at(20, 13), { end_at: at(20, 15) }) }, now)).toBe(`Last sleep ended ${clock} · 2\u00A0h`);
+  expect(sleepGlanceDetail({ openSleep: row("sleep", at(20, 17)) }, now)).toBe("1\u00A0h 30\u00A0min");
   expect(sleepGlanceDetail({}, now)).toBe("Log sleep or review your care history.");
+});
+
+it("says when the last sleep ended on the family's clock, with the day when it wasn't today", () => {
+  const guam = "Pacific/Guam", moment = new Date("2026-11-04T00:30:00Z"); // 10:30 AM Nov 4 in Guam.
+  const sameDay = row("sleep", "2026-11-03T13:06:00Z", { end_at: "2026-11-03T14:26:00Z" }); // 11:06 PM Nov 3 to 12:26 AM Nov 4 in Guam.
+  expect(sleepGlanceDetail({ lastSleep: sameDay }, moment, guam).replace(/\u00A0|\u202F/g, " ")).toBe("Last sleep ended 12:26 AM · 1 h 20 min");
+  const yesterday = row("sleep", "2026-11-03T08:00:00Z", { end_at: "2026-11-03T09:30:00Z" }); // 6:00 PM to 7:30 PM Nov 3 in Guam.
+  expect(sleepGlanceDetail({ lastSleep: yesterday }, moment, guam).replace(/\u00A0|\u202F/g, " ")).toBe("Last sleep ended Yesterday 7:30 PM · 1 h 30 min");
+  const earlier = row("sleep", "2026-11-01T00:00:00Z", { end_at: "2026-11-01T02:00:00Z" }); // Nov 1 in Guam.
+  expect(sleepGlanceDetail({ lastSleep: earlier }, moment, guam).replace(/\u00A0|\u202F/g, " ")).toMatch(/^Last sleep ended Nov 1, 12:00 PM · 2 h$/);
 });
 
 const breastfeed = (id: string, occurred_at: string, data: BabyRecord["data"], child_id = "baby") =>

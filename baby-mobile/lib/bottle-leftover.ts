@@ -9,7 +9,7 @@
  * The hour says what's safe, not what happened (Leon, Dec 30): the rest of a bottle given after it is still that bottle,
  * so it links to it, takes from it, counts as one bottle, and never starts a new hour.
  */
-import { ozToMl } from "./care-format";
+import { nbsp, ozToMl } from "./care-format";
 import { newestFirst } from "./feed-reducer";
 import type { BabyRecord, BottleSize, RecordData } from "./models";
 
@@ -155,13 +155,13 @@ export function othersBottle(feed: Pick<Row, "data" | "child_id">, records: read
   return !!feed.data.from_bottle && !!whose && whose.child_id !== feed.child_id;
 }
 
-export const amountWords = (amount: number, unit: BottleSize["unit"]) => `${Number(amount.toFixed(2))} ${unit === "oz" ? "oz" : "mL"}`;
+export const amountWords = (amount: number, unit: BottleSize["unit"]) => `${Number(amount.toFixed(2))}${nbsp}${unit === "oz" ? "oz" : "mL"}`;
 const minutesLeft = (left: BottleLeftover) => Math.max(1, Math.ceil(left.msLeft / 60_000));
 
 /** "Bottle good for 42 min · 25 mL left". Whole minutes, rounded up, so it never says 0 while it's still good. */
 export function leftoverLine(left: BottleLeftover) {
   return left.expired ? `Bottle past 1 hour · Toss the ${amountWords(left.amount, left.unit)} left`
-    : `Bottle good for ${minutesLeft(left)} min · ${amountWords(left.amount, left.unit)} left`;
+    : `Bottle good for ${minutesLeft(left)}${nbsp}min · ${amountWords(left.amount, left.unit)} left`;
 }
 
 /** For VoiceOver, read when she reaches it rather than every tick. */
@@ -174,4 +174,4 @@ export function leftoverSpoken(left: BottleLeftover) {
 }
 
 /** The longest the line can be, to hold its room, so the card never changes height as it ticks or goes (UI-07). */
-export const leftoverRoom = "Bottle past 1 hour · Toss the 999.99 mL left";
+export const leftoverRoom = `Bottle past 1 hour · Toss the 999.99${nbsp}mL left`;

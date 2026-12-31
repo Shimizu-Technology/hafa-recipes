@@ -26,7 +26,7 @@ describe("while you were away", () => {
     const [kami, ...rest] = awaySummary(night, "baby", since, until, boot(), "me");
     expect(rest).toEqual([]);
     expect(kami).toMatchObject({ id: "them", name: "Kami" });
-    expect(awayWords(kami)).toBe("2 feeds, 3 diapers (2 poos), 1 sleep (1 h 50 min), Vitamin D");
+    expect(awayWords(kami)).toBe("2 feeds, 3 diapers (2 poos), 1 sleep (1\u00A0h 50\u00A0min), Vitamin D");
     expect(awayLast(kami, new Date(until), "UTC")).toMatch(/^Last at 12:10\sPM$/);
     expect(awaySince(since, new Date(until), "UTC")).toMatch(/^Since 7:40\sAM$/);
   });
@@ -51,7 +51,7 @@ describe("while you were away", () => {
   it("gives each person their own line", () => {
     const people = awaySummary([...night, log("diaper", "2026-12-20T10:00:00.000Z", { type: "wet" }, { created_by: "grandma" })], "baby", since, until,
       { ...boot(), people: { me: "Leon", them: "Kami", grandma: "Lola" } }, "me");
-    expect(people.map((person) => [person.name, awayWords(person)])).toEqual([["Kami", "2 feeds, 3 diapers (2 poos), 1 sleep (1 h 50 min), Vitamin D"], ["Lola", "1 diaper"]]);
+    expect(people.map((person) => [person.name, awayWords(person)])).toEqual([["Kami", "2 feeds, 3 diapers (2 poos), 1 sleep (1\u00A0h 50\u00A0min), Vitamin D"], ["Lola", "1 diaper"]]);
   });
   it("names a medicine once however often it was given, as it was last typed, and a running sleep without a length", () => {
     const rows = [log("medicine", "2026-12-20T08:00:00.000Z", { name: "Vitamin D" } as never), log("medicine", "2026-12-20T09:00:00.000Z", { name: "vitamin d" } as never), log("sleep", "2026-12-20T12:00:00.000Z")];

@@ -168,7 +168,7 @@ it("shows active totals in feeding history, including both left segments around 
   mock.params = { id: "feed" };
   await mount(<RecordDetail />);
   const words = renderer!.root.findAll(n => typeof n.props.children === "string").map(n => n.props.children);
-  expect(words).toEqual(expect.arrayContaining(["Breastfeeding · Both sides · 9 min", "Left 05:00 · Right 04:00"]));
+  expect(words).toEqual(expect.arrayContaining(["Breastfeeding · Both sides · 9\u00A0min", "Left 05:00 · Right 04:00"]));
 });
 it("reads a sleep's times on the family's clock, as Tracker does", async () => {
   const sleep = { ...row("nap", "sleep"), data: { end_at: "2026-10-30T01:00:00Z" } };
@@ -661,7 +661,7 @@ it("shows completed sleep start, end and duration with rounded numeric text", as
   await mount(<RecordDetail />);
   expect(renderer!.root.findByType(Screen).props.numericSubtitle).toBe(true);
   const text = renderer!.root.findAllByType("Text" as React.ElementType);
-  const duration = text.find(t => t.props.children === "1 h 30 min")!;
+  const duration = text.find(t => t.props.children === "1\u00A0h 30\u00A0min")!;
   expect(duration.props.style.fontVariant).toEqual(["tabular-nums"]);
   expect(text.some(t => JSON.stringify(t.props.children).includes("Started"))).toBe(true);
   expect(text.some(t => JSON.stringify(t.props.children).includes("Ended"))).toBe(true);

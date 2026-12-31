@@ -446,7 +446,7 @@ it("opens on today with a summary, the quick log and everything in order, newest
   // The tab's Help is the tab header's, so the page adds none of its own.
   expect(renderer!.root.findAll((n) => String(n.type) === "CareActions")).toHaveLength(0);
   expect(copy()).toContain("Today");
-  expect(copy()).toContain("1 feed · 1 pee · 0 poo · 0h sleep");
+  expect(copy()).toContain("1 feed · 1 pee · 0 poo · 0\u00A0min sleep");
   // One day's list, named so it isn't read as Care logs, the page of every day (#909).
   expect(copy()).toContain("Logs for this day");
   expect(copy()).not.toContain("Everything, in order");
@@ -472,7 +472,7 @@ it("reaches any recent day in one tap, and steps by day, with a way back to toda
   const monday = targets().find((n) => String(n.props.accessibilityLabel).includes("November 2"))!;
   expect(monday.props.accessibilityLabel).toContain("has entries");
   await act(async () => monday.props.onPress());
-  expect(copy()).toContain("0 feeds · 1 pee · 0 poo · 0h sleep");
+  expect(copy()).toContain("0 feeds · 1 pee · 0 poo · 0\u00A0min sleep");
   expect(titles().join(" ")).toContain("Diaper · Pee");
   expect(mock.requests.filter((r) => r.occurred_from).at(-1)).toMatchObject({ poll: false });
   await act(async () => target("Day before")!.props.onPress());
@@ -883,21 +883,21 @@ it("counts on the day's line only what has a button, and says nothing before the
   mock.summary = { "2026-11-04": { date: "2026-11-04", feeding: { count: 4 }, diapers: { count: 3, pee: 2, poo: 1, dry: 0 }, sleep: { total_minutes: 300 }, dots: ["feeding"] } };
   mock.baby.state.bootstrap.children = [{ id: "baby", name: "Mia", revision: 1, birth_date: "2026-10-25", details: { tracking: { diaper: false } } }];
   await mount();
-  expect(copy()).toContain("4 feeds · 5h sleep");
+  expect(copy()).toContain("4 feeds · 5\u00A0h sleep");
   expect(copy()).not.toContain("2 pee");
   await act(async () => renderer!.unmount()); renderer = undefined;
   mock.baby.state.bootstrap.children = [{ id: "baby", name: "Mia", revision: 1, due_date: "2026-12-10" }];
   await mount();
   await act(async () => target("Day")?.props.onPress());
   expect(copy()).not.toContain("feeds");
-  expect(copy()).not.toContain("0h sleep");
+  expect(copy()).not.toContain("0\u00A0min sleep");
 });
 
 it("takes the day's line from the API, so a sleep still going adds nothing and one over midnight counts", async () => {
   mock.care = [row("open", "sleep", "2026-11-03T20:00:00.000Z")];
   mock.summary = { "2026-11-04": { date: "2026-11-04", feeding: { count: 4 }, diapers: { count: 3, pee: 2, poo: 1, dry: 0 }, sleep: { total_minutes: 300 }, dots: ["feeding"] }, "2026-11-02": { date: "2026-11-02", feeding: { count: 0 }, diapers: { count: 0, pee: 0, poo: 0, dry: 0 }, sleep: { total_minutes: 60 }, dots: ["sleep"] } };
   await mount();
-  expect(copy()).toContain("4 feeds · 2 pee · 1 poo · 5h sleep");
+  expect(copy()).toContain("4 feeds · 2 pee · 1 poo · 5\u00A0h sleep");
   expect(targets().find((n) => String(n.props.accessibilityLabel).includes("November 2"))!.props.accessibilityLabel).toContain("has entries");
 });
 

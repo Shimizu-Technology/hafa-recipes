@@ -753,7 +753,7 @@ it("leaves the top inset to offline mode's banner, except in a modal, which stil
 it("says who logged the last feed when it's given a name, and nothing when it isn't", async () => {
   const now = new Date("2026-10-31T06:00:00Z"),
     feed = optimisticRecord({ id: "feed", kind: "feeding", child_id: "baby", title: "Feed", body: "", occurred_at: "2026-10-31T05:00:00Z", data: { method: "bottle", amount: 3, unit: "oz" } });
-  const detail = () => renderer!.root.findAllByType("Text" as React.ElementType).map(t => String(t.props.children)).find(text => text.startsWith("Bottle · 3 oz · "));
+  const detail = () => renderer!.root.findAllByType("Text" as React.ElementType).map(t => String(t.props.children)).find(text => text.startsWith("Bottle · 3\u00A0oz · "));
   await mount(<CareGlance child={{ id: "baby", name: "Isla", revision: 1 }} rows={[feed]} now={now} whoLogged={() => "Leon"} />);
   expect(detail()).toMatch(/ · Leon$/);
   expect(renderer!.root.findByType("AnimatedPressable" as React.ElementType).props.accessibilityLabel).toMatch(/Leon\.$/);
@@ -772,10 +772,29 @@ it.each([1, 3.1])("keeps the feed number on one line at scale %s while preservin
   expect(number.props.adjustsFontSizeToFit).toBe(true);
   expect(number.props.numberOfLines).toBe(1);
   expect(number.props.style.fontSize).toBe(44);
-  const detail = texts.find(t => String(t.props.children).startsWith("Left · 15 min · "))!;
+  const detail = texts.find(t => String(t.props.children).startsWith("Left · 15\u00A0min · "))!;
   expect(detail.props.maxFontSizeMultiplier).toBe(0);
   await act(async () => renderer!.root.findByType("AnimatedPressable" as React.ElementType).props.onPress());
   expect(mock.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: "feed" } });
+});
+
+it("formats time since last feed in the same exact-to-the-minute duration format", async () => {
+  const now = new Date("2026-10-31T06:00:00Z"),
+    feedAt = (minutesAgo: number) => optimisticRecord({ id: "feed", kind: "feeding", child_id: "baby", title: "Feed", body: "",
+      occurred_at: new Date(now.getTime() - minutesAgo * 60_000).toISOString(), data: { method: "bottle", amount: 3, unit: "oz" } });
+  const shownNumber = () => {
+    const num = renderer!.root.findAllByType("Text" as React.ElementType).find(t => t.props.maxFontSizeMultiplier === 1.4)!;
+    const flatten = (node: any): string => typeof node === "string" ? node : Array.isArray(node) ? node.map(flatten).join("") : node?.children ? flatten(node.children) : "";
+    return flatten(num.children);
+  };
+  await mount(<CareGlance child={{ id: "baby", name: "Juniper", revision: 1 }} rows={[feedAt(75)]} now={now} />);
+  expect(shownNumber()).toBe("1\u00A0h 15\u00A0min ago");
+  await mount(<CareGlance child={{ id: "baby", name: "Juniper", revision: 1 }} rows={[feedAt(45)]} now={now} />);
+  expect(shownNumber()).toBe("45\u00A0min ago");
+  await mount(<CareGlance child={{ id: "baby", name: "Juniper", revision: 1 }} rows={[feedAt(120)]} now={now} />);
+  expect(shownNumber()).toBe("2\u00A0h ago");
+  await mount(<CareGlance child={{ id: "baby", name: "Juniper", revision: 1 }} rows={[feedAt(2880)]} now={now} />);
+  expect(shownNumber()).toBe("2\u00A0days ago");
 });
 
 it("draws its own Soft search field instead of UIKit's grey one, and clears it from the field", async () => {

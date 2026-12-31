@@ -149,7 +149,14 @@ const maxCustomDays = 92;
 /** "based on 6 logged days of 7". A day with nothing logged isn't a zero, so it's never in an average. */
 export const basedOn = (logged: number, total: number) => `based on ${logged} logged day${logged === 1 ? "" : "s"} of ${total}`;
 /** What an average rests on. Before any finished day has a log, there's nothing yet to rest it on. */
-export const averageNote = (logged: number, total: number) => (logged ? basedOn(logged, total) : "starts after a full day is logged");
+export function averageNote(logged: number, total: number, partial = false) {
+  if (!logged) return "starts after a full day is logged";
+  if (!partial) return basedOn(logged, total);
+  const days = logged === total ? `${logged} ${logged === 1 ? "day" : "days"}` : `${logged} of ${total} days`;
+  return `avg without today (${days})`;
+}
+/** Expands "avg" for VoiceOver while keeping the visible line short on a 390pt phone. */
+export const spokenAverageNote = (text: string) => text.replace(/^avg\b/, "average");
 
 const andList = (names: readonly string[]) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0] ?? "");
 /** What Stats adds up, in words, for the ones with a button. */
@@ -226,6 +233,37 @@ export function splitAtMidnight(day: StatsDay, timeZone?: string | null, records
     if (row && Number.isFinite(stop)) return time(row.occurred_at) < start || stop > end;
     return time(span.from) <= start || time(span.to) >= end;
   });
+}
+
+/**
+ * Longest sleep for a single day: the whole sleep's length when this phone holds every midnight-crossing record,
+ * and otherwise the API's clipped length flagged so the label can honestly say "longest today".
+ */
+export function longestSleep(stats: CareStats, single: boolean, timeZone?: string | null, records: readonly { id: string; occurred_at: string; data?: { end_at?: unknown } }[] = []) {
+  const reported = stats.sleep.longest_minutes;
+  if (!single || reported <= 0 || !stats.days[0]) return { minutes: reported, clipped: false };
+  const day = stats.days[0], spans = day.sleep.spans ?? [];
+  if (!spans.length) return { minutes: reported, clipped: false };
+  const { from, to } = dayRange(day.date, timeZone), start = time(from), end = time(to),
+    byId = new Map(records.map((row) => [row.id, row])), intervals: [number, number][] = [];
+  for (const span of spans) {
+    const a = time(span.from), b = time(span.to), edge = a <= start || b >= end,
+      row = byId.get(span.record_id), began = row ? time(row.occurred_at) : NaN,
+      stop = typeof row?.data?.end_at === "string" ? time(row.data.end_at) : NaN;
+    if (row && Number.isFinite(began) && Number.isFinite(stop) && stop > began) intervals.push([began, stop]);
+    else if (edge) return { minutes: reported, clipped: true };
+    else if (Number.isFinite(a) && Number.isFinite(b) && b > a) intervals.push([a, b]);
+  }
+  // Merge overlapping sleeps as the API does so a night logged twice still gives one stretch.
+  intervals.sort((x, y) => x[0] - y[0]);
+  const merged: [number, number][] = [];
+  for (const [a, b] of intervals) {
+    const last = merged.at(-1);
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else merged.push([a, b]);
+  }
+  const whole = merged.reduce((best, [a, b]) => Math.max(best, (b - a) / 60_000), 0);
+  return { minutes: Math.max(reported, whole), clipped: false };
 }
 
 /**
