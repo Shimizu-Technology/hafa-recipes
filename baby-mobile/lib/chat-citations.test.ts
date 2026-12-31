@@ -17,11 +17,11 @@ describe("citation previews", () => {
   it("drops the repeated title and stored care data from older conversations", () => {
     expect(citationExcerpt({ id: one, title: "Feeding", excerpt:
       'Feeding\n{"side": "left", "unit": null, "amount": null, "method": "breast", "duration_minutes": 15.0}' }))
-      .toBe("Breastfeeding · Left side · 15 min");
+      .toBe("Breastfeeding · Left side · 15\u00A0min");
     expect(citationExcerpt({ id: one, title: "Diaper", excerpt: 'Diaper\n{"type": "wet"}' })).toBe("Diaper · Pee");
     expect(citationExcerpt({ id: one, title: "Sleep", excerpt: "Sleep\n{}", kind: "sleep" })).toBe("Sleep in progress");
     expect(citationExcerpt({ id: one, title: "Feeding", excerpt: 'Feeding\n{\n  "method": "bottle",\n  "amount": 4,\n  "unit": "oz"\n}\nAfter nap' }))
-      .toBe("Bottle · 4 oz\nAfter nap");
+      .toBe("Bottle · 4\u00A0oz\nAfter nap");
   });
   it("keeps ordinary note text and unknown braces intact", () => {
     expect(citationExcerpt({ id: one, title: "First call", excerpt: "First call\n\nFeed every 2 to 3 hours." }))

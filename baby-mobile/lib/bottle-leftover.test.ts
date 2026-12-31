@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bottleFits, bottleGoodFor, bottleInHand, bottleLeftover, bottleFinder, earlierBottles, expiredShowsFor, formulaAdditions, leftAfter, leftoverAt, leftoverLine, leftoverRoom, leftoverSpoken, sameBottleFor, sourceStart } from "./bottle-leftover";
+import { amountWords, bottleFits, bottleGoodFor, bottleInHand, bottleLeftover, bottleFinder, earlierBottles, expiredShowsFor, formulaAdditions, leftAfter, leftoverAt, leftoverLine, leftoverRoom, leftoverSpoken, sameBottleFor, sourceStart } from "./bottle-leftover";
 import type { BabyRecord, RecordData } from "./models";
 
 const start = Date.parse("2026-12-19T10:00:00Z"), minute = 60_000;
@@ -16,17 +16,17 @@ describe("bottleLeftover", () => {
   it("is what was made less what she drank, good for an hour from the feed's start", () => {
     const left = bottleLeftover([formula(0, 35, "ml", made60)], after(18), "a")!;
     expect(left).toMatchObject({ amount: 25, unit: "ml", expired: false, goodUntil: after(60).toISOString(), msLeft: 42 * minute });
-    expect(leftoverLine(left)).toBe("Bottle good for 42 min · 25 mL left");
+    expect(leftoverLine(left)).toBe("Bottle good for 42\u00A0min · 25\u00A0mL left");
     expect(leftoverSpoken(left)).toBe("Leftover bottle, 25 milliliters, good for 42 more minutes.");
   });
 
   it("is past the hour at exactly one hour, and gone half an hour after", () => {
     const rows = [formula(0, 35, "ml", made60)];
     expect(bottleLeftover(rows, new Date(start + bottleGoodFor - 1), "a")).toMatchObject({ expired: false, msLeft: 1 });
-    expect(leftoverLine(bottleLeftover(rows, new Date(start + bottleGoodFor - 1), "a")!)).toBe("Bottle good for 1 min · 25 mL left");
+    expect(leftoverLine(bottleLeftover(rows, new Date(start + bottleGoodFor - 1), "a")!)).toBe("Bottle good for 1\u00A0min · 25\u00A0mL left");
     const past = bottleLeftover(rows, new Date(start + bottleGoodFor), "a")!;
     expect(past).toMatchObject({ expired: true, msLeft: 0 });
-    expect(leftoverLine(past)).toBe("Bottle past 1 hour · Toss the 25 mL left");
+    expect(leftoverLine(past)).toBe("Bottle past 1 hour · Toss the 25\u00A0mL left");
     expect(leftoverSpoken(past)).toBe("Leftover bottle is past 1 hour. Toss the 25 milliliters left.");
     expect(bottleLeftover(rows, new Date(start + bottleGoodFor + expiredShowsFor - 1), "a")?.expired).toBe(true);
     expect(bottleLeftover(rows, new Date(start + bottleGoodFor + expiredShowsFor), "a")).toBeNull();
@@ -35,7 +35,7 @@ describe("bottleLeftover", () => {
   it("never shows more than the hour when a clock runs ahead, and nothing for a bottle backdated long ago", () => {
     // Logged on a phone a few minutes ahead: still the full hour, not 65 minutes.
     expect(bottleLeftover([formula(5, 35, "ml", made60)], after(0), "a")).toMatchObject({ msLeft: bottleGoodFor, expired: false });
-    expect(leftoverLine(bottleLeftover([formula(5, 35, "ml", made60)], after(0), "a")!)).toBe("Bottle good for 60 min · 25 mL left");
+    expect(leftoverLine(bottleLeftover([formula(5, 35, "ml", made60)], after(0), "a")!)).toBe("Bottle good for 60\u00A0min · 25\u00A0mL left");
     expect(bottleLeftover([formula(-120, 35, "ml", made60)], after(0), "a")).toBeNull();
   });
 
@@ -53,12 +53,12 @@ describe("bottleLeftover", () => {
   it("keeps a mL leftover's tenth, as amounts are logged, and says one in the singular", () => {
     const left = bottleLeftover([formula(0, 59.5, "ml", made60)], after(1), "a")!;
     expect(left.amount).toBe(0.5);
-    expect(leftoverLine(left)).toBe("Bottle good for 59 min · 0.5 mL left");
+    expect(leftoverLine(left)).toBe("Bottle good for 59\u00A0min · 0.5\u00A0mL left");
     expect(leftoverSpoken(bottleLeftover([formula(0, 59, "ml", made60)], after(1), "a")!)).toBe("Leftover bottle, 1 milliliter, good for 59 more minutes.");
     expect(leftoverSpoken(bottleLeftover([formula(0, 1, "oz", { made: { amount: 2, unit: "oz" } })], after(1), "a")!)).toBe("Leftover bottle, 1 ounce, good for 59 more minutes.");
     // The biggest leftover there can be still fits the line's room.
     const most = bottleLeftover([formula(0, 0.1, "ml", { made: { amount: 1000, unit: "ml" } })], after(61), "a")!;
-    expect(leftoverLine(most)).toBe("Bottle past 1 hour · Toss the 999.9 mL left");
+    expect(leftoverLine(most)).toBe("Bottle past 1 hour · Toss the 999.9\u00A0mL left");
     expect(leftoverLine(most).length).toBeLessThanOrEqual(leftoverRoom.length);
   });
 
@@ -67,7 +67,7 @@ describe("bottleLeftover", () => {
     expect(bottleLeftover(rows, after(1), "a")).toMatchObject({ amount: 30, unit: "ml" });
     const ounces = [formula(0, 30, "ml", { made: { amount: 4, unit: "oz" } })];
     expect(bottleLeftover(ounces, after(1), "a")).toMatchObject({ amount: 3, unit: "oz" });
-    expect(leftoverLine(bottleLeftover(ounces, after(1), "a")!)).toBe("Bottle good for 59 min · 3 oz left");
+    expect(leftoverLine(bottleLeftover(ounces, after(1), "a")!)).toBe("Bottle good for 59\u00A0min · 3\u00A0oz left");
     // An amount with no unit counts as mL, as the totals do.
     expect(bottleLeftover([feed(0, { method: "bottle", amount: 20, contents: "formula", ...made60 })], after(1), "a")?.amount).toBe(40);
   });
@@ -206,5 +206,12 @@ describe("the log's from-leftover choice", () => {
     expect(leftAfter({ amount: 60, unit: "ml" }, { amount: 1.5, unit: "oz" })).toBe(15);
     expect(leftAfter({ amount: 2, unit: "oz" }, { amount: 45, unit: "ml" })).toBe(0.5);
     expect(leftAfter({ amount: 60, unit: "ml" }, { amount: 90, unit: "ml" })).toBe(0);
+  });
+
+  it("keeps numbers tied to their units with a no-break space", () => {
+    expect(amountWords(3, "oz")).toBe("3\u00A0oz");
+    expect(amountWords(25, "ml")).toBe("25\u00A0mL");
+    const left = bottleLeftover([bottle], after(18), "a")!;
+    expect(leftoverLine(left)).toBe("Bottle good for 42\u00A0min · 25\u00A0mL left");
   });
 });

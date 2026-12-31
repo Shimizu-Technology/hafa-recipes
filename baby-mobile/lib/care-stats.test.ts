@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
-import { apiAverage, averageNote, basedOn, bottleSplit, customProblem, diaperColorsForDay, splitAtMidnight, diaperStack, bottlesUsed, feedingMix, perLoggedDay, statsNote, waitingEntries, wholePercents } from "./care-stats";
+import { apiAverage, averageNote, basedOn, bottleSplit, customProblem, diaperColorsForDay, splitAtMidnight, diaperStack, bottlesUsed, feedingMix, longestSleep, perLoggedDay, spokenAverageNote, statsNote, waitingEntries, wholePercents } from "./care-stats";
 import { answer, day } from "./care-stats-fixtures";
 
 const guam = "Pacific/Guam", now = new Date("2026-11-04T10:00:00Z"); // 8 PM on Nov 4 in Guam.
@@ -98,20 +98,20 @@ describe("formula and breast milk", () => {
   it("gives each a count and an amount in the range's unit, and the older bottles that don't say", () => {
     expect(bottleSplit(feeding(6, { formula: { count: 3, ml: 90, oz: 5.5 }, breast_milk: { count: 2, ml: 160, oz: 0 } }, { bottle_ml: 250, bottle_oz: 5.5 }))).toEqual({
       values: [3, 2, 1],
-      items: ["Formula 3 · about 255 mL (8.5 oz)", "Breast milk 2 · 160 mL", "Not marked 1"],
+      items: ["Formula 3 · about 255\u00A0mL (8.5\u00A0oz)", "Breast milk 2 · 160\u00A0mL", "Not marked 1"],
       spoken: "Formula 3 bottles, about 255 milliliters, or 8.5 ounces; Breast milk 2 bottles, 160 milliliters; 1 not marked",
     });
   });
   it("counts a formula bottle finished over two feeds once", () => {
     const shared = { ...feeding(4, { formula: { count: 2, bottles: 1, ml: 60, oz: 0 }, breast_milk: { count: 1, bottles: 1, ml: 60, oz: 0 } }, { bottle_ml: 150, bottle_oz: 0 }), bottles: 3 };
-    expect(bottleSplit(shared)).toEqual({ values: [1, 1, 1], items: ["Formula 1 · 60 mL", "Breast milk 1 · 60 mL", "Not marked 1"],
+    expect(bottleSplit(shared)).toEqual({ values: [1, 1, 1], items: ["Formula 1 · 60\u00A0mL", "Breast milk 1 · 60\u00A0mL", "Not marked 1"],
       spoken: "Formula 1 bottle, 60 milliliters; Breast milk 1 bottle, 60 milliliters; 1 not marked" });
   });
   it("puts a part logged only in the other unit into the range's unit, keeping what was logged in brackets", () => {
     expect(bottleSplit(feeding(2, { formula: { count: 1, ml: 0, oz: 4 }, breast_milk: { count: 1, ml: 0, oz: 4.5 } }, { bottle_ml: 0, bottle_oz: 8.5 }))?.items)
-      .toEqual(["Formula 1 · 4 oz", "Breast milk 1 · 4.5 oz"]);
+      .toEqual(["Formula 1 · 4\u00A0oz", "Breast milk 1 · 4.5\u00A0oz"]);
     expect(bottleSplit(feeding(3, { formula: { count: 2, ml: 300, oz: 0 }, breast_milk: { count: 1, ml: 0, oz: 2.5 } }, { bottle_ml: 300, bottle_oz: 2.5 }))?.items)
-      .toEqual(["Formula 2 · 300 mL", "Breast milk 1 · about 75 mL (2.5 oz)"]);
+      .toEqual(["Formula 2 · 300\u00A0mL", "Breast milk 1 · about 75\u00A0mL (2.5\u00A0oz)"]);
   });
   it("leaves out an amount nobody entered, and Not marked when every bottle says", () => {
     expect(bottleSplit(feeding(1, { formula: { count: 0, ml: 0, oz: 0 }, breast_milk: { count: 1, ml: 0, oz: 0 } }))?.items).toEqual(["Formula 0", "Breast milk 1"]);
@@ -162,6 +162,11 @@ it("averages over finished days with any of it logged, never today so far", () =
   expect(perLoggedDay(days, (one) => one.diapers.count > 0, (one) => one.diapers.pee)).toBe(6.5);
   expect(perLoggedDay(days.slice(3), (one) => one.diapers.count > 0, (one) => one.diapers.pee)).toBeNull();
   expect(averageNote(0, 3)).toBe("starts after a full day is logged");
+  expect(averageNote(6, 6, true)).toBe("avg without today (6 days)");
+  expect(averageNote(1, 1, true)).toBe("avg without today (1 day)");
+  expect(averageNote(2, 6, true)).toBe("avg without today (2 of 6 days)");
+  expect(spokenAverageNote(averageNote(2, 6, true))).toBe("average without today (2 of 6 days)");
+  expect(averageNote(0, 6, true)).toBe("starts after a full day is logged");
 });
 
 describe("feeding mix percents", () => {
@@ -203,6 +208,24 @@ describe("a sleep split at midnight", () => {
     // Without the record here, a span at the edge still counts, as before.
     expect(splitAtMidnight(touching, zone)).toBe(true);
     expect(splitAtMidnight(withSpans([{ record_id: "m", from: "2026-11-04T10:00:00Z", to: "2026-11-04T12:00:00Z" }]), zone)).toBe(false);
+  });
+  it("works out the whole longest sleep when the phone holds the crossing record, and flags clipped otherwise", () => {
+    const one = withSpans([{ record_id: "juniper-night", from: "2026-11-04T00:00:00Z", to: "2026-11-04T00:26:00Z" }]);
+    const stats = answer([one], "custom");
+    stats.sleep.longest_minutes = 26;
+    expect(longestSleep(stats, true, zone, [sleep("juniper-night", "2026-11-03T23:06:00Z", "2026-11-04T00:26:00Z")])).toEqual({ minutes: 80, clipped: false });
+    expect(longestSleep(stats, true, zone, [])).toEqual({ minutes: 26, clipped: true });
+    // A sleep that starts right at midnight isn't clipped once its record confirms it.
+    expect(longestSleep(stats, true, zone, [sleep("juniper-night", "2026-11-04T00:00:00Z", "2026-11-04T00:26:00Z")])).toEqual({ minutes: 26, clipped: false });
+    // An interior nap doesn't hide an unknown midnight-crossing sleep.
+    const two = withSpans([
+      { record_id: "juniper-night", from: "2026-11-04T00:00:00Z", to: "2026-11-04T00:26:00Z" },
+      { record_id: "juniper-nap", from: "2026-11-04T09:00:00Z", to: "2026-11-04T09:45:00Z" },
+    ]);
+    const both = answer([two], "custom");
+    both.sleep.longest_minutes = 45;
+    expect(longestSleep(both, true, zone, [sleep("juniper-night", "2026-11-03T23:06:00Z", "2026-11-04T00:26:00Z")])).toEqual({ minutes: 80, clipped: false });
+    expect(longestSleep(both, true, zone, [sleep("juniper-nap", "2026-11-04T09:00:00Z", "2026-11-04T09:45:00Z")])).toEqual({ minutes: 45, clipped: true });
   });
 });
 

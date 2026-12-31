@@ -49,7 +49,7 @@ describe("the newborn reference line", () => {
 describe("the page", () => {
   it("carries daily totals, the baby and the dates, and leaves out days with nothing logged", () => {
     const html = summaryHtml(page());
-    for (const text of ["Mia", "Born October 10, 2026", "November 3, 2026", "to November 5, 2026", "Pacific/Guam", "4 / 3 / 1", "4 oz", "8 h", "not a medical assessment"]) expect(html).toContain(text);
+    for (const text of ["Mia", "Born October 10, 2026", "November 3, 2026", "to November 5, 2026", "Pacific/Guam", "4 / 3 / 1", "4 oz", "8\u00A0h", "not a medical assessment"]) expect(html).toContain(text);
     expect(html).toContain("left out: 2 days of 3");
   });
   it("adds contractions and kicks only when there are some", () => {
@@ -113,7 +113,7 @@ describe("the page", () => {
     const html = summaryHtml(page({ stats: month }), lastSummaryLevel);
     expect(html).toContain("font-size:7.5pt");
     expect(html.match(/<td class="day">/g)).toHaveLength(31);
-    expect(html).toContain("<b>Longest gap between feeds:</b> 2 h");
+    expect(html).toContain("<b>Longest gap between feeds:</b> 2\u00A0h");
     expect(html).toContain("<b>Poo colors:</b> Yellow 62");
     expect(html).toContain("<b>Poo textures:</b> Other 62");
     expect(summaryHtml(page())).toContain("font-size:8.5pt");

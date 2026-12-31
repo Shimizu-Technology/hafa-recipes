@@ -6,20 +6,20 @@ const at = (day: number, hour: number, min = 0) => new Date(2026, 9, day, hour, 
 
 it("summarizes feeds with method, side, amount and duration and never shows empty values", () => {
   expect(careSummary("feeding", { method: "breast", side: "left", duration_minutes: 15 }, at(20, 18))).toBe(
-    "Breastfeeding · Left side · 15 min"
+    "Breastfeeding · Left side · 15\u00A0min"
   );
   expect(careSummary("feeding", { method: "bottle", amount: 4, unit: "oz", side: "left" }, at(20, 18))).toBe(
-    "Bottle · 4 oz"
+    "Bottle · 4\u00A0oz"
   );
   expect(careSummary("feeding", { method: "other", amount: null, duration_minutes: null }, at(20, 18))).toBe("Feeding");
-  expect(careSummary("feeding", { method: "bottle", amount: 90 }, at(20, 18))).toBe("Bottle · 90 mL");
+  expect(careSummary("feeding", { method: "bottle", amount: 90 }, at(20, 18))).toBe("Bottle · 90\u00A0mL");
 });
 
 it("shows open sleep as happening now and finished sleep as a duration", () => {
-  expect(careSummary("sleep", {}, at(20, 17, 48), now)).toBe("Sleeping now · 42 min");
+  expect(careSummary("sleep", {}, at(20, 17, 48), now)).toBe("Sleeping now · 42\u00A0min");
   expect(careSummary("sleep", {}, at(20, 18, 31), now)).toBe("Sleeping now · just started");
   expect(careSummary("sleep", {}, at(20, 21), now)).toMatch(/^Sleep starts /);
-  expect(careSummary("sleep", { end_at: at(20, 15, 20) }, at(20, 14), now)).toBe("Slept 1 h 20 min");
+  expect(careSummary("sleep", { end_at: at(20, 15, 20) }, at(20, 14), now)).toBe("Slept 1\u00A0h 20\u00A0min");
   expect(careSummary("sleep", {}, at(18, 9), now)).toMatch(/^Sleep not ended · started /);
   expect(careSummary("sleep", {}, "not a date", now)).toBe("Sleep in progress");
   expect(careSummary("sleep", { end_at: "bad" }, at(20, 14), now)).toBe("Sleep recorded");
@@ -27,7 +27,7 @@ it("shows open sleep as happening now and finished sleep as a duration", () => {
   expect(careSummary("diaper", { type: "both" }, at(20, 18))).toBe("Diaper · Pee and poo");
   expect(careSummary("diaper", { type: "dirty", color: "green" }, at(20, 18))).toBe("Diaper · Poo · Green");
   expect(careSummary("diaper", { type: "dirty", color: null }, at(20, 18))).toBe("Diaper · Poo");
-  expect(careSummary("feeding", { method: "bottle", contents: "formula", amount: 3, unit: "oz" }, at(20, 18))).toBe("Bottle · Formula · 3 oz");
+  expect(careSummary("feeding", { method: "bottle", contents: "formula", amount: 3, unit: "oz" }, at(20, 18))).toBe("Bottle · Formula · 3\u00A0oz");
   expect(careSummary("diaper", {}, at(20, 18))).toBe("Diaper");
 });
 
@@ -39,10 +39,10 @@ it("shows poo texture after colour and keeps an Other note in the care summary",
 });
 
 it("formats durations, relative and calendar times for quick scanning", () => {
-  expect(duration(-3)).toBe("0 min");
-  expect(duration(60)).toBe("1 h");
-  expect(duration(0.4)).toBe("under 1 min");
-  expect(timeAgo(at(20, 16, 20), now)).toBe("2 h 10 min ago");
+  expect(duration(-3)).toBe("0\u00A0min");
+  expect(duration(60)).toBe("1\u00A0h");
+  expect(duration(0.4)).toBe("under 1\u00A0min");
+  expect(timeAgo(at(20, 16, 20), now)).toBe("2\u00A0h 10\u00A0min ago");
   expect(timeAgo(at(20, 18, 30), now)).toBe("just now");
   // Compare against the host locale's own formatting so the tests pass in any locale.
   const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
@@ -130,39 +130,39 @@ it("leaves out what wasn't measured, and works out nothing for a unit it doesn't
 });
 
 it("writes a bottle total in one unit, the one used most, with the other in brackets", () => {
-  expect(bottleTotal({ ml: 2580, oz: 20 })).toEqual({ text: "about 3,180 mL (106 oz)", spoken: "about 3,180 milliliters, or 106 ounces", converted: true });
-  expect(bottleTotal({ ml: 60, oz: 18 })).toEqual({ text: "about 20 oz (600 mL)", spoken: "about 20 ounces, or 600 milliliters", converted: true });
+  expect(bottleTotal({ ml: 2580, oz: 20 })).toEqual({ text: "about 3,180\u00A0mL (106\u00A0oz)", spoken: "about 3,180 milliliters, or 106 ounces", converted: true });
+  expect(bottleTotal({ ml: 60, oz: 18 })).toEqual({ text: "about 20\u00A0oz (600\u00A0mL)", spoken: "about 20 ounces, or 600 milliliters", converted: true });
   expect(bottleUnit({ ml: 2580, oz: 20 })).toBe("mL");
   expect(bottleUnit({ ml: 60, oz: 18 })).toBe("oz");
   expect(bottleUnit({ ml: 30, oz: 1 })).toBe("mL");
 });
 it("keeps a newborn's tenth of a mL as logged, and ties mL and oz in whole tenths", () => {
-  expect(bottleTotal({ ml: 2.5, oz: 0 })).toEqual({ text: "2.5 mL", spoken: "2.5 milliliters", converted: false });
-  expect(bottleTotal({ ml: 0.4, oz: 0 })?.text).toBe("0.4 mL");
-  expect(bottleTotal({ ml: 2.5, oz: 0 }, "oz")?.text).toBe("about 0.1 oz (2.5 mL)");
-  expect(bottleTotal({ ml: 1234.5, oz: 0 })?.text).toBe("1,234.5 mL");
+  expect(bottleTotal({ ml: 2.5, oz: 0 })).toEqual({ text: "2.5\u00A0mL", spoken: "2.5 milliliters", converted: false });
+  expect(bottleTotal({ ml: 0.4, oz: 0 })?.text).toBe("0.4\u00A0mL");
+  expect(bottleTotal({ ml: 2.5, oz: 0 }, "oz")?.text).toBe("about 0.1\u00A0oz (2.5\u00A0mL)");
+  expect(bottleTotal({ ml: 1234.5, oz: 0 })?.text).toBe("1,234.5\u00A0mL");
   // Converted mL stay whole.
-  expect(bottleTotal({ ml: 0, oz: 3.3 }, "mL")?.text).toBe("about 99 mL (3.3 oz)");
+  expect(bottleTotal({ ml: 0, oz: 3.3 }, "mL")?.text).toBe("about 99\u00A0mL (3.3\u00A0oz)");
   // Some milk never reads as 0 after converting.
-  expect(bottleTotal({ ml: 1.4, oz: 0 }, "oz")?.text).toBe("about 0.1 oz (1.4 mL)");
-  expect(bottleTotal({ ml: 0.1, oz: 0.01 }, "mL")?.text).toBe("about 1 mL (0.1 oz)");
+  expect(bottleTotal({ ml: 1.4, oz: 0 }, "oz")?.text).toBe("about 0.1\u00A0oz (1.4\u00A0mL)");
+  expect(bottleTotal({ ml: 0.1, oz: 0.01 }, "mL")?.text).toBe("about 1\u00A0mL (0.1\u00A0oz)");
   expect(bottleUnit({ ml: 249, oz: 8.3 })).toBe("mL");
   expect(bottleUnit({ ml: 9, oz: 0.1 + 0.2 })).toBe("mL");
 });
 it("keeps a bottle total logged in one unit exact, with nothing to bracket", () => {
-  expect(bottleTotal({ ml: 2580, oz: 0 })).toEqual({ text: "2,580 mL", spoken: "2,580 milliliters", converted: false });
-  expect(bottleTotal({ ml: 0, oz: 4.5 })).toEqual({ text: "4.5 oz", spoken: "4.5 ounces", converted: false });
+  expect(bottleTotal({ ml: 2580, oz: 0 })).toEqual({ text: "2,580\u00A0mL", spoken: "2,580 milliliters", converted: false });
+  expect(bottleTotal({ ml: 0, oz: 4.5 })).toEqual({ text: "4.5\u00A0oz", spoken: "4.5 ounces", converted: false });
   expect(bottleTotal({ ml: 0, oz: 1 })?.spoken).toBe("1 ounce");
   expect(bottleTotal({ ml: 0, oz: 0 })).toBeNull();
 });
 it("converts a total into a unit chosen for a wider range, keeping what was logged in brackets", () => {
-  expect(bottleTotal({ ml: 0, oz: 18 }, "mL")).toEqual({ text: "about 540 mL (18 oz)", spoken: "about 540 milliliters, or 18 ounces", converted: true });
-  expect(bottleNote).toBe("Some bottles were in oz and some in mL, so totals count 1 oz as about 30 mL.");
+  expect(bottleTotal({ ml: 0, oz: 18 }, "mL")).toEqual({ text: "about 540\u00A0mL (18\u00A0oz)", spoken: "about 540 milliliters, or 18 ounces", converted: true });
+  expect(bottleNote).toBe("Some bottles were in oz and some in mL, so totals count 1\u00A0oz as about 30\u00A0mL.");
 });
 
 it("caps a bar with the same number its spoken total gives once a day mixes mL and oz", () => {
   const cap = (ml: number, oz: number, unit: "mL" | "oz") => bottleIn({ ml, oz }, unit).text;
-  expect(bottleTotal({ ml: 70, oz: 10 }, "oz")!.text).toBe("about 12 oz (370 mL)");
+  expect(bottleTotal({ ml: 70, oz: 10 }, "oz")!.text).toBe("about 12\u00A0oz (370\u00A0mL)");
   expect(cap(70, 10, "oz")).toBe("12");
   // Under 10 oz keeps its tenth, and so does what was logged in oz alone.
   expect(cap(70, 5, "oz")).toBe("7.3");
@@ -174,4 +174,16 @@ it("caps a bar with the same number its spoken total gives once a day mixes mL a
 
 it("keeps a positive bar cap above zero, as a midnight sleep fragment", () => {
   expect([shortHours(0), shortHours(0.3), shortHours(0.9), shortHours(1), shortHours(40), shortHours(450)]).toEqual(["0m", "<1m", "<1m", "1m", "40m", "7.5h"]);
+});
+
+it("ties each number to its unit with a no-break space in durations and bottle amounts", () => {
+  expect(duration(80)).toBe("1\u00A0h 20\u00A0min");
+  expect(duration(45)).toBe("45\u00A0min");
+  expect(duration(60)).toBe("1\u00A0h");
+  expect(duration(0.4)).toBe("under 1\u00A0min");
+  expect(bottleTotal({ ml: 0, oz: 3 })?.text).toBe("3\u00A0oz");
+  expect(bottleTotal({ ml: 2580, oz: 20 })?.text).toBe("about 3,180\u00A0mL (106\u00A0oz)");
+  expect(bottleIn({ ml: 2580, oz: 0 }, "mL").text).toBe("2,580");
+  expect(careSummary("feeding", { method: "bottle", amount: 3, unit: "oz" }, at(20, 18))).toBe("Bottle · 3\u00A0oz");
+  expect(careSummary("pumping", { amount: 90, unit: "ml", duration_minutes: 15 }, at(20, 18))).toBe("Pumping · 90\u00A0mL · 15\u00A0min");
 });

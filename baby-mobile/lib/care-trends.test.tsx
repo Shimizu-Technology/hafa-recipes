@@ -47,7 +47,7 @@ it("separates missing logs from zero poo and adds bottle amounts in one unit", (
   expect(periods[1].feedingDays).toBe(6);
   expect(countChange(periods, "Feeds")).toBeNull();
   expect(countChange(periods, "Poo")).toBe("14 fewer logged");
-  expect(periods[0].bottles?.text).toBe("about 165 mL (5.5 oz)");
+  expect(periods[0].bottles?.text).toBe("about 165\u00A0mL (5.5\u00A0oz)");
   expect(periods[0].nursing).toBe(22);
 });
 describe("Compare days sleep days, as the API counts them", () => {
@@ -125,13 +125,13 @@ describe("Compare days bottle amounts", () => {
   it("writes both periods in the unit used most across them, never mL + oz", () => {
     // Previous: 495 mL. Latest: 2370 mL and 18 oz, once shown as "2370 mL + 18 oz".
     const [latest, previous] = compareDays(bottleDays([{ ml: 495, oz: 0 }, { ml: 2370, oz: 18 }]), today, 1)!;
-    expect(latest.bottles?.text).toBe("about 2,910 mL (97 oz)");
-    expect(previous.bottles?.text).toBe("495 mL");
+    expect(latest.bottles?.text).toBe("about 2,910\u00A0mL (97\u00A0oz)");
+    expect(previous.bottles?.text).toBe("495\u00A0mL");
   });
   it("converts a period logged only in the less-used unit, so the two line up", () => {
     const [latest, previous] = compareDays(bottleDays([{ ml: 0, oz: 18 }, { ml: 2370, oz: 0 }]), today, 1)!;
-    expect(latest.bottles).toMatchObject({ text: "2,370 mL", converted: false });
-    expect(previous.bottles).toMatchObject({ text: "about 540 mL (18 oz)", converted: true });
+    expect(latest.bottles).toMatchObject({ text: "2,370\u00A0mL", converted: false });
+    expect(previous.bottles).toMatchObject({ text: "about 540\u00A0mL (18\u00A0oz)", converted: true });
   });
   it("has no amount for a period with none logged", () => {
     expect(compareDays(bottleDays([{ ml: 0, oz: 0 }, { ml: 120, oz: 0 }]), today, 1)![1].bottles).toBeNull();
@@ -184,7 +184,7 @@ it("keeps the period on the correct child when changing size, and opens bottle l
   stats.days[13].feeding.bottle_ml = 70;
   m.read.mockReturnValue({ stats });
   await mount();
-  all("QuietRow").find(n => n.props.detail === "10 mL per day · based on 7 logged days of 7")!.props.onPress();
+  all("QuietRow").find(n => n.props.detail === "10\u00A0mL per day · based on 7 logged days of 7")!.props.onPress();
   expect(m.push).toHaveBeenCalledWith({ pathname: "/stat-details", params: expect.objectContaining({ filter: "Bottle", child: "a" }) });
   await act(async () => all("FilterChips")[1].props.onChange("3"));
   expect(m.read).toHaveBeenLastCalledWith({ range: "custom", from: "2027-01-02", to: "2027-01-07" }, "a");
@@ -230,20 +230,20 @@ it("averages over the days something was logged, not the period's total", () => 
   expect(perDay(latest.count("Feeds"), latest.feedingDays)).toBe(10);
   expect(perDay(5, 0)).toBeNull();
   // One unit for both periods, as the totals use.
-  expect(dailyBottles(latest)?.text).toBe("about 485 mL (16 oz)");
-  expect(dailyBottles(previous)?.text).toBe("248 mL");
+  expect(dailyBottles(latest)?.text).toBe("about 485\u00A0mL (16\u00A0oz)");
+  expect(dailyBottles(previous)?.text).toBe("248\u00A0mL");
 });
 it("converts a period logged only in the other unit once, and never shows some milk as 0", () => {
   const at = (ml: number, oz: number, unit: "mL" | "oz", feedingDays = 7) =>
     dailyBottles({ ml, oz, unit, feedingDays, bottles: {} } as unknown as Period)?.text;
-  expect(at(0, 18, "mL")).toBe("about 77 mL (2.6 oz)");
-  expect(at(0, 0.2, "mL")).toBe("about 1 mL (0.1 oz)");
-  expect(at(10, 0, "oz")).toBe("about 0.1 oz (1.4 mL)");
-  expect(at(1000, 0, "oz")).toBe("about 4.8 oz (143 mL)");
-  expect(at(3, 0.1, "mL", 14)).toBe("about 1 mL (0.1 oz)");
-  expect(at(0, 0.5, "mL", 14)).toBe("about 1 mL (0.1 oz)");
+  expect(at(0, 18, "mL")).toBe("about 77\u00A0mL (2.6\u00A0oz)");
+  expect(at(0, 0.2, "mL")).toBe("about 1\u00A0mL (0.1\u00A0oz)");
+  expect(at(10, 0, "oz")).toBe("about 0.1\u00A0oz (1.4\u00A0mL)");
+  expect(at(1000, 0, "oz")).toBe("about 4.8\u00A0oz (143\u00A0mL)");
+  expect(at(3, 0.1, "mL", 14)).toBe("about 1\u00A0mL (0.1\u00A0oz)");
+  expect(at(0, 0.5, "mL", 14)).toBe("about 1\u00A0mL (0.1\u00A0oz)");
   // Logged in the shared unit, it stays as logged.
-  expect(at(0, 0.2, "oz")).toBe("0.1 oz");
+  expect(at(0, 0.2, "oz")).toBe("0.1\u00A0oz");
 });
 it("compares feeds, bottles and nursing per logged day and says what each rests on", async () => {
   m.read.mockReturnValue({ stats: gappy() });
@@ -251,7 +251,7 @@ it("compares feeds, bottles and nursing per logged day and says what each rests 
   const details = all("QuietRow").map(n => n.props.detail);
   expect(details).toEqual([
     "10 per day · based on 6 logged days of 7", "10 per day · based on 2 logged days of 7",
-    "about 485 mL (16 oz) per day · based on 6 logged days of 7", "248 mL per day · based on 2 logged days of 7",
+    "about 485\u00A0mL (16\u00A0oz) per day · based on 6 logged days of 7", "248\u00A0mL per day · based on 2 logged days of 7",
     `${duration(84)} per day · based on 6 logged days of 7`, "No time logged",
   ]);
 });
@@ -274,7 +274,7 @@ it("says a few minutes of breastfeeding over a week as under 1 min a day, never 
   stats.days[10].feeding.breast_minutes = 2;
   m.read.mockReturnValue({ stats });
   await mount();
-  expect(all("QuietRow").map(n => n.props.detail)).toEqual(expect.arrayContaining([expect.stringMatching(/^under 1 min per day/)]));
+  expect(all("QuietRow").map(n => n.props.detail)).toEqual(expect.arrayContaining([expect.stringMatching(/^under 1\u00A0min per day/)]));
 });
 it("compares sleep a day and opens its logs", async () => {
   const stats = sample();
@@ -341,11 +341,11 @@ it("shows bottle amounts in one unit and explains the conversion once", async ()
   m.read.mockReturnValue({ stats });
   await mount();
   expect(all("QuietRow").map(n => n.props.detail)).toEqual(expect.arrayContaining([
-    "about 416 mL (14 oz) per day · based on 7 logged days of 7", "71 mL per day · based on 7 logged days of 7"]));
+    "about 416\u00A0mL (14\u00A0oz) per day · based on 7 logged days of 7", "71\u00A0mL per day · based on 7 logged days of 7"]));
   // VoiceOver hears the words, as on Stats.
   expect(all("QuietRow").map(n => n.props.spokenDetail)).toEqual(expect.arrayContaining([
     "about 416 milliliters, or 14 ounces per day, based on 7 logged days of 7", "71 milliliters per day, based on 7 logged days of 7"]));
   const json = JSON.stringify(screen.toJSON());
   expect(json).not.toContain(" + ");
-  expect(json.split("so totals count 1 oz as about 30 mL").length - 1).toBe(1);
+  expect(json.split("so totals count 1\u00A0oz as about 30\u00A0mL").length - 1).toBe(1);
 });

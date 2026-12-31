@@ -38,10 +38,11 @@ export function TrackerMonth({ today, day, childId, birthDate, onPick, onOpen, c
     latest = useRef(b), grid = useMemo(() => monthGrid(month), [month]), cacheKey = JSON.stringify([month, childId, b.state.bootstrap?.generation]);
   latest.current = b;
   const events = useEvents(childId, grid.weeks[0][0], grid.weeks[grid.weeks.length - 1][6]),
-    // Up to three colours a day, in the order they fall. A day's category names are in its label, so colour isn't the only signal.
+    // Up to three colors a day, in the order they fall. A day's category names are in its label, so color isn't the only signal.
     kinds = (key: string) => [...new Set((events.byDay.get(key) ?? []).map((item) => item.category ?? "other"))],
-    // Colours that mean something: an event with no category has nothing to explain.
-    shownKinds = [...new Set(grid.weeks.flat().filter((key) => monthKey(key) === month).flatMap(kinds))].filter((kind) => kind !== "other");
+    monthDays = grid.weeks.flat().filter((key) => monthKey(key) === month),
+    // Colors that mean something: an event with no category has nothing to explain.
+    shownKinds = [...new Set(monthDays.flatMap(kinds))].filter((kind) => kind !== "other");
   const gone = useDeleted(), waiting = b.state.outbox.length;
   // Coming back to the tab, and whenever a queued change leaves, because that change is now in these answers.
   useFocusEffect(useCallback(() => {
@@ -64,6 +65,10 @@ export function TrackerMonth({ today, day, childId, birthDate, onPick, onOpen, c
   const offlineSaid = (b.online === false || !!b.unreachable) && !b.state.feedNotices?.length && !b.state.outbox.some((change) => (change.error || change.conflict) && !change.localOnly),
     saved = remote[cacheKey], overlay = dayOverlay(b.state, childId, timezone), other = otherDayMark(b, childId, timezone, saved?.others, gone),
     has = (key: string) => other(key) || overlay(saved?.days[key], key).dots.some((mark) => mark !== "event"),
+    legend = [
+      ...(monthDays.some(has) ? [{ key: "entries", label: "Entries", size: 5, color: c.muted }] : []),
+      ...shownKinds.map((kind) => ({ key: kind, label: categoryName(kind), size: 6, color: c.categories?.[kind] })),
+    ],
     label = keyDate(`${month}-01`).toLocaleDateString(undefined, { month: "long", year: "numeric" }),
     jumps = [firstDay && { key: firstDay, label: "First log" }, birthDate && birthDate !== firstDay && { key: birthDate, label: "Born" }].filter(Boolean) as { key: string; label: string }[];
   return <View style={{ gap: 10 }}>
@@ -99,12 +104,14 @@ export function TrackerMonth({ today, day, childId, birthDate, onPick, onOpen, c
         })}
       </View>)}
     </View>
-    {shownKinds.length > 0 && <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: "row", flexWrap: "wrap", gap: 12, paddingHorizontal: 4 }}>
-      {shownKinds.map((kind) => <View key={kind} style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-        <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: c.categories?.[kind] }} />
-        <Text key={fontScale} maxFontSizeMultiplier={1.3} style={{ fontFamily: fonts.regular, fontSize: 13, lineHeight: 18, color: c.muted }}>{categoryName(kind)}</Text>
+    {/* Reserved height under the grid so dots arriving as a month loads never shift the days or what sits below (UI-07). */}
+    <View testID="calendar-legend" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+      style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 12, rowGap: 4, paddingHorizontal: 4, minHeight: Math.ceil(18 * Math.min(fontScale, 1.3)) }}>
+      {legend.map((item) => <View key={item.key} style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+        <View style={{ width: item.size, height: item.size, borderRadius: item.size / 2, backgroundColor: item.color }} />
+        <Text key={fontScale} maxFontSizeMultiplier={1.3} style={{ fontFamily: fonts.regular, fontSize: 13, lineHeight: 18, color: c.muted }}>{item.label}</Text>
       </View>)}
-    </View>}
+    </View>
     {error && !offlineSaid && <Notice>Showing what’s on this phone. Older dots will come back when you reconnect.</Notice>}
     {children}
     {jumps.length > 0 && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>

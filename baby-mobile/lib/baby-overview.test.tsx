@@ -520,7 +520,7 @@ describe("the baby's details, read from Edit details", () => {
     const [lead, last] = groups();
     expect(lead.map((row) => row.title)).toEqual(["Next visit", "Measurements & growth", "Stats", "Shots", "Firsts", "Birth record"]);
     expect(last.map((row) => [row.title, row.detail])).toEqual([
-      ["Usual formula bottle", "60 mL"], ["Feeding", "Nursing and bottle"], ["Weeks pregnant at birth", "38 weeks"], ["Due date", "Dec 4"], ["Girl or boy", "Girl"]]);
+      ["Usual formula bottle", "60\u00A0mL"], ["Feeding", "Nursing and bottle"], ["Weeks pregnant at birth", "38 weeks"], ["Due date", "Dec 4"], ["Girl or boy", "Girl"]]);
     for (const row of last) await act(async () => row.onPress());
     expect(m.push.mock.calls.map(([to]) => to.params.field)).toEqual(["bottle", "feeding", "weeks", "due", "sex"]);
     expect(m.push.mock.calls[0][0]).toEqual({ pathname: "/child", params: { id: "mia", edit: "1", field: "bottle" } });

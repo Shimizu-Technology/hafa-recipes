@@ -241,3 +241,21 @@ it.each([
   await mount();
   expect(renderer!.root.findAll((n) => String(n.type) === "Notice")).toHaveLength(1);
 });
+
+it("explains only the dot marks this month shows, wrapping at large text and holding its room while loading", async () => {
+  setup([entry("juniper-feed", "2026-11-02T02:00:00.000Z")]);
+  mock.occurrences = [{ event_id: "e", original_start: "2026-11-10T00:00:00Z", occurrence_start: "2026-11-10T00:00:00Z", occurrence_end: null, all_day: false, timezone: "Pacific/Guam", title: "Checkup", category: "appointment", location: null, attendees: [], child_id: "baby", repeats: false, changed: false, revision: 1 }];
+  await mount();
+  const legend = () => renderer!.root.findByProps({ testID: "calendar-legend" });
+  const legendLabels = () => legend().findAll((n) => String(n.type) === "Text").map((n) => n.props.children);
+  expect(legendLabels()).toEqual(["Entries", "Doctor’s appointment"]);
+  expect(legend().props.style).toMatchObject({ flexDirection: "row", flexWrap: "wrap" });
+  expect(legend().props.style.minHeight).toBeGreaterThanOrEqual(18);
+  await act(async () => renderer!.unmount());
+  // Empty month still reserves the legend row's height so loading dots never moves what's around it.
+  mock.occurrences = [];
+  setup([]);
+  await mount();
+  expect(legendLabels()).toEqual([]);
+  expect(legend().props.style.minHeight).toBeGreaterThanOrEqual(18);
+});
