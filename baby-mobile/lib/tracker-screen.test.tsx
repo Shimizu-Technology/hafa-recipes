@@ -486,7 +486,7 @@ it("reaches any recent day in one tap, and steps by day, with a way back to toda
   expect(monday.props.accessibilityLabel).toContain("has entries");
   await act(async () => monday.props.onPress());
   expect(copy()).toContain("0 feeds · 1 pee · 0 poo · 0\u00A0min sleep");
-  expect(titles().join(" ")).toContain("Diaper · Pee");
+  expect(titles().join(" ")).toContain("Diaper\u00A0· Pee");
   expect(mock.requests.filter((r) => r.occurred_from).at(-1)).toMatchObject({ poll: false });
   await act(async () => target("Day before")!.props.onPress());
   expect(copy().join(" ")).toContain("Nov 1");
@@ -567,7 +567,7 @@ it("shows what's on the phone when it can't reach the service", async () => {
   mock.care = [row("d", "diaper", "2026-11-04T01:00:00.000Z", { type: "wet" })];
   await mount();
   expect(renderer!.root.findAll((n) => String(n.type) === "Notice")).toHaveLength(1);
-  expect(titles().join(" ")).toContain("Diaper · Pee");
+  expect(titles().join(" ")).toContain("Diaper\u00A0· Pee");
 });
 
 it.each([[true, 1], [false, 0]])("says an empty past day may only be missing from this phone while offline (not read: %s)", async (unread, shown) => {

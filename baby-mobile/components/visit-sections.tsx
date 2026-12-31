@@ -134,10 +134,10 @@ function useWhose(visit: Visit) {
     return name ? `For ${name}` : undefined;
   };
 }
-/** Her questions for one visit, each opening on its own page. */
-function QuestionRows({ visit, open = (go) => go() }: { visit: Visit; open?: (go: () => void) => void }) {
+/** Her questions for one visit, each opening on its own page: the rows themselves, so `Grouped` puts a line between them. */
+function useQuestionRows(visit: Visit, open: (go: () => void) => void = (go) => go()) {
   const b = useBaby(), rows = visitQuestions(b.records, visit.id), whose = useWhose(visit), at = useVisitAt(visit), series = visitIsSeries(visit, b.records);
-  return <>{rows.map((row) => <Row key={row.id} title={questionWords(row)} detail={[whose(row), series && "Repeating visit"].filter(Boolean).join(" · ") || undefined} icon={kindIcon.question} onPress={() => open(() => openRecord(row, visit, at))} />)}</>;
+  return rows.map((row) => <Row key={row.id} title={questionWords(row)} detail={[whose(row), series && "Repeating visit"].filter(Boolean).join(" · ") || undefined} icon={kindIcon.question} onPress={() => open(() => openRecord(row, visit, at))} />);
 }
 /**
  * The questions sheet (`/visit/question`), from Today and from the visit's own page. `arrived` says it's still, so the box
@@ -145,12 +145,12 @@ function QuestionRows({ visit, open = (go) => go() }: { visit: Visit; open?: (go
  */
 export function VisitQuestions({ visit, arrived, onSaved, open }: { visit: Visit; arrived?: boolean; onSaved?: () => void; open?: (go: () => void) => void }) {
   // With questions saved already, the keyboard would cover them, so she taps the box when she's ready to add one.
-  const empty = !visitQuestions(useBaby().records, visit.id).length, field = useRef<TextInput>(null);
+  const rows = useQuestionRows(visit, open), empty = !rows.length, field = useRef<TextInput>(null);
   useEffect(() => { if (arrived && empty) field.current?.focus(); }, [arrived]);
   // The box leads, so a question she adds goes in under it and never pushes the box down.
   return <View style={{ gap: 10 }}>
     <VisitCapture visit={visit} kind="question" onSaved={onSaved} inputRef={field} />
-    {!empty && <Grouped><QuestionRows visit={visit} open={open} /></Grouped>}
+    {!empty && <Grouped>{rows}</Grouped>}
   </View>;
 }
 /** What she's typed for this visit and not added, on the row that opens the sheet it's waiting in. */
@@ -161,14 +161,14 @@ const writeQuestion = (id: string, at?: string) => router.push({ pathname: "/vis
  * sees it, with what's saved under it. A caregiver can't ask on the family's visit, so has only the list.
  */
 function VisitAsk({ visit }: { visit: Visit }) {
-  const b = useBaby(), typed = useUnsent(visit), at = useVisitAt(visit), { fontScale } = useWindowDimensions(),
+  const b = useBaby(), typed = useUnsent(visit), at = useVisitAt(visit), rows = useQuestionRows(visit), { fontScale } = useWindowDimensions(),
     space = b.records.find((row) => row.id === visit.id)?.space_id ?? visit.space_id,
     asks = b.state.bootstrap?.spaces?.find((one) => one.id === space && one.kind === "family")?.role !== "caregiver";
-  if (!asks && !visitQuestions(b.records, visit.id).length) return null;
+  if (!asks && !rows.length) return null;
   return <Grouped>
     {asks && <Row title="Add a question" {...(fontScale >= 1.3 ? { reservedDetailLines: 3 } : { detailLines: 1 })} icon="create-outline" hint="Opens a place to write one"
       detail={typed ? `Not added yet: ${typed}` : "Write one down for this visit"} onPress={() => writeQuestion(visit.id, at)} />}
-    <QuestionRows visit={visit} />
+    {rows}
   </Grouped>;
 }
 /** What the doctor said, in the What they said sheet. Half-typed words outlast it, as on the page before. */

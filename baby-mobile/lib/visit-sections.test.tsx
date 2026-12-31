@@ -93,6 +93,11 @@ it("keeps what she typed when it can't be saved, and says why", async () => {
   expect(mock.toast).toHaveBeenCalledWith("Storage is full.");
   expect(all("Notice")).toHaveLength(0);
 });
+it("gives the card each question as a row of its own, so there's a line between two and none under the last", async () => {
+  setup([{ id: "q1", kind: "question", title: "", body: "One?", child_id: "baby", data: { event_id: "visit" } }, { id: "q2", kind: "question", title: "", body: "Two?", child_id: "baby", data: { event_id: "visit" } }] as never);
+  await mount(<VisitQuestions visit={{ id: "visit", child_id: "baby" }} />);
+  expect(React.Children.toArray(all("Grouped")[0].props.children)).toHaveLength(2);
+});
 it("keeps the box where it is when a question is added: it leads, and the new row goes under it (UI-07)", async () => {
   setup([]);
   const visit = { id: "visit", child_id: "baby" };

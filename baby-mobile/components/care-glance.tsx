@@ -44,6 +44,9 @@ const sideWord = { left: "Left", right: "Right", both: "Both sides" } as const;
 /** In large letters, in half the card. */
 const sideShort = { ...sideWord, both: "Both" } as const;
 
+/** How large the line under the side grows: past this it would push the log buttons down the page. */
+const underLimit = 1.6;
+
 /** Readable from across a dark room: when she last fed, and which side is next, with no tap. */
 export function CareGlance({ child, rows, now, running, timeZone, sides = true, whoLogged }: { child: Child; rows: BabyRecord[]; now: Date; running?: RunningFeed; timeZone?: string | null;
   /** Nursing is switched on, so which side is next means something. */
@@ -84,7 +87,9 @@ export function CareGlance({ child, rows, now, running, timeZone, sides = true, 
   // Starting or ending a feed never moves the page (UI-07). The side to suggest comes and goes, so the top of the card is
   // always as tall as it, and the words about the feed go under both, on the same width with a side or without. They're one
   // line that shrinks to fit, or two lines' room at larger text. Stacked, the side keeps its own room instead.
-  const top = held && !stacked ? { minHeight: typeScale.footnote.lineHeight * fontScale + 46 * Math.min(fontScale, 1.4) + 24 + 2 * 2 } : undefined,
+  // The line under the side is one height whether it has the two letters or how long ago, at every text size.
+  const under = Math.max(24, Math.ceil(typeScale.footnote.lineHeight * Math.min(fontScale, underLimit))),
+    top = held && !stacked ? { minHeight: typeScale.footnote.lineHeight * fontScale + 46 * Math.min(fontScale, 1.4) + under + 2 * 2 } : undefined,
     roomy = !stacked && fontScale > 1.15,
     about = side ? `Started ${friendlyTime(running!.started_at, now, timeZone)} · ${active} active` : detail,
     facts = <>
@@ -107,11 +112,10 @@ export function CareGlance({ child, rows, now, running, timeZone, sides = true, 
         borderLeftWidth: stacked ? 0 : 1, borderLeftColor: c.border }}>
         {eyebrow(last ? "Last side" : "Next side")}
         <Text key={`next:${fontScale}`} maxFontSizeMultiplier={1.4} style={{ fontFamily: fonts.display, fontSize: 40, lineHeight: 46, color: c.text }}>{sideShort[aside ?? "left"]}</Text>
-        {/* As tall as the two letters, so the card is the same height either way. */}
-        {last ? <View style={{ minHeight: 24, justifyContent: "center" }}><Copy numeric fit kind="small" tone="muted">{timeAgo(last.at, now)}</Copy></View> : <View style={{ flexDirection: "row", gap: 6 }}>
-          {(["left", "right"] as const).map((s) => <View key={s} style={{ width: 24, height: 24, borderRadius: 12, alignItems: "center", justifyContent: "center",
+        {last ? <View style={{ height: under, justifyContent: "center" }}><Copy numeric fit kind="small" tone="muted" limit={underLimit}>{timeAgo(last.at, now)}</Copy></View> : <View style={{ flexDirection: "row", gap: 6 }}>
+          {(["left", "right"] as const).map((s) => <View key={s} style={{ width: under, height: under, borderRadius: under / 2, alignItems: "center", justifyContent: "center",
             borderWidth: 1.5, borderColor: s === next ? c.addFill : c.outline, backgroundColor: s === next ? c.addFill : "transparent" }}>
-            <Text allowFontScaling={false} style={{ fontFamily: fonts.semibold, fontSize: 12, lineHeight: 15, color: s === next ? c.onAdd : c.muted }}>{s === "left" ? "L" : "R"}</Text>
+            <Text allowFontScaling={false} style={{ fontFamily: fonts.semibold, fontSize: under / 2, lineHeight: under / 2 + 3, color: s === next ? c.onAdd : c.muted }}>{s === "left" ? "L" : "R"}</Text>
           </View>)}
         </View>}
       </View>}

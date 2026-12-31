@@ -99,7 +99,7 @@ export function TimelineRow({ record, rows, day, timeZone, personalSpace, pendin
         <Icon name={recordIcon(record)} size={19} color={c.accentText} />
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text key={`t:${fontScale}`} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, color: c.text, fontVariant: ["tabular-nums"] }}>{title}</Text>
+        <Text key={`t:${fontScale}`} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, color: c.text, fontVariant: ["tabular-nums"] }}>{dots(title)}</Text>
         {!!mark && <Text key={`m:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, fontFamily: fonts.semibold, fontSize: 13, lineHeight: 17, color: c.error }}>{mark}</Text>}
         {!!detail && <Text key={`d:${fontScale}`} numberOfLines={2} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, fontSize: 13, lineHeight: 17, color: c.muted, fontVariant: ["tabular-nums"] }}>{dots(detail)}</Text>}
       </View>
