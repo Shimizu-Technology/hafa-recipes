@@ -193,6 +193,28 @@ async def review_request(db, actor):
     )
 
 
+@pytest.mark.asyncio
+async def test_review_names_only_what_waits_on_this_households_list(isolated_plan_db):
+    _, sessions = isolated_plan_db
+    recipe, mine, other = await seed(sessions)
+    rice = dict(name="rice", quantity="2", unit="cup", recipe_id=recipe, user_id="cook")
+    async with sessions() as db:
+        await add_entry(db, recipe)
+        db.add_all(
+            [
+                GroceryItem(**rice, list_id=mine, checked=True),
+                GroceryItem(**rice, list_id=mine, checked=False, archived=True),
+                GroceryItem(**rice, list_id=other, checked=False),
+            ]
+        )
+        await db.commit()
+        assert (await review_request(db, user())).review["on_list"] == []
+        db.add(GroceryItem(**rice, list_id=mine, checked=False))
+        await db.commit()
+        on_list = (await review_request(db, user())).review["on_list"]
+        assert on_list == [{"line": 0, "same_recipes": True}]
+
+
 async def add_entry(db, recipe, actor="cook"):
     return await plans.add_meal(
         plans.MealPlanEntryCreate(

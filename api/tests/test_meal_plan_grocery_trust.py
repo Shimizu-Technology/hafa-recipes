@@ -2,10 +2,12 @@
 
 from datetime import date
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
+from app.models.grocery import GroceryItem
+from app.plan_grocery_lines import shopping_key, shopping_lines
 from app.routers import meal_plans
 
 
@@ -34,12 +36,15 @@ class _Result:
 class _Session:
     info = {"grocery_measure_supported": False}
 
-    def __init__(self, entries):
+    def __init__(self, entries, listed=()):
         self.entries = entries
+        self.listed = list(listed)
         self.added = []
         self.committed = False
 
-    async def execute(self, _statement):
+    async def execute(self, statement):
+        if statement.column_descriptions[0]["entity"] is GroceryItem:
+            return _Result(self.listed)
         return _Result(self.entries)
 
     def add(self, item):
@@ -232,3 +237,257 @@ async def test_review_addition_reuses_a_durable_receipt(monkeypatch):
     assert second["replayed"] is True
     assert len(session.added) == 2  # one ingredient plus its receipt
     assert grocery_list.revision == 1
+
+
+RECIPE_A, RECIPE_B = uuid4(), uuid4()
+
+
+def _planned(monkeypatch, meals, listed=()):
+    """A session, user and request for a plan of (recipe id, title, ingredients) meals."""
+    recipes = {}
+    entries = []
+    for recipe_id, title, ingredients in meals:
+        recipes[recipe_id] = SimpleNamespace(
+            id=recipe_id, extracted={"servings": 4, "components": [{"ingredients": ingredients}]}
+        )
+        entries.append(SimpleNamespace(recipe_id=recipe_id, recipe_title=title, planned_servings=4))
+
+    async def accessible(_db, recipe_id, _user):
+        return recipes[recipe_id]
+
+    monkeypatch.setattr(meal_plans, "get_accessible_recipe", accessible)
+    session = _Session(entries, listed)
+
+    async def get_receipt(*_):
+        return next((row for row in session.added if not isinstance(row, GroceryItem)), None)
+
+    session.get = get_receipt
+    user = SimpleNamespace(id="stable-user", display_name="Cook")
+    request = meal_plans.AddToGroceryRequest(
+        start_date=date(2027, 1, 1), end_date=date(2027, 1, 3), mutation_id=uuid4()
+    )
+    return session, user, request
+
+
+def _confirm(request, preview, skip=()):
+    request.list_id, request.review = UUID(preview["list_id"]), preview
+    request.preview_token, request.skip = preview["preview_token"], list(skip)
+
+
+KELAGUEN = [
+    {"name": "boneless chicken thighs", "quantity": "1 1/2", "unit": "lb"},
+    {"name": "onion, finely chopped", "quantity": "1/2", "unit": ""},
+    {"name": "green onions, sliced", "quantity": "4", "unit": ""},
+    {"name": "water", "quantity": "1", "unit": "cup"},
+]
+RICE = [
+    {"name": "Onions, minced", "quantity": "1 1/2", "unit": None},
+    {"name": "onion", "quantity": "2", "unit": "cups"},
+    {"name": "salt", "quantity": None, "unit": None},
+]
+
+
+@pytest.mark.asyncio
+async def test_review_lines_join_only_the_same_thing_in_the_same_unit(monkeypatch):
+    session, user, request = _planned(
+        monkeypatch,
+        [
+            (RECIPE_A, "Kelaguen", KELAGUEN),
+            (RECIPE_B, "Rice", RICE),
+            (RECIPE_A, "Kelaguen", KELAGUEN),
+        ],
+    )
+    preview = await meal_plans.preview_plan_grocery(request, session, user)
+    lines = {(line["name"], line["unit"]): line for line in preview["lines"]}
+    assert list(lines) == [
+        ("boneless chicken thighs", "lb"),
+        ("Onions", ""),
+        ("green onions, sliced", ""),
+        ("water", "cup"),
+        ("onion", "cups"),
+        ("salt", None),
+    ]
+    onions = lines["Onions", ""]
+    assert (onions["quantity"], onions["items"]) == ("2 1/2", [1, 4, 8])
+    assert [(s["recipe_title"], s["meals"]) for s in onions["sources"]] == [
+        ("Kelaguen", 2),
+        ("Rice", 1),
+    ]
+    # Every line from a recipe planned twice says so, not only some of them.
+    assert all(
+        s["meals"] == 2
+        for line in preview["lines"]
+        for s in line["sources"]
+        if s["recipe_title"] == "Kelaguen"
+    )
+    assert [line["name"] for line in preview["lines"] if line["at_home"]] == ["water"]
+    assert lines["salt", None]["missing"] == 1
+    assert sorted(i for line in preview["lines"] for i in line["items"]) == list(
+        range(preview["items_added"])
+    )
+
+
+@pytest.mark.asyncio
+async def test_unticked_lines_stay_off_the_list_and_replay_the_same(monkeypatch):
+    session, user, request = _planned(
+        monkeypatch, [(RECIPE_A, "Kelaguen", KELAGUEN), (RECIPE_B, "Rice", RICE)]
+    )
+    preview = await meal_plans.preview_plan_grocery(request, session, user)
+    _confirm(request, preview, skip=[3, 6])
+    first = await meal_plans.add_plan_to_grocery(request, session, user)
+    added = [row.name for row in session.added if isinstance(row, GroceryItem)]
+    assert added == [i["name"] for n, i in enumerate(preview["items"]) if n not in (3, 6)]
+    assert (first["items_added"], first["items_missing_amount"]) == (5, 0)
+    assert first["message"] == "Added 5 ingredients to grocery list"
+
+    replay = await meal_plans.add_plan_to_grocery(request, session, user)
+    assert replay == {**first, "replayed": True}
+    request.skip = [6, 3, 3]  # The same choice, written another way.
+    assert (await meal_plans.add_plan_to_grocery(request, session, user)) == replay
+    assert len([row for row in session.added if isinstance(row, GroceryItem)]) == 5
+
+    for other in ([3], []):  # The same request can't come back meaning something else.
+        request.skip = other
+        with pytest.raises(meal_plans.HTTPException) as error:
+            await meal_plans.add_plan_to_grocery(request, session, user)
+        assert error.value.status_code == 409
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("skip", [[0, 1, 2, 3], [4], [-1]])
+async def test_an_addition_needs_something_left_and_real_positions(monkeypatch, skip):
+    session, user, request = _planned(monkeypatch, [(RECIPE_A, "Kelaguen", KELAGUEN)])
+    preview = await meal_plans.preview_plan_grocery(request, session, user)
+    _confirm(request, preview, skip)
+    with pytest.raises(meal_plans.HTTPException) as error:
+        await meal_plans.add_plan_to_grocery(request, session, user)
+    assert error.value.status_code == 400
+    assert session.added == []
+
+
+@pytest.mark.asyncio
+async def test_unticking_needs_a_reviewed_addition(monkeypatch):
+    session, user, _ = _planned(monkeypatch, [(RECIPE_A, "Kelaguen", KELAGUEN)])
+    request = meal_plans.AddToGroceryRequest(
+        start_date=date(2027, 1, 1), end_date=date(2027, 1, 3), skip=[0]
+    )
+    with pytest.raises(meal_plans.HTTPException) as error:
+        await meal_plans.add_plan_to_grocery(request, session, user)
+    assert error.value.status_code == 400
+    assert session.added == []
+
+
+@pytest.mark.asyncio
+async def test_review_says_what_is_already_on_the_list(monkeypatch):
+    listed = [
+        _listed("Boneless chicken thighs", RECIPE_A, "1 1/2", "lb"),
+        _listed("onions", None, None, None),
+        _listed("coffee", None, None, None),
+    ]
+    session, user, request = _planned(monkeypatch, [(RECIPE_A, "Kelaguen", KELAGUEN)], listed)
+    preview = await meal_plans.preview_plan_grocery(request, session, user)
+    assert preview["on_list"] == [
+        {"line": 0, "same_recipes": True},
+        {"line": 1, "same_recipes": False},
+    ]
+    # Someone in the household ticks one off while this is open: the addition still goes through.
+    session.listed = []
+    _confirm(request, preview)
+    assert (await meal_plans.add_plan_to_grocery(request, session, user))["items_added"] == 4
+
+
+def _listed(name, recipe_id, quantity, unit):
+    return SimpleNamespace(name=name, recipe_id=recipe_id, quantity=quantity, unit=unit)
+
+
+@pytest.mark.asyncio
+async def test_a_second_batch_is_not_taken_for_the_one_on_the_list(monkeypatch):
+    chicken = _listed("boneless chicken thighs", RECIPE_A, "1 1/2", "lb")
+    twice = [(RECIPE_A, "Kelaguen", KELAGUEN)] * 2
+    for listed, covered in ([chicken], False), ([chicken] * 2, True):
+        session, user, request = _planned(monkeypatch, twice, listed)
+        preview = await meal_plans.preview_plan_grocery(request, session, user)
+        assert preview["on_list"] == [{"line": 0, "same_recipes": covered}]
+
+
+@pytest.mark.asyncio
+async def test_amounts_that_cannot_be_added_are_listed_next_to_the_sum(monkeypatch):
+    odd = [
+        {"name": "salt", "quantity": "1", "unit": "T"},
+        {"name": "salt", "quantity": "1", "unit": "t."},
+        {"name": "salt", "quantity": "1\u00a01/2", "unit": "Tbsp."},
+        {"name": "salt", "quantity": "2-3", "unit": "tablespoons"},
+        {"name": "salt", "quantity": None, "unit": "tbsp"},
+        {"name": "cold water", "quantity": "1", "unit": "cup"},
+        {"name": "warm water, divided", "quantity": "1/2", "unit": "cup"},
+        {"name": "🍅", "quantity": "2", "unit": None},
+        {"name": "🧅", "quantity": "3", "unit": None},
+        {"name": None, "quantity": "1", "unit": 2},
+    ]
+    session, user, request = _planned(monkeypatch, [(RECIPE_A, "Odd", odd)])
+    # Four servings of a four-serving recipe: the amounts stay as written.
+    preview = await meal_plans.preview_plan_grocery(request, session, user)
+    assert [
+        (line["name"], line["quantity"], line["apart"], line["missing"], line["at_home"])
+        for line in preview["lines"]
+    ] == [
+        ("salt", "2 1/2", ["2-3"], 1, False),
+        ("salt", "1", [], 0, False),
+        ("water", "1 1/2", [], 0, True),
+        ("🍅", "2", [], 0, False),
+        ("🧅", "3", [], 0, False),
+        ("Unknown", "1", [], 0, False),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("one", "other", "together"),
+    [
+        ("onion, minced", "Onions, finely chopped", True),
+        ("garlic (minced)", "garlic", True),
+        ("salt; to taste", "salt", True),
+        ("beef, cut into 1 1/2-inch cubes", "beef", True),
+        ("carrots, cut into 2 to 3 inch pieces", "carrot", True),
+        ("chilies, seeded", "chili", True),
+        ("carrots, cut into 3/8-inch dice", "carrot", True),
+        ("carrots, ⅜-inch pieces, cut", "carrot", True),
+        ("jalapeños, seeded and diced", "jalapeno", True),
+        ("ginger, cut into large chunks", "ginger", True),
+        ("bay leaves", "bay leaf", True),
+        ("onion", "green onions", False),
+        ("tomatoes, diced", "crushed tomatoes", False),
+        ("tomatoes, canned", "tomatoes", False),
+        ("shrimp, large", "shrimp", False),
+        ("shrimp (large), peeled and deveined", "shrimp", False),
+        ("feta (crumbled)", "feta", False),
+        ("chiles, dried", "chiles", False),
+        ("chicken thighs, bone-in", "chicken thighs", False),
+        ("coconut milk", "milk", False),
+        ("coconut water", "water", False),
+        ("coconut, shredded", "coconut", False),
+        ("tomatoes, crushed", "tomatoes", False),
+        ("black beans, drained and rinsed", "black beans", False),
+        ("milk, 2%, divided", "milk", False),
+        ("beef, 80/20, cubed", "beef", False),
+        ("tofu, 絹, sliced", "tofu", False),
+        ("onion (red), chopped", "onion", False),
+        ("🍅", "🧅", False),
+    ],
+)
+def test_shopping_names_join_preparation_not_different_things(one, other, together):
+    assert (shopping_key(one) == shopping_key(other)) is together
+
+
+def test_a_size_in_the_unit_keeps_its_decimal_point():
+    bags = [
+        {
+            "name": "rice",
+            "quantity": "1",
+            "unit": unit,
+            "recipe_id": "a",
+            "recipe_title": "A",
+            "meal": 0,
+        }
+        for unit in ("1.5 lb bag", "15 lb bag", "1.5 lb. bags")
+    ]
+    assert [line["quantity"] for line in shopping_lines(bags)] == ["2", "1"]

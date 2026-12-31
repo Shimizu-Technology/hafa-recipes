@@ -4,7 +4,6 @@ import {
   buildMealPlanEntry,
   parsePlannerDateParam,
   parsePlannerRecipeParam,
-  plannerGrocerySuccessMessage,
 } from './plannerNavigation';
 
 describe('planner navigation parameters', () => {
@@ -52,24 +51,6 @@ describe('recipe-to-slot handoff', () => {
       recipe_title: 'Chicken Kelaguen',
       recipe_thumbnail: 'https://example.com/kelaguen.jpg',
     });
-  });
-});
-
-describe('planner grocery handoff messaging', () => {
-  it.each([
-    [0, 'Added 8 ingredients'],
-    [undefined, 'Added 8 ingredients'],
-    [1, 'Added 8 ingredients · 1 marked without amounts'],
-    [3, 'Added 8 ingredients · 3 marked without amounts'],
-  ])('keeps the missing-amount count explicit for %i missing', (missing, expected) => {
-    expect(plannerGrocerySuccessMessage({
-      items_added: 8,
-      items_missing_amount: missing,
-    })).toBe(expected);
-  });
-
-  it('uses the singular for one added ingredient', () => {
-    expect(plannerGrocerySuccessMessage({ items_added: 1, items_missing_amount: 0 })).toBe('Added 1 ingredient');
   });
 });
 

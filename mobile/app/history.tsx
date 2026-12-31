@@ -26,12 +26,14 @@ import { haptics } from '@/utils/haptics';
 import { useDebouncedSearchQuery } from '@/hooks/useDebouncedSearchQuery';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useViewPreference } from '@/hooks/useViewPreference';
+import { canRetainRecipeOnError } from '@/lib/recipeDetailPresentation';
 import { recipeCardAccessibilityLabel } from '@/lib/recipeCardLabel';
 import { useAuth } from '@clerk/expo';
 import { useTabScrollEndPadding } from '@/lib/bottomOverlay';
 import { useAskPillScroll } from '@/lib/askPill';
 import { useTabScrollToTop } from '@/lib/tabScrollToTop';
-import { LibraryLatest, pickLatestRecipe } from '@/components/LibraryLatest';
+import { useLibraryOffline } from '@/hooks/useLibraryOffline';
+import { Chip } from '@/components/chrome/Chips';
 
 const SOURCE_LABELS: Record<Exclude<SourceFilter, 'all'>, string> = { tiktok: 'TikTok', youtube: 'YouTube', instagram: 'Instagram', website: 'Website', manual: 'Written in Håfa' };
 
@@ -44,6 +46,7 @@ export function RecipeCard({
   colors,
   isSavedRecipe,
   selected,
+  opensOffline,
 }: {
   recipe: RecipeListItem;
   onPress: () => void;
@@ -51,8 +54,9 @@ export function RecipeCard({
   isSavedRecipe?: boolean;
   /** Set only in selection mode so VoiceOver announces the selection. */
   selected?: boolean;
+  opensOffline?: boolean;
 }) {
-  return <GridRecipeCard recipe={recipe} onPress={onPress} colors={colors} isSavedRecipe={isSavedRecipe} selected={selected} fullWidth />;
+  return <GridRecipeCard recipe={recipe} onPress={onPress} colors={colors} isSavedRecipe={isSavedRecipe} selected={selected} opensOffline={opensOffline} fullWidth />;
 }
 
 /** Render a library recipe with the same grid structure used in Discover. */
@@ -61,7 +65,7 @@ export function GridRecipeCard({
   onPress,
   colors,
   isSavedRecipe,
-  selected, fullWidth,
+  selected, fullWidth, opensOffline,
 }: {
   recipe: RecipeListItem;
   onPress: () => void;
@@ -70,8 +74,10 @@ export function GridRecipeCard({
   /** Set only in selection mode so VoiceOver announces the selection. */
   selected?: boolean;
   fullWidth?: boolean;
+  /** Set only while there is no connection. */
+  opensOffline?: boolean;
 }) {
-  const { icon: sourceIcon, label: sourceLabel } = getRecipeSourcePresentation(recipe.source_type);
+  const { label: sourceLabel } = getRecipeSourcePresentation(recipe.source_type);
 
   return (
     <RecipeGridCardFrame
@@ -85,10 +91,16 @@ export function GridRecipeCard({
         totalTime: recipe.total_time,
         sourceLabel,
         saved: isSavedRecipe,
+        opensOffline,
       })}
       selected={selected}
       fullWidth={fullWidth}
-      footer={<Text style={{ fontSize: 13, lineHeight: 18, color: colors.textSecondary }} numberOfLines={1}>{[sourceLabel, recipe.total_time].filter(Boolean).join(' · ')}</Text>}
+      footer={opensOffline
+        ? <RNView style={styles.offlineFooter}>
+          <Ionicons name="arrow-down-circle" size={16} color={colors.actionText} />
+          <Text style={[styles.cardFooter, { color: colors.text }]} numberOfLines={2}>Opens offline</Text>
+        </RNView>
+        : recipe.total_time ? <Text style={[styles.cardFooter, { color: colors.textSecondary }]} numberOfLines={1}>{recipe.total_time}</Text> : null}
     />
   );
 }
@@ -96,7 +108,8 @@ export function GridRecipeCard({
 export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
   const router = useRouter();
   const colors = useColors();
-  const largeText = useWindowDimensions().fontScale >= 1.3;
+  const { fontScale } = useWindowDimensions();
+  const largeText = fontScale >= 1.3;
   const endPadding = useTabScrollEndPadding(spacing.xl, { askPill: true });
   const onAskPillScroll = useAskPillScroll();
   const listRef = useRef<FlatList<RecipeListItem>>(null);
@@ -157,6 +170,7 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
     recipes,
     isLoading: isLoadingRecipes,
     isError: isRecipesError,
+    error: recipesError,
     refetch: refetchRecipes,
     fetchNextPage: fetchNextRecipes,
     hasNextPage: hasMoreRecipes,
@@ -174,6 +188,7 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
     isSuccess: isSearchSuccess,
     total: searchTotal,
     isError: isSearchError,
+    error: searchError,
     refetch: refetchSearch,
   } = useSearchRecipes({
     query: debouncedSearchQuery,
@@ -192,6 +207,7 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
     total: savedTotal,
     isLoading: isLoadingSaved,
     isError: isSavedRecipesError,
+    error: savedRecipesError,
     refetch: refetchSaved,
     fetchNextPage: fetchNextSaved,
     hasNextPage: hasMoreSaved,
@@ -300,6 +316,11 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
   const hasMore = hasMoreLocal || hasMoreServer;
   const needsCheckCount = hasMoreServer || isLoading || hasPrimaryLoadError || (hasActiveFilters && (!isServerSearchCurrent || !isSearchSuccess || isSearchFetching))
     ? undefined : needsCheckRecipes?.length ?? 0;
+  const offline = useLibraryOffline(active);
+  // A list that can't reach Håfa counts too. A refused sign-in doesn't: the copies won't open either.
+  const loadErrors = hasActiveFilters ? [searchError] : [showOwnRecipes && recipesError, showSavedRecipes && savedRecipesError];
+  const unreachable = hasPrimaryLoadError && loadErrors.every(error => !error || canRetainRecipeOnError(error));
+  const disconnected = offline.disconnected || unreachable;
   const seekingNeedsCheck = needsCheckOnly && !displayRecipes?.length && hasMoreServer && !hasPrimaryLoadError;
 
   // The API does not filter review state. Search later pages before claiming no matches.
@@ -425,6 +446,7 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
               onPress={handlePress}
               isSavedRecipe={isSaved}
               selected={isSelectionMode ? isSelected : undefined}
+              opensOffline={disconnected && offline.ids.has(item.id)}
             />
             {isSelectionMode && (
               <RNView
@@ -475,8 +497,8 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
       );
     }
 
-    return <LibraryStatus active={active} needsCheck={needsCheckCount} checking={needsCheckOnly} onNeedsCheck={() => { setNeedsCheckOnly(value => !value); setDisplayCount(ITEMS_PER_PAGE); }} />;
-  }, [active, colors, needsCheckCount, needsCheckOnly, isSelectionMode, selectedRecipeIds.size, allShownSelected, exitSelectionMode, selectAllRecipes, clearSelection]);
+    return null;
+  }, [colors, isSelectionMode, selectedRecipeIds.size, allShownSelected, exitSelectionMode, selectAllRecipes, clearSelection]);
 
   const filteredEmpty = needsCheckOnly || hasActiveFilters || ownershipFilter !== 'all';
   const clearSearchAndFilters = () => {
@@ -508,6 +530,9 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
         <Ionicons name={hasPrimaryLoadError ? 'refresh-outline' : filteredEmpty ? 'close-circle-outline' : 'add-circle-outline'} size={20} color={colors.onTint} />
         <Text style={[styles.emptyButtonText, { color: colors.onTint }]}>{hasPrimaryLoadError ? 'Try Again' : filteredEmpty ? 'Clear search and filters' : 'Add Your First Recipe'}</Text>
       </TouchableOpacity>
+      {disconnected && offline.ids.size > 0 && <TouchableOpacity accessibilityRole="button" onPress={() => router.push('/offline-recipes')} style={styles.emptySecondary}>
+        <Text style={[styles.emptyButtonText, { color: colors.actionText }]}>{`Open offline recipes · ${offline.ids.size}`}</Text>
+      </TouchableOpacity>}
     </RNView>
   );
 
@@ -542,14 +567,18 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
     );
   };
 
-  // The newest recipe sits above the grid as one quiet "Latest" row, only in the unfiltered Library.
-  const latestRecipe = !isSelectionMode && !hasActiveFilters && ownershipFilter === 'all' && !needsCheckOnly ? pickLatestRecipe(displayRecipes) : null;
-  const gridRecipes = latestRecipe ? displayRecipes!.filter(recipe => recipe.id !== latestRecipe.id) : displayRecipes;
-
-  const librarySwitch = isSignedIn && !isSelectionMode ? <RNView style={{ marginBottom: 12 }}>
-    <SegmentedControl accessibilityLabel="Library view" value={segment} onChange={setSegment}
-      options={[{ value: 'recipes', label: 'Recipes' }, { value: 'collections', label: 'Collections' }]} />
+  // One row; the chip drops below the switch when large text or a narrow phone leaves no room for both.
+  const librarySwitch = isSignedIn && !isSelectionMode ? <RNView style={styles.switchRow}>
+    <RNView style={[styles.switch, { flexBasis: Math.ceil(176 * fontScale) }]}>
+      <SegmentedControl accessibilityLabel="Library view" value={segment} onChange={setSegment}
+        options={[{ value: 'recipes', label: 'Recipes' }, { value: 'collections', label: 'Collections' }]} />
+    </RNView>
+    <RNView style={styles.makeChip}>
+      <Chip label="What can I make?" onPress={() => router.push('/ingredient-search')} accessibilityLabel="What can I make, search by ingredient" />
+    </RNView>
   </RNView> : null;
+  // Recipes further down the list may need a check; offer to look for them without a row of its own.
+  const canLookForChecks = hasMoreServer && !isLoading && !hasPrimaryLoadError && !offline.disconnected && !needsCheckRecipes?.length && !needsCheckOnly;
 
   return (
     <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
@@ -576,7 +605,9 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
 
       <RecipeBrowseHeader library actions={[
         { title: isGrid ? 'Switch to list view' : 'Switch to grid view', onPress: toggleViewMode },
-        { title: 'Select recipes', onPress: enterSelectionMode },
+        { title: 'Select recipes', onPress: () => enterSelectionMode() },
+        ...(isSignedIn && canLookForChecks ? [{ title: 'Find recipes that need a check', onPress: () => { setSegment('recipes'); setNeedsCheckOnly(true); setDisplayCount(ITEMS_PER_PAGE); } }] : []),
+        ...(isSignedIn && offline.ids.size > 0 ? [{ title: `Offline recipes · ${offline.ids.size}`, onPress: () => router.push('/offline-recipes') }] : []),
       ]} />
       {segment === 'collections' ? (
         <ScrollView ref={collectionsRef} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.listContent, { paddingBottom: endPadding }]}
@@ -605,7 +636,7 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
           {...tabScroll}
           contentInsetAdjustmentBehavior="automatic"
           key={isGrid && !largeText ? 'grid' : 'list'} // Force re-render when changing layout
-          data={gridRecipes}
+          data={displayRecipes}
           renderItem={renderItem}
           keyExtractor={(item) => item.id}
           numColumns={isGrid && !largeText ? 2 : 1}
@@ -617,9 +648,9 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
               <FilterButton count={activeFilterCount} onPress={() => setShowFilterModal(true)} />
             </SearchRow>}
             <ListHeaderTitle />
-            {latestRecipe && <LibraryLatest recipe={latestRecipe} onPress={() => { haptics.light(); router.push(`/recipe/${latestRecipe.id}`); }}
-              onLongPress={() => enterSelectionMode(latestRecipe.id)}
-              saved={latestRecipe.is_saved ?? Boolean(savedRecipes?.some(saved => saved.id === latestRecipe.id))} />}
+            {!isSelectionMode && <LibraryStatus active={active} needsCheck={needsCheckCount} anyToCheck={Boolean(needsCheckRecipes?.length)}
+              offline={{ count: offline.ids.size, failed: offline.failed, disconnected }} checking={needsCheckOnly}
+              onNeedsCheck={() => { setNeedsCheckOnly(value => !value); setDisplayCount(ITEMS_PER_PAGE); }} />}
             {!isSignedIn && <SignInBanner message="Sign in to save your recipes" />}
             {/* Selection Action Bar */}
             {isSelectionMode && (
@@ -693,6 +724,11 @@ const styles = StyleSheet.create({
     paddingTop: layout.underHeader,
     paddingBottom: spacing.xxl,
   },
+  switchRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: -5, marginBottom: 7 },
+  switch: { flexGrow: 1, flexShrink: 1 },
+  makeChip: { maxWidth: '100%' },
+  cardFooter: { fontSize: 13, lineHeight: 18, flexShrink: 1 },
+  offlineFooter: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -737,6 +773,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.xl,
     borderRadius: radius.lg,
   },
+  emptySecondary: { minHeight: 44, justifyContent: 'center', marginTop: spacing.sm },
   emptyButtonText: {
     fontSize: fontSize.md,
     fontFamily: fontFamily.semibold, fontWeight: '600',

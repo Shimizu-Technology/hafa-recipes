@@ -49,12 +49,3 @@ export function buildMealPlanEntry(
     ...(recipe.servings && recipe.servings > 0 ? { planned_servings: recipe.servings } : {}),
   };
 }
-
-/** Explain planner-to-grocery results without hiding unstated source amounts. */
-export function plannerGrocerySuccessMessage(result: PlannerGroceryResult): string {
-  const added = `Added ${result.items_added} ingredient${result.items_added === 1 ? '' : 's'}`;
-  const missing = result.items_missing_amount ?? 0;
-  if (missing <= 0) return added;
-  // Missing amounts are flagged in the list; say so in a toast-length line.
-  return `${added} · ${missing} marked without amounts`;
-}

@@ -147,6 +147,8 @@ export function createOfflineRecipes(storage: typeof AsyncStorage) {
       return valid(lease) && raw ? JSON.parse(raw) as OfflineRecipe : null;
     }),
     list: (lease: Lease) => run(() => readAll(lease)),
+    /** Which recipes have a copy, without reading the copies. */
+    ids: (lease: Lease) => run(() => readIndex(lease)),
     /** Read-only, while sign-in can't be reached and nothing is bound: the copies kept for `currentSubject`, if any. */
     peek: (currentSubject: string) => run(async () => {
       const raw = await storage.getItem(META);
