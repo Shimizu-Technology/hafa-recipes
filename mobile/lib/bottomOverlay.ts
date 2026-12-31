@@ -31,22 +31,26 @@ export function useTabScreenBottomInset(): number {
   return useSyncExternalStore(subscribe, getInset, getInset);
 }
 
-let screenDock: { owner: object; height: number } | null = null;
-const getDock = () => screenDock?.height ?? 0;
+type DockPlace = 'tab' | 'window';
+let screenDock: { owner: object; height: number; place: DockPlace } | null = null;
+const getTabDock = () => (screenDock?.place === 'tab' ? screenDock.height : 0);
+const getWindowDock = () => (screenDock?.place === 'window' ? screenDock.height : 0);
 
 /**
  * Record what the focused screen keeps at its bottom (a pinned bar, its own Ask pill) so floating things sit above it;
- * 0 when it leaves. Measured from the tab bar on a tab, else from the window bottom.
+ * 0 when it leaves. A tab measures from the tab bar ("tab"), any other screen from the window bottom ("window").
  */
-export function reportScreenDock(owner: object, height: number) {
+export function reportScreenDock(owner: object, height: number, place: DockPlace = 'tab') {
   // A screen that is leaving never clears what the next one reported.
   if (!(height > 0) && screenDock && screenDock.owner !== owner) return;
-  screenDock = height > 0 ? { owner, height } : null;
+  screenDock = height > 0 ? { owner, height, place } : null;
   listeners.forEach((listener) => listener());
 }
 
-export function useScreenDockHeight(): number {
-  return useSyncExternalStore(subscribe, getDock, getDock);
+/** Only what was measured from the same place counts, so nothing jumps while one screen gives way to the other. */
+export function useScreenDockHeight(place: DockPlace = 'tab'): number {
+  const get = place === 'tab' ? getTabDock : getWindowDock;
+  return useSyncExternalStore(subscribe, get, get);
 }
 
 /** The tab bar is on screen whenever the root route is the tab group. */

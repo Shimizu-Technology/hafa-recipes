@@ -48,14 +48,16 @@ describe('bottom overlay placement', () => {
   it("floats above a screen's own pinned bar, and forgets it when that screen leaves", async () => {
     expect(overlayBottom({ inTabs: false, tabInset: 83, windowInset: 34, clearance: 80, dock: 158 })).toBe(158 + OVERLAY_GAP);
     expect(overlayBottom({ inTabs: false, tabInset: 83, windowInset: 34, clearance: 80, dock: 20 })).toBe(114);
-    let seen = -1;
-    const Probe = () => { seen = useScreenDockHeight(); return null; };
+    let seen = -1, tab = -1;
+    const Probe = () => { seen = useScreenDockHeight('window'); tab = useScreenDockHeight(); return null; };
     const root = createRoot(), first = {}, second = {};
     try {
       await act(async () => root.render(React.createElement(Probe)));
-      await act(async () => reportScreenDock(first, 158));
+      await act(async () => reportScreenDock(first, 158, 'window'));
       expect(seen).toBe(158);
-      await act(async () => { reportScreenDock(second, 94); reportScreenDock(first, 0); });
+      // A tab coming back doesn't lift its own things by it.
+      expect(tab).toBe(0);
+      await act(async () => { reportScreenDock(second, 94, 'window'); reportScreenDock(first, 0); });
       expect(seen).toBe(94);
       await act(async () => reportScreenDock(second, 0));
       expect(seen).toBe(0);
@@ -74,7 +76,7 @@ describe('bottom overlay placement', () => {
   });
 
   it('ignores empty insets from tab screens that are not on screen', async () => {
-    let seen = -1;
+    let seen = -1, tab = -1;
     function Probe() { seen = useTabScreenBottomInset(); return null; }
     const root = createRoot();
     try {

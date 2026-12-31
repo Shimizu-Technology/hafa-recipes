@@ -166,7 +166,7 @@ export function RecipeDetailScroll({ title, hero, expectHero, actions, children,
   const screenBottom = floating ? pillBottom + ASK_PILL_HEIGHT : dockHeight ?? 0;
   useEffect(() => {
     if (!focused) return undefined;
-    reportScreenDock(owner, screenBottom);
+    reportScreenDock(owner, screenBottom, 'window');
     return () => reportScreenDock(owner, 0);
   }, [focused, owner, screenBottom]);
   const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState(0);

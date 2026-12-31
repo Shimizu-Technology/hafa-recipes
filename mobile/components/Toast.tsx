@@ -61,7 +61,7 @@ export function ToastHost({ announce = true }: { announce?: boolean } = {}) {
   const inTabs = isTabRoute(segments);
   const { isSignedIn } = useAuth();
   const tabInset = useTabScreenBottomInset();
-  const dock = useScreenDockHeight();
+  const dock = useScreenDockHeight(inTabs ? 'tab' : 'window');
   const timerRunning = useCookTimerRunning();
   const timerDocked = cookTimerPlacement({ running: timerRunning, inTabs }) === 'dock';
   const askPill = showsAskPill(segments, Boolean(isSignedIn));
