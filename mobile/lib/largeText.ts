@@ -1,19 +1,28 @@
 /**
- * How far text follows the phone's text size. Body text has no limit. Headings already start large, so they
- * grow to about the sizes iOS gives its own titles; without this a 28pt title reaches 87pt and breaks mid-word.
+ * How far text follows the phone's text size. Body text has no limit. Large text (titles, a big step, a timer)
+ * already starts large, so it grows to about the sizes iOS gives its own titles, and stays the larger of the two;
+ * without this a 28pt title reaches 87pt and breaks mid-word.
  */
-const HEADING_TOPS: readonly (readonly [from: number, top: number])[] = [[34, 60], [28, 58], [22, 56], [20, 55]];
-/** Average letter width of the heading faces, as a share of the point size. */
+const LARGE_TOPS: readonly (readonly [from: number, top: number])[] = [[34, 60], [28, 58], [22, 56], [20, 55]];
+/** Average letter width of the title faces, as a share of the point size. */
 const LETTER = 0.62;
 
-/** `maxFontSizeMultiplier` for text of this size, or undefined when it may grow freely. */
-export function largestScale(size: number, fit?: { text: string; width: number }): number | undefined {
-  const heading = HEADING_TOPS.find(([from]) => size >= from);
-  if (!heading) return undefined;
-  let top = heading[1];
+/**
+ * `maxFontSizeMultiplier` for text designed at `base`, or undefined when it may grow freely.
+ * The app's own text size (`appScale`) is already in the font size, so it comes on top of the limit.
+ */
+export function largestScale(base: number, appScale = 1, fit?: { text: string; width: number }): number | undefined {
+  const large = LARGE_TOPS.find(([from]) => base >= from);
+  if (!large) return undefined;
+  let scale = large[1] / base;
   if (fit) {
     const longest = Math.max(1, ...fit.text.split(/[\s-]+/).map((word) => word.length));
-    top = Math.min(top, fit.width / (longest * LETTER));
+    scale = Math.min(scale, fit.width / (longest * LETTER * base * appScale));
   }
-  return Math.max(1, Math.round((top / size) * 100) / 100);
+  return Math.max(1, Math.round(scale * 100) / 100);
+}
+
+/** A caller's own limit is on the designed size, so the app's text size counts toward it. */
+export function limitFromBase(limit: number | null | undefined, appScale: number): number | null | undefined {
+  return limit ? Math.max(1, Math.round((limit / appScale) * 100) / 100) : limit;
 }

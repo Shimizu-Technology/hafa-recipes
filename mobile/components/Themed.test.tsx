@@ -141,11 +141,21 @@ it('applies app scale once across shared text, nested text, controls, section he
     expect(sizes).toEqual([26, 26, 22, 17, 26, 17, 22, 26]);
     expect(Object.assign({}, ...labels[7].props.style).minHeight).toBeGreaterThanOrEqual(72);
     labels.forEach(n => expect(n.props.allowFontScaling).not.toBe(false));
-    // Only headings stop growing, and a span follows the text around it.
-    expect(labels.map(n => n.props.maxFontSizeMultiplier !== undefined)).toEqual([true, false, true, false, true, false, false, false]);
+    // Text designed at 20 or more stops growing; a 17pt button label the app has made 22pt doesn't, and a span follows the text around it.
+    expect(labels.map(n => n.props.maxFontSizeMultiplier)).toEqual([2.75, undefined, undefined, undefined, 2.75, undefined, undefined, undefined]);
     expect(Object.assign({}, ...labels[1].props.style).lineHeight).toBe(36);
     metrics.fontScale = 1;
     await act(async () => r.render(page()));
     expect(r.container.queryAll(n => n.type === 'Text')[0].props.style[0].fontSize).toBe(26);
   } finally { await act(async () => r.unmount()); metrics.fontScale = 1; }
+});
+
+it("fits a title's longest word to its width and keeps a caller's own limit", async () => {
+  const r = createRoot();
+  try {
+    await act(async () => r.render(<TextScaleContext.Provider value={1.3}><Text fitWidth={200} style={{ fontSize: 28 }}>Chicken Kelaguen</Text><Text maxFontSizeMultiplier={1.6}>Steps</Text></TextScaleContext.Provider>));
+    const [title, option] = r.container.queryAll(n => n.type === 'Text').map(n => n.props.maxFontSizeMultiplier);
+    expect(title * 28 * 1.3 * 8 * 0.62).toBeLessThanOrEqual(202);
+    expect(option).toBe(1.23);
+  } finally { await act(async () => r.unmount()); }
 });
