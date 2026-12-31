@@ -25,7 +25,7 @@ const words = (list: string) => new Set(list.trim().split(/\s+/));
 /** Words that can stand right before or after an ingredient without changing what it is. */
 const LINKING = words(`a an the and or with in into on onto over of for to from by at as until then your this that these those
   all both each any some more plus while when if so is are has have it them together evenly well aside again back along
-  under around through without inside top if once before after through first finally also about just still topped instead rather`);
+  under around through without inside top if once before after through first finally also about just still topped instead rather but not will should must`);
 const VERBS = words(`add adding stir mix whisk combine toss fold pour place put season sprinkle drizzle brush rub coat cover top
   soak rinse wash drain dry pat boil simmer cook brown sear fry saute grill roast bake toast steam poach heat warm melt soften
   chop slice dice mince grate shred peel cut halve quarter crush mash blend puree beat cream knead spread lay arrange layer
@@ -41,7 +41,7 @@ const MEATS = words('chicken pork beef turkey duck lamb shrimp salmon tuna cod')
 const MEAT_CUTS = words(`thigh breast leg wing drumstick shoulder belly chop rib loin tenderloin steak fillet filet butt roast shank
   brisket meat bone in skin on tail quarter tender cutlet`);
 /** Cuts that aren't each other: "the chicken breasts" are not the listed chicken thighs. */
-const OWN_CUTS = words('thigh breast leg wing drumstick shoulder belly chop rib loin tenderloin steak fillet butt shank brisket tender cutlet');
+const OWN_CUTS = words('thigh breast leg wing drumstick shoulder belly chop rib loin tenderloin steak fillet butt shank brisket tender cutlet roast quarter ground');
 /** Made from a meat, but never what a step means by it: "the chicken" isn't the chicken broth. */
 const NOT_MEAT = words('broth stock bouillon base powder fat seasoning soup gravy sauce paste dripping');
 /** Too general to mean one listed ingredient by themselves: "the sauce" is usually the one being made. */
@@ -76,10 +76,11 @@ const FORMS = words('clove extract cheese floret leaf breadcrumb crumb lettuce f
 const NOT_AN_AMOUNT = words('minute min second sec hour hr day f c degree inch cm mm x by to or and at another more side time batch layer piece part equal');
 const DETERMINERS = words('a an the your each both it them all');
 
-interface Token { word: string; /** Punctuation between this word and the one before it. */ breakBefore: boolean; sentenceStart: boolean }
+interface Token { word: string; /** Punctuation between this word and the one before it. */ breakBefore: boolean; /** Only a comma stands there. */ comma: boolean; sentenceStart: boolean }
 
 const NUMBER = /^[\d⅛¼⅓⅜½⅝⅔¾⅞]/;
 const NUMBER_WORD = /^(one|two|three|four|five|six|seven|eight|nine|ten|dozen|several|couple)$/;
+const isNumber = (word: string) => NUMBER.test(word) || NUMBER_WORD.test(word);
 
 function singular(word: string): string {
   if (/^chil(i|li|ie|lie|e)s?$|^chil(l)?ies$/.test(word)) return 'chile';
@@ -99,7 +100,7 @@ function tokenize(text: string): Token[] {
   let end = 0;
   for (const match of plain.matchAll(/[a-z]+|\d+(?:[./]\d+)?|[⅛¼⅓⅜½⅝⅔¾⅞]/g)) {
     const between = plain.slice(end, match.index);
-    tokens.push({ word: singular(match[0]), breakBefore: /[^\s-]/.test(between), sentenceStart: end === 0 || /[.!?\n]/.test(between) });
+    tokens.push({ word: singular(match[0]), breakBefore: /[^\s-]/.test(between), comma: between.trim() === ',', sentenceStart: end === 0 || /[.!?\n]/.test(between) });
     end = match.index + match[0].length;
   }
   return tokens;
@@ -143,12 +144,12 @@ function isThing(tokens: Token[], at: number, listed: Listed, others: Listed[]):
   const after = tokens[at + 1]?.breakBefore ? undefined : tokens[at + 1]?.word;
   const before = tokens[at].breakBefore ? undefined : tokens[at - 1]?.word;
   if (before && before !== 'and' && before !== 'plus') {
-    if (/^(the|your|of|with|some)$/.test(before) || listed.full.includes(before) || AMOUNT_WORDS.has(before) || NUMBER.test(before)) return true;
+    if (/^(the|your|of|with|some)$/.test(before) || listed.full.includes(before) || AMOUNT_WORDS.has(before) || isNumber(before)) return true;
     if (VERBS.has(before)) return !(after && DETERMINERS.has(after) && after !== 'a' && after !== 'all');
     return ((DESCRIBING.has(before) && !before.endsWith('ly')) || /^(in|into|until|when|once|as)$/.test(before)) && !(after && DETERMINERS.has(after));
   }
   // Next in a list of things: "the chicken, salt and pepper".
-  if (tokens[at].sentenceStart || (after && (DETERMINERS.has(after) || NUMBER.test(after) || NUMBER_WORD.test(after) || /^(to|before|generously|lightly|well|if)$/.test(after)))) return false;
+  if (tokens[at].sentenceStart || (after && (DETERMINERS.has(after) || isNumber(after) || /^(to|before|generously|lightly|well|if)$/.test(after)))) return false;
   if (after === 'and' || after === 'plus') {
     // "Melt the chocolate, butter and flour the pan" goes on to something to do.
     const next = tokens[at + 2];
@@ -165,24 +166,30 @@ function isThing(tokens: Token[], at: number, listed: Listed, others: Listed[]):
   return owners.some((owner) => isThing(tokens, last, owner, [listed, ...others.filter((other) => other !== owner)]));
 }
 
-/** Words the step says to do without: "without parmesan", "oil instead of the butter", "don't add salt". */
+/** Words the step says to do without: "without parmesan, basil or salt", "oil instead of the butter", "don't add salt". */
 function leftOutWords(tokens: Token[], ingredients: Listed[]): boolean[] {
   const out = tokens.map(() => false);
+  const isListed = (word: string | undefined) => ingredients.some((listed) => listed.all.has(word ?? ''));
   tokens.forEach(({ word }, i) => {
     const before = tokens[i - 1]?.word;
-    const next = tokens[i + 1]?.word;
+    const next = tokens[i + 1];
+    if (!next) return;
     let from = i + 1;
-    if (/^(without|no|omit|skip|except|excluding|minus)$/.test(word)) from = i + 1;
-    else if (word === 'of' && before === 'instead') from = i + 1;
-    else if (word === 'of' && before === 'place' && tokens[i - 2]?.word === 'in') from = i + 1;
-    else if (word === 'than' && before === 'rather') from = i + 1;
-    else if (word === 'out' && /^(leave|leaving)$/.test(before ?? '')) from = i + 1;
-    else if (/^(not|never|dont)$/.test(word) && next) from = /^(add|adding|use|using|include|put)$/.test(next) ? i + 2 : i + 1;
-    else return;
+    // "Fresh, not dried basil" and "do not burn the garlic" still use them; "not salt the mushrooms" is about what to do.
+    if (/^(not|never|dont)$/.test(word)) {
+      if (/^(add|adding|use|using|include|put)$/.test(next.word)) from = i + 2;
+      else if (word !== 'not' || !(next.word === 'the' || (isListed(next.word) && !VERBS.has(next.word) && !DESCRIBING.has(next.word)))
+        || DETERMINERS.has(tokens[i + 2]?.word)) return;
+    } else if (word === 'no' ? !isListed(next.word)
+      : !(/^(without|omit|skip|except|excluding|minus)$/.test(word) || (word === 'of' && (before === 'instead' || (before === 'place' && tokens[i - 2]?.word === 'in')))
+        || (word === 'than' && before === 'rather') || (word === 'out' && /^(leave|leaving)$/.test(before ?? '')))) return;
     // "Without burning the garlic" still uses it.
-    if (tokens[from] && tokens[from].word.endsWith('ing') && !ingredients.some((listed) => listed.all.has(tokens[from].word))) return;
-    for (let at = from; at < tokens.length && !(at > i + 1 && tokens[at].breakBefore); at += 1) {
-      const said = tokens[at].word;
+    if (tokens[from]?.word.endsWith('ing') && !isListed(tokens[from].word)) return;
+    for (let at = from; at < tokens.length; at += 1) {
+      const { word: said, breakBefore, comma } = tokens[at];
+      const then = tokens[at + 1]?.breakBefore ? undefined : tokens[at + 1]?.word;
+      // A comma goes on with the list, unless something else starts: "without butter, the garlic burns".
+      if (at > from && breakBefore && (!comma || DETERMINERS.has(said) || (then && DETERMINERS.has(then)))) break;
       if ((VERBS.has(said) && !VERB_TOO.has(said) && !DESCRIBING.has(said)) || /^(until|till|while|when|if|so|in|into|on|onto|over|with|then|for|from|to|as|at|but|before|after)$/.test(said)) break;
       out[at] = true;
     }
@@ -200,15 +207,15 @@ function findPlain(tokens: Token[], phrase: string[], listed: Listed, others: Li
     const after = !next || next.breakBefore ? undefined : next.word;
     const namesOther = (word: string) => word !== 'and' && word !== 'or' && !listed.all.has(word) && others.some((other) => other.core.includes(word));
     const beforeFits = before === undefined || listed.full.includes(before)
-      || (!namesOther(before) && (LINKING.has(before) || VERBS.has(before) || DESCRIBING.has(before) || AMOUNT_WORDS.has(before) || NUMBER.test(before)));
-    const afterFits = after === undefined || LINKING.has(after) || NUMBER.test(after) || CUTS.has(after) || /(ly|wise)$/.test(after)
+      || (!namesOther(before) && (LINKING.has(before) || VERBS.has(before) || DESCRIBING.has(before) || AMOUNT_WORDS.has(before) || isNumber(before)));
+    const afterFits = after === undefined || LINKING.has(after) || isNumber(after) || CUTS.has(after) || /(ly|wise)$/.test(after)
       || (after === 'juice' && /\bjuic/.test([...listed.all].join(' '))) || (MEATS.has(phrase[0]) && MEAT_CUTS.has(after));
     if (!beforeFits || !afterFits) continue;
     if (MEATS.has(phrase[0]) && after && OWN_CUTS.has(after) && !listed.all.has(after) && [...listed.all].some((word) => OWN_CUTS.has(word))) continue;
     if (phrase.length === 1) {
       const [word] = phrase;
       if ((VERB_TOO.has(word) || VERBS.has(word)) && !isThing(tokens, start, listed, others)) continue;
-      if (AMOUNT_WORDS.has(word) && (after === 'of' || (before && NUMBER.test(before)))) continue;
+      if (AMOUNT_WORDS.has(word) && (after === 'of' || (before && isNumber(before)))) continue;
       if (word === 'water' && !plainWater(tokens, listed)) continue;
     }
     // "Heat the brown sugar until the sugar melts" says the same sugar twice; "rice flour, flour and salt" is a list.
@@ -238,7 +245,7 @@ function takesPart(tokens: Token[]): boolean {
     if (word === 'rest') return before === 'the';
     if (/^(few|more|little)$/.test(word)) return !/^(minute|second|hour|longer)$/.test(after ?? '') && !/^(minute|second|hour)$/.test(before ?? '');
     // "Beat 2 eggs", but not "2 minutes", "350°F" or "a 9-inch pan".
-    if (NUMBER.test(word) || NUMBER_WORD.test(word)) return Boolean(after) && !tokens[i + 1].breakBefore && !NUMBER.test(after!) && !NOT_AN_AMOUNT.has(after!);
+    if (isNumber(word)) return Boolean(after) && !tokens[i + 1].breakBefore && !NUMBER.test(after!) && !NOT_AN_AMOUNT.has(after!);
     return AMOUNT_WORDS.has(word) && !/^(can|clove|third|quarter|drop|bit)$/.test(word);
   });
 }

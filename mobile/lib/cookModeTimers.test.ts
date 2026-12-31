@@ -67,6 +67,6 @@ describe('shouldAlertInApp', () => {
 describe('timesOneSide', () => {
   it.each(['Sear for 2 minutes per side.', 'Grill until charred, about 6 minutes per side.', 'Cook 3-4 minutes on each side.', 'Fry 2 minutes 30 seconds a side.', 'Brown each side for about 5 min.'])(
     'is true when the only time is for a side: %s', (step) => expect(timesOneSide(step)).toBe(true));
-  it.each(['Sear for 2 minutes per side, then rest for 5 minutes.', 'Season each side. Bake for 20 minutes.', 'Bake for 20 minutes.', 'Oil every side.'])(
+  it.each(['Sear for 2 minutes per side, then rest for 5 minutes.', 'Season each side. Bake for 20 minutes.', 'Bake for 20 minutes.', 'Oil every side.', 'Bake for 15 minutes on a side rack.', 'Rest 5 minutes on a side plate.'])(
     'is false when the timer covers something else: %s', (step) => expect(timesOneSide(step)).toBe(false));
 });

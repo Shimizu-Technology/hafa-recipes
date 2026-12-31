@@ -204,6 +204,7 @@ describe('ingredientsByStep', () => {
   it('reads garlic as the garlic cloves, but not as garlic powder', () => {
     expect(shown(['garlic cloves', 'onion'], ['Saute the garlic and onion.'])).toEqual([['garlic cloves', 'onion']]);
     expect(shown(['garlic cloves', 'whole cloves'], ['Brown the garlic.'])).toEqual([['garlic cloves']]);
+    expect(shown(['garlic cloves'], ['Add one garlic clove.', 'Add 2 garlic cloves.'])).toEqual([['garlic cloves*'], ['garlic cloves*']]);
     expect(shown(['garlic cloves', 'rice'], ['Stir the garlic powder into the rice.'])).toEqual([['rice']]);
   });
 
@@ -217,6 +218,11 @@ describe('ingredientsByStep', () => {
     ['Use oil rather than the butter.', ['oil']], ["Don't add the salt yet.", []], ['Skip the basil.', []], ['Leave out the basil.', []],
     ['Cook the garlic without burning it.', ['garlic']], ['Without burning the garlic, stir it.', ['garlic']],
     ['Cook without a lid until the butter is soft.', ['butter']], ['Do not brown the garlic.', ['garlic']],
+    ['Serve without parmesan, basil, or garlic.', []], ['Omit the salt, garlic, and butter.', []], ['Do not add salt, garlic, or butter.', []],
+    ['Use oil instead of butter, garlic, or basil.', ['oil']], ['Without butter, the garlic will burn.', ['garlic']], ['Skip the salt, butter the pan and add garlic.', ['garlic']],
+    ['Do not burn the garlic.', ['garlic']], ["Don't forget the salt.", ['salt']], ['Never overcook the garlic.', ['garlic']],
+    ['Add fresh, not dried basil.', ['basil']], ['Use cold, not melted butter.', ['butter']], ['Add the basil but not the salt.', ['basil']], ['Add the basil but not salt.', ['basil']],
+    ['Cook until golden; do not salt the garlic.', ['garlic']], ['Cook the garlic until no longer raw, then add butter.', ['garlic', 'butter']],
     ['Serve without parmesan, then add the basil.', ['basil']], ['Mix the oil and garlic. Do not add salt.', ['oil', 'garlic']],
   ])('shows nothing the step leaves out: %s', (step, names) => {
     expect(shown(['parmesan', 'basil', 'oil', 'butter', 'salt', 'garlic'], [step])[0].map((name) => name.replace('*', '')).sort()).toEqual([...names].sort());
@@ -225,6 +231,11 @@ describe('ingredientsByStep', () => {
   it('does not take one cut of meat for another', () => {
     expect(shown(['chicken thighs'], ['Roast the chicken breasts until cooked.'])).toEqual([[]]);
     expect(shown(['chicken thighs'], ['Roast the chicken in the oven.'])).toEqual([['chicken thighs']]);
+    for (const [listed, step] of [['beef steak', 'Braise the beef roast.'], ['pork roast', 'Sear the pork chops.'], ['chicken breasts', 'Roast the chicken quarters.'], ['ground beef', 'Sear the beef steaks.']]) {
+      expect(shown([listed], [step])).toEqual([[]]);
+    }
+    expect(shown(['ground beef'], ['Brown the beef.'])).toEqual([['ground beef']]);
+    expect(shown(['beef roast'], ['Rub the beef roast all over.'])).toEqual([['beef roast']]);
     expect(shown(['salmon filets'], ['Roast the salmon fillets.'])).toEqual([['salmon filets']]);
   });
 

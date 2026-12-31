@@ -17,7 +17,7 @@ export interface CookTimerState {
 
 const TIME = String.raw`\d+\s*(?:(?:-|–|to)\s*\d+\s*)?(?:hour|hr|minute|min|second|sec)s?\b`;
 const ONE_TIME = `${TIME}(?:\\s+(?:and\\s+)?${TIME})?`;
-const PER_SIDE = new RegExp(`${ONE_TIME}\\s+(?:(?:on|for)\\s+)?(?:per|each|a|every)\\s+side\\b|\\b(?:each|every)\\s+side,?\\s+(?:for\\s+)?(?:(?:about|around)\\s+)?${ONE_TIME}`, 'i');
+const PER_SIDE = new RegExp(`${ONE_TIME}\\s+(?:(?:on|for)\\s+)?(?:per|each|a|every)\\s+side\\b(?!\\s+(?:rack|plate|burner|dish|table|bowl|pan|counter))|\\b(?:each|every)\\s+side,?\\s+(?:for\\s+)?(?:(?:about|around)\\s+)?${ONE_TIME}`, 'i');
 
 /** Whether the step's one time is for each side: not "2 minutes per side, then rest 5 minutes", which adds up to more. */
 export function timesOneSide(step: string): boolean {
