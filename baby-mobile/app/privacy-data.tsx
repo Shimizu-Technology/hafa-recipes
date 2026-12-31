@@ -57,8 +57,9 @@ export default function PrivacyData() {
           conversation context.{micOffered(b.state.bootstrap) ? ` ${DICTATION_LINE}` : ""}
         </Copy>}
         <Copy tone="muted">
-          Recipes and Workouts data are not included. You can withdraw permission at any time. Previously processed
-          results stay in your library until you delete them. Imported advice does not activate a care schedule.
+          {!b.state.bootstrap!.ask_consent_version ? "Recipes and Workouts data are not included. " : ""}
+          You can withdraw permission at any time. Previously processed results stay in your library until you delete
+          them. Imported advice does not activate a care schedule.
         </Copy>
         <Choice
           label="Allow my selected Baby information to be processed by OpenAI"

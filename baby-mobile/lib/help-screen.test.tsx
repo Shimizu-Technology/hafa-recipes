@@ -240,3 +240,30 @@ it("keeps every number's name and button whole at the largest text: they grow to
   // A person's name over their button, from People to call.
   expect(labels.filter((n) => n.props.limit === helpTextLimit).length).toBeGreaterThan(3);
 });
+
+it("describes where Help lives accurately and uses American spelling in How to", async () => {
+  const topic = (title: string) => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityLabel === title)[0];
+  await act(async () => topic("Call someone").props.onPress());
+  await act(async () => topic("Log a feed, diaper or sleep").props.onPress());
+  const all = copy().join(" ");
+  expect(all).not.toContain("at the top of any screen");
+  expect(all).toMatch(/Edit|Add|form/);
+  expect(all).toContain("photo, color or a note");
+  expect(all).not.toContain("photo, colour or a note");
+});
+
+it("shows 'Add Juniper’s doctor' only when Juniper has no saved doctor with a number", async () => {
+  const people = { entries: [listed.entries[0]], call_sheet: [] };
+  await signedIn({
+    contacts: {},
+    care_contacts: { space_id: null, revision: 2, shared: false, people },
+    children: [{ id: "j", name: "Juniper", birth_date: "2026-01-01" }],
+  });
+  expect(quiet()).toEqual(["Add Juniper’s doctor"]);
+  await signedIn({
+    contacts: {},
+    care_contacts: { space_id: null, revision: 2, shared: false, people },
+    children: [{ id: "j", name: "Juniper", birth_date: "2026-01-01", details: { doctor: { name: "Dr. Cruz", phone: "671-555-0101" } } }],
+  });
+  expect(quiet()).toEqual([]);
+});

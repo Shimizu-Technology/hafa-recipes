@@ -2,7 +2,7 @@ import { HealthNote } from "../components/health-note";
 import { useEffect, useState } from "react";
 import { Modal, Platform, View, useColorScheme, useWindowDimensions } from "react-native";
 import DateTimePicker from "@react-native-community/datetimepicker";
-import { router, useLocalSearchParams } from "expo-router";
+import { Stack, router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { acceptableDay, ageAtMilestone, checkedMilestones, customFirsts, dayOfRecord, keepsakes, milestoneInstant, milestones, openingAge, pastCdcLists, type Milestone } from "@/lib/milestones";
 import { photoWords, waitingFiles } from "../lib/concerns";
@@ -19,6 +19,7 @@ import { deleteWithUndo } from "@/components/record-menu";
 import { Disclosure } from "@/components/disclosure";
 import { MedicalSource } from "@/components/medical-source";
 import { useMinuteClock } from "@/components/care-glance";
+import { CareActions, headerActions } from "@/components/tab-stack";
 
 /** AAP on counting a preemie's age from the due date (page updated 2018-12-10, read 2026-12-26). */
 const correctedAgeUrl = "https://www.healthychildren.org/English/ages-stages/baby/preemie/Pages/Corrected-Age-For-Preemies.aspx";
@@ -76,6 +77,7 @@ export default function Milestones() {
     linked = b.state.bootstrap!.children.find((one) => one.id === child);
   // Opened for one baby, it stays theirs. One whose profile has gone, or who this account no longer sees, isn't swapped for a sibling (#1206).
   if (child && !linked) return <Screen title="Milestones" back>
+    <Stack.Screen options={headerActions(<CareActions />)} />
     <Notice>That baby’s profile is no longer available.</Notice>
     <Button secondary title="Open Milestones" onPress={() => router.setParams({ child: undefined })} />
   </Screen>;
@@ -132,6 +134,7 @@ function AvailableMilestones({ child, linked, today, timeZone }: { child: Child 
     <MedicalSource source={`CDC, milestones by ${age.label}`} url={age.url} />
   </View>;
   return <Screen title={older ? "Firsts & memories" : "Milestones"} subtitle={child?.name} back>
+    <Stack.Screen options={headerActions(<CareActions />)} />
     <ChildFilter only={childId ?? undefined} onChoose={linked ? (id) => router.setParams({ child: id || undefined }) : undefined} />
     {notBorn ? <Empty icon="ribbon-outline" title="Milestones start after birth" body="Add the birth date in Settings when your baby arrives." /> : <>
       {/* Both views in sight and whole at every text size: "Photos and firsts" is wider than the screen at the largest. */}

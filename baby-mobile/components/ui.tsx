@@ -48,6 +48,8 @@ const light = {
   soft: "#EFE5DC", tile: "#F3E9E1", hero: "#F1DDD3",
   text: "#5A4740", muted: "#725F56", action: "#5A4740", onAction: "#F8F3EE",
   border: "rgba(90,71,64,0.14)", outline: "rgba(90,71,64,0.24)",
+  // Input borders stay ≥3:1 against page, surface and soft card; disabled fills stay quieter with no opacity over text.
+  fieldBorder: "#917F76", disabledFill: "#F4EDE6",
   accent: "#C9907E", accentText: "#8E4F3D", error: "#B3261E", errorBg: "#FBE3DE",
   // Tonal fill behind a selected text link; accentText on it stays ≥4.5:1.
   accentTint: "#F1DDD3",
@@ -65,7 +67,8 @@ const dark: typeof light = {
   background: "#14110F", groupedBackground: "#14110F", surface: "#221B18",
   soft: "#2E2522", tile: "#2A221F", hero: "#33251F",
   text: "#F3E9E2", muted: "#B5A39A", action: "#EBD7CA", onAction: "#2D2420",
-  border: "rgba(243,233,226,0.12)", outline: "rgba(243,233,226,0.22)",
+  border: "rgba(243,233,226,0.12)", outline: "rgba(243,233,226,0.75)",
+  fieldBorder: "#7E7069", disabledFill: "#241D1A",
   accent: "#E0A894", accentText: "#E0A894", error: "#FF6B61", errorBg: "#3A1F1C",
   accentTint: "#3A2A23",
   scrim: "rgba(0,0,0,0.6)",
@@ -148,14 +151,15 @@ export function tap(kind: "select" | "success" | "hold" = "select") {
 }
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 /** One press response for daily controls, with no movement under Reduce Motion. */
-export const PressTarget = forwardRef<View, PressableProps>(function PressTarget(
-  { style, disabled, onPressIn, onPressOut, onHoverIn, onHoverOut, ...props }, ref
+export const PressTarget = forwardRef<View, PressableProps & { /** Set false when the control draws its own disabled state without dimming its label. */ fadeDisabled?: boolean }>(function PressTarget(
+  { style, disabled, fadeDisabled = true, onPressIn, onPressOut, onHoverIn, onHoverOut, ...props }, ref
 ) {
   const scale = useRef(new Animated.Value(1)).current,
     opacity = useRef(new Animated.Value(1)).current,
     [reduced, setReduced] = useState(true),
     [pressed, setPressed] = useState(false),
-    [hovered, setHovered] = useState(false);
+    [hovered, setHovered] = useState(false),
+    dim = !!disabled && fadeDisabled;
   useEffect(() => {
     let active = true;
     void AccessibilityInfo.isReduceMotionEnabled().then(value => { if (active) setReduced(value); });
@@ -164,14 +168,14 @@ export const PressTarget = forwardRef<View, PressableProps>(function PressTarget
   }, []);
   useEffect(() => {
     scale.stopAnimation(); opacity.stopAnimation();
-    scale.setValue(1); opacity.setValue(disabled ? 0.5 : 1);
+    scale.setValue(1); opacity.setValue(dim ? 0.5 : 1);
     if (disabled) setPressed(false);
-  }, [reduced, disabled, scale, opacity]);
+  }, [reduced, disabled, dim, scale, opacity]);
   function respond(down: boolean) {
     Animated.parallel([
       Animated.timing(scale, { toValue: down && !reduced ? 0.98 : 1,
         duration: down ? 120 : 180, easing: easeOut, useNativeDriver: Platform.OS !== "web" }),
-      Animated.timing(opacity, { toValue: disabled ? 0.5 : down ? 0.88 : 1,
+      Animated.timing(opacity, { toValue: dim ? 0.5 : down ? 0.88 : 1,
         duration: down ? 120 : 180, easing: easeOut, useNativeDriver: Platform.OS !== "web" }),
     ]).start();
   }
@@ -649,16 +653,19 @@ export function Button({
   maxFontSizeMultiplier?: number;
 }) {
   const c = useColors(), { fontScale } = useWindowDimensions(),
+    off = disabled || busy,
     plain = variant === "ghost" || variant === "destructive",
     outlined = variant === "discard" || variant === "delete",
     quiet = secondary || plain || outlined,
-    ink = variant === "destructive" || variant === "delete" ? c.error : plain || outlined ? c.action : quiet ? c.text : c.onAction;
+    // Disabled buttons use quieter fill and muted ink instead of wrapper opacity so labels keep ≥4.5:1.
+    ink = variant === "destructive" || variant === "delete" ? c.error : off ? c.muted : plain || outlined ? c.action : quiet ? c.text : c.onAction;
   const button = (
     <PressTarget
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? title}
-      accessibilityState={{ disabled: disabled || busy, busy }}
-      disabled={disabled || busy}
+      accessibilityState={{ disabled: off, busy }}
+      disabled={off}
+      fadeDisabled={false}
       onPress={onPress}
       style={({ pressed: on }) => ({
         minHeight: size === "lg" ? 56 : 50,
@@ -670,7 +677,7 @@ export function Button({
         alignItems: "center",
         justifyContent: "center",
         gap: 9,
-        backgroundColor: plain ? "transparent" : variant === "delete" ? c.errorBg : variant === "discard" ? on ? c.soft : "transparent" : quiet ? c.soft : c.action,
+        backgroundColor: plain ? "transparent" : variant === "delete" ? c.errorBg : variant === "discard" ? (on && !off ? c.soft : "transparent") : off ? c.disabledFill : quiet ? c.soft : c.action,
         // The border is inside the same height, so an outlined button lines up with a filled one.
         ...outlined && { borderWidth: 1.5, borderColor: ink },
       })}
@@ -890,7 +897,7 @@ export function Field({
           backgroundColor: onSurface ? c.background : c.surface,
           // Always there and only its colour changes, so focusing never moves the text.
           borderWidth: 1.5,
-          borderColor: focused ? c.accentText : onSurface ? c.border : "transparent",
+          borderColor: focused ? c.accentText : c.fieldBorder,
           color: c.text,
           borderRadius: radii.field,
           padding: 14.5,

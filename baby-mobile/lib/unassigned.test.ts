@@ -73,7 +73,7 @@ describe("No child assigned", () => {
   });
   it("reads its filter from the link, so back and reload keep it", () => {
     expect([undefined, "photos", "care", "bogus"].map(unassignedFilter)).toEqual(["all", "photos", "care", "all"]);
-    expect([0, 1, 3].map(unassignedLine)).toEqual(["Older photos and care on no baby", "1 entry to choose a baby for", "3 entries to choose a baby for"]);
+    expect([0, 1, 3].map(unassignedLine)).toEqual(["Older photos and logs without a baby", "1 entry to choose a baby for", "3 entries to choose a baby for"]);
   });
 });
 

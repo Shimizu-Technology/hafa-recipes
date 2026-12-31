@@ -85,10 +85,10 @@ vi.mock("../modules/hafa-baby-care/src", () => ({ nativeCareAvailable: false, pe
 vi.mock("@/components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
 vi.mock("@/components/settings-group", () => ({ SettingsGroup: "SettingsGroup" }));
 vi.mock("@/components/notifications-row", () => ({ NotificationsRow: "NotificationsRow" }));
-vi.mock("@/components/tab-stack", () => ({ initials: () => "" }));
+vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", headerActions: () => ({}), initials: () => "" }));
 vi.mock("expo-constants", () => ({ default: { expoConfig: {} } }));
 vi.mock("@/lib/app-update", () => ({ runningUpdateLabel: () => "Built-in" }));
-vi.mock("expo-router", () => ({ router: { push: mobile.push }, useLocalSearchParams: () => ({}) }));
+vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, router: { push: mobile.push }, useLocalSearchParams: () => ({}) }));
 vi.mock("@/components/ui", () => import("../components/ui"));
 vi.mock("../components/ui", () => ({
   Button: "Button", Card: "Card", Choice: "Choice", Chips: "Chips", Copy: "Copy", Empty: "Empty", Grouped: "Grouped", Loading: "Loading",

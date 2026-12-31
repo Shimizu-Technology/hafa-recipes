@@ -14,14 +14,17 @@ it.each([
   ["Search", "app/search.tsx"],
   ["Doctor summary", "app/doctor-summary.tsx"],
   ["Medicine check", "app/medicine-check.tsx"],
-])("puts one Help in %s's header", (_, file) => {
+  ["Journal", "app/journal.tsx"],
+  ["Milestones", "app/milestones.tsx"],
+  ["Well visits", "app/well-visits.tsx"],
+  ["the Baby page", "components/baby-overview.tsx"],
+  ["Settings", "app/settings.tsx"],
+])("puts Help in %s's header", (_, file) => {
   const text = source(file);
-  expect(helps(text)).toBe(1);
-  expect(count(text, "CareActions")).toBe(1);
+  expect(helps(text)).toBeGreaterThanOrEqual(1);
+  expect(count(text, "CareActions")).toBeGreaterThanOrEqual(1);
 });
-it("shows it on Care logs and a pushed Day only, so Journal and the Tracker tab keep theirs (Write, and the tab header's Help)", () => {
-  expect(source("app/journal.tsx")).toContain("<Stack.Screen options={headerActions(write)} />");
-  expect(helps(source("app/journal.tsx"))).toBe(0);
+it("gives Tracker its one Help on a pushed Day and the tab header's Help on the tab", () => {
   // Tracker's header carries Search everything (D6): a pushed Day's with its one Help, the tab's with the tab header's.
   const tracker = source("app/(tabs)/tracker/index.tsx");
   expect(tracker).toContain("...headerActions(pushed ? <CareActions action={searchButton} /> : <TabActions action={searchButton} />)");

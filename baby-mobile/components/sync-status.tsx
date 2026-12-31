@@ -46,11 +46,13 @@ export function SyncMark() {
       <Icon name={offline ? "cloud-offline-outline" : "cloud-upload-outline"} size={14} color={c.muted} />
       <Copy kind="small" tone="muted" lines={1} limit={1.3}>{text}</Copy>
     </View>;
-  return <View testID="sync-mark">
+  // Negative vertical margin keeps the 44pt target and accessibility frame from making the 19pt date row taller (UI-07).
+  return <View style={{ minHeight: lineHeight, marginVertical: -12.5, justifyContent: "center" }}>
     {/* Unseen, it holds the room of the longest words. */}
     {mark("Not sent yet", true)}
-    {!!message && <PressTarget accessibilityRole="button" accessibilityLabel={`${message}. Review sync status`} hitSlop={12}
-      onPress={() => router.push("/sync")} style={{ position: "absolute", top: 0, right: 0, bottom: 0, justifyContent: "center" }}>
+    {!!message && <PressTarget accessibilityRole="button" accessibilityLabel={`${message}. Review sync status`}
+      onPress={() => router.push("/sync")}
+      style={{ position: "absolute", top: 0, right: 0, bottom: 0, minWidth: lineHeight, minHeight: lineHeight, alignItems: "flex-end", justifyContent: "center" }}>
       {mark(words)}
     </PressTarget>}
   </View>;

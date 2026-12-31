@@ -1,7 +1,7 @@
 import { type DisplayUnits } from "../lib/units";
 import { useState } from "react";
 import { Text, View, useWindowDimensions } from "react-native";
-import { router } from "expo-router";
+import { Stack, router } from "expo-router";
 import { useBaby } from "../lib/context";
 import { useTodayCare } from "../lib/today-care";
 import { useUpcomingEvents } from "../lib/use-events";
@@ -25,6 +25,7 @@ import { openEvent } from "./event-row";
 import { SavedThumb } from "./saved-thumb";
 import { ChildFilter } from "./child-filter";
 import { Copy, Grouped, HeaderAction, Icon, PressTarget, Row, Screen, radii, typeScale, useColors, type IconName } from "./ui";
+import { CareActions, HeaderIconButton, headerActions } from "./tab-stack";
 
 /** The photo's frame: the same height empty, loading or drawn, so nothing under it moves (UI-07). */
 export const photoHeight = 220;
@@ -167,8 +168,13 @@ export function BabyOverview({ child }: { child: Child }) {
     group = (keys: Line["key"][]) => keys.flatMap((key) => lines.filter((line) => line.key === key)),
     row = (line: Line) => <Row key={line.key} title={line.title} detail={line.detail} detailLines={fontScale >= 1.3 ? undefined : line.lines ?? 1} numericDetail icon={line.icon} onPress={line.open} />;
   const photoDay = photo && shortDay(recordDay(photo.record.occurred_at, timeZone), todayKey);
-  return <Screen title={child.name.trim() || "Baby"} subtitle={born ? ageLine(child, today) : undefined} numericSubtitle back
-    action={parent ? <HeaderAction title="Edit details" onPress={() => router.push({ pathname: "/child", params: { id: child.id, edit: "1" } })} /> : undefined}>
+  const openEdit = () => router.push({ pathname: "/child", params: { id: child.id, edit: "1" } }),
+    // Fold Edit details to a circle at large text so Help and Edit fit on a narrow bar.
+    edit = parent ? (fontScale >= 1.5
+      ? <HeaderIconButton icon="pencil-outline" label="Edit details" onPress={openEdit} />
+      : <HeaderAction title="Edit details" onPress={openEdit} />) : undefined;
+  return <Screen title={child.name.trim() || "Baby"} subtitle={born ? ageLine(child, today) : undefined} numericSubtitle back>
+    <Stack.Screen options={headerActions(<CareActions action={edit} />)} />
     {/* Siblings, by name: the route changes, so back and reload stay on this child, and Today's choice stays as it was. One child shows none. */}
     {homes && <ChildFilter scroll only={child.id} onChoose={(id) => router.setParams({ id })} />}
     {older && child.birth_date && <Row title="Birthday" detail={shortDay(child.birth_date, todayKey)} numericDetail icon="calendar-outline"

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const f = vi.hoisted(() => ({ ageOffered: false, age: undefined as boolean | undefined, saveAge: vi.fn(async () => undefined), exportFile: vi.fn(), wipeDictation: vi.fn(async () => undefined), forgetDictationFor: vi.fn(async () => undefined), mine: true, exported: vi.fn(async () => ({})), latest: () => ({}), waiting: 0, section: undefined as string | undefined, reminders: undefined as { push: boolean } | undefined, bootstrap: {} as object, ask: null as number | null, name: "Parent", outbox: [] as object[], held: [] as object[], push: vi.fn(), openSettings: vi.fn(), needsSignIn: false, signInUnreachable: false, signInAgain: vi.fn(async () => undefined), signOut: vi.fn(), sync: vi.fn(), consent: false, auto: false, save: vi.fn(async (change: object) => change), alert: vi.fn(), confirmDelete: vi.fn() }));
 vi.mock("@/lib/waiting-shares", () => ({ removedWarning: (n: number) => n < 0 ? "Any shares waiting on this phone will be removed." : `${n} shares waiting here will be removed.`, waitingShareCount: async () => f.waiting, useWaitingShareCount: () => Math.max(0, f.waiting) }));
 vi.mock("react-native", () => ({ Alert: { alert: f.alert }, Linking: { openSettings: f.openSettings }, ScrollView: "ScrollView", View: "View" }));
-vi.mock("expo-router", () => ({ Redirect: "Redirect", router: { push: f.push }, useLocalSearchParams: () => ({ section: f.section }) }));
+vi.mock("expo-router", () => ({ Redirect: "Redirect", Stack: { Screen: ({ options }: { options?: { headerRight?: () => React.ReactNode } }) => options?.headerRight?.() ?? null }, router: { push: f.push }, useLocalSearchParams: () => ({ section: f.section }) }));
 vi.mock("expo-constants", () => ({ default: { expoConfig: {} } }));
 vi.mock("@/lib/app-update", () => ({ runningUpdateLabel: () => "Built-in" }));
 vi.mock("@/lib/share-session-state", () => ({ revokeShareSession() {} }));
@@ -21,7 +21,7 @@ vi.mock("@/components/ui", () => ({
 }));
 vi.mock("@/components/settings-group", () => ({ SettingsGroup: "SettingsGroup" }));
 vi.mock("@/components/notifications-row", () => ({ NotificationsRow: () => React.createElement("Row", { title: "Notifications", onPress() {} }) }));
-vi.mock("@/components/tab-stack", () => ({ initials: (name: string) => name.slice(0, 1) }));
+vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", headerActions: (element: unknown) => ({ headerRight: () => element }), initials: (name: string) => name.slice(0, 1) }));
 vi.mock("@/lib/outbox", () => import("./outbox"));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/child-setup", () => ({ babyDetailLine: (_: unknown, parent?: boolean) => (parent === false ? "caregiver line" : undefined) }));
@@ -345,4 +345,18 @@ it("offers Recently Deleted with no baby, only from an API that keeps deletes, a
   expect(row.props.detail).toBe("Kept 21 days, then erased");
   row.props.onPress();
   expect(f.push).toHaveBeenCalledWith("/recently-deleted");
+});
+
+it("puts Help in Settings' header", async () => {
+  await open();
+  expect(view.root.findAll((n) => String(n.type) === "CareActions")).toHaveLength(1);
+});
+
+it.each([[null, 1], [1, 0]])("keeps 'Recipes and Workouts data are not included.' once on Privacy & data (ask_consent_version=%s)", async (version, mutedCount) => {
+  f.ask = version;
+  await open(<PrivacyData />);
+  const words = view.root.findAll((n) => String(n.type) === "Copy").map((n) => [n.props.children].flat().join("")).join(" ");
+  // When ask_consent_version is set, ASK_CONSENT_BODY already includes the sentence; the muted paragraph omits it so the page says it once.
+  expect(words.match(/Recipes and Workouts data are not included\./g) ?? []).toHaveLength(mutedCount);
+  expect(words).toContain("You can withdraw permission at any time.");
 });

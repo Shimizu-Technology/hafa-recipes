@@ -55,7 +55,7 @@ import { HeaderSearch } from "../components/header-search";
 import { MedicalSource } from "../components/medical-source";
 import * as uiForIcon from "../components/ui";
 import { AccountButton, CareActions, HeaderIconButton, HeaderPill, HelpButton, TabActions, TabStack, headerActions, initials } from "../components/tab-stack";
-import { Choice, Copy, PressTarget, Row, Chips, chipScroll, ToastProvider, Button, palettes, useToast, Screen, useColors, NativeHeaderContext, TabScreenContext, FilterChips, Card, Field, KeyboardSave, Section, sectionHeadingLimit, space, swipesAway } from "../components/ui";
+import { Choice, Copy, OnSurface, PressTarget, Row, Chips, chipScroll, ToastProvider, Button, palettes, useToast, Screen, useColors, NativeHeaderContext, TabScreenContext, FilterChips, Card, Field, KeyboardSave, Section, sectionHeadingLimit, space, swipesAway } from "../components/ui";
 import { SyncStatus } from "../components/sync-status";
 import { heldReleased } from "./held-release";
 import { BannerShown } from "./offline-account";
@@ -938,15 +938,14 @@ it("remeasures a proportionate header pill after a live text size change", async
 
 it.each(["light", "dark"])("keeps fields and nested cards visible inside a card in %s", async scheme => {
   mock.scheme = scheme;
-  const ground = scheme === "light" ? "#F8F3EE" : "#14110F", surface = scheme === "light" ? "#FFFFFF" : "#221B18";
+  const ground = scheme === "light" ? "#F8F3EE" : "#14110F", surface = scheme === "light" ? "#FFFFFF" : "#221B18",
+    border = palettes[scheme as "light" | "dark"].fieldBorder;
   await mount(<><Field label="Loose" value="" onChange={() => {}} />
     <Card><Field label="In a card" value="Ari" onChange={() => {}} /><Card><Copy>Nested</Copy></Card></Card></>);
   const inputs = renderer!.root.findAllByType("TextInput" as React.ElementType).map(input => input.props.style);
-  expect(inputs[0]).toMatchObject({ backgroundColor: surface });
-  expect(inputs[0].borderColor).toBe("transparent");
-  // On a white (warm-dark) card a field takes the page ground and a hairline instead of vanishing into it.
-  expect(inputs[1]).toMatchObject({ backgroundColor: ground, borderWidth: 1.5 });
-  expect(inputs[1].borderColor).not.toBe("transparent");
+  expect(inputs[0]).toMatchObject({ backgroundColor: surface, borderWidth: 1.5, borderColor: border });
+  // On a white (warm-dark) card a field takes the page ground and keeps its 3:1 border instead of vanishing into it.
+  expect(inputs[1]).toMatchObject({ backgroundColor: ground, borderWidth: 1.5, borderColor: border });
   const cards = renderer!.root.findAll(n => String(n.type) === "View" && Array.isArray(n.props.style) && n.props.style[0]?.padding === 22)
     .map(card => card.props.style[0].backgroundColor);
   expect(cards).toEqual([surface, ground]);
@@ -1442,4 +1441,92 @@ it("the minute clock catches up the moment the app comes back, since its timer d
   } finally {
     vi.useRealTimers();
   }
+});
+
+describe("contrast floors across light and dark themes", () => {
+  type Rgb = [number, number, number];
+  const parseColor = (color: string): [number, number, number, number] => {
+    if (color.startsWith("#")) {
+      const hex = color.slice(1);
+      return [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16), 1];
+    }
+    const match = color.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)\s*)?\)$/);
+    if (!match) throw new Error(`Unsupported color: ${color}`);
+    return [Number(match[1]), Number(match[2]), Number(match[3]), match[4] === undefined ? 1 : Number(match[4])];
+  };
+  const composite = (fg: string, bg: Rgb, opacity = 1): Rgb => {
+    const [r, g, b, a] = parseColor(fg), alpha = a * opacity;
+    return [r * alpha + bg[0] * (1 - alpha), g * alpha + bg[1] * (1 - alpha), b * alpha + bg[2] * (1 - alpha)];
+  };
+  const luminance = ([r, g, b]: Rgb) => {
+    const channel = (v: number) => {
+      const s = v / 255;
+      return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+  };
+  const contrast = (a: Rgb, b: Rgb) => {
+    const l1 = luminance(a), l2 = luminance(b);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  };
+  const solid = (hex: string): Rgb => parseColor(hex).slice(0, 3) as Rgb;
+
+  it.each(["light", "dark"] as const)("keeps unfocused Field borders at least 3:1 against the page and field in %s", async (scheme) => {
+    mock.scheme = scheme;
+    const c = palettes[scheme], bg = solid(c.background), surface = solid(c.surface), tile = solid(c.tile);
+    await mount(<View>
+      <Field label="Weight" numeric value="" onChange={() => {}} />
+      <OnSurface><Field label="Length" numeric value="" onChange={() => {}} /></OnSurface>
+    </View>);
+    const [onPage, onCard] = renderer!.root.findAllByType("TextInput" as React.ElementType);
+    for (const [input, parentBg] of [[onPage, bg], [onCard, surface]] as const) {
+      const borderColor = input.props.style.borderColor as string, fieldBg = solid(input.props.style.backgroundColor as string);
+      expect(borderColor).not.toBe("transparent");
+      const drawn = composite(borderColor, fieldBg);
+      expect(contrast(drawn, parentBg)).toBeGreaterThanOrEqual(3);
+      expect(contrast(drawn, fieldBg)).toBeGreaterThanOrEqual(3);
+      expect(contrast(composite(borderColor, tile), tile)).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it.each(["light", "dark"] as const)("keeps disabled Button text at least 4.5:1 without opacity over the label while leaving enabled buttons unchanged in %s", async (scheme) => {
+    mock.scheme = scheme;
+    const c = palettes[scheme], bg = solid(c.background), surface = solid(c.surface);
+    await mount(<View>
+      <Button secondary title="Add question" disabled onPress={() => {}} />
+      <Button title="Save" disabled onPress={() => {}} />
+      <Button variant="ghost" title="Skip" disabled onPress={() => {}} />
+      <Button variant="discard" title="Discard" disabled onPress={() => {}} />
+      <Button variant="delete" title="Delete" disabled onPress={() => {}} />
+      <Button secondary title="Enabled secondary" onPress={() => {}} />
+      <Button title="Enabled primary" onPress={() => {}} />
+    </View>);
+    const pressables = renderer!.root.findAllByType("AnimatedPressable" as React.ElementType);
+    // Disabled buttons do not dim their text via wrapper opacity, and every label reaches >= 4.5:1.
+    for (const node of pressables.slice(0, 5)) {
+      const [box, anim] = node.props.style;
+      const text = node.findByType("Text" as React.ElementType).props.style;
+      expect(anim.opacity.value).toBe(1);
+      for (const backdrop of [bg, surface]) {
+        const fill = box.backgroundColor === "transparent" ? backdrop : composite(box.backgroundColor, backdrop);
+        expect(contrast(composite(text.color, fill), fill)).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+    // Disabled secondary clearly reads as quieter than enabled secondary.
+    const [disabledSecondary, , , , , enabledSecondary, enabledPrimary] = pressables;
+    expect(disabledSecondary.props.style[0].backgroundColor).not.toBe(enabledSecondary.props.style[0].backgroundColor);
+    expect(disabledSecondary.findByType("Text" as React.ElementType).props.style.color)
+      .not.toBe(enabledSecondary.findByType("Text" as React.ElementType).props.style.color);
+    // Enabled buttons keep their exact existing look.
+    expect(enabledSecondary.props.style[0].backgroundColor).toBe(c.soft);
+    expect(enabledSecondary.findByType("Text" as React.ElementType).props.style.color).toBe(c.text);
+    expect(enabledPrimary.props.style[0].backgroundColor).toBe(c.action);
+    expect(enabledPrimary.findByType("Text" as React.ElementType).props.style.color).toBe(c.onAction);
+  });
+
+  it("keeps the dark-mode disabled chevron (outline under PressTarget's disabled opacity) at least 3:1", () => {
+    const surface = solid(palettes.dark.surface), bg = solid(palettes.dark.background);
+    expect(contrast(composite(palettes.dark.outline, surface, 0.5), surface)).toBeGreaterThanOrEqual(3);
+    expect(contrast(composite(palettes.dark.outline, bg, 0.5), bg)).toBeGreaterThanOrEqual(3);
+  });
 });
