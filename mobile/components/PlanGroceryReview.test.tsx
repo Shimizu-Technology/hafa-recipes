@@ -21,7 +21,7 @@ const REVIEW: Review = {
   list_id: 'l', preview_token: 'one', items_added: 3, items_missing_amount: 0, items_unscaled: 0, recipes_processed: 1,
   items: ['chicken', 'water', 'onion'].map((name) => ({ name, quantity: '1', unit: null, recipe_title: 'Kelaguen', unscaled: false })),
   lines: ['chicken', 'water', 'onion'].map((name, index) => ({
-    name, unit: null, quantity: '1', missing: 0, uncombined: 0, at_home: name === 'water', items: [index], sources: source,
+    name, unit: null, quantity: '1', missing: 0, apart: [], at_home: name === 'water', items: [index], sources: source,
   })),
   on_list: [],
 };

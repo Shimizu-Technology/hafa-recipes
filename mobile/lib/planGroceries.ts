@@ -40,14 +40,9 @@ export function itemsToSkip(review: PlanGroceryReview, leftOut: ReadonlySet<numb
 }
 
 /** "3½ cups rice". Amounts that can't be added, such as "2-3", are listed next to the sum so none goes missing. */
-export function lineTitle(line: PlanGroceryLine, review: PlanGroceryReview): string {
+export function lineTitle(line: PlanGroceryLine): string {
   const amounts = line.quantity ? [formatIngredientAmount(line.quantity, line.unit)] : [];
-  if (line.uncombined > 0) {
-    line.items.forEach((position) => {
-      const { quantity } = review.items[position];
-      if (quantity && !/^(?:\d+(?:\.\d+)?|\d+\/\d+|\d+ \d+\/\d+|\d*\s*[⅛¼⅓⅜½⅝⅔¾⅞])$/.test(quantity.trim())) amounts.push(joinAmountAndUnit(quantity.trim(), line.unit));
-    });
-  }
+  line.apart.forEach((amount) => amounts.push(joinAmountAndUnit(amount.trim(), line.unit)));
   return [amounts.join(' + '), line.name.trim()].filter(Boolean).join(' ');
 }
 
@@ -57,7 +52,7 @@ export function lineDetails(line: PlanGroceryLine, review: PlanGroceryReview, in
     const title = recipe_title.trim() || 'Untitled recipe';
     return meals > 2 ? `${title}, ${meals} times` : meals === 2 ? `${title}, twice` : title;
   }).join(' · ');
-  const hasAmount = Boolean(line.quantity) || line.uncombined > 0;
+  const hasAmount = Boolean(line.quantity) || line.apart.length > 0;
   const notes = [
     review.on_list?.some((entry) => entry.line === index) ? 'Already on your list' : null,
     line.missing > 0 ? (hasAmount ? 'Plus some with no amount given' : 'No amount given') : null,

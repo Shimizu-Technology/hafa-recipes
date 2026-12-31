@@ -24,7 +24,7 @@ describe('the days worth shopping for', () => {
 });
 
 const line = (over: Partial<PlanGroceryLine>): PlanGroceryLine => ({
-  name: 'onion', unit: null, quantity: '2 1/2', missing: 0, uncombined: 0, at_home: false, items: [0],
+  name: 'onion', unit: null, quantity: '2 1/2', missing: 0, apart: [], at_home: false, items: [0],
   sources: [{ recipe_id: 'a', recipe_title: 'Kelaguen', meals: 1 }], ...over,
 });
 const review = (lines: PlanGroceryLine[], over: Partial<PlanGroceryReview> = {}): PlanGroceryReview => ({
@@ -36,14 +36,14 @@ const review = (lines: PlanGroceryLine[], over: Partial<PlanGroceryReview> = {})
 describe('a review line', () => {
   it('shows the sum, and any amount that could not be added next to it', () => {
     const whole = line({ items: [0, 1] });
-    expect(lineTitle(whole, review([whole]))).toBe('2½ onion');
-    const mixed = line({ items: [0, 1, 2, 3], uncombined: 1, missing: 1 });
-    expect(lineTitle(mixed, review([mixed]))).toBe('2½ + 2-3 onion');
+    expect(lineTitle(whole)).toBe('2½ onion');
+    const mixed = line({ items: [0, 1, 2, 3], apart: ['2-3'], missing: 1 });
+    expect(lineTitle(mixed)).toBe('2½ + 2-3 onion');
     expect(lineDetails(mixed, review([mixed]), 0)).toBe('Kelaguen\nPlus some with no amount given');
-    const range = line({ items: [2], quantity: null, uncombined: 1, unit: 'cups' });
-    expect(lineTitle(range, review([range]))).toBe('2-3 cups onion');
+    const range = line({ items: [2], quantity: null, apart: ['2-3'], unit: 'cups' });
+    expect(lineTitle(range)).toBe('2-3 cups onion');
     const none = line({ items: [3], quantity: null, missing: 1 });
-    expect(lineTitle(none, review([none]))).toBe('onion');
+    expect(lineTitle(none)).toBe('onion');
     expect(lineDetails(none, review([none]), 0)).toBe('Kelaguen\nNo amount given');
   });
 

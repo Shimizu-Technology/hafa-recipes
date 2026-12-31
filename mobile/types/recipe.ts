@@ -474,9 +474,10 @@ export interface PlanGroceryLine {
   unit: string | null;
   /** The amounts that could be added up. */
   quantity: string | null;
-  /** How many meals gave no amount, or one that can't be added, such as "2-3". */
+  /** Amounts that can't be added, such as "2-3". */
+  apart: string[];
+  /** How many times a recipe gave no amount. */
   missing: number;
-  uncombined: number;
   /** Something every kitchen has, such as water. */
   at_home: boolean;
   /** Positions in the review's `items` this line stands for. */

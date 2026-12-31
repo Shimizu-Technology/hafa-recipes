@@ -64,7 +64,7 @@ export function PlanGroceryReview({ visible, days, review, pendingSkip, isError,
             <RNView style={[styles.group, { backgroundColor: colors.backgroundElevated, borderColor: colors.hairline }]}>
               {lines.map((line, index) => {
                 const ticked = !leftOut.has(index);
-                const title = lineTitle(line, review);
+                const title = lineTitle(line);
                 const details = lineDetails(line, review, index);
                 return (
                   <TouchableOpacity key={index} onPress={() => toggle(index)} disabled={locked} activeOpacity={0.7}

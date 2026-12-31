@@ -108,8 +108,8 @@ function groceryReview(): any {
   return { list_id: 'household-a', preview_token: 'review-token', items_added: 2, items_missing_amount: 1, items_unscaled: 0, recipes_processed: 1,
     items: [{ name: 'Rice', quantity: '3', unit: 'cup', recipe_title: 'Chicken Kelaguen', unscaled: false }, { name: 'Water', quantity: '1', unit: 'cup', recipe_title: 'Chicken Kelaguen', unscaled: false }],
     lines: [
-      { name: 'Rice', quantity: '3', unit: 'cup', missing: 0, uncombined: 0, at_home: false, items: [0], sources: [{ recipe_id: 'recipe-1', recipe_title: 'Chicken Kelaguen', meals: 1 }] },
-      { name: 'Water', quantity: '1', unit: 'cup', missing: 0, uncombined: 0, at_home: true, items: [1], sources: [{ recipe_id: 'recipe-1', recipe_title: 'Chicken Kelaguen', meals: 1 }] },
+      { name: 'Rice', quantity: '3', unit: 'cup', missing: 0, apart: [], at_home: false, items: [0], sources: [{ recipe_id: 'recipe-1', recipe_title: 'Chicken Kelaguen', meals: 1 }] },
+      { name: 'Water', quantity: '1', unit: 'cup', missing: 0, apart: [], at_home: true, items: [1], sources: [{ recipe_id: 'recipe-1', recipe_title: 'Chicken Kelaguen', meals: 1 }] },
     ],
     on_list: [] };
 }
