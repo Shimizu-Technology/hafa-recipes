@@ -79,3 +79,19 @@ it("puts Help beside Write in Journal's header, folding Write to an icon at larg
   expect(care()[0].props.action.type).toBe("HeaderIconButton");
   expect(care()[0].props.action.props.label).toBe("Write");
 });
+
+it("draws its picture only over an empty journal, not a search, the doctor questions or one that couldn't load", async () => {
+  await act(async () => { renderer = create(<JournalContent />); });
+  const empty = () => renderer!.root.findAll((n) => String(n.type) === "Empty")[0]?.props, one = (type: string) => renderer!.root.findAll((n) => String(n.type) === type)[0];
+  expect(empty()).toMatchObject({ title: "A place for your own words.", tight: true, drawing: "journal" });
+  await act(async () => one("FilterChips").props.onChange("question"));
+  expect(empty()).toMatchObject({ title: "No doctor questions yet.", drawing: undefined });
+  await act(async () => one("FilterChips").props.onChange("journal"));
+  await act(async () => one("HeaderSearch").props.onChange("bath"));
+  expect(empty()).toMatchObject({ title: "No matching entries", drawing: undefined });
+  await act(async () => one("HeaderSearch").props.onChange(""));
+  // The pager here answers nothing, so reading again fails.
+  await act(async () => { await one("Screen").props.onRefresh(); });
+  expect(one("Notice").props.error).toBe(true);
+  expect(empty()).toMatchObject({ title: "A place for your own words.", drawing: undefined });
+});

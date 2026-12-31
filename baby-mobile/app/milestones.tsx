@@ -12,7 +12,7 @@ import { amendCare, careWrite, logCare } from "@/lib/quick-care";
 import { asksWeeksAtBirth, developmentDate, profileToday, timingChild, todayStage } from "@/lib/timing";
 import { useTodayCare } from "@/lib/today-care";
 import { dayKey, keyDate } from "@/lib/tracker";
-import { Button, Card, Copy, Empty, FilterChips, Grouped, Icon, Notice, PressTarget, Row, Screen, Section, radii, tap, useColors, useToast } from "@/components/ui";
+import { Button, Card, Copy, Empty, FilterChips, Grouped, Icon, Loading, Notice, PressTarget, Row, Screen, Section, radii, tap, useColors, useToast } from "@/components/ui";
 import { ChildFilter } from "@/components/child-filter";
 import { ActionSheet } from "@/components/detail-chrome";
 import { deleteWithUndo } from "@/components/record-menu";
@@ -168,7 +168,7 @@ function AvailableMilestones({ child, linked, today, timeZone }: { child: Child 
             detail={[longDay(day), older && ageAtMilestone(child?.birth_date, day), photoWords(row, waitingFiles(b.state, row))].filter(Boolean).join(" · ")}
             icon="ribbon-outline" onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id } })} />;
         })}
-      </Grouped> : <Empty icon="ribbon-outline" drawing={older ? undefined : "firsts"} title={older ? "No milestones yet" : "Nothing kept yet"}
+      </Grouped> : care.loading && !care.read ? <Loading label="Loading what you’ve kept…" /> : <Empty icon="ribbon-outline" tight drawing={older || care.error ? undefined : "firsts"} title={older ? "No milestones yet" : "Nothing kept yet"}
         body={older ? "Add a milestone from today or a memory from years ago." : "Milestones you check off and firsts you add show up here, with their dates."} />}
       {showCdcInfo && largeText && credit}
       {showCdcInfo && <Card tone="soft" style={{ gap: 8, borderRadius: radii.card }}>
