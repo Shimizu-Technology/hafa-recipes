@@ -175,4 +175,29 @@ describe('ingredientsByStep', () => {
     }
     expect(shown(['cinnamon', 'flour'], ['Whisk all the dry ingredients.', 'Dust with cinnamon.'])).toEqual([[], ['cinnamon*']]);
   });
+
+  it('does not take a way of cutting, greasing or filling for an ingredient', () => {
+    expect(shown(['bacon strips', 'lemon wedges', 'pineapple chunks', 'pineapple rings', 'beef round'],
+      ['Slice the peppers into strips and the potatoes into wedges.', 'Cut the chicken into chunks, the onion into rings and the carrots into rounds.'])).toEqual([[], []]);
+    expect(shown(['unsalted butter', 'flour'], ['Lightly butter and flour a cake pan.'])).toEqual([[]]);
+    expect(shown(['olive oil'], ['Lightly oil and season the grates.'])).toEqual([[]]);
+    expect(shown(['dark chocolate', 'unsalted butter', 'flour'], ['Melt the chocolate, butter and flour the pan.'])).toEqual([['dark chocolate']]);
+    expect(shown(['eggs', 'crusty bread'], ['Whisk the eggs, bread and fry the cutlets.'])).toEqual([['eggs']]);
+    expect(shown(['berries', 'crushed ice'], ['Wash the berries, ice and decorate the cake.'])).toEqual([['berries']]);
+    expect(shown(['eggs', 'water'], ['Fill a skillet with water and poach the eggs.', 'Fill a saucepan with water.'])).toEqual([['eggs'], []]);
+  });
+
+  it('marks an amount when the step states its own', () => {
+    const cases: [string, string][] = [['unsalted butter', 'Divide the butter in half and melt one piece.'], ['garlic', 'Sauté 2 cloves garlic.'],
+      ['eggs', 'Beat 2 eggs in a bowl.'], ['tomato sauce', 'Pour in the tomato sauce, keeping a third for the glaze.']];
+    for (const [name, step] of cases) expect([step, shown([name], [step])]).toEqual([step, [[`${name}*`]]]);
+    expect(shown(['flank steak'], ['Sear the steak 2 minutes in a 12-inch pan at 450°F.'])).toEqual([['flank steak']]);
+  });
+
+  it('reads the short names cooks use', () => {
+    expect(shown(['vanilla extract', 'parmesan cheese', 'broccoli florets', 'Thai basil leaves', 'natural peanut butter', 'red bell pepper'],
+      ['Stir the vanilla, parmesan, broccoli, basil, peanut butter and bell pepper.'])[0]).toHaveLength(6);
+    expect(shown(['yellow onion, sliced', 'green onions'], ['Simmer the onion 5 minutes.', 'Top with green onions.'])).toEqual([['yellow onion, sliced'], ['green onions']]);
+    expect(shown(['red bell pepper', 'green bell pepper'], ['Add the bell pepper.'])).toEqual([[]]);
+  });
 });

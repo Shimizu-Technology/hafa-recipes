@@ -860,7 +860,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
             )}
             {currentTimer && currentTimer.remaining > 0 ? (
               <Text style={styles.timerNote} accessibilityLiveRegion="polite">
-                {ONE_SIDE.test(currentStep.step) ? 'Times one side' : currentTimer.isPaused ? 'Clock paused' : 'Clock running'}{' · '}
+                {currentTimer.isPaused ? 'Clock paused' : ONE_SIDE.test(currentStep.step) ? 'Times one side' : 'Clock running'}{' · '}
                 {currentTimer.isPaused ? 'Alert paused' : alertStatus(currentStepIndex) === 'scheduling' ? 'Setting up alert…' : hasPermission !== false && hasScheduledNotification(currentStepIndex) ? 'Alert scheduled' : 'No alert scheduled'}
               </Text>
             ) : detectedTime && ONE_SIDE.test(currentStep.step) ? (

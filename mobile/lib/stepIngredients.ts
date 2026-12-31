@@ -25,12 +25,12 @@ const words = (list: string) => new Set(list.trim().split(/\s+/));
 /** Words that can stand right before or after an ingredient without changing what it is. */
 const LINKING = words(`a an the and or with in into on onto over of for to from by at as until then your this that these those
   all both each any some more plus while when if so is are has have it them together evenly well aside again back along
-  under around through without inside top if once before after through first finally also about just still`);
+  under around through without inside top if once before after through first finally also about just still topped`);
 const VERBS = words(`add adding stir mix whisk combine toss fold pour place put season sprinkle drizzle brush rub coat cover top
   soak rinse wash drain dry pat boil simmer cook brown sear fry saute grill roast bake toast steam poach heat warm melt soften
   chop slice dice mince grate shred peel cut halve quarter crush mash blend puree beat cream knead spread lay arrange layer
   stuff fill wrap roll dip dredge marinate chill cool rest serve garnish finish squeeze zest strain remove transfer return
-  reserve use dissolve bloom sift crack scatter tuck nestle load turn flip include`);
+  reserve use decorate dissolve bloom sift crack scatter tuck nestle load turn flip include`);
 const DESCRIBING = words(`fresh cold hot warm cool room raw cooked uncooked dry dried drained rinsed soaked peeled chopped minced
   sliced diced grated shredded crushed mashed melted softened beaten toasted crumbled torn halved trimmed marinated grilled seared
   browned roasted fried boiled steamed prepared ripe large small medium big whole thin thick thinly finely roughly coarsely freshly
@@ -50,11 +50,11 @@ const GENERAL = words(`sauce juice powder paste mix mixture leaf seasoning dress
 const LEFT_OUT = words(`fresh freshly ripe raw large small medium big extra jumbo thin thick boneless skinless bone in skin on kosher
   sea fine coarse flaky unsalted salted organic chopped minced sliced diced grated shredded crushed peeled ground cracked finely
   roughly thinly whole cooked dried toasted packed melted softened cold warm hot cup plain good quality all purpose low sodium
-  english cut center centre`);
+  english cut center centre creamy crunchy smooth`);
 const AMOUNT_WORDS = words(`cup tbsp tsp tablespoon teaspoon lb pound oz ounce g gram kg ml l liter litre clove can pinch splash dash
   handful drop bit little few half third quarter`);
 /** Words that say a step takes only part of something. */
-const PART = words('remaining reserved reserve reserving some most splash pinch dash extra portion divided another save saving hold holding handful garnish');
+const PART = words('remaining reserved reserve reserving keep keeping divide dividing some most splash pinch dash extra portion divided another save saving hold holding handful garnish');
 const PART_WITH_OF = words('drizzle squeeze knob dab pat spoonful ladle sprinkle sprinkling dollop swirl glug bit drop clove third quarter');
 /** Things that are also something to do: "salt the water", "flour the board". They count only where they must be a thing. */
 const VERB_TOO = words('butter cream flake flour juice oil pepper salt sauce seed sugar water zest bread ice milk stock spice batter glaze skin core pit');
@@ -68,6 +68,10 @@ const SHORT_ONLY_AS: Record<string, ReadonlySet<string>> = {
   sugar: words('white brown granulated caster cane light dark'),
   water: words('tap'),
 };
+/** "Vanilla" is the vanilla extract, and "parmesan" the parmesan cheese. */
+const NAMED_BY_FIRST = words('vanilla parmesan mascarpone mozzarella cheddar feta ricotta gruyere broccoli cauliflower basil mint cilantro parsley sage thyme panko romaine anchovy spinach kale');
+const FORMS = words('extract cheese floret leaf breadcrumb crumb lettuce fillet sprig stalk');
+const NOT_AN_AMOUNT = words('minute min second sec hour hr day f c degree inch cm mm x by to or and more side time batch layer piece part equal');
 const DETERMINERS = words('a an the your each both it them all');
 
 interface Token { word: string; /** Punctuation between this word and the one before it. */ breakBefore: boolean; sentenceStart: boolean }
@@ -103,7 +107,7 @@ function nameWords(name: string): string[] {
   return /^(?:zest|juice|rind|peel)$/.test(list[0]) && list[1] === 'of' ? [...list.slice(2), list[0]] : list;
 }
 
-interface Listed { full: string[]; core: string[]; short: string | null; all: Set<string> }
+interface Listed { full: string[]; core: string[]; /** "peanut butter" of "natural peanut butter" */ tail: string[] | null; short: string | null; all: Set<string> }
 
 function describe(ingredient: Ingredient): Listed {
   const full = nameWords(ingredient.name);
@@ -111,17 +115,18 @@ function describe(ingredient: Ingredient): Listed {
   // "hot sauce" is not just any sauce, and "whole cloves" are not cloves of garlic.
   const vague = kept.length === 1 && kept[0] !== 'water' && (GENERAL.has(kept[0]) || AMOUNT_WORDS.has(kept[0]));
   // A name of describing words alone ("thick cut") says nothing to look for.
-  if (!kept.length) return { full: [], core: [], short: null, all: new Set() };
+  if (!kept.length) return { full: [], core: [], tail: null, short: null, all: new Set() };
   const core = vague ? full : kept;
   let short: string | null = null;
   const last = core[core.length - 1];
   if (core.length > 1) {
     if (MEATS.has(core[0]) && core.slice(1).every((word) => MEAT_CUTS.has(word))) short = core[0];
-    else if (MEATS.has(last) || (!GENERAL.has(last) && !core.includes('of') && (!VERBS.has(last) || VERB_TOO.has(last))
+    else if (FORMS.has(last) && NAMED_BY_FIRST.has(core[core.length - 2])) short = core[core.length - 2];
+    else if (MEATS.has(last) || (!GENERAL.has(last) && !CUTS.has(last) && !core.includes('of') && (!VERBS.has(last) || VERB_TOO.has(last))
       && (!SHORT_ONLY_AS[last] || core.slice(0, -1).every((word) => SHORT_ONLY_AS[last].has(word)))
       && !(last === 'onion' && /^(green|spring)$/.test(core[core.length - 2])))) short = last;
   }
-  return { full, core, short, all: new Set(tokenize(ingredient.name).map((token) => token.word)) };
+  return { full, core, tail: core.length > 2 && !core.includes('of') ? core.slice(-2) : null, short, all: new Set(tokenize(ingredient.name).map((token) => token.word)) };
 }
 
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((word, i) => word === b[i]);
@@ -133,10 +138,17 @@ function isThing(tokens: Token[], at: number, listed: Listed, others: Listed[]):
   if (before && before !== 'and' && before !== 'plus') {
     if (/^(the|your|of|with|some)$/.test(before) || listed.full.includes(before) || AMOUNT_WORDS.has(before) || NUMBER.test(before)) return true;
     if (VERBS.has(before)) return !(after && DETERMINERS.has(after) && after !== 'a' && after !== 'all');
-    return (DESCRIBING.has(before) || /^(in|into|until|when|once|as)$/.test(before)) && !(after && DETERMINERS.has(after));
+    return ((DESCRIBING.has(before) && !before.endsWith('ly')) || /^(in|into|until|when|once|as)$/.test(before)) && !(after && DETERMINERS.has(after));
   }
   // Next in a list of things: "the chicken, salt and pepper".
   if (tokens[at].sentenceStart || (after && (DETERMINERS.has(after) || /^(to|before|generously|lightly|well|if)$/.test(after)))) return false;
+  if (after === 'and' || after === 'plus') {
+    // "Melt the chocolate, butter and flour the pan" goes on to something to do.
+    const next = tokens[at + 2];
+    const then = tokens[at + 3]?.breakBefore ? undefined : tokens[at + 3]?.word;
+    if (!next || VERBS.has(next.word) || (then && DETERMINERS.has(then))) return false;
+    if (!/^(salt|pepper)$/.test(next.word) && !others.some((other) => other.all.has(next.word))) return false;
+  }
   let last = at - 1;
   while (last >= 0 && /^(and|plus)$/.test(tokens[last].word) && !tokens[last].sentenceStart) last -= 1;
   if (last < 0) return false;
@@ -157,7 +169,7 @@ function findPlain(tokens: Token[], phrase: string[], listed: Listed, others: Li
     const namesOther = (word: string) => !listed.all.has(word) && others.some((other) => other.core.includes(word));
     const beforeFits = before === undefined || listed.full.includes(before)
       || (!namesOther(before) && (LINKING.has(before) || VERBS.has(before) || DESCRIBING.has(before) || AMOUNT_WORDS.has(before) || NUMBER.test(before)));
-    const afterFits = after === undefined || LINKING.has(after) || CUTS.has(after) || /(ly|wise)$/.test(after)
+    const afterFits = after === undefined || LINKING.has(after) || NUMBER.test(after) || CUTS.has(after) || /(ly|wise)$/.test(after)
       || (after === 'juice' && /\bjuic/.test([...listed.all].join(' '))) || (MEATS.has(phrase[0]) && MEAT_CUTS.has(after));
     if (!beforeFits || !afterFits) continue;
     if (phrase.length === 1) {
@@ -176,9 +188,9 @@ function findPlain(tokens: Token[], phrase: string[], listed: Listed, others: Li
 
 /** Only the water of the list: not a pot of water, or water to rinse, steam or seal with. */
 function plainWater(tokens: Token[], listed: Listed): boolean {
-  if (tokens.some(({ word }) => /^(rinse|rinsing|drain|run|wash|soak|pot|kettle|wok|steamer|pasta|noodle|ice|bath|dip|finger|seal|steam|blanch|cover)$/.test(word))) return false;
+  if (tokens.some(({ word }) => /^(rinse|rinsing|drain|run|wash|soak|pot|kettle|wok|steamer|pasta|noodle|ice|bath|fill|submerge|poach|dip|finger|seal|steam|blanch|cover)$/.test(word))) return false;
   return tokens.every((token, i) => token.word !== 'water' || token.breakBefore
-    || (i > 0 && (/^(the|and|add|pour|stir|whisk|mix|with)$/.test(tokens[i - 1].word) || listed.full.includes(tokens[i - 1].word))));
+    || (i > 0 && (/^(the|and|add|pour|stir|whisk|mix)$/.test(tokens[i - 1].word) || listed.full.includes(tokens[i - 1].word))));
 }
 
 /** "Half the oil", "2 tablespoons of the butter", "reserve some for the top": somewhere this step takes only part. */
@@ -187,11 +199,13 @@ function takesPart(tokens: Token[]): boolean {
     const before = breakBefore ? undefined : tokens[i - 1]?.word;
     const after = tokens[i + 1]?.word;
     if (PART.has(word)) return true;
+    if (/^(third|quarter)$/.test(word) && /^(a|one|two|three)$/.test(before ?? '')) return true;
     if (PART_WITH_OF.has(word)) return after === 'of';
     if (word === 'half') return before !== 'in';
     if (word === 'rest') return before === 'the';
     if (/^(few|more|little)$/.test(word)) return !/^(minute|second|hour|longer)$/.test(after ?? '') && !/^(minute|second|hour)$/.test(before ?? '');
-    if (NUMBER.test(word)) return after === 'of' || after === 'the';
+    // "Beat 2 eggs", but not "2 minutes", "350°F" or "a 9-inch pan".
+    if (NUMBER.test(word)) return Boolean(after) && !tokens[i + 1].breakBefore && !NUMBER.test(after!) && !NOT_AN_AMOUNT.has(after!);
     return AMOUNT_WORDS.has(word) && !/^(can|clove|third|quarter|drop|bit)$/.test(word);
   });
 }
@@ -227,9 +241,11 @@ export function ingredientsByStep(steps: StepSource[], hasAmount: (ingredient: I
     };
     look((listed) => listed.full);
     look((listed) => listed.core);
+    look((listed) => (listed.tail && ingredients.map(listedOf).every((other) => other === listed || !same(other.core.slice(-2), listed.tail!)) ? listed.tail : null));
     look((listed) => {
       if (!listed.short) return null;
       const rivals = ingredients.map(listedOf).filter((other) => other !== listed && other.core.includes(listed.short!)
+        && !(listed.short === 'onion' && /^(green|spring)$/.test(other.core[other.core.length - 2]))
         && !(MEATS.has(listed.short!) && NOT_MEAT.has(other.core[other.core.length - 1])));
       return rivals.length ? null : [listed.short];
     });
