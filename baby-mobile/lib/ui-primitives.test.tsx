@@ -615,6 +615,8 @@ it.each(["light", "dark"])("keeps enabled text at 4.5:1 across all %s surfaces",
     for (const ground of [palette.background, palette.hero, palette.soft, palette.surface, palette.errorBg])
       expect(contrast(ink, ground), `${ink} on ${ground}`).toBeGreaterThanOrEqual(4.5);
   expect(contrast(palette.onAction, palette.action)).toBeGreaterThanOrEqual(4.5);
+  // The tint behind what's suggested, and behind the dock's Breastfeed.
+  expect(contrast(palette.accentText, palette.accentTint)).toBeGreaterThanOrEqual(4.5);
 });
 
 it("returns a tab root to its resting top, large title included, when its tab is tapped again", async () => {

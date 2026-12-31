@@ -47,7 +47,7 @@ vi.mock("../components/ui", () => ({ PressTarget: "Pressable", KeyboardDone: "Ke
   Chips: ({ label, options, value, onChange }: { label: string; options: { value: string; label: string }[]; value: string; onChange: (value: string) => void }) =>
     React.createElement("View", { accessibilityLabel: label }, options.map((option) =>
       React.createElement("Pressable", { key: option.value, accessibilityLabel: option.label, accessibilityState: { selected: value === option.value }, onPress: () => onChange(option.value) }))),
-  get undoSettle() { return scope.settle; }, fonts: {}, sectionHeadingLimit: 2, radii: {}, typeScale: { footnote: { fontSize: 14, lineHeight: 19 } }, useColors: () => ({}), useToast: () => scope.toast, tap: (kind = "select") => scope.taps.push(kind) }));
+  get undoSettle() { return scope.settle; }, fonts: {}, sectionHeadingLimit: 2, radii: {}, typeScale: { footnote: { fontSize: 14, lineHeight: 19 } }, useColors: () => ({ action: "action", accentTint: "accentTint", tile: "tile", surface: "surface" }), useToast: () => scope.toast, tap: (kind = "select") => scope.taps.push(kind) }));
 vi.mock("../components/motion", () => ({ useReducedMotion: () => false }));
 import { QuickLog, abandonDraft, draftUnsent, newDraft, quickTarget, resetDraft, savedRowFits, sendDraft, statusTextLimit, twoAcrossTextLimit } from "../components/quick-log";
 import type { Tracker } from "./trackers";
@@ -651,7 +651,7 @@ it("steps through the midpoint between 10 and 20 mL and queues that exact amount
   await press("Bottle", rows);
   await press("More", rows);
   expect(bottleField().props.value).toBe("15");
-  await press("Formula", rows);
+  await press("Save formula", rows);
   expect(lastSave().data).toEqual({ method: "bottle", amount: 15, unit: "ml", contents: "formula" });
   expect(target("Undo Formula, 15 mL")).toBeDefined();
 });
@@ -665,7 +665,7 @@ it("keeps an exact typed bottle across unit changes and the next bottle", async 
   await press("Ounces");
   await press("Milliliters");
   expect(bottleField().props.value).toBe("17");
-  await press("Breast milk");
+  await press("Save breast milk");
   expect(lastSave().data).toEqual({ method: "bottle", amount: 17, unit: "ml", contents: "breast_milk" });
   const rows = [bottle("saved", lastSave().data)];
   await refresh(rows);
@@ -681,17 +681,17 @@ it("blocks an invalid bottle for either milk and lets her correct it", async () 
   await press("Bottle");
   for (const value of ["", "0", "-2", "1..5", "1e2", "10001"]) {
     await typeBottle(value);
-    expect(target("Formula")!.props.disabled).toBe(true);
-    expect(target("Breast milk")!.props.disabled).toBe(true);
+    expect(target("Save formula")!.props.disabled).toBe(true);
+    expect(target("Save breast milk")!.props.disabled).toBe(true);
     expect(saves()).toHaveLength(0);
   }
   await typeBottle("");
   await press("Milliliters");
-  expect(target("Formula")!.props.disabled).toBe(true);
+  expect(target("Save formula")!.props.disabled).toBe(true);
   await press("Ounces");
   await typeBottle("1.25");
-  expect(target("Formula")!.props.disabled).toBe(false);
-  await press("Formula");
+  expect(target("Save formula")!.props.disabled).toBe(false);
+  await press("Save formula");
   expect(lastSave().data.amount).toBe(1.25);
 });
 
@@ -702,7 +702,7 @@ it("starts a bottle from the last one and saves when a milk is chosen", async ()
   await press("Bottle", rows);
   expect(bottleField().props.value).toBe("2.5");
   expect(texts()).toContain("Same as last time");
-  await press("Formula", rows);
+  await press("Save formula", rows);
   expect(lastSave().data).toEqual({ method: "bottle", amount: 2.5, unit: "oz", contents: "formula" });
   expect(lastSave().occurred_at).toBe(start.toISOString());
   expect(target("Undo Formula, 2.5 oz")).toBeDefined();
@@ -719,7 +719,7 @@ it("defaults to ounces, steps the amount, and keeps the last unit used", async (
   expect(bottleField().props.value).toBe("2.5");
   await press("Milliliters");
   expect(bottleField().props.value).toBe("75");
-  await press("Breast milk");
+  await press("Save breast milk");
   expect(lastSave().data).toMatchObject({ amount: 75, unit: "ml", contents: "breast_milk" });
   const rows = [bottle("ml", { amount: 75, unit: "ml" })];
   await act(async () => renderer!.update(view(rows)));
@@ -768,7 +768,7 @@ it.each([["White", false], ["Red", false], ["White", true]])("says Help's stool 
   await press(colour);
   expect(said().filter((words) => words === stoolLine)).toHaveLength(1);
   // Always on the far side of what she's tapping: under the picker inline, and over it in the dock, which grows upward.
-  const order = () => renderer!.root.findAll((n) => (String(n.type) === "Copy" && n.props.children === stoolLine) || (String(n.type) === "View" && n.props.accessibilityLabel === "Colour")).map((n) => String(n.type));
+  const order = () => renderer!.root.findAll((n) => (String(n.type) === "Copy" && n.props.children === stoolLine) || (String(n.type) === "View" && n.props.accessibilityLabel === "Color")).map((n) => String(n.type));
   expect(order()).toEqual(docked ? ["Copy", "View"] : ["View", "Copy"]);
   await press("Yellow");
   expect(said()).not.toContain(stoolLine);
@@ -779,8 +779,8 @@ it("keeps the follow-up open while saving texture and a separate Other note", as
   await mount();
   await press("Diaper");
   await press("Both");
-  const groups = () => renderer!.root.findAll((n) => String(n.type) === "View" && ["Colour", "Texture"].includes(n.props.accessibilityLabel));
-  expect(groups().map((n) => n.props.accessibilityLabel)).toEqual(["Colour", "Texture"]);
+  const groups = () => renderer!.root.findAll((n) => String(n.type) === "View" && ["Color", "Texture"].includes(n.props.accessibilityLabel));
+  expect(groups().map((n) => n.props.accessibilityLabel)).toEqual(["Color", "Texture"]);
   const texture = () => groups()[1];
   expect(texture().findAll((n) => String(n.type) === "Pressable").map((n) => n.props.accessibilityLabel))
     .toEqual(["Runny", "Seedy", "Soft", "Formed", "Hard", "Sticky", "Other"]);
@@ -819,7 +819,7 @@ it("stores no colour for Other: she says what it was in the note", async () => {
   await press("Black");
   await press("Other");
   expect(pendingRecords(b.state)[0].data.color).toBeNull();
-  expect(renderer!.root.findAll((n) => String(n.type) === "TextInput")[0].props.placeholder).toBe("What colour? (optional)");
+  expect(renderer!.root.findAll((n) => String(n.type) === "TextInput")[0].props.placeholder).toBe("What color? (optional)");
 });
 
 it("saves a note on leaving the field, as its own change, and holds the row while she writes", async () => {
@@ -850,7 +850,7 @@ it("keeps Formula and the colour chips she picked, with Other storing no colour"
   await press("Other");
   expect(lastSave().data.color).toBeNull();
   await press("Bottle");
-  await press("Formula");
+  await press("Save formula");
   expect(lastSave().data).toEqual({ method: "bottle", amount: 3, unit: "oz", contents: "formula" });
 });
 
@@ -924,10 +924,10 @@ it("a save finishing late leaves a panel she's since opened alone, and still sho
   await press("Diaper");
   await act(async () => { target("Pee")!.props.onPress(); await Promise.resolve(); });
   await press("Bottle");
-  expect(target("Formula")).toBeDefined();
+  expect(target("Save formula")).toBeDefined();
   await act(async () => { release(); await wait; });
   await refresh();
-  expect(target("Formula")).toBeDefined();
+  expect(target("Save formula")).toBeDefined();
   expect(target("Undo Pee")).toBeDefined();
 });
 it("stamps a log now by default, and the time chip changes it before or after saving", async () => {
@@ -997,7 +997,7 @@ describe("logging another day", () => {
     const b = setup();
     await mountPast();
     await tapPast("Breastfeed"); await tapPast("Left");
-    await tapPast("Bottle"); await tapPast("Formula");
+    await tapPast("Bottle"); await tapPast("Save formula");
     await tapPast("Sleep"); await tapPast("2 hr");
     expect(b.state.outbox).toEqual([]);
   });
@@ -1208,7 +1208,7 @@ it("keeps the large-text Today dock to two short rows on an iPhone SE at the lar
 
 it.each([
   ["Breastfeed", "Left", "feeding", "45%"],
-  ["Bottle", "Formula", "feeding", "45%"],
+  ["Bottle", "Save formula", "feeding", "45%"],
   ["Diaper", "Pee", "diaper", "45%"],
   ["Sleep", "Start", "sleep", "100%"],
 ] as const)("keeps %s and its save action in the large-text Today dock", async (tile, choice, kind, choiceWidth) => {
@@ -1623,7 +1623,7 @@ describe("ounces or milliliters", () => {
     await press("Milliliters");
     expect(bottleField().props.value).toBe("10");
     await press("Ounces");
-    await press("Breast milk");
+    await press("Save breast milk");
     expect(lastSave().data).toEqual({ method: "bottle", amount: 0.5, unit: "oz", contents: "breast_milk" });
   });
   it("tapping the unit it's already in changes nothing", async () => {
@@ -1641,10 +1641,9 @@ describe("ounces or milliliters", () => {
 
 describe("Undo that can't be hit by accident", () => {
   const undoNode = () => targets().find((n) => String(n.props.accessibilityLabel).startsWith("Undo"))!;
-  const touchAt = (pageX: number) => act(async () => { renderer!.root.findAll((n) => typeof n.props.onTouchStart === "function")[0].props.onTouchStart({ nativeEvent: { pageX } }); });
   const running = async () => { const b = setup(); await mount(); await press("Breastfeed"); await press("Left"); return b; };
 
-  it("ignores a tap on Undo for 350 ms after it appears, so a double tap can't undo what it saved", async () => {
+  it("ignores a tap on Undo for 700 ms after it appears, so a slow double tap can't undo what it saved", async () => {
     scope.settle = 350;
     const b = setup();
     await mount();
@@ -1654,7 +1653,7 @@ describe("Undo that can't be hit by accident", () => {
     expect(target("Undo Both sides")).toBeDefined();
     expect(saves()).toHaveLength(1);
     expect(b.state.outbox.map((m) => m.type)).toEqual(["save"]);
-    await act(async () => { vi.advanceTimersByTime(349); });
+    await act(async () => { vi.advanceTimersByTime(699); });
     await press("Undo Both sides");
     expect(b.state.outbox.map((m) => m.type)).toEqual(["save"]);
     await act(async () => { vi.advanceTimersByTime(1); });
@@ -1672,7 +1671,7 @@ describe("Undo that can't be hit by accident", () => {
     expect(target("Dismiss")!.props).toMatchObject({ accessibilityRole: "button", accessibilityLabel: "Dismiss" });
     await press("Dismiss");
     expect(target("Undo Both sides")).toBeDefined();
-    await act(async () => { vi.advanceTimersByTime(350); });
+    await act(async () => { vi.advanceTimersByTime(700); });
     await press("Dismiss");
     expect(target("Undo Both sides")).toBeUndefined();
     expect(target("Dismiss")).toBeUndefined();
@@ -1699,7 +1698,6 @@ describe("Undo that can't be hit by accident", () => {
     setup();
     await mount();
     await press("Diaper");
-    await touchAt(40);
     await press("Pee");
     let close = target("Dismiss")!, row = close.parent!;
     expect(row.children.at(-1)).toBe(close);
@@ -1712,7 +1710,6 @@ describe("Undo that can't be hit by accident", () => {
     setup();
     await mount();
     await press("Diaper");
-    await touchAt(40);
     await press("Pee");
     close = target("Dismiss")!;
     expect(close.parent!.findAll((n) => n === target("Saved: Pee"))).toHaveLength(1);
@@ -1727,7 +1724,6 @@ describe("Undo that can't be hit by accident", () => {
   it("stays on one row on a narrow phone when there's no time on it, as after a feed's Done (Neon, #1343)", async () => {
     scope.width = 375;
     await running();
-    await touchAt(40);
     await press("Done");
     const close = target("Dismiss")!;
     expect(close.parent).toBe(undoNode().parent);
@@ -1765,48 +1761,69 @@ describe("Undo that can't be hit by accident", () => {
     expect(pendingRecords(b.state)).toEqual([]);
   });
 
-  it("after Done tapped on the right, puts Undo on the left of the row, away from where Done was", async () => {
+  it("keeps Undo on the right after every kind of log, where toasts have it", async () => {
+    const onRight = () => { const undo = undoNode(); expect(undo.parent!.children.at(-2)).toBe(undo); expect(undo.parent!.children.at(-1)).toBe(target("Dismiss")); };
+    scope.width = 440;
     await running();
-    expect(target("Done")).toBeDefined();
-    await touchAt(330);
     await press("Done");
-    const undo = undoNode();
-    expect(undo.props.accessibilityLabel).toMatch(/^Undo Breastfeeding/);
-    expect(undo.parent!.children[0]).toBe(undo);
+    onRight();
+    for (const [tile, choice] of [["Bottle", "Save formula"], ["Bottle", "Save breast milk"], ["Diaper", "Pee"], ["Sleep", "Start"]]) {
+      await act(async () => renderer!.unmount());
+      setup();
+      await mount();
+      await press(tile);
+      await press(choice);
+      onRight();
+    }
   });
 
-  it("after End tapped on the right, the same: Undo goes left", async () => {
+  it("keeps Undo on the right after End, and × waits as long as Undo does", async () => {
+    scope.width = 440;
     setup();
     await mount();
     await press("Sleep");
     await press("Start");
-    await act(async () => { vi.advanceTimersByTime(9000); });
-    await refresh();
-    await touchAt(340);
+    scope.settle = 350;
     await press("End");
-    const undo = undoNode();
-    expect(undo.props.accessibilityLabel).toMatch(/^Undo Slept/);
-    expect(undo.parent!.children[0]).toBe(undo);
+    expect(undoNode().parent!.children.at(-2)).toBe(undoNode());
+    await act(async () => { vi.advanceTimersByTime(699); });
+    await press("Dismiss");
+    expect(target("Dismiss")).toBeDefined();
+    await act(async () => { vi.advanceTimersByTime(1); });
+    await press("Dismiss");
+    expect(target("Dismiss")).toBeUndefined();
   });
 
-  it("at the largest text, with Undo on the left of the stacked row, the time chip reaches nothing toward it", async () => {
+  it("uses the dark fill only for what saves or is chosen: Bottle's two are the same, Next and Breastfeed are a tint", async () => {
+    const fill = (label: string) => target(label)!.props.style.backgroundColor;
+    setup();
+    await mount();
+    expect([fill("Breastfeed"), fill("Bottle"), fill("Diaper")]).toEqual(["accentTint", "surface", "surface"]);
+    await press("Bottle");
+    expect(fill("Save formula")).toBe(fill("Save breast milk"));
+    await press("Breastfeed");
+    await press("Left");
+    await press("Done");
+    await press("Breastfeed");
+    expect([fill("Right"), fill("Left"), fill("Both")]).toEqual(["accentTint", "tile", "tile"]);
+  });
+
+  it("at the largest text, ends the stacked row with Undo, and the time chip reaches nothing toward it", async () => {
     scope.fontScale = 3.1;
     setup();
     await mount();
     await press("Diaper");
-    await touchAt(340);
     await press("Pee");
     const undo = undoNode(), chip = target("Change time")!;
-    expect(undo.parent!.children[0]).toBe(undo);
-    expect(chip.props.hitSlop).toEqual({ top: 8, bottom: 8, left: 0, right: 8 });
+    expect(undo.parent!.children.at(-1)).toBe(undo);
+    expect(chip.props.hitSlop).toEqual({ top: 8, bottom: 8, left: 8, right: 0 });
   });
 
-  it("after a tap on the left half, keeps Undo on the right, with the time chip 16 pt clear of it and no reach toward it", async () => {
+  it("keeps the time chip 16 pt clear of Undo, with no reach toward it", async () => {
     scope.width = 440;
     setup();
     await mount();
     await press("Diaper");
-    await touchAt(40);
     await press("Pee");
     const undo = undoNode(), row = undo.parent!, chip = target("Change time")!;
     // Undo ends the row's choices; only the × comes after it.
@@ -1983,7 +2000,6 @@ describe("a new log goes at once, and Undo still takes it back (E2)", () => {
 });
 
 describe("nothing on the saved row answers the second tap of a double tap", () => {
-  const touchAt = (pageX: number) => act(async () => { renderer!.root.findAll((n) => typeof n.props.onTouchStart === "function")[0].props.onTouchStart({ nativeEvent: { pageX } }); });
   const undoNode = () => targets().find((n) => String(n.props.accessibilityLabel).startsWith("Undo"))!;
   const running = async () => { const b = setup(); await mount(); await press("Breastfeed"); await press("Left"); return b; };
 
@@ -2007,48 +2023,11 @@ describe("nothing on the saved row answers the second tap of a double tap", () =
     expect(target("15 min ago")).toBeDefined();
   });
 
-  it("keeps Undo a full clearance from the words after Done, with no time on the row, on either side", async () => {
+  it("keeps Undo a full clearance from the words after Done, with no time on the row", async () => {
     scope.width = 440;
     await running();
-    await touchAt(40);
     await press("Done");
     expect(undoNode().props.style.marginLeft + undoNode().parent!.props.style.gap).toBeGreaterThanOrEqual(16);
-    setup();
-    await mount();
-    await press("Breastfeed");
-    await press("Left");
-    await touchAt(330);
-    await press("Done");
-    expect(undoNode().parent!.children[0]).toBe(undoNode());
-    expect(undoNode().props.style.marginRight + undoNode().parent!.props.style.gap).toBeGreaterThanOrEqual(16);
-  });
-
-  it("puts Undo away from the tap that saved, even if another touch lands while it's saving", async () => {
-    await running();
-    let answer!: (on: boolean) => void;
-    scope.readerAnswer = new Promise((done) => { answer = done; });
-    await touchAt(330);
-    const done = target("Done")!;
-    let pressing!: Promise<unknown>;
-    await act(async () => { pressing = done.props.onPress(); });
-    await touchAt(40);
-    await act(async () => { answer(false); await pressing; });
-    await refresh();
-    expect(undoNode().parent!.children[0]).toBe(undoNode());
-  });
-
-  it("forgets the touch once it's used, so the next save without one keeps Undo on the right", async () => {
-    setup();
-    await mount();
-    await press("Diaper");
-    await touchAt(330);
-    await press("Pee");
-    expect(undoNode().parent!.children[0]).toBe(undoNode());
-    await act(async () => { vi.advanceTimersByTime(9000); });
-    await refresh();
-    await press("Diaper");
-    await press("Dry");
-    expect(undoNode().parent!.children.at(-1)).toBe(undoNode());
   });
 });
 
@@ -2728,7 +2707,7 @@ describe("a panel's times and notes never move what she's reaching for (UI-07, #
     await press("Bottle", rows);
     const note = () => renderer!.root.findAll((n) => String(n.type) === "Text" && n.props.style?.position === "absolute").map((n) => n.props.children);
     expect(note()).toEqual(["Same as last time"]);
-    await expectNothingAboveMoves(renderer!, () => target("Formula"), () => press("More", rows));
+    await expectNothingAboveMoves(renderer!, () => target("Save formula"), () => press("More", rows));
     expect(note()).toEqual(["Tap the number to type it"]);
   });
   it("in large text the unit sits under the number, so a step to a wider number can't wrap it there", async () => {
@@ -2738,14 +2717,14 @@ describe("a panel's times and notes never move what she's reaching for (UI-07, #
     await press("Bottle");
     const row = () => renderer!.root.findAll((n) => String(n.type) === "View" && n.props.style?.flexWrap === "wrap" && n.findAll((m) => m.props.accessibilityLabel === "Unit").length > 0).at(-1)!;
     expect(row().props.style.flexDirection).toBe("column");
-    await expectNothingAboveMoves(renderer!, () => target("Formula"), () => press("More"));
+    await expectNothingAboveMoves(renderer!, () => target("Save formula"), () => press("More"));
     scope.fontScale = 1;
   });
 });
 
 it.each([
   ["Breastfeed", ["Left", "Right", "Both"], "Which side?"],
-  ["Bottle", ["Breast milk", "Formula"], "Bottle"],
+  ["Bottle", ["Save breast milk", "Save formula"], "Bottle"],
   ["Diaper", ["Pee", "Poo", "Both", "Dry"], "Diaper"],
 ])("at the largest text on an SE, %s's choices keep each word whole and in the panel's first screen (#909)", async (tile, choices, title) => {
   setup();
@@ -2761,6 +2740,9 @@ it.each([
     const longest = Math.max(...choice.split(" ").map((word) => word.length));
     expect(longest * 0.6 * 18 * twoAcrossTextLimit, choice).toBeLessThanOrEqual((375 - 2 * 16 - 2 * 12 - 8) / 2 - 2 * 6);
   }
+  // What sits under them stops growing at the same size, so it stays whole too.
+  const under = { Breastfeed: ["Log a finished feed"], Bottle: [], Diaper: ["Add photo & details"] }[tile]!;
+  for (const label of under) expect(text(label).at(-1)!.props.maxFontSizeMultiplier, label).toBe(twoAcrossTextLimit);
   // The panel's title no longer fills the first screen and pushes the choices below it.
   const heading = renderer!.root.findAll((n) => String(n.type) === "Text" && [n.props.children].flat()[0] === title)[0];
   expect(heading.props.maxFontSizeMultiplier).toBe(statusTextLimit);
@@ -3140,7 +3122,7 @@ describe("a diaper with a photo: Add photo & details", () => {
     await press("Diaper");
     for (const label of ["Pee", "Poo", "Both", "Dry"]) expect(target(label), label).toBeDefined();
     const details = target("Add photo & details")!;
-    expect(details.props.accessibilityLabel).toBe("Add photo & details, Photo, colour or a note, then Save");
+    expect(details.props.accessibilityLabel).toBe("Add photo & details, Photo, color or a note, then Save");
     expect(details.props.accessibilityHint).toBe("Nothing is saved until you tap Save");
     expect(details.props.style.minHeight).toBeGreaterThanOrEqual(quickTarget);
     await press("Change time, Now");
@@ -3191,7 +3173,7 @@ describe("a diaper with a photo: Add photo & details", () => {
     await mount();
     await press("Diaper");
     expect(target("Add photo & details")).toBeUndefined();
-    expect(target("Add details")?.props.accessibilityLabel).toBe("Add details, Colour or a note, then Save");
+    expect(target("Add details")?.props.accessibilityLabel).toBe("Add details, Color or a note, then Save");
     await press("Poo");
     expect(target("Undo Poo")).toBeDefined();
     expect(target("Add photo")).toBeUndefined();
@@ -3216,7 +3198,7 @@ describe("bottle good for", () => {
     expect(texts()).toEqual(expect.arrayContaining(["Made 60 mL", "Leaves 25 mL · good for 1 hour"]));
     expect(renderer!.root.findAll((n) => String(n.type) === "Copy" && n.props.children === "Drank")).toHaveLength(1);
     expect(drankField().props.value).toBe("35");
-    await press("Formula", rows);
+    await press("Save formula", rows);
     const first = lastSave();
     expect(first.data).toEqual({ method: "bottle", amount: 35, unit: "ml", contents: "formula", made: { amount: 60, unit: "ml" } });
 
@@ -3230,7 +3212,7 @@ describe("bottle good for", () => {
     expect(drankField().props.value).toBe("25");
     await act(async () => drankField().props.onChangeText("10"));
     expect(texts()).toContain("Leaves 15 mL · keeps its hour");
-    await press("Formula", after);
+    await press("Save formula", after);
     expect(lastSave().data).toEqual({ method: "bottle", amount: 10, unit: "ml", contents: "formula", from_bottle: first.id });
   });
 
@@ -3245,13 +3227,13 @@ describe("bottle good for", () => {
     expect(texts()).toContain("Made 60 mL");
     await press("More made", rows);
     expect(texts()).toContain("Made 65 mL");
-    await press("Formula", rows);
+    await press("Save formula", rows);
     expect(lastSave().data).toMatchObject({ contents: "formula", made: { amount: 65, unit: "ml" } });
     expect(lastSave().data.from_bottle).toBeUndefined();
     const refreshed = [lastSave() as BabyRecord, ...rows];
     await refresh(refreshed);
     await press("Bottle", refreshed);
-    await press("Breast milk", refreshed);
+    await press("Save breast milk", refreshed);
     expect(lastSave().data).not.toHaveProperty("made");
     expect(lastSave().data).not.toHaveProperty("from_bottle");
   });
@@ -3288,7 +3270,7 @@ describe("bottle good for", () => {
     await later(15, rows);
     // Still on screen, so nothing moves under her thumb, but the save is checked against the clock.
     expect(target("Same bottle, 25 mL left")).toBeDefined();
-    await press("Formula", rows);
+    await press("Save formula", rows);
     // Never a fresh 60 mL bottle with a new hour on formula that's already past one.
     expect(lastSave().data).toEqual({ method: "bottle", amount: 25, unit: "ml", contents: "formula", from_bottle: "made" });
     const after = [lastSave() as BabyRecord, ...rows];
@@ -3311,7 +3293,7 @@ describe("bottle good for", () => {
     expect(drankField().props.value).toBe("25");
     await act(async () => drankField().props.onChangeText("10"));
     expect(texts()).toContain("Leaves 15 mL · past 1 hour");
-    await press("Formula", rows);
+    await press("Save formula", rows);
     expect(lastSave().data).toEqual({ method: "bottle", amount: 10, unit: "ml", contents: "formula", from_bottle: "made" });
     // Today keeps the bottle's own hour: past it, with what's really left.
     const after = [lastSave() as BabyRecord, ...rows];
@@ -3333,7 +3315,7 @@ describe("bottle good for", () => {
     await mount(replaced);
     await press("Bottle", replaced);
     await press("Same bottle, past 1 hour", replaced);
-    await press("Formula", replaced);
+    await press("Save formula", replaced);
     expect(lastSave().data.from_bottle).toBe("newer");
   });
 
@@ -3346,7 +3328,7 @@ describe("bottle good for", () => {
       expect(chosen("Same bottle, 25 mL left")).toBe(true);
       const now = change === "deleted" ? [] : [madeAgo(1, "theirs"), ...rows];
       await refresh(now);
-      await press("Formula", now);
+      await press("Save formula", now);
       expect(lastSave().data, change).toEqual({ method: "bottle", amount: 25, unit: "ml", contents: "formula", ...(change === "replaced" ? { from_bottle: "made" } : {}) });
       await act(async () => renderer!.unmount());
     }
@@ -3366,7 +3348,7 @@ describe("bottle good for", () => {
     await refresh([older]);
     expect(chosen("Same bottle, 25 mL left")).toBe(true);
     expect(drankField().props.value).toBe("10");
-    await press("Formula", [older]);
+    await press("Save formula", [older]);
     expect(lastSave().data).toEqual({ method: "bottle", amount: 10, unit: "ml", contents: "formula" });
   });
 
@@ -3382,7 +3364,7 @@ describe("bottle good for", () => {
     await act(async () => drankField().props.onChangeText("40"));
     await press("Same bottle, 25 mL left", rows);
     expect(drankField().props.value).toBe("25");
-    await press("Formula", rows);
+    await press("Save formula", rows);
     expect(lastSave().data).toMatchObject({ amount: 25, from_bottle: "made" });
   });
 
@@ -3403,7 +3385,7 @@ describe("bottle good for", () => {
     expect(drankField().props.value).toBe("35");
     expect(texts()).toEqual(expect.arrayContaining(["Made 60 mL", "Leaves 25 mL · past 1 hour"]));
     expect(texts()).not.toContain("Leaves 25 mL · good for 1 hour");
-    await press("Formula", rows);
+    await press("Save formula", rows);
     expect(lastSave().occurred_at).toBe(new Date(start.getTime() - 60 * 60_000).toISOString());
     expect(lastSave().data).toEqual({ method: "bottle", amount: 35, unit: "ml", contents: "formula", made: { amount: 60, unit: "ml" } });
   });
@@ -3496,7 +3478,7 @@ describe("bottle good for", () => {
     // An hour ago the older bottle was the one in hand, and still good.
     expect(chosen("Same bottle, 25 mL left")).toBe(true);
     expect(drankField().props.value).toBe("25");
-    await press("Formula", rows);
+    await press("Save formula", rows);
     expect(lastSave().data).toEqual({ method: "bottle", amount: 25, unit: "ml", contents: "formula", from_bottle: "older" });
   });
 
@@ -3525,7 +3507,7 @@ describe("bottle good for", () => {
     await press("New bottle", rows);
     await at(5);
     expect(chosen("New bottle")).toBe(true);
-    await press("Formula", rows);
+    await press("Save formula", rows);
     expect(lastSave().data).not.toHaveProperty("from_bottle");
   });
 
@@ -3581,7 +3563,7 @@ describe("bottle good for", () => {
     expect(chosen("Same bottle, 25 mL left")).toBe(true);
     expect(box().props.value).toBe("12");
     // What's saved is what's on screen, too.
-    await press("Formula", rows);
+    await press("Save formula", rows);
     expect(lastSave().data).toMatchObject({ amount: 12, from_bottle: rows[0].id });
   });
 
@@ -3597,7 +3579,7 @@ describe("bottle good for", () => {
     await act(async () => picker().props.onTime("2026-11-03T05:00:00.000Z"));
     await act(async () => renderer!.update(past()));
     await tapped("Same bottle, past 1 hour");
-    await tapped("Formula");
+    await tapped("Save formula");
     expect(lastSave()).toMatchObject({ occurred_at: "2026-11-03T05:00:00.000Z", data: { amount: 25, from_bottle: "made" } });
     expect(lastSave().data).not.toHaveProperty("made");
   });
@@ -3623,7 +3605,7 @@ describe("bottle good for", () => {
     expect(texts()).toContain("25 mL in the bottle");
     expect(renderer!.root.findAll((n) => String(n.type) === "Copy" && n.props.children === "Drank")).toHaveLength(1);
     expect(drankField().props.value).toBe("25");
-    await press("Formula", rows);
+    await press("Save formula", rows);
     expect(lastSave().data).toEqual({ method: "bottle", amount: 25, unit: "ml", contents: "formula", from_bottle: "made" });
   });
 
