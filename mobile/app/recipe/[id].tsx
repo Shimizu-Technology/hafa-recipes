@@ -1199,10 +1199,9 @@ function RecipeDetailScreenContent() {
         onRequestClose={() => setAndroidMenuActions(null)}
       >
         <Pressable
+          accessible={false}
           style={styles.optionsBackdrop}
           onPress={() => setAndroidMenuActions(null)}
-          accessibilityRole="button"
-          accessibilityLabel="Close recipe options"
         >
           <Pressable
             accessible={false}

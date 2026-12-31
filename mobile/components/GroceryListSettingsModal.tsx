@@ -215,6 +215,8 @@ export default function GroceryListSettingsModal({
                     <TouchableOpacity
                       accessibilityRole="button"
                       style={[styles.shareButton, { backgroundColor: colors.tint }]}
+                      accessibilityLabel="Share invite"
+                      accessibilityState={{ busy: createInviteMutation.isPending, disabled: createInviteMutation.isPending }}
                       onPress={handleShareList}
                       disabled={createInviteMutation.isPending}
                     >
@@ -336,6 +338,8 @@ export default function GroceryListSettingsModal({
                     <TouchableOpacity
                       accessibilityRole="button"
                       style={[styles.leaveButton, { borderColor: colors.error }]}
+                      accessibilityLabel="Leave household"
+                      accessibilityState={{ busy: leaveListMutation.isPending, disabled: leaveListMutation.isPending }}
                       onPress={handleLeaveList}
                       disabled={leaveListMutation.isPending}
                     >

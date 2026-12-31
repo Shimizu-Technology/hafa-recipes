@@ -928,7 +928,7 @@ export default function SettingsScreen() {
 
         {/* Developer Attribution Footer */}
         <TouchableOpacity
-          accessibilityRole="button"
+          accessibilityRole="link"
           style={styles.developerFooter}
           onPress={async () => {
             try {

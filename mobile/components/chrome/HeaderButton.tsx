@@ -50,8 +50,8 @@ export function HeaderMenuButton({ title, accessibilityLabel, actions }: { title
   return <>
     <HeaderIconButton icon="ellipsis-horizontal" accessibilityLabel={accessibilityLabel} onPress={show} />
     {Platform.OS !== 'ios' && <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-      <Pressable style={styles.scrim} onPress={() => setOpen(false)} accessibilityRole="button" accessibilityLabel="Close menu">
-        <Pressable style={[styles.sheet, { backgroundColor: colors.backgroundElevated, paddingBottom: bottom + 8 }]}>
+      <Pressable accessible={false} style={styles.scrim} onPress={() => setOpen(false)}>
+        <Pressable accessible={false} style={[styles.sheet, { backgroundColor: colors.backgroundElevated, paddingBottom: bottom + 8 }]}>
           {title && <Text style={[styles.sheetTitle, { color: colors.textSecondary }]}>{title}</Text>}
           {actions.map(action => <Pressable key={action.title} onPress={() => choose(action)} accessibilityRole="button"
             style={({ pressed }) => [styles.sheetRow, pressed && { backgroundColor: colors.surface2 }]}>

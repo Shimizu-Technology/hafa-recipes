@@ -87,7 +87,7 @@ export function RecipePickerRow({ item, colors, onPress }: RecipePickerRowProps)
           {item.servings && (
             <RNView style={styles.metaItem}>
               <Ionicons name="people-outline" size={12} color={colors.textMuted} />
-              <Text style={[styles.metaText, { color: colors.textMuted }]}>{item.servings}</Text>
+              <Text accessibilityLabel={`Serves ${item.servings}`} style={[styles.metaText, { color: colors.textMuted }]}>{item.servings}</Text>
             </RNView>
           )}
         </RNView>

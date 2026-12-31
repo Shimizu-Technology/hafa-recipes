@@ -521,6 +521,8 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
         <TouchableOpacity
           accessibilityRole="button"
           style={[styles.loadMoreButton, { borderColor: colors.border }]}
+          accessibilityLabel="Load more"
+          accessibilityState={{ busy: isFetchingMore, disabled: isFetchingMore }}
           onPress={handleLoadMore}
           activeOpacity={0.7}
           disabled={isFetchingMore}

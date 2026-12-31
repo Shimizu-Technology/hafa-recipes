@@ -759,7 +759,7 @@ function ExtractScreenContent() {
         <RNView style={styles.galleryContainer}>
           {/* Header */}
           <RNView style={styles.galleryHeader}>
-            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Discard these photos and go back" onPress={clearImages} style={styles.galleryBackButton}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Go back" onPress={clearImages} style={styles.galleryBackButton}>
               <Ionicons name="arrow-back" size={24} color={colors.text} />
             </TouchableOpacity>
             <Text style={[styles.galleryTitle, { color: colors.text }]}>

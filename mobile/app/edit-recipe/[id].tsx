@@ -931,6 +931,8 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
           headerRight: () => (
             <TouchableOpacity
               accessibilityRole="button"
+              accessibilityLabel="Save"
+              accessibilityState={{ busy: editMutation.isPending || isCheckingDisclosure, disabled: editMutation.isPending || isCheckingDisclosure }}
               onPress={handleSubmit}
               disabled={editMutation.isPending || isCheckingDisclosure}
               style={styles.saveButton}
@@ -978,7 +980,8 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
               accessibilityRole="button"
               accessibilityLabel={newImageUri || thumbnailUrl ? 'Change recipe photo' : 'Add a recipe photo'}
               style={[styles.imageSection, { backgroundColor: colors.backgroundSecondary }]}
-              onPress={capture ? undefined : showImageOptions}
+              onPress={showImageOptions}
+              disabled={Boolean(capture)}
               activeOpacity={0.7}
             >
               {newImageUri || thumbnailUrl ? (
@@ -1347,6 +1350,8 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
                 <TouchableOpacity
                   accessibilityRole="button"
                   style={[styles.aiButton, { backgroundColor: colors.tint }]}
+                  accessibilityLabel="Suggest tags"
+                  accessibilityState={{ busy: isGeneratingTags, disabled: isGeneratingTags }}
                   onPress={handleSuggestTags}
                   disabled={isGeneratingTags}
                 >
@@ -1376,6 +1381,8 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
                 <TouchableOpacity
                   accessibilityRole="button"
                   style={[styles.aiButton, { backgroundColor: colors.tint }]}
+                  accessibilityLabel="Estimate nutrition"
+                  accessibilityState={{ busy: isEstimatingNutrition, disabled: isEstimatingNutrition }}
                   onPress={handleEstimateNutrition}
                   disabled={isEstimatingNutrition}
                 >
@@ -1468,6 +1475,8 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
               <TouchableOpacity
                 accessibilityRole="button"
                 style={[styles.restoreButton, { borderColor: colors.warning }]}
+                accessibilityLabel="Restore original version"
+                accessibilityState={{ busy: restoreMutation.isPending, disabled: restoreMutation.isPending }}
                 onPress={handleRestoreOriginal}
                 disabled={restoreMutation.isPending}
               >

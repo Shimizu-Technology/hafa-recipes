@@ -183,6 +183,8 @@ export default function JoinGroceryListScreen() {
         <TouchableOpacity
           accessibilityRole="button"
           style={[styles.primaryButton, { backgroundColor: colors.tint }]}
+          accessibilityLabel="Join list"
+          accessibilityState={{ busy: joinMutation.isPending, disabled: joinMutation.isPending }}
           onPress={handleJoin}
           disabled={joinMutation.isPending}
         >
