@@ -210,7 +210,7 @@ it("finishes a timer from an older build the old way: timed, switched, saved onc
   expect(saved.record).toMatchObject({ kind: "feeding", child_id: "baby", occurred_at: start.toISOString(),
     data: { method: "breast", side: "both", duration_minutes: 8 } });
   const [message, action] = scope.toast.mock.calls[scope.toast.mock.calls.length - 1];
-  expect(message).toBe("Breastfeeding · Both sides · 8 min · logged");
+  expect(message).toBe("Breastfeeding · Both sides · 8\u00A0min · logged");
   expect(find("Button", (p) => p.title === "Stop")).toHaveLength(0);
 
   await act(async () => action.onPress());
@@ -707,6 +707,16 @@ describe("Today follows the trackers", () => {
     scope.care = [sleep("a"), sleep("b")];
     await render();
     expect(find("Row", () => true).map((n) => n.props.title)).toContain("2 sleeps running");
+  });
+  it("titles the finished-sleep row Sleep and says when the last sleep ended in the family's zone", async () => {
+    baby({ name: "Juniper" });
+    const ended = new Date(Date.now() - 30 * 60_000), started = new Date(ended.getTime() - 80 * 60_000);
+    scope.care = [optimisticRecord({ id: "juniper-nap", kind: "sleep", child_id: "baby", title: "Sleep", body: "",
+      occurred_at: started.toISOString(), data: { end_at: ended.toISOString() } } as never)];
+    await render();
+    const row = find("Row", (p) => p.icon === "s")[0];
+    expect(row.props.title).toBe("Sleep");
+    expect(String(row.props.detail).replace(/\u00A0|\u202F/g, " ")).toMatch(/^Last sleep ended .+ · 1 h 20 min$/);
   });
   it("is the same docked log as before by default", async () => {
     baby({});

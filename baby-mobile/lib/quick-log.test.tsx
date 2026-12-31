@@ -88,14 +88,16 @@ function canReach(node: ReactTestInstance): boolean {
   return !node.props.accessibilityElementsHidden && (!node.parent || canReach(node.parent));
 }
 const targets = () => renderer!.root.findAll((n) => String(n.type) === "Pressable" && canReach(n));
-const target = (label: string) => targets().find((n) => n.props.accessibilityLabel === label || n.props.accessibilityLabel?.startsWith(`${label},`));
+// Durations and amounts tie each number to its unit with a no-break space ("3\u00A0oz", "1\u00A0h 20\u00A0min"); read here as a plain space.
+const plain = (value: unknown) => String(value ?? "").replace(/\u00A0/g, " ");
+const target = (label: string) => targets().find((n) => plain(n.props.accessibilityLabel) === label || plain(n.props.accessibilityLabel).startsWith(`${label},`));
 async function press(label: string, rows: BabyRecord[] = []) {
   const node = target(label);
   expect(node, label).toBeDefined();
   await act(async () => { await node!.props.onPress(); });
   await refresh(rows);
 }
-const texts = () => renderer!.root.findAll((n) => String(n.type) === "Text").map((n) => [n.props.children].flat().join(""));
+const texts = () => renderer!.root.findAll((n) => String(n.type) === "Text").map((n) => plain([n.props.children].flat().join("")));
 const lastSave = () => saves().at(-1)!.record;
 const saves = () => scope.account.state.outbox.filter((m: Mutation) => m.type === "save") as Extract<Mutation, { type: "save" }>[];
 
@@ -241,7 +243,7 @@ it("keeps Undo for pause, resume and a paused stop, even after a long gap and a 
   const running = runningFeed(b.records, child.id)!;
   await act(async () => renderer!.update(<CareGlance child={child} rows={b.records} now={new Date()} running={running} />));
   expect(texts()).toContain("Feed paused");
-  expect(target("Feed paused")?.props.accessibilityLabel).toContain("3 min active");
+  expect(plain(target("Feed paused")?.props.accessibilityLabel)).toContain("3 min active");
 });
 
 it("makes other save controls visibly unavailable while a feed ends, then enables them", async () => {
@@ -416,10 +418,10 @@ it("past the hour asks whether the feed ended, offers ending it now with its len
   expect(texts().some((t) => t.startsWith("Running 3 h"))).toBe(true);
   // Nobody touched it for hours, so "It ended at…" leads and the one tap doesn't.
   const now = target("Done — ended now")!, button = (title: string) => renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === title)[0];
-  expect(now.props.accessibilityLabel).toBe("Done — ended now, 3 h feed");
+  expect(plain(now.props.accessibilityLabel)).toBe("Done — ended now, 3 h feed");
   expect(button("It ended at…").props.secondary).toBe(false);
   await act(async () => button("It ended at…").props.onPress());
-  const copy = () => renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => [n.props.children].flat().join(""));
+  const copy = () => renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => plain([n.props.children].flat().join("")));
   expect(copy()).toContain("Feed length: 20 min");
   await act(async () => renderer!.root.findAll((node) => String(node.type) === "DateField")[0].props.onChange(new Date(start.getTime() + 45 * 60_000).toISOString()));
   expect(copy()).toContain("Feed length: 45 min");
@@ -549,7 +551,7 @@ it("shows last fed and next side on opening, with no tap, for eyes and VoiceOver
   await act(async () => { renderer = create(<CareGlance child={child} rows={[breast("last", "left")]} now={new Date()} />); });
   expect(texts()).toEqual(expect.arrayContaining(["Last fed", "Next side", "Right"]));
   const hero = targets()[0];
-  expect(hero.props.accessibilityLabel).toContain("Last fed 2 h ago.");
+  expect(plain(hero.props.accessibilityLabel)).toContain("Last fed 2 h ago.");
   expect(hero.props.accessibilityLabel).toContain("Next side right.");
 });
 it("keeps Last fed in view beside Next side: the next side's column takes at most half the row", async () => {
@@ -2715,7 +2717,7 @@ it.each([
 describe("a finished breastfeed", () => {
   const minutes = (n: number) => new Date(start.getTime() - n * 60_000).toISOString();
   const button = (title: string) => renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === title)[0];
-  const words = (type: string) => renderer!.root.findAll((n) => String(n.type) === type).map((n) => [n.props.children].flat().join(""));
+  const words = (type: string) => renderer!.root.findAll((n) => String(n.type) === type).map((n) => plain([n.props.children].flat().join("")));
   const picker = () => renderer!.root.findAll((n) => String(n.type) === "DateField")[0];
   async function open(rows: BabyRecord[] = []) { await mount(rows); await press("Breastfeed", rows); await press("Log a finished feed", rows); }
   async function tapButton(title: string, rows: BabyRecord[] = []) { await act(async () => button(title).props.onPress()); await refresh(rows); }
@@ -3202,12 +3204,12 @@ describe("bottle good for", () => {
     const card = (rows: BabyRecord[], now: Date) => <CareGlance child={child} rows={rows} now={now} />;
     const line = () => renderer!.root.findAll((n) => String(n.type) === "Text" && n.props.style?.position === "absolute")[0];
     await act(async () => { renderer = create(card([made], start)); });
-    expect(line().props.children).toBe("Bottle good for 42 min · 25 mL left");
+    expect(plain(line().props.children)).toBe("Bottle good for 42 min · 25 mL left");
     expect(targets()[0].props.accessibilityLabel).toMatch(/Leftover bottle, 25 milliliters, good for 42 more minutes\.$/);
     // Nothing is announced on its own as it ticks: it's read when she reaches the card.
     expect(renderer!.root.findAll((n) => n.props.accessibilityLiveRegion)).toHaveLength(0);
     await act(async () => renderer!.update(card([made], new Date(start.getTime() + 42 * 60_000))));
-    expect(line().props.children).toBe("Bottle past 1 hour · Toss the 25 mL left");
+    expect(plain(line().props.children)).toBe("Bottle past 1 hour · Toss the 25 mL left");
     // Gone half an hour later, with its room still held, so the card doesn't move.
     await act(async () => renderer!.update(card([made], new Date(start.getTime() + 72 * 60_000))));
     expect(line().props.children).toBe("");
@@ -3256,7 +3258,7 @@ describe("bottle good for", () => {
     // Today keeps the bottle's own hour: past it, with what's really left.
     const after = [lastSave() as BabyRecord, ...rows];
     await act(async () => renderer!.update(<CareGlance child={child} rows={after} now={start} />));
-    expect(renderer!.root.findAll((n) => String(n.type) === "Text" && n.props.style?.position === "absolute")[0].props.children).toBe("Bottle past 1 hour · Toss the 15 mL left");
+    expect(plain(renderer!.root.findAll((n) => String(n.type) === "Text" && n.props.style?.position === "absolute")[0].props.children)).toBe("Bottle past 1 hour · Toss the 15 mL left");
   });
 
   it("stops offering the same bottle once it's empty, a new one is made, or four hours are up", async () => {
@@ -3367,9 +3369,9 @@ describe("bottle good for", () => {
     // Good for 20 more seconds, and the screens' minute clock won't tick again for 30.
     const rows = [madeAgo(59 + 40 / 60)], line = () => renderer!.root.findAll((n) => String(n.type) === "Text" && n.props.style?.position === "absolute")[0];
     await act(async () => { renderer = create(<CareGlance child={child} rows={rows} now={start} />); });
-    expect(line().props.children).toBe("Bottle good for 1 min · 25 mL left");
+    expect(plain(line().props.children)).toBe("Bottle good for 1 min · 25 mL left");
     await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
-    expect(line().props.children).toBe("Bottle past 1 hour · Toss the 25 mL left");
+    expect(plain(line().props.children)).toBe("Bottle past 1 hour · Toss the 25 mL left");
     await act(async () => renderer!.unmount());
 
     vi.setSystemTime(start);

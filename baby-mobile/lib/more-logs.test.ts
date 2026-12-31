@@ -177,7 +177,7 @@ describe("starting from the last one", () => {
 
 describe("in Tracker and everywhere else", () => {
   it("reads each log in one line", () => {
-    expect(careSummary("pumping", { side: "both", amount: 4, unit: "oz" } as never, "")).toBe("Pumping · Both sides · 4 oz");
+    expect(careSummary("pumping", { side: "both", amount: 4, unit: "oz" } as never, "")).toBe("Pumping · Both sides · 4\u00A0oz");
     expect(careSummary("medicine", { name: "Vitamin D", dose: "1 mL" } as never, "")).toBe("Medicine · Vitamin D · 1 mL");
     expect(careSummary("temperature", { value: 99.1, unit: "f", method: "armpit" } as never, "")).toBe("Temperature · 99.1 °F · Armpit");
     expect(careSummary("growth", { weight: 7.5, weight_unit: "lb", length: 20, length_unit: "in", head: 35, head_unit: "cm" } as never, "")).toBe("Growth · 7 lb 8 oz · 20 in · Head 35 cm");

@@ -471,7 +471,7 @@ it("edits the saved breastfeed by start and end on the same record without sendi
   const end = () => renderer!.root.findByProps({ label: "Ended" });
   expect(end().props.value).toBe("2026-12-01T01:05:00.000Z");
   await act(async () => end().props.onChange("2026-12-01T01:18:00.000Z"));
-  expect(words()).toContain("18 min");
+  expect(words()).toContain("18\u00A0min");
   expect(all("Button").some(n => n.props.title === "Discard changes")).toBe(true);
   await save();
   expect(b.state.outbox).toHaveLength(1);

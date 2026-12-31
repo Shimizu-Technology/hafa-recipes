@@ -1,6 +1,6 @@
 import type { BabyRecord, Child, DeviceState, RecordData } from "./models";
 
-import { careSummary, duration, timeAgo } from "./care-format";
+import { careSummary, duration, friendlyTime } from "./care-format";
 import { newestFirst, reduceFeed } from "./feed-reducer";
 import { dayRange, recordDay } from "./tracker";
 
@@ -104,11 +104,11 @@ export function nextFeed(last?: Pick<BabyRecord, "data">): RecordData {
 }
 
 /** Missing or malformed sleep times never produce empty labelled fragments. */
-export function sleepGlanceDetail(glance: Pick<CareGlance, "openSleep" | "lastSleep">, now: Date) {
-  if (glance.openSleep) return careSummary("sleep", glance.openSleep.data, glance.openSleep.occurred_at, now).replace("Sleeping now · ", "");
+export function sleepGlanceDetail(glance: Pick<CareGlance, "openSleep" | "lastSleep">, now: Date, timeZone?: string | null) {
+  if (glance.openSleep) return careSummary("sleep", glance.openSleep.data, glance.openSleep.occurred_at, now, timeZone).replace("Sleeping now · ", "");
   if (!glance.lastSleep) return "Log sleep or review your care history.";
   const sleep = glance.lastSleep;
-  const woke = sleep.data.end_at ? timeAgo(sleep.data.end_at, now) : "";
+  const ended = sleep.data.end_at ? friendlyTime(sleep.data.end_at, now, timeZone) : "";
   const slept = sleep.data.end_at ? duration((new Date(sleep.data.end_at).getTime() - new Date(sleep.occurred_at).getTime()) / 60_000) : "";
-  return [woke ? `Woke ${woke}` : "", slept ? `Last sleep ${slept}` : ""].filter(Boolean).join(" · ") || "Sleep recorded";
+  return [ended ? `Last sleep ended ${ended}` : "", slept].filter(Boolean).join(" · ") || "Sleep recorded";
 }

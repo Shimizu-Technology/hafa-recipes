@@ -56,7 +56,7 @@ it("saves a usual bottle for the baby straight away, and says so", async () => {
   await press("Save");
   expect(m.baby.api.child).toHaveBeenCalledWith({ id: "c", revision: 4, details: { bottle: { amount: 120, unit: "ml" } } }, expect.anything());
   expect(held().details?.bottle).toEqual({ amount: 120, unit: "ml" });
-  expect(m.toast).toHaveBeenCalledWith("Saved. Formula bottles start at 120 mL.");
+  expect(m.toast).toHaveBeenCalledWith("Saved. Formula bottles start at 120\u00A0mL.");
   expect(stepper()).toBeUndefined();
 });
 
@@ -64,7 +64,7 @@ it("clears it, and the words fit a family of one or with caregivers", async () =
   const child = baby({ amount: 2, unit: "oz" });
   setup(child);
   await render(child);
-  expect(all("View")[1].props.accessibilityLabel).toBe("Usual formula bottle: 2 oz. A leftover counts down for 1 hour on Today.");
+  expect(all("View")[1].props.accessibilityLabel).toBe("Usual formula bottle: 2\u00A0oz. A leftover counts down for 1 hour on Today.");
   await press("Change usual bottle");
   expect(words().join(" ")).not.toMatch(/both parents|both phones/i);
   expect(words()).toEqual(expect.arrayContaining([expect.stringContaining("everyone who cares for Mia"), expect.stringContaining("Saved for Mia.")]));
@@ -105,7 +105,7 @@ it("stops where the API does: a litre, or 34 oz", async () => {
   for (const [amount, unit, fits] of [[34, "oz", true], [34.5, "oz", false], [1000, "ml", true], [1001, "ml", false], [0, "ml", false]] as const) {
     await enter(amount, unit);
     expect(button("Save")!.props.disabled, `${amount} ${unit}`).toBe(!fits);
-    expect(stepper().props.note).toBe(fits ? undefined : amount <= 0 ? "Enter a valid amount" : unit === "oz" ? "Up to 34 oz" : "Up to 1000 mL");
+    expect(stepper().props.note).toBe(fits ? undefined : amount <= 0 ? "Enter a valid amount" : unit === "oz" ? "Up to 34\u00A0oz" : "Up to 1000\u00A0mL");
   }
   // One sent anyway (a stale build, say) comes back as not set rather than as a size the API wouldn't keep.
   await act(async () => renderer!.update(<UsualBottle child={baby({ amount: 40, unit: "oz" })} />));
