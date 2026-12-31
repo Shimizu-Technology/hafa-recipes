@@ -576,6 +576,9 @@ it.each([[true, 1], [false, 0]])("says an empty past day may only be missing fro
     await mount();
     const said = () => renderer!.root.findAll((n) => String(n.type) === "Notice").map((n) => n.props.children);
     expect(said()).toEqual(shown ? ["Showing what’s on this phone. Older logs will come back when you reconnect."] : []);
+    // Right above the empty day's words, so under the log buttons: it goes with her first log, and mustn't move them.
+    const at = (type: string) => renderer!.root.findAll((n) => String(n.type) === type)[0];
+    if (shown) expect(at("Notice").parent!.children).toEqual([at("Notice"), at("Empty")]);
     // Its error, arriving after, changes nothing.
     mock.error = "Could not connect.";
     await act(async () => renderer!.unmount());

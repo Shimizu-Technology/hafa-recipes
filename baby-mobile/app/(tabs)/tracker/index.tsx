@@ -205,9 +205,6 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
       {leadWithPlaces && child && <OlderChildPlaces child={child.id} />}
       {day === today && <LegacyTimer />}
       {!!care.error && b.online !== false && !b.unreachable && <Notice>Showing what’s on this phone. {care.error}</Notice>}
-      {/* An empty past day while offline may only be a day this phone doesn't have, and the quiet line is far below. It
-        comes with the day, never after its error, so nothing under it moves (UI-07). */}
-      {(b.online === false || !!b.unreachable) && logging && !future && day !== today && !care.read && !timeline.length && <Notice>Showing what’s on this phone. Older logs will come back when you reconnect.</Notice>}
       {!dockQuickLog && quickLog}
       {/* Before the birth these are the page's log buttons, so they come first. */}
       {!logging && more}
@@ -225,7 +222,12 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
         {timeline.length ? <Grouped separatorInset={0}>{timeline.map((entry) => "event_id" in entry
           ? <EventRow key={`${entry.event_id}:${entry.original_start}`} item={entry} day={day} />
           : logRow(entry)
-        )}</Grouped> : <Empty icon="calendar-outline" {...blank} />}
+        )}</Grouped> : <View style={{ gap: 12 }}>
+          {/* Offline, an empty past day may only be missing from this phone, and the quiet line is far below. It's under the log
+            buttons, as it goes with her first log on the day (UI-07). */}
+          {(b.online === false || !!b.unreachable) && logging && !future && day !== today && !care.read && <Notice>Showing what’s on this phone. Older logs will come back when you reconnect.</Notice>}
+          <Empty icon="calendar-outline" {...blank} />
+        </View>}
       </View>
       {/* The day's logs lead, so the newest is in sight above the docked buttons (#1164). These each open a form of their own,
         so the page never moves under a tap, and Today and Add have them at hand. */}
