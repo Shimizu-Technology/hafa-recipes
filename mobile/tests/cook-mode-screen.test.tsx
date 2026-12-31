@@ -11,8 +11,7 @@ const mocks = vi.hoisted(() => ({
   fontScale: 1,
   headerTitleStyle: undefined as any,
   params: { id: 'recipe-1' } as Record<string, string>,
-  session: null as any,
-  startSession: vi.fn(),
+  replace: vi.fn(),
   storage: new Map<string, string>(),
   appStateListeners: [] as ((state: string) => void)[],
   vibrate: vi.fn(),
@@ -116,7 +115,8 @@ vi.mock('expo-router', () => {
   return {
     Stack,
     useLocalSearchParams: () => mocks.params,
-    useRouter: () => ({ back: mocks.back }),
+    useRouter: () => ({ back: mocks.back, replace: mocks.replace }),
+    usePathname: () => '/cook-mode/recipe-1',
   };
 });
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
@@ -152,6 +152,9 @@ vi.mock('@/hooks/useTimerSound', () => ({
   getTimerSoundFile: () => 'timer.mp3',
 }));
 vi.mock('@/hooks/useBackgroundTimer', () => ({
+  cookTimerScope: (_generation: string, id: string) => id,
+  hasScheduledAlert: () => false,
+  restoreTimerAlerts: async () => undefined,
   useBackgroundTimer: () => ({
     hasPermission: mocks.permission,
     retryFailedAlerts: mocks.retryAlert,
@@ -166,21 +169,14 @@ vi.mock('@/hooks/useBackgroundTimer', () => ({
   }),
 }));
 vi.mock('@/hooks/useTextSize', () => ({ useTextSize: () => ({ scaleFontSize: (n: number) => n }) }));
-vi.mock('@/contexts/TimerContext', () => {
-  const context = {
-    get session() { return mocks.session; },
-    timers: new Map(),
-    startSession: mocks.startSession,
-    updateSession: vi.fn(),
-    syncTimers: vi.fn(),
-    endSession: vi.fn(),
-  };
-  return { useTimerContext: () => context };
-});
 vi.mock('@/components/CookIngredientsList', () => ({ CookIngredientsList: () => null }));
 
 import { TextScaleContext } from '@/components/Themed';
+import { TimerProvider, useTimerContext } from '@/contexts/TimerContext';
 import CookModeScreen from '../app/cook-mode/[id]';
+
+let timerContext!: ReturnType<typeof useTimerContext>;
+function TimerProbe() { timerContext = useTimerContext(); return null; }
 
 const RECIPE = {
   id: 'recipe-1',
@@ -227,14 +223,15 @@ function completionHaptics() {
 
 async function flush() {
   await act(async () => {
-    for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
   });
 }
 
 async function renderScreen(textScale = 1): Promise<ReactTestRenderer> {
   let renderer: ReactTestRenderer;
   await act(async () => {
-    renderer = create(textScale === 1 ? <CookModeScreen /> : <TextScaleContext.Provider value={textScale}><CookModeScreen /></TextScaleContext.Provider>);
+    const screen = <TimerProvider><TimerProbe /><CookModeScreen /></TimerProvider>;
+    renderer = create(textScale === 1 ? screen : <TextScaleContext.Provider value={textScale}>{screen}</TextScaleContext.Provider>);
   });
   await flush();
   return renderer!;
@@ -248,7 +245,7 @@ async function renderOnTimedStep() {
   const start = buttonByText(renderer, 'Start 1 min timer');
   expect(start.props.accessibilityLabel).toBe('Start 1 min timer');
   await act(async () => start.props.onPress());
-  expect(mocks.scheduleTimerNotification).toHaveBeenCalledWith(1, 60, 'Simmer for 1 minute.', 'default');
+  expect(mocks.scheduleTimerNotification).toHaveBeenCalledWith(1, 60, 'Simmer for 1 minute.', 'default', expect.any(Number));
   return renderer;
 }
 
@@ -260,8 +257,7 @@ describe('CookModeScreen', () => {
   beforeEach(() => {
     vi.useFakeTimers({ now: new Date('2026-01-01T12:00:00Z') });
     mocks.params = { id: 'recipe-1' };
-    mocks.session = null;
-    mocks.startSession.mockReset();
+    mocks.replace.mockClear();
     mocks.storage.clear();
     mocks.permission = true; mocks.alertFailure = false; mocks.openSettings.mockClear();
     mocks.appStateListeners = [];
@@ -330,21 +326,77 @@ describe('CookModeScreen', () => {
     await act(async () => r.unmount());
   });
 
-  it('keeps the scaled serving context when returning from the floating timer session', async () => {
+  it('keeps the scaled serving context with the timer, for reopening from the floating pill', async () => {
     mocks.params = { id: 'recipe-1', scaleFactor: '2', servings: '8' };
-    let renderer = await renderScreen();
+    const renderer = await renderOnTimedStep();
     await act(async () => renderer.root.findByType('SegmentedControl' as any).props.onChange('ingredients'));
     expect(textOf(renderer.root)).toContain('8 servings (scaled)');
-    const session = mocks.startSession.mock.calls.at(-1)![0];
-    expect(session).toMatchObject({ recipeId: 'recipe-1', scaleFactor: 2, servings: 8 });
+    expect([...timerContext.timers.values()]).toMatchObject([{ recipeId: 'recipe-1', recipeTitle: 'Red Rice', scaleFactor: 2, servings: 8 }]);
     await act(async () => renderer.unmount());
-    // FloatingTimerOverlay reconstructs these route params from the saved session.
-    mocks.session = session;
-    mocks.params = { id: session.recipeId, scaleFactor: String(session.scaleFactor), servings: String(session.servings) };
-    renderer = await renderScreen();
-    await act(async () => renderer.root.findByType('SegmentedControl' as any).props.onChange('ingredients'));
-    expect(textOf(renderer.root)).toContain('8 servings (scaled)');
-    await act(async () => renderer.unmount());
+  });
+
+  describe('timers beyond the step on screen', () => {
+    beforeEach(async () => { await offlineRecipes.bindSubject(null); });
+
+    it('keeps a running timer in view on every step and in Ingredients, and goes back to its step', async () => {
+      const r = await renderOnTimedStep();
+      expect(buttonByLabel(r, 'Step 2 timer, 1:00 left')).toBeUndefined();
+      await act(async () => buttonByLabel(r, 'Next step').props.onPress());
+      expect(stepCounter(r)).toBe('Step 3 of 4');
+      await advance(10_000);
+      expect(buttonByLabel(r, 'Step 2 timer, 0:50 left')).toBeDefined();
+      await act(async () => r.root.findByType('SegmentedControl' as any).props.onChange('ingredients'));
+      await act(async () => buttonByLabel(r, 'Step 2 timer, 0:50 left').props.onPress());
+      expect(stepCounter(r)).toBe('Step 2 of 4');
+      expect(textOf(r.root)).toContain('0:50');
+      expect(buttonByText(r, 'Start 1 min timer')).toBeUndefined();
+      await act(async () => r.unmount());
+    });
+
+    it('brings a timer back after the app is force-closed instead of offering to start it again', async () => {
+      const first = await renderOnTimedStep();
+      await flush();
+      await act(async () => first.unmount());
+      await advance(20_000);
+      const r = await renderScreen();
+      expect(stepCounter(r)).toBe('Step 2 of 4');
+      expect(textOf(r.root)).toContain('0:40');
+      expect(buttonByText(r, 'Start 1 min timer')).toBeUndefined();
+      await advance(40_000);
+      expect(textOf(r.root)).toContain('Timer Done!');
+      await act(async () => r.unmount());
+    });
+
+    it('alerts for a timer on another step and lets the cook put it away', async () => {
+      const r = await renderOnTimedStep();
+      await act(async () => buttonByLabel(r, 'Next step').props.onPress());
+      await advance(60_000);
+      await flush();
+      expect(mocks.vibrate).toHaveBeenCalledOnce();
+      await act(async () => buttonByLabel(r, 'Step 2 timer done').props.onPress());
+      expect(timerContext.timers.size).toBe(0);
+      await act(async () => r.unmount());
+    });
+
+    it('shows a timer from another recipe and opens that recipe', async () => {
+      const r = await renderScreen();
+      await act(async () => timerContext.setTimer({ recipeId: 'recipe-2', recipeTitle: 'Kelaguen', stepIndex: 1, stepText: 'Rest', sound: 'default',
+        remaining: 30, total: 30, isPaused: false, endTime: Date.now() + 30_000, scaleFactor: 2, servings: 8 }));
+      await act(async () => buttonByLabel(r, 'Kelaguen timer, 0:30 left').props.onPress());
+      expect(mocks.replace).toHaveBeenCalledWith({ pathname: '/cook-mode/[id]', params: { id: 'recipe-2', scaleFactor: '2', servings: '8' } });
+      await act(async () => r.unmount());
+    });
+
+    it('keeps a counting timer after Done Cooking and says so', async () => {
+      const r = await renderOnTimedStep();
+      await act(async () => buttonByLabel(r, 'Next step').props.onPress());
+      await act(async () => buttonByLabel(r, 'Next step').props.onPress());
+      await act(async () => buttonByLabel(r, 'Finish recipe').props.onPress());
+      expect(textOf(r.root)).toContain('1 timer is still running.');
+      await act(async () => buttonByText(r, 'Done Cooking').props.onPress());
+      expect(timerContext.timers.size).toBe(1);
+      await act(async () => r.unmount());
+    });
   });
 
   describe('timer completion', () => {
@@ -461,7 +513,7 @@ describe('CookModeScreen', () => {
       mocks.recipeQuery.isLoading = true;
       let renderer: ReactTestRenderer;
       await act(async () => {
-        renderer = create(<CookModeScreen />);
+        renderer = create(<TimerProvider><CookModeScreen /></TimerProvider>);
       });
       await flush();
       // Still loading: progress must not have been reset.
@@ -469,7 +521,7 @@ describe('CookModeScreen', () => {
 
       mocks.recipeQuery.data = RECIPE;
       mocks.recipeQuery.isLoading = false;
-      await act(async () => renderer!.update(<CookModeScreen />));
+      await act(async () => renderer!.update(<TimerProvider><CookModeScreen /></TimerProvider>));
       await flush();
 
       expect(stepCounter(renderer!)).toBe('Step 3 of 4');

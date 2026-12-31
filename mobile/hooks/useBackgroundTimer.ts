@@ -10,6 +10,7 @@ import { offlineRecipes } from '@/lib/offlineRecipes';
 import { useEffect, useRef, useCallback, useState, useSyncExternalStore } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
 import * as Notifications from 'expo-notifications';
+import type { CookTimer } from '@/lib/cookModeTimers';
 import type { TimerSoundOption } from './useTimerSound';
 
 // Configure how notifications are handled when app is in foreground
@@ -68,6 +69,18 @@ function advance(scope: string, step: number) {
   generations.get(scope)!.set(step, next);
   return next;
 }
+export const cookTimerScope = (generation: string, recipeId: string | undefined) => `${generation}:cook-mode:${recipeId || ''}`;
+
+/** Whether the phone holds an alert for this timer. */
+export const hasScheduledAlert = (scope: string, step: number) =>
+  statusFor(scope).get(step) === 'scheduled' && scheduledFor(scope).has(step);
+
+/**
+ * Travels with the alert so it can be recognized after the app closes. The phone keeps a scheduled
+ * alert when the app is force-closed; without this the app forgot it, and restarting left two.
+ */
+interface CookAlertData { kind: 'cook-timer'; recipeId: string; stepIndex: number; endTime: number }
+
 async function cancelExisting(scope: string, step: number) {
   const scheduled = scheduledFor(scope).get(step);
   if (!scheduled) return;
@@ -89,6 +102,96 @@ export async function requestNotificationPermissions(): Promise<boolean> {
   return granted;
 }
 
+async function scheduleAlert(
+  scope: string,
+  recipeId: string,
+  stepIndex: number,
+  attempt: AlertAttempt,
+  allowed: () => Promise<boolean>,
+): Promise<string | null> {
+  const { endTime, stepText, sound } = attempt;
+  const generation = advance(scope, stepIndex);
+  const isCurrent = () => generations.get(scope)?.get(stepIndex) === generation;
+  if (!attempts.has(scope)) attempts.set(scope, new Map());
+  attempts.get(scope)!.set(stepIndex, attempt);
+  setStatus(scope, stepIndex, 'scheduling');
+  try {
+    await cancelExisting(scope, stepIndex);
+    if (!isCurrent()) return null;
+    if (endTime <= Date.now()) { setStatus(scope, stepIndex); return null; }
+    const granted = await allowed();
+    if (!isCurrent()) return null;
+    if (!granted) { setStatus(scope, stepIndex, 'off'); return null; }
+    const seconds = Math.ceil((endTime - Date.now()) / 1000);
+    if (seconds <= 0) { setStatus(scope, stepIndex); return null; }
+    const data: CookAlertData = { kind: 'cook-timer', recipeId, stepIndex, endTime };
+    const notificationId = await Notifications.scheduleNotificationAsync({
+      content: {
+        title: 'Timer complete!',
+        body: stepText.length > 100 ? stepText.substring(0, 97) + '...' : stepText,
+        data: { ...data },
+        sound: sound !== 'none' ? getSoundFileName(sound) : undefined,
+        priority: Notifications.AndroidNotificationPriority.HIGH,
+        vibrate: [0, 500, 200, 500],
+      },
+      trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds },
+    });
+    // A stop/pause/restart while permission or scheduling was pending wins.
+    if (!isCurrent()) {
+      await Notifications.cancelScheduledNotificationAsync(notificationId);
+      return null;
+    }
+    scheduledFor(scope).set(stepIndex, { stepIndex, notificationId, endTime });
+    setStatus(scope, stepIndex, 'scheduled');
+    return notificationId;
+  } catch (error) {
+    if (isCurrent()) setStatus(scope, stepIndex, 'off');
+    console.error('Failed to schedule timer alert:', error);
+    return null;
+  }
+}
+
+/**
+ * After the app reopens, match the alerts the phone still holds to the timers that came back:
+ * adopt the ones that belong, cancel the ones whose timer is gone, and set any that are missing.
+ * Never asks for permission; that only happens when someone starts a timer.
+ */
+export async function restoreTimerAlerts(timers: CookTimer[], generation: string): Promise<void> {
+  try {
+    const running = timers.filter(timer => !timer.isPaused && timer.endTime > Date.now());
+    const held = await Notifications.getAllScheduledNotificationsAsync();
+    if (generation !== recipeScope()) return;
+    for (const { identifier, content } of held) {
+      const data = content.data as Partial<CookAlertData> | null | undefined;
+      if (data?.kind !== 'cook-timer' || typeof data.recipeId !== 'string' || typeof data.stepIndex !== 'number') continue;
+      const { recipeId, stepIndex } = data;
+      const scope = cookTimerScope(generation, recipeId);
+      const attempt = attempts.get(scope)?.get(stepIndex);
+      // Started since the app opened: that alert is already looked after.
+      if (attempt && attempt.endTime === data.endTime) continue;
+      const timer = attempt ? undefined
+        : running.find(item => item.recipeId === recipeId && item.stepIndex === stepIndex && item.endTime === data.endTime);
+      if (!timer) {
+        void Notifications.cancelScheduledNotificationAsync(identifier).catch(() => undefined);
+        continue;
+      }
+      advance(scope, stepIndex);
+      if (!attempts.has(scope)) attempts.set(scope, new Map());
+      attempts.get(scope)!.set(stepIndex, timer);
+      scheduledFor(scope).set(stepIndex, { stepIndex, notificationId: identifier, endTime: timer.endTime });
+      setStatus(scope, stepIndex, 'scheduled');
+    }
+    await Promise.all(running.map(timer => {
+      const scope = cookTimerScope(generation, timer.recipeId);
+      if (attempts.get(scope)?.has(timer.stepIndex)) return;
+      return scheduleAlert(scope, timer.recipeId, timer.stepIndex, timer,
+        async () => (await Notifications.getPermissionsAsync()).granted);
+    }));
+  } catch (error) {
+    console.error('Failed to restore timer alerts:', error);
+  }
+}
+
 /**
  * Hook to manage background timer notifications
  */
@@ -106,7 +209,7 @@ offlineRecipes.onRetire(() => {
   }
 });
 
-export function useBackgroundTimer(scope = 'default') {
+export function useBackgroundTimer(scope = 'default', recipeId = '') {
   const ownerScope = recipeScope();
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
   const scopeRef = useRef(scope);
@@ -147,46 +250,13 @@ export function useBackgroundTimer(scope = 'default') {
   ): Promise<string | null> => {
     if (ownerScope !== recipeScope()) return null;
     const activeScope = scopeRef.current;
-    const generation = advance(activeScope, stepIndex);
-    const isCurrent = () => generations.get(activeScope)?.get(stepIndex) === generation;
     const endTime = deadline ?? Date.now() + remainingSeconds * 1000;
-    if (!attempts.has(activeScope)) attempts.set(activeScope, new Map());
-    attempts.get(activeScope)!.set(stepIndex, { endTime, stepText, sound: soundPreference });
-    setStatus(activeScope, stepIndex, 'scheduling');
-    try {
-      await cancelExisting(activeScope, stepIndex);
-      if (!isCurrent()) return null;
-      if (remainingSeconds <= 0) { setStatus(activeScope, stepIndex); return null; }
+    return scheduleAlert(activeScope, recipeId, stepIndex, { endTime, stepText, sound: soundPreference }, async () => {
       const granted = await requestNotificationPermissions();
-      if (!isCurrent()) return null;
       if (scopeRef.current === activeScope) setHasPermission(granted);
-      if (!granted) { setStatus(activeScope, stepIndex, 'off'); return null; }
-      const seconds = Math.ceil((endTime - Date.now()) / 1000);
-      if (seconds <= 0) { setStatus(activeScope, stepIndex); return null; }
-      const notificationId = await Notifications.scheduleNotificationAsync({
-        content: {
-          title: 'Timer complete!',
-          body: stepText.length > 100 ? stepText.substring(0, 97) + '...' : stepText,
-          sound: soundPreference !== 'none' ? getSoundFileName(soundPreference) : undefined,
-          priority: Notifications.AndroidNotificationPriority.HIGH,
-          vibrate: [0, 500, 200, 500],
-        },
-        trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds },
-      });
-      // A stop/pause/restart while permission or scheduling was pending wins.
-      if (!isCurrent()) {
-        await Notifications.cancelScheduledNotificationAsync(notificationId);
-        return null;
-      }
-      scheduledFor(activeScope).set(stepIndex, { stepIndex, notificationId, endTime });
-      setStatus(activeScope, stepIndex, 'scheduled');
-      return notificationId;
-    } catch (error) {
-      if (isCurrent()) setStatus(activeScope, stepIndex, 'off');
-      console.error('Failed to schedule timer alert:', error);
-      return null;
-    }
-  }, [ownerScope]);
+      return granted;
+    });
+  }, [ownerScope, recipeId]);
 
   const retryFailedAlerts = useCallback(async () => {
     const activeScope = scopeRef.current;
@@ -231,8 +301,7 @@ export function useBackgroundTimer(scope = 'default') {
    * Check if a step has a scheduled notification
    */
   const hasScheduledNotification = useCallback((stepIndex: number): boolean => {
-    return statusFor(scopeRef.current).get(stepIndex) === 'scheduled'
-      && scheduledNotifications.current.has(stepIndex);
+    return hasScheduledAlert(scopeRef.current, stepIndex);
   }, []);
 
   /**
@@ -250,9 +319,10 @@ export function useBackgroundTimer(scope = 'default') {
     stepIndex: number,
     remainingSeconds: number,
     stepText: string,
-    soundPreference: TimerSoundOption = 'default'
+    soundPreference: TimerSoundOption = 'default',
+    deadline?: number,
   ) => {
-    return scheduleTimerNotification(stepIndex, remainingSeconds, stepText, soundPreference);
+    return scheduleTimerNotification(stepIndex, remainingSeconds, stepText, soundPreference, deadline);
   }, [scheduleTimerNotification]);
 
   // Cleanup on unmount

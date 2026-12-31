@@ -6,6 +6,8 @@
  * vibration, and audio from an effect after the new state is committed.
  */
 
+import type { TimerSoundOption } from '@/hooks/useTimerSound';
+
 export interface CookTimerState {
   remaining: number;
   total: number;
@@ -15,9 +17,66 @@ export interface CookTimerState {
 
 export type CookTimerMap = Map<number, CookTimerState>;
 
+/** A timer with the recipe and step it belongs to, so it can be shown and reopened from anywhere. */
+export interface CookTimer extends CookTimerState {
+  recipeId: string;
+  recipeTitle: string;
+  stepIndex: number;
+  stepText: string;
+  sound: TimerSoundOption;
+  scaleFactor?: number;
+  servings?: number;
+}
+
+/** Every timer in every recipe, keyed by `cookTimerKey`. */
+export type CookTimers = Map<string, CookTimer>;
+export const cookTimerKey = (recipeId: string, stepIndex: number) => `${recipeId}:${stepIndex}`;
+
+export function timersForRecipe(timers: CookTimers, recipeId: string | undefined): Map<number, CookTimer> {
+  return new Map([...timers.values()].filter(timer => timer.recipeId === recipeId).map(timer => [timer.stepIndex, timer]));
+}
+
+/** What to call a timer away from its own step. */
+export const cookTimerPlace = (timer: CookTimer, currentRecipeId?: string) =>
+  timer.recipeId === currentRecipeId ? `Step ${timer.stepIndex + 1}` : timer.recipeTitle;
+
+const HOUR = 60 * 60 * 1000;
+/** A finished timer still matters for a while after the app reopens; yesterday's does not. */
+const KEEP_FINISHED_MS = HOUR;
+const KEEP_PAUSED_MS = 12 * HOUR;
+const isStale = (timer: CookTimerState, now: number) => now - timer.endTime > (timer.isPaused ? KEEP_PAUSED_MS : KEEP_FINISHED_MS);
+
+/** Forget timers that stopped mattering while the app was away. Returns `prev` when nothing did. */
+export function dropStaleTimers(prev: CookTimers, now: number): CookTimers {
+  const next = new Map([...prev].filter(([, timer]) => !isStale(timer, now)));
+  return next.size === prev.size ? prev : next;
+}
+
+/** Saved form. A running timer is its end time alone, so the text changes on start, pause and stop, not every tick. */
+export function serializeCookTimers(timers: CookTimers): string {
+  return JSON.stringify([...timers.values()].map(({ remaining, ...timer }) => timer.isPaused ? { ...timer, remaining } : timer));
+}
+
+/** Rebuild saved timers against the clock: time kept passing while the app was closed. */
+export function restoreCookTimers(saved: string | null, now: number): CookTimers {
+  const timers: CookTimers = new Map();
+  if (!saved) return timers;
+  let rows: unknown;
+  try { rows = JSON.parse(saved); } catch { return timers; }
+  if (!Array.isArray(rows)) return timers;
+  for (const row of rows as CookTimer[]) {
+    if (!row || typeof row.recipeId !== 'string' || !Number.isInteger(row.stepIndex) || !Number.isFinite(row.endTime) || !(row.total > 0)) continue;
+    if (row.isPaused && !(row.remaining > 0)) continue;
+    if (isStale(row, now)) continue;
+    const remaining = row.isPaused ? row.remaining : Math.max(0, Math.floor((row.endTime - now) / 1000));
+    timers.set(cookTimerKey(row.recipeId, row.stepIndex), { ...row, remaining });
+  }
+  return timers;
+}
+
 /** Recompute remaining seconds for running timers. Returns `prev` when nothing changed. */
-export function syncTimersToClock(prev: CookTimerMap, now: number): CookTimerMap {
-  let next: CookTimerMap | null = null;
+export function syncTimersToClock<K, T extends CookTimerState>(prev: Map<K, T>, now: number): Map<K, T> {
+  let next: Map<K, T> | null = null;
   prev.forEach((timer, stepIndex) => {
     if (timer.isPaused || timer.remaining <= 0) return;
     const remaining = Math.max(0, Math.floor((timer.endTime - now) / 1000));
@@ -28,9 +87,9 @@ export function syncTimersToClock(prev: CookTimerMap, now: number): CookTimerMap
   return next ?? prev;
 }
 
-/** Step indexes whose timer moved from running to finished between two committed states. */
-export function findNewlyCompletedTimers(prev: CookTimerMap, next: CookTimerMap): number[] {
-  const completed: number[] = [];
+/** Keys whose timer moved from running to finished between two committed states. */
+export function findNewlyCompletedTimers<K>(prev: Map<K, CookTimerState>, next: Map<K, CookTimerState>): K[] {
+  const completed: K[] = [];
   next.forEach((timer, stepIndex) => {
     if (timer.remaining !== 0) return;
     const before = prev.get(stepIndex);
@@ -56,13 +115,14 @@ export interface AwayWindow {
  * return would double-alert. If no notification was scheduled (for example,
  * notification permission was denied) the in-app alert is the only signal.
  */
-export function shouldAlertInApp(
-  completed: { stepIndex: number; endTime: number }[],
+export function shouldAlertInApp<T extends { stepIndex: number; endTime: number }>(
+  completed: T[],
   away: AwayWindow,
-  hasScheduledNotification: (stepIndex: number) => boolean,
+  hasScheduledNotification: (stepIndex: number, timer: T) => boolean,
 ): boolean {
-  return completed.some(({ stepIndex, endTime }) => {
-    if (!hasScheduledNotification(stepIndex)) return true;
+  return completed.some((timer) => {
+    const { stepIndex, endTime } = timer;
+    if (!hasScheduledNotification(stepIndex, timer)) return true;
     const finishedWhileAway = away.leftAt !== null
       && endTime >= away.leftAt
       && (away.returnedAt === null || endTime <= away.returnedAt);

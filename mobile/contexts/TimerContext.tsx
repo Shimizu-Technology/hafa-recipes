@@ -1,58 +1,30 @@
-import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
-import { recipeScope } from '@/lib/recipeQueryScope';
 /**
- * Global Timer Context
- * 
- * A simple data store for cook mode timers so the floating overlay
- * can display them when the user navigates away from cook mode.
- * 
- * Cook mode manages the actual timer logic (countdown, sound, notifications).
- * This context just shadows that data for display purposes.
+ * Every cook timer in the app, in every recipe.
+ *
+ * This is the one place timers live: cook mode reads and changes them here, the floating pill shows
+ * them elsewhere, and they are saved by end time so closing the app doesn't lose them.
  */
 
-import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
-import { CookTimerRunningContext } from '@/contexts/CookTimerRunning';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import { usePathname } from 'expo-router';
-import { AppState, AppStateStatus } from 'react-native';
 
-// Timer state for a single timer (mirrors cook mode's TimerState)
-export interface TimerState {
-  remaining: number;
-  total: number;
-  isPaused: boolean;
-  endTime: number; // Unix timestamp when timer will complete
-  stepText: string;
-}
-
-// Active cooking session info
-export interface CookingSession {
-  recipeId: string;
-  recipeTitle: string;
-  currentStep: number;
-  totalSteps: number;
-  scaleFactor?: number;
-  servings?: number;
-}
+import { CookTimerRunningContext } from '@/contexts/CookTimerRunning';
+import { restoreTimerAlerts } from '@/hooks/useBackgroundTimer';
+import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
+import { cookTimerKey, dropStaleTimers, serializeCookTimers, syncTimersToClock, type CookTimer, type CookTimers } from '@/lib/cookModeTimers';
+import { canStoreCookTimers, readCookTimers, writeCookTimers } from '@/lib/cookTimerStorage';
+import { recipeScope } from '@/lib/recipeQueryScope';
 
 interface TimerContextValue {
-  // Active timers (keyed by step index)
-  timers: Map<number, TimerState>;
-  
-  // Current cooking session
-  session: CookingSession | null;
-  
-  // Whether we're currently in cook mode
+  /** Running, paused and just-finished timers. */
+  timers: CookTimers;
+  /** Whether we're currently in cook mode. */
   isInCookMode: boolean;
-  
-  // Sync timers from cook mode (called whenever timers change)
-  syncTimers: (timers: Map<number, TimerState>) => void;
-  
-  // Session management
-  startSession: (session: CookingSession) => void;
-  updateSession: (updates: Partial<CookingSession>) => void;
-  endSession: () => void;
-  
-  // Check if any timer is active
+  /** Start or change the timer for one step of one recipe. */
+  setTimer: (timer: CookTimer) => void;
+  removeTimer: (recipeId: string, stepIndex: number) => void;
+  /** Whether any timer still has time on it. */
   hasActiveTimers: boolean;
 }
 
@@ -70,125 +42,88 @@ export function useTimerContext() {
 export function TimerProvider({ children }: { children: React.ReactNode }) {
   const generation = useRecipeOwnerGeneration();
   const [contentGeneration, setContentGeneration] = useState(generation);
-  const [timers, setTimers] = useState<Map<number, TimerState>>(new Map());
-  const [session, setSession] = useState<CookingSession | null>(null);
-  
+  const [timers, setTimers] = useState<CookTimers>(new Map());
+  // The generation whose saved timers have been read. Nothing is saved before that.
+  const [restoredFor, setRestoredFor] = useState<string | null>(null);
+  // Steps changed while the saved timers were still being read; the change wins over the saved copy.
+  const touched = useRef(new Set<string>());
+
   if (contentGeneration !== generation) {
-    setContentGeneration(generation); setSession(null); setTimers(new Map());
+    setContentGeneration(generation); setTimers(new Map()); setRestoredFor(null);
   }
   const pathname = usePathname();
   const isInCookMode = pathname?.startsWith('/cook-mode') ?? false;
-  
-  // Track app state for syncing when returning from background
-  const appState = useRef<AppStateStatus>(AppState.currentState);
-  
-  // Check if any timer is running (not paused, time remaining)
-  const hasActiveTimers = Array.from(timers.values()).some(
-    t => t.remaining > 0
-  );
-  
-  // Countdown effect - updates timer display when NOT in cook mode
-  // Cook mode manages its own countdown, this is just for the floating overlay
+  const active = [...timers.values()].filter(timer => timer.remaining > 0);
+  const hasActiveTimers = active.length > 0;
+  const isCounting = active.some(timer => !timer.isPaused);
+
+  // Bring back timers from before the app closed, then match each one to the alert the phone still holds.
   useEffect(() => {
-    // Only run countdown when NOT in cook mode and we have active timers
-    if (isInCookMode || timers.size === 0) return;
-    
-    const interval = setInterval(() => {
-      const now = Date.now();
-      
-      setTimers(prev => {
-        const updated = new Map(prev);
-        let changed = false;
-        
-        updated.forEach((timer, stepIndex) => {
-          if (!timer.isPaused && timer.remaining > 0 && timer.endTime > 0) {
-            const newRemaining = Math.max(0, Math.floor((timer.endTime - now) / 1000));
-            if (newRemaining !== timer.remaining) {
-              updated.set(stepIndex, { ...timer, remaining: newRemaining });
-              changed = true;
-            }
-          }
-        });
-        
-        return changed ? updated : prev;
+    touched.current.clear();
+    if (!canStoreCookTimers()) return;
+    let cancelled = false;
+    void (async () => {
+      let saved: CookTimers = new Map();
+      try { saved = await readCookTimers(generation); }
+      catch (error) { console.warn('Failed to restore cook timers:', error); }
+      if (cancelled || generation !== recipeScope()) return;
+      for (const key of touched.current) saved.delete(key);
+      await restoreTimerAlerts([...saved.values()], generation);
+      if (cancelled || generation !== recipeScope()) return;
+      setTimers(current => {
+        const next = new Map(saved);
+        for (const key of touched.current) next.delete(key);
+        current.forEach((timer, key) => next.set(key, timer));
+        return syncTimersToClock(next, Date.now());
       });
-    }, 1000);
-    
-    return () => clearInterval(interval);
-  }, [isInCookMode, timers.size]);
-  
-  // Handle app coming back from background - sync timers
+      setRestoredFor(generation);
+    })();
+    return () => { cancelled = true; };
+  }, [generation]);
+
+  const saved = useMemo(() => serializeCookTimers(timers), [timers]);
   useEffect(() => {
-    const subscription = AppState.addEventListener('change', (nextAppState) => {
-      if (
-        appState.current.match(/inactive|background/) &&
-        nextAppState === 'active' &&
-        !isInCookMode
-      ) {
-        // Sync timer remaining times based on endTime
-        const now = Date.now();
-        setTimers(prev => {
-          const updated = new Map(prev);
-          let changed = false;
-          
-          updated.forEach((timer, stepIndex) => {
-            if (!timer.isPaused && timer.remaining > 0 && timer.endTime > 0) {
-              const newRemaining = Math.max(0, Math.floor((timer.endTime - now) / 1000));
-              if (newRemaining !== timer.remaining) {
-                updated.set(stepIndex, { ...timer, remaining: newRemaining });
-                changed = true;
-              }
-            }
-          });
-          
-          return changed ? updated : prev;
-        });
-      }
-      appState.current = nextAppState;
+    if (restoredFor !== generation) return;
+    writeCookTimers(timers, generation).catch(error => console.warn('Failed to save cook timers:', error));
+    // `saved` changes when a timer starts, pauses or stops, not on every tick.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saved, restoredFor, generation]);
+
+  // The clock runs from each timer's end time, so a slow or suspended app catches up.
+  useEffect(() => {
+    if (!isCounting) return;
+    const interval = setInterval(() => setTimers(current => syncTimersToClock(current, Date.now())), 1000);
+    return () => clearInterval(interval);
+  }, [isCounting]);
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') setTimers(current => dropStaleTimers(syncTimersToClock(current, Date.now()), Date.now()));
     });
-    
     return () => subscription.remove();
-  }, [isInCookMode]);
-  
-  // Sync timers from cook mode
-  const syncTimers = useCallback((newTimers: Map<number, TimerState>) => {
+  }, []);
+
+  const setTimer = useCallback((timer: CookTimer) => {
     if (generation !== recipeScope()) return;
-    setTimers(previous => generation === recipeScope() ? new Map(newTimers) : previous);
+    const key = cookTimerKey(timer.recipeId, timer.stepIndex);
+    touched.current.add(key);
+    setTimers(current => generation === recipeScope() ? new Map(current).set(key, timer) : current);
   }, [generation]);
-  
-  // Session management
-  const startSession = useCallback((newSession: CookingSession) => {
+
+  const removeTimer = useCallback((recipeId: string, stepIndex: number) => {
     if (generation !== recipeScope()) return;
-    setSession(previous => generation === recipeScope() ? newSession : previous);
+    const key = cookTimerKey(recipeId, stepIndex);
+    touched.current.add(key);
+    setTimers(current => {
+      if (generation !== recipeScope() || !current.has(key)) return current;
+      const next = new Map(current);
+      next.delete(key);
+      return next;
+    });
   }, [generation]);
-  
-  const updateSession = useCallback((updates: Partial<CookingSession>) => {
-    if (generation !== recipeScope()) return;
-    setSession(prev => generation === recipeScope() && prev ? { ...prev, ...updates } : prev);
-  }, [generation]);
-  
-  const endSession = useCallback(() => {
-    if (generation !== recipeScope()) return;
-    setSession(null);
-    setTimers(new Map());
-  }, [generation]);
-  
-  const timerRunning = hasActiveTimers && session !== null && !isInCookMode;
 
   return (
-    <TimerContext.Provider
-      value={{
-        timers,
-        session,
-        isInCookMode,
-        syncTimers,
-        startSession,
-        updateSession,
-        endSession,
-        hasActiveTimers,
-      }}
-    >
-      <CookTimerRunningContext.Provider value={timerRunning}>
+    <TimerContext.Provider value={{ timers, isInCookMode, setTimer, removeTimer, hasActiveTimers }}>
+      <CookTimerRunningContext.Provider value={hasActiveTimers && !isInCookMode}>
         {children}
       </CookTimerRunningContext.Provider>
     </TimerContext.Provider>

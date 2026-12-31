@@ -14,18 +14,18 @@ export function formatTime(seconds: number): string {
 
 /** The most urgent running timer and a way back to cook mode, or null when none runs. */
 export function useCookTimerSummary() {
-  const { timers, session, isInCookMode, hasActiveTimers } = useTimerContext();
+  const { timers, isInCookMode } = useTimerContext();
   const router = useRouter();
 
   // Get the most urgent timer (lowest remaining time)
   const sortedTimers = React.useMemo(() => {
-    return Array.from(timers.entries())
-      .filter(([_, timer]) => timer.remaining > 0)
-      .sort((a, b) => a[1].remaining - b[1].remaining);
+    return [...timers.values()]
+      .filter(timer => timer.remaining > 0)
+      .sort((a, b) => a.remaining - b.remaining);
   }, [timers]);
 
-  const primaryTimer = sortedTimers[0]?.[1];
-  if (isInCookMode || !hasActiveTimers || !session || !primaryTimer) return null;
+  const primaryTimer = sortedTimers[0];
+  if (isInCookMode || !primaryTimer) return null;
 
   const resume = () => {
     lightHaptic();
@@ -35,7 +35,7 @@ export function useCookTimerSummary() {
     // When leaving cook mode, user lands on Recipe Detail (with back button to previous screen)
     router.push({
       pathname: '/recipe/[id]',
-      params: { id: session.recipeId },
+      params: { id: primaryTimer.recipeId },
     });
 
     // Small delay to let the push complete, then push cook mode on top
@@ -43,9 +43,9 @@ export function useCookTimerSummary() {
       router.push({
         pathname: '/cook-mode/[id]',
         params: {
-          id: session.recipeId,
-          ...(session.scaleFactor !== undefined && { scaleFactor: session.scaleFactor.toString() }),
-          ...(session.servings !== undefined && { servings: session.servings.toString() }),
+          id: primaryTimer.recipeId,
+          ...(primaryTimer.scaleFactor !== undefined && { scaleFactor: primaryTimer.scaleFactor.toString() }),
+          ...(primaryTimer.servings !== undefined && { servings: primaryTimer.servings.toString() }),
         },
       });
     }, 100);
@@ -55,7 +55,7 @@ export function useCookTimerSummary() {
     primaryTimer,
     otherTimersCount: Math.max(0, sortedTimers.length - 1),
     isUrgent: primaryTimer.remaining <= 30 && !primaryTimer.isPaused,
-    recipeTitle: session.recipeTitle,
+    recipeTitle: primaryTimer.recipeTitle,
     resume,
   };
 }
