@@ -464,11 +464,11 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
    * The ×: only the row goes, as it would by itself. The entry stays, and Undo goes with the row. What she's written in it
    * is kept first, and the row goes only once all of it is, including anything she changed while it was being written
    * (sent once more). If it can't be kept, or the phone doesn't answer within `fixWait`, the row stays open with her
-   * words in it to try again, and doesn't fade while they're unsent; its Undo stays done with. Like Undo, it ignores the
+   * words in it to try again, and doesn't fade while they're unsent; its Undo stays done with. Like Undo, and for as long, it ignores the
    * second tap of the double tap that saved, and a second × while the first is writing.
    */
   async function dismiss() {
-    if (!settled() || saved.faded || undone.current || dismissed.current || gone.current) return;
+    if (!settled(2) || saved.faded || undone.current || dismissed.current || gone.current) return;
     dismissed.current = kept.current = true;
     setKept(true);
     stopFix.current?.();
@@ -1086,7 +1086,7 @@ export function QuickPanels({ quick, keepsPlace, section = "all", pageSays, twoC
       {!pastDay && (at ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {(["left", "right"] as const).map(choice => <Option key={choice} label={`Start ${choice} timer`}
           detail={`Still feeding since ${friendlyTime(at, now, timeZone)}`} twoColumns onPress={() => void side(choice, true)} />)}
-      </View> : <Option label="Log a finished feed" detail="Start time and duration or end time" height={quickTarget} onPress={finish} />)}
+      </View> : <Option capped={twoColumns} label="Log a finished feed" detail="Start time and duration or end time" height={quickTarget} onPress={finish} />)}
     </Panel>}
     {panel === "bottle" && <BottlePanel start={bottleStart(rows, child.id, lastAmountUnit(pendingRecords(b.state)))} usual={child.details?.bottle && bottleFits(child.details.bottle) ? child.details.bottle : null}
       rows={quick.bottleRows} childId={child.id} detail={whose} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change} onSave={(choice) => void bottle(choice)} twoColumns={twoColumns} />}

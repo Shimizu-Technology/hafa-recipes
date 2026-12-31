@@ -47,7 +47,7 @@ vi.mock("../components/ui", () => ({ PressTarget: "Pressable", KeyboardDone: "Ke
   Chips: ({ label, options, value, onChange }: { label: string; options: { value: string; label: string }[]; value: string; onChange: (value: string) => void }) =>
     React.createElement("View", { accessibilityLabel: label }, options.map((option) =>
       React.createElement("Pressable", { key: option.value, accessibilityLabel: option.label, accessibilityState: { selected: value === option.value }, onPress: () => onChange(option.value) }))),
-  get undoSettle() { return scope.settle; }, fonts: {}, sectionHeadingLimit: 2, radii: {}, typeScale: { footnote: { fontSize: 14, lineHeight: 19 } }, useColors: () => ({}), useToast: () => scope.toast, tap: (kind = "select") => scope.taps.push(kind) }));
+  get undoSettle() { return scope.settle; }, fonts: {}, sectionHeadingLimit: 2, radii: {}, typeScale: { footnote: { fontSize: 14, lineHeight: 19 } }, useColors: () => ({ action: "action", accentTint: "accentTint", tile: "tile", surface: "surface" }), useToast: () => scope.toast, tap: (kind = "select") => scope.taps.push(kind) }));
 vi.mock("../components/motion", () => ({ useReducedMotion: () => false }));
 import { QuickLog, abandonDraft, draftUnsent, newDraft, quickTarget, resetDraft, savedRowFits, sendDraft, statusTextLimit, twoAcrossTextLimit } from "../components/quick-log";
 import type { Tracker } from "./trackers";
@@ -1671,7 +1671,7 @@ describe("Undo that can't be hit by accident", () => {
     expect(target("Dismiss")!.props).toMatchObject({ accessibilityRole: "button", accessibilityLabel: "Dismiss" });
     await press("Dismiss");
     expect(target("Undo Both sides")).toBeDefined();
-    await act(async () => { vi.advanceTimersByTime(350); });
+    await act(async () => { vi.advanceTimersByTime(700); });
     await press("Dismiss");
     expect(target("Undo Both sides")).toBeUndefined();
     expect(target("Dismiss")).toBeUndefined();
@@ -1775,6 +1775,37 @@ describe("Undo that can't be hit by accident", () => {
       await press(choice);
       onRight();
     }
+  });
+
+  it("keeps Undo on the right after End, and × waits as long as Undo does", async () => {
+    scope.width = 440;
+    setup();
+    await mount();
+    await press("Sleep");
+    await press("Start");
+    scope.settle = 350;
+    await press("End");
+    expect(undoNode().parent!.children.at(-2)).toBe(undoNode());
+    await act(async () => { vi.advanceTimersByTime(699); });
+    await press("Dismiss");
+    expect(target("Dismiss")).toBeDefined();
+    await act(async () => { vi.advanceTimersByTime(1); });
+    await press("Dismiss");
+    expect(target("Dismiss")).toBeUndefined();
+  });
+
+  it("uses the dark fill only for what saves or is chosen: Bottle's two are the same, Next and Breastfeed are a tint", async () => {
+    const fill = (label: string) => target(label)!.props.style.backgroundColor;
+    setup();
+    await mount();
+    expect([fill("Breastfeed"), fill("Bottle"), fill("Diaper")]).toEqual(["accentTint", "surface", "surface"]);
+    await press("Bottle");
+    expect(fill("Save formula")).toBe(fill("Save breast milk"));
+    await press("Breastfeed");
+    await press("Left");
+    await press("Done");
+    await press("Breastfeed");
+    expect([fill("Right"), fill("Left"), fill("Both")]).toEqual(["accentTint", "tile", "tile"]);
   });
 
   it("at the largest text, ends the stacked row with Undo, and the time chip reaches nothing toward it", async () => {
@@ -2709,6 +2740,9 @@ it.each([
     const longest = Math.max(...choice.split(" ").map((word) => word.length));
     expect(longest * 0.6 * 18 * twoAcrossTextLimit, choice).toBeLessThanOrEqual((375 - 2 * 16 - 2 * 12 - 8) / 2 - 2 * 6);
   }
+  // What sits under them stops growing at the same size, so it stays whole too.
+  const under = { Breastfeed: ["Log a finished feed"], Bottle: [], Diaper: ["Add photo & details"] }[tile]!;
+  for (const label of under) expect(text(label).at(-1)!.props.maxFontSizeMultiplier, label).toBe(twoAcrossTextLimit);
   // The panel's title no longer fills the first screen and pushes the choices below it.
   const heading = renderer!.root.findAll((n) => String(n.type) === "Text" && [n.props.children].flat()[0] === title)[0];
   expect(heading.props.maxFontSizeMultiplier).toBe(statusTextLimit);
