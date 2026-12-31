@@ -24,7 +24,7 @@ import Animated, {
   FadeIn,
 } from 'react-native-reanimated';
 
-import { Text, useColors } from '@/components/Themed';
+import { PINNED_TEXT_SCALE, Text, useColors } from '@/components/Themed';
 import { formatTime, timerAccessibilityLabel, useCookTimerSummary } from '@/components/CookTimerAccessory';
 import { useCookTimerRunning } from '@/contexts/TimerContext';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
@@ -117,21 +117,21 @@ export function FloatingTimerOverlay() {
           />
         </Animated.View>
 
-        <Text style={[styles.timerText, { color: foreground }]}>
+        <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.timerText, { color: foreground }]}>
           {formatTime(primaryTimer.remaining)}
         </Text>
 
         {primaryTimer.isPaused && (
-          <Text style={[styles.statusText, { color: foreground }]}>paused</Text>
+          <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.statusText, { color: foreground }]}>paused</Text>
         )}
 
         {otherTimersCount > 0 && (
-          <Text style={[styles.statusText, { color: foreground }]}>+{otherTimersCount}</Text>
+          <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.statusText, { color: foreground }]}>+{otherTimersCount}</Text>
         )}
 
         <RNView style={[styles.separator, { backgroundColor: foreground, opacity: 0.3 }]} />
 
-        <Text style={[styles.recipeTitle, { color: foreground }]} numberOfLines={1}>
+        <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.recipeTitle, { color: foreground }]} numberOfLines={1}>
           {recipeTitle}
         </Text>
 

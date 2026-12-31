@@ -3,15 +3,15 @@
  * `@/lib/toast` anywhere to confirm an action without interrupting the user.
  */
 
-import { useEffect, useState, useSyncExternalStore } from 'react';
-import { AccessibilityInfo, Platform, StyleSheet, TouchableOpacity, View as RNView } from 'react-native';
+import { useContext, useEffect, useState, useSyncExternalStore } from 'react';
+import { AccessibilityInfo, Platform, StyleSheet, TouchableOpacity, useWindowDimensions, View as RNView } from 'react-native';
 import Animated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@/components/Icon';
 import { useSegments } from 'expo-router';
 import { useAuth } from '@clerk/expo';
 
-import { Text } from '@/components/Themed';
+import { PINNED_TEXT_SCALE, Text, TextScaleContext } from '@/components/Themed';
 import Colors, { fontFamily, fontSize, radius, shadows, spacing } from '@/constants/Colors';
 import { useReduceMotion } from '@/hooks/useReduceMotion';
 import { useCookTimerRunning } from '@/contexts/TimerContext';
@@ -57,6 +57,9 @@ export function ToastHost({ announce = true }: { announce?: boolean } = {}) {
   const toast = useSyncExternalStore(subscribeToast, getToast, getToast);
   const [shown, setShown] = useState<ToastState | null>(toast);
   const reduceMotion = useReduceMotion();
+  const appScale = useContext(TextScaleContext);
+  // Beside a large action the message has no room and breaks into single letters, so the action goes under it.
+  const stacked = useWindowDimensions().fontScale * appScale >= 1.35;
   const insets = useSafeAreaInsets();
   const segments = useSegments();
   const inTabs = isTabRoute(segments);
@@ -122,24 +125,25 @@ export function ToastHost({ announce = true }: { announce?: boolean } = {}) {
         style={[
           styles.toast,
           { backgroundColor: surface.surface2, borderColor: surface.chipBorder, shadowColor: surface.shadowColor },
+          stacked && styles.stacked,
           { paddingRight: shown.actionLabel ? spacing.xs : spacing.md },
           animatedStyle,
         ]}
       >
         {icon && <Ionicons name={icon.name} size={20} color={icon.color} />}
         {/* No line cap: callers keep copy short, and the text size cap bounds the height. */}
-        <Text style={[styles.message, { color: surface.text }]}>
+        <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.message, stacked && styles.messageStacked, { color: surface.text }]}>
           {shown.message}
         </Text>
         {shown.actionLabel && (
           <TouchableOpacity
-            style={styles.action}
+            style={[styles.action, stacked && styles.actionStacked]}
             onPress={() => runToastAction(shown.id)}
             accessibilityRole="button"
             accessibilityLabel={shown.actionLabel}
             hitSlop={{ top: 4, bottom: 4 }}
           >
-            <Text style={[styles.actionText, { color: surface.actionText }]}>{shown.actionLabel}</Text>
+            <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.actionText, { color: surface.actionText }]}>{shown.actionLabel}</Text>
           </TouchableOpacity>
         )}
         {shown.persistent && (
@@ -185,6 +189,10 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.medium, fontWeight: '500',
     lineHeight: 20,
   },
+  stacked: { flexWrap: 'wrap' },
+  // Wide enough that the action never fits beside it.
+  messageStacked: { flexGrow: 1, flexShrink: 1, flexBasis: '80%' },
+  actionStacked: { marginLeft: 'auto' },
   action: {
     minHeight: 44,
     minWidth: 44,

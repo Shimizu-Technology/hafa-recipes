@@ -4,7 +4,7 @@ import React from 'react';
 import { ScrollView, StyleSheet, TouchableOpacity, useWindowDimensions } from 'react-native';
 import Ionicons from '@/components/Icon';
 
-import { Text, useColors } from '@/components/Themed';
+import { PINNED_TEXT_SCALE, Text, useColors } from '@/components/Themed';
 import { formatTime } from '@/components/CookTimerAccessory';
 import { fontWeight, layout, radius } from '@/constants/Colors';
 import { cookTimerPlace, type CookTimer } from '@/lib/cookModeTimers';
@@ -18,7 +18,7 @@ export function CookTimerStrip({ timers, recipeId, onOpen, onDismiss }: {
   onDismiss: (timer: CookTimer) => void;
 }) {
   const colors = useColors();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width } = useWindowDimensions();
   if (timers.length === 0) return null;
   // Finished first, then whichever ends soonest.
   const ordered = [...timers].sort((a, b) => a.remaining - b.remaining);
@@ -38,10 +38,10 @@ export function CookTimerStrip({ timers, recipeId, onOpen, onDismiss }: {
             accessibilityHint={done ? 'Puts this timer away' : timer.recipeId === recipeId ? 'Goes to that step' : 'Goes to that recipe'}
           >
             {!done && <Ionicons name={timer.isPaused ? 'pause-circle' : 'timer-outline'} size={18} color={colors.actionText} />}
-            <Text style={[styles.place, { color: done ? colors.onTint : colors.text },
-              // A long title gives way; a step number never does.
-              timer.recipeId !== recipeId && { maxWidth: 200 * Math.max(1, fontScale) }]} numberOfLines={1}>{place}</Text>
-            <Text style={[styles.time, { color: done ? colors.onTint : colors.actionText }]}>{done ? 'Done' : time}</Text>
+            <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.place, { color: done ? colors.onTint : colors.text },
+              // A long title gives way, so the time stays in view beside it; a step number never does.
+              timer.recipeId !== recipeId && { maxWidth: Math.min(200 * Math.max(1, fontScale), width * 0.55) }]} numberOfLines={1}>{place}</Text>
+            <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.time, { color: done ? colors.onTint : colors.actionText }]}>{done ? 'Done' : time}</Text>
             {done && <Ionicons name="close" size={16} color={colors.onTint} />}
           </TouchableOpacity>
         );
