@@ -3,7 +3,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
-import { stoolLine } from "./medical-wording";
+import { stoolLines } from "./medical-wording";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
 const scope = vi.hoisted(() => ({ reader: false, readerAnswer: undefined as Promise<boolean> | undefined, account: null as any, toast: vi.fn(), taps: [] as string[], fontScale: 1, announced: [] as string[], details: true, thumbReach: false, settle: 0, width: 390, snapshots: false, blurs: new Set<() => void>(), arrivals: undefined as number | undefined, onKeyboardDismiss: undefined as undefined | (() => void) }));
@@ -49,7 +49,7 @@ vi.mock("../components/ui", () => ({ PressTarget: "Pressable", KeyboardDone: "Ke
       React.createElement("Pressable", { key: option.value, accessibilityLabel: option.label, accessibilityState: { selected: value === option.value }, onPress: () => onChange(option.value) }))),
   get undoSettle() { return scope.settle; }, fonts: {}, sectionHeadingLimit: 2, radii: {}, typeScale: { footnote: { fontSize: 14, lineHeight: 19 } }, useColors: () => ({ action: "action", accentTint: "accentTint", tile: "tile", surface: "surface" }), useToast: () => scope.toast, tap: (kind = "select") => scope.taps.push(kind) }));
 vi.mock("../components/motion", () => ({ useReducedMotion: () => false }));
-import { QuickLog, abandonDraft, draftUnsent, newDraft, quickTarget, resetDraft, savedRowFits, sendDraft, statusTextLimit, twoAcrossTextLimit } from "../components/quick-log";
+import { QuickLog, abandonDraft, draftUnsent, newDraft, quickTarget, resetDraft, savedRowFits, savedWords, sendDraft, statusTextLimit, twoAcrossTextLimit } from "../components/quick-log";
 import type { Tracker } from "./trackers";
 import { amendCare, careWrite } from "./quick-care";
 import { router } from "expo-router";
@@ -96,6 +96,10 @@ async function press(label: string, rows: BabyRecord[] = []) {
   expect(node, label).toBeDefined();
   await act(async () => { await node!.props.onPress(); });
   await refresh(rows);
+}
+/** Texture, the note and the photo wait behind one button under a diaper's colours. */
+async function openDetails() {
+  await act(async () => { targets().find((n) => String(n.props.accessibilityLabel).startsWith("Add details"))!.props.onPress(); });
 }
 const texts = () => renderer!.root.findAll((n) => String(n.type) === "Text").map((n) => plain([n.props.children].flat().join("")));
 const lastSave = () => saves().at(-1)!.record;
@@ -758,7 +762,11 @@ it("saves a diaper on one choice in stored words, with no sheet and no Save", as
   expect(lastSave()).toMatchObject({ kind: "diaper", data: { type: "wet" } });
   expect(target("Black")).toBeUndefined();
   expect(target("Runny")).toBeUndefined();
-  expect(renderer!.root.findAll((n) => String(n.type) === "TextInput")).toHaveLength(1);
+  // Nothing to fill in: the note waits behind Add details.
+  const boxes = () => renderer!.root.findAll((n) => String(n.type) === "TextInput");
+  expect(boxes()).toHaveLength(0);
+  await openDetails();
+  expect(boxes()).toHaveLength(1);
 });
 
 it.each([["Poo", "dirty"], ["Both", "both"]])("offers colour after %s, one tap per change, with Undo intact", async (label, type) => {
@@ -778,21 +786,75 @@ it.each([["Poo", "dirty"], ["Both", "both"]])("offers colour after %s, one tap p
   expect(pendingRecords(b.state)).toEqual([]);
 });
 
-it.each([["White", false], ["Red", false], ["White", true]])("says Help's stool line as soon as %s is saved, and takes it away when the colour is corrected (docked: %s)", async (colour, docked) => {
+it("offers the colours first, and the rest in Add details' place, moving nothing above it", async () => {
+  setup();
+  await mount();
+  await press("Diaper");
+  await press("Poo");
+  const more = () => targets().find((n) => String(n.props.accessibilityLabel).startsWith("Add details"))!;
+  expect(more().props.accessibilityLabel).toBe("Add details: texture, a note, a photo");
+  expect([target("Runny"), target("Add photo")]).toEqual([undefined, undefined]);
+  // The last colour is right above it, and stays where it is.
+  await expectNothingAboveMoves(renderer!, () => target("Other"), openDetails);
+  expect(more()).toBeUndefined();
+  expect(target("Runny")).toBeDefined();
+  expect(target("Add photo")).toBeDefined();
+});
+
+it("opens the note for Other, which asks what colour it was", async () => {
+  setup();
+  await mount();
+  await press("Diaper");
+  await press("Poo");
+  await press("Other");
+  expect(renderer!.root.findAll((n) => String(n.type) === "TextInput").map((n) => n.props.placeholder)).toEqual(["What color? (optional)"]);
+});
+
+it("gives the colours two columns at the largest text, so no name breaks inside a word", async () => {
+  setup();
+  scope.fontScale = 3.1;
+  await mount();
+  await press("Diaper");
+  await press("Poo");
+  expect(target("White")!.props.style.flexBasis).toBe("45%");
+  scope.fontScale = 1;
+});
+
+it("says black poo's line once the baby is past the first days, and nothing before", async () => {
+  // It's November 5 in Guam: 4 days old, then 5.
+  const said = () => renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children), b = setup();
+  await mount();
+  await press("Diaper");
+  await press("Poo");
+  await press("Black");
+  expect(said()).not.toContain(stoolLines.black);
+  b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, children: [{ ...child, birth_date: "2026-10-31" }] } };
+  await refresh();
+  expect(said()).toContain(stoolLines.black);
+});
+
+it("says what just saved in a sentence", () => {
+  expect(["Poo", "Formula, 3 oz", "Slept 1 h 20 min", "Sleep started"].map((label) => savedWords({ label }))).toEqual(["Poo saved.", "Formula, 3 oz saved.", "Slept 1 h 20 min.", "Sleep started."]);
+  expect(savedWords({ label: "Left", recordId: "f" }, "f")).toBe("Feed started, left side.");
+  expect(savedWords({ label: "Left", recordId: "f" })).toBe("Left saved.");
+});
+
+it.each([["White", false], ["Red", false], ["White", true]] as const)("names %s and says its line as soon as it's saved, and takes it away when the colour is corrected (docked: %s)", async (colour, docked) => {
+  const line = stoolLines[colour === "White" ? "white" : "red"];
   setup();
   scope.thumbReach = docked;
   const said = () => renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children);
   await mount();
   await press("Diaper");
   await press("Poo");
-  expect(said()).not.toContain(stoolLine);
+  expect(said()).not.toContain(line);
   await press(colour);
-  expect(said().filter((words) => words === stoolLine)).toHaveLength(1);
+  expect(said().filter((words) => words === line)).toHaveLength(1);
   // Always on the far side of what she's tapping: under the picker inline, and over it in the dock, which grows upward.
-  const order = () => renderer!.root.findAll((n) => (String(n.type) === "Copy" && n.props.children === stoolLine) || (String(n.type) === "View" && n.props.accessibilityLabel === "Color")).map((n) => String(n.type));
+  const order = () => renderer!.root.findAll((n) => (String(n.type) === "Copy" && n.props.children === line) || (String(n.type) === "View" && n.props.accessibilityLabel === "Color")).map((n) => String(n.type));
   expect(order()).toEqual(docked ? ["Copy", "View"] : ["View", "Copy"]);
   await press("Yellow");
-  expect(said()).not.toContain(stoolLine);
+  expect(said()).not.toContain(line);
 });
 
 it("keeps the follow-up open while saving texture and a separate Other note", async () => {
@@ -800,6 +862,7 @@ it("keeps the follow-up open while saving texture and a separate Other note", as
   await mount();
   await press("Diaper");
   await press("Both");
+  await openDetails();
   const groups = () => renderer!.root.findAll((n) => String(n.type) === "View" && ["Color", "Texture"].includes(n.props.accessibilityLabel));
   expect(groups().map((n) => n.props.accessibilityLabel)).toEqual(["Color", "Texture"]);
   const texture = () => groups()[1];
@@ -848,6 +911,7 @@ it("saves a note on leaving the field, as its own change, and holds the row whil
   await mount();
   await press("Diaper");
   await press("Poo");
+  await openDetails();
   const input = () => renderer!.root.findAll((n) => String(n.type) === "TextInput")[0];
   await act(async () => input().props.onFocus());
   await act(async () => input().props.onChangeText("  First black one  "));
@@ -1112,11 +1176,13 @@ it("keeps a note she was mid-way through when the next log saves, and starts the
   await mount();
   await press("Diaper");
   await press("Poo");
+  await openDetails();
   const input = () => renderer!.root.findAll((n) => String(n.type) === "TextInput")[0];
   await act(async () => input().props.onChangeText("Half a thought"));
   await press("Diaper");
   await press("Pee");
   expect(pendingRecords(b.state).find((r) => r.data.type === "dirty")!.body).toBe("Half a thought");
+  await openDetails();
   expect(input().props.value).toBe("");
   expect(pendingRecords(b.state).find((r) => r.data.type === "wet")!.body).toBe("");
 });
@@ -1126,6 +1192,7 @@ it("drops a half-written note when the entry itself is undone, and doesn't bring
   await mount();
   await press("Diaper");
   await press("Poo");
+  await openDetails();
   await act(async () => renderer!.root.findAll((n) => String(n.type) === "TextInput")[0].props.onChangeText("Never mind"));
   await press("Undo Poo");
   expect(pendingRecords(b.state)).toEqual([]);
@@ -1705,6 +1772,7 @@ describe("Undo that can't be hit by accident", () => {
     await mount();
     await press("Diaper");
     await press("Poo");
+    await openDetails();
     const note = renderer!.root.findAll((n) => String(n.type) === "TextInput").find((n) => n.props.accessibilityLabel === "Add a note")!;
     await act(async () => { note.props.onFocus(); note.props.onChangeText("After the bath"); });
     await press("Dismiss");
@@ -2087,6 +2155,7 @@ describe("a new log kept open while she changes it", () => {
     await mount();
     await press("Diaper");
     await press("Poo");
+    await openDetails();
     const note = renderer!.root.findAll((n) => String(n.type) === "TextInput").find((n) => n.props.accessibilityLabel === "Add a note")!;
     await act(async () => note.props.onFocus());
     await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
@@ -2151,6 +2220,7 @@ describe("with the provider's render-time state, as on a phone", () => {
     await mount();
     await press("Diaper");
     await press("Poo");
+    await openDetails();
     const note = renderer!.root.findAll((n) => String(n.type) === "TextInput").find((n) => n.props.accessibilityLabel === "Add a note")!;
     await act(async () => note.props.onFocus());
     for (let second = 0; second < 40; second += 2) {
@@ -2194,6 +2264,7 @@ describe("a log kept open, and she leaves", () => {
     await mount();
     await press("Diaper");
     await press("Poo");
+    await openDetails();
     const note = () => renderer!.root.findAll((n) => String(n.type) === "TextInput").find((n) => n.props.accessibilityLabel === "Add a note")!;
     await act(async () => note().props.onFocus());
     await act(async () => note().props.onChangeText("seedy"));
@@ -2212,6 +2283,7 @@ describe("round 5: what leaving, Undo and fixing send", () => {
     await mount();
     await press("Diaper");
     await press("Poo");
+    await openDetails();
     // The log has already reached the other phone, so Undo deletes it.
     b.state = { ...b.state, outbox: b.state.outbox.map((m: Mutation) => ({ ...m, sent: true })) };
     await act(async () => note().props.onFocus());
@@ -2229,6 +2301,7 @@ describe("round 5: what leaving, Undo and fixing send", () => {
     await mount();
     await press("Diaper");
     await press("Poo");
+    await openDetails();
     await act(async () => note().props.onFocus());
     await act(async () => note().props.onChangeText("seedy"));
     b.commit.mockImplementation(async (change: (state: DeviceState) => DeviceState) => { await Promise.resolve(); await Promise.resolve(); await commit(change); });
@@ -2244,6 +2317,7 @@ describe("round 5: what leaving, Undo and fixing send", () => {
     await mount();
     await press("Diaper");
     await press("Poo");
+    await openDetails();
     await act(async () => note().props.onFocus());
     await act(async () => note().props.onChangeText("seedy"));
     // A vault or keychain promise that never answers.
@@ -2265,6 +2339,7 @@ describe("round 5: what leaving, Undo and fixing send", () => {
     await mount();
     await press("Diaper");
     await press("Poo");
+    await openDetails();
     await act(async () => note().props.onFocus());
     await act(async () => note().props.onChangeText("seedy"));
     b.commit.mockImplementation(() => new Promise<void>(() => undefined));
@@ -2280,6 +2355,7 @@ describe("round 5: what leaving, Undo and fixing send", () => {
     await mount();
     await press("Diaper");
     await press("Poo");
+    await openDetails();
     await act(async () => note().props.onFocus());
     await act(async () => note().props.onChangeText("seedy"));
     b.commit.mockImplementation(async (change: (state: DeviceState) => DeviceState) => { await new Promise((done) => setTimeout(done, 50)); await commit(change); });
@@ -2294,6 +2370,7 @@ describe("round 5: what leaving, Undo and fixing send", () => {
     await mount();
     await press("Diaper");
     await press("Poo");
+    await openDetails();
     await act(async () => note().props.onFocus());
     await act(async () => note().props.onChangeText("seedy"));
     b.commit.mockImplementation(async (change: (state: DeviceState) => DeviceState) => { await new Promise((done) => setTimeout(done, 50)); await commit(change); });
@@ -2317,6 +2394,7 @@ describe("round 5: what leaving, Undo and fixing send", () => {
       await mount();
       await press("Diaper");
       await press("Poo");
+      await openDetails();
       await act(async () => note().props.onFocus());
       await act(async () => note().props.onChangeText("seedy"));
       return { b, commit };
@@ -2483,6 +2561,7 @@ describe("round 5: what leaving, Undo and fixing send", () => {
       await act(async () => note().props.onChangeText(""));
       await press("Diaper");
       await press("Pee");
+      await openDetails();
       await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
       // The Poo and the Pee, neither with the words she took out.
       expect(pendingRecords(b.state).map((r) => r.body)).toEqual(["", ""]);
@@ -2536,6 +2615,7 @@ describe("round 5: what leaving, Undo and fixing send", () => {
       await mount();
       await press("Diaper");
       await press("Poo");
+      await openDetails();
       const texture = () => renderer!.root.findAll((n) => String(n.type) === "View" && n.props.accessibilityLabel === "Texture")[0];
       const other = () => texture().findAll((n) => String(n.type) === "Pressable").find((n) => n.props.accessibilityLabel === "Other")!;
       const box = () => renderer!.root.findAll((n) => String(n.type) === "TextInput" && n.props.accessibilityLabel === "Texture note")[0];
@@ -2561,6 +2641,7 @@ describe("round 5: what leaving, Undo and fixing send", () => {
       await mount();
       await press("Diaper");
       await press("Poo");
+      await openDetails();
       await act(async () => note().props.onFocus());
       // Breastfeed hides the box with no blur, then closes again.
       await press("Breastfeed");
@@ -2600,6 +2681,7 @@ describe("round 5: what leaving, Undo and fixing send", () => {
       b.commit.mockImplementation(commit);
       await press("Diaper");
       await press("Pee");
+      await openDetails();
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       expect(b.state.outbox.some((m) => m.type === "save" && m.record.body === "seedy")).toBe(true);
     });
@@ -3162,6 +3244,7 @@ describe("a diaper with a photo: Add photo & details", () => {
     await mount();
     await press("Diaper");
     await press("Poo");
+    await openDetails();
     expect(saves()).toHaveLength(1);
     expect(target("Undo Poo")).toBeDefined();
     const id = saves()[0].record.id;

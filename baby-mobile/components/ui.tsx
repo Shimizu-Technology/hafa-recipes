@@ -383,6 +383,7 @@ export function Screen({
   onContentReady,
   lead,
   leadKey,
+  leadNews,
   lowToasts = false,
 }: {
   scrollRef?: RefObject<ScrollView | null>;
@@ -398,6 +399,8 @@ export function Screen({
    * is, and if she's scrolled away from the top a toast says so, with Show to go back up.
    */
   leadKey?: number;
+  /** What a new `leadKey` is about, for the toast: the last whose count went up says it. */
+  leadNews?: readonly { count: number; words?: string }[];
   /** Toasts sit at the bottom edge, below what this screen keeps on its first screen (the contraction timer's numbers). */
   lowToasts?: boolean;
   children: React.ReactNode;
@@ -465,14 +468,16 @@ export function Screen({
     reportLowOverlay(owner, lowToasts && focused);
     return () => reportLowOverlay(owner, false);
   }, [lowToasts, focused]);
-  const leadShown = useRef(leadKey), scrolledTo = useRef(0), toast = useToast(), leadApart = leadKey !== undefined;
+  const leadShown = useRef(leadKey), newsShown = useRef(leadNews), scrolledTo = useRef(0), toast = useToast(), leadApart = leadKey !== undefined;
   useEffect(() => {
     // Every tab stays mounted, so one she isn't on waits to say so until she comes back to it.
     if (leadKey === leadShown.current || !focused) return;
     leadShown.current = leadKey;
+    const before = newsShown.current, news = leadNews?.filter((one, at) => one.count > (before?.[at]?.count ?? 0)).pop()?.words;
+    newsShown.current = leadNews;
     const y = restingY(restingTop);
     if (!leadKey || y === null || scrolledTo.current <= y + 40) return;
-    toast("New at the top of the page.", { label: "Show", onPress: () => void AccessibilityInfo.isReduceMotionEnabled().catch(() => false)
+    toast(news ?? "New at the top of the page.", { label: "Show", onPress: () => void AccessibilityInfo.isReduceMotionEnabled().catch(() => false)
       .then((reduced) => scroller.current?.scrollTo({ y, animated: !reduced })) });
   }, [leadKey, focused]);
   // A floating button steps aside for the keyboard, so it never sits on a field being typed in.

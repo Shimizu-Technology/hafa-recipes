@@ -1064,6 +1064,8 @@ export interface DeviceState {
   todayPending?: { record: string; child: string; batch?: string; after?: string; before?: string; confirmed?: string[] }[];
   /** Where each baby's last "While you were away" look ended, by the server's `server_now`, on this phone, by child id. The next look starts there. */
   todaySeen?: Record<string, string>;
+  /** Entries whose doctor line she's opened on this phone (`openedKey`), so Today's card for them is shorter. It never goes sooner for it. */
+  doctorOpened?: string[];
   /** Medicines this person chose to check off each day on this phone, each with an optional reminder. Off unless she turns one on. */
   medicineChecks?: MedicineCheck[];
   routine_sync?: { owner: string; generation: number; complete: boolean; managed_ids: string[] };

@@ -942,7 +942,7 @@ it("leads the page with the doctor line, held above what she's reading, and unde
   account.state.bootstrap!.children = [{ ...born, birth_date: "2019-10-01" }] as never;
   await render();
   expect(page().lead).toBeFalsy();
-  expect(find("Copy", (p) => String(p.children).startsWith("Blood in poop"))).toHaveLength(1);
+  expect(find("Copy", (p) => String(p.children).startsWith("White poop"))).toHaveLength(1);
 });
 
 it("keeps what just saved as it is when the doctor line comes or goes in large text", async () => {
@@ -968,7 +968,7 @@ it("shows the doctor line on a page with no care of its own, for a sibling or a 
   account.state.bootstrap!.children = [{ id: "baby", name: "Juniper", revision: 1 }] as never;
   scope.doctor = [optimisticRecord({ id: "w", kind: "diaper", title: "Diaper", body: "", child_id: null, occurred_at: now.toISOString(), data: { type: "dirty", color: "white" } })];
   await render();
-  expect(find("Copy", (p) => String(p.children).startsWith("Blood in poop"))).toHaveLength(1);
+  expect(find("Copy", (p) => String(p.children).startsWith("White poop"))).toHaveLength(1);
 });
 
 it("with two babies and none picked, the care reads follow the baby Today shows", async () => {

@@ -366,7 +366,10 @@ export function callFor(state: DeviceState, changes: readonly AskChange[]) {
     spitUp: saved.some(({ row, change }) => row.kind === "spit_up" && spitUpCall(row, rows) &&
       !(change.was && spitUpCall({ ...row, ...change.was, data: { ...row.data, ...change.was.data } }, rows) && !change.now?.data.blood && !change.now?.data.bile)),
     fever: saved.find(({ row }) => doctorLine(row, state.bootstrap) === "fever")?.row.child_id ?? null,
-    // Each baby it was saved for, by child id. One saved with no baby on it (null) still has the line, with Help in place of a doctor.
-    stool: [...new Set(saved.flatMap(({ row }) => doctorLine(row, state.bootstrap) === "stool" ? [row.child_id ?? null] : []))],
+    // Each baby it was saved for, by child id, once for each colour. One saved with no baby on it (null) still has the line, with Help in place of a doctor.
+    stool: saved.flatMap(({ row }) => {
+      const line = doctorLine(row, state.bootstrap);
+      return line && line !== "fever" ? [{ child: row.child_id ?? null, line }] : [];
+    }).filter((one, at, all) => all.findIndex((other) => other.child === one.child && other.line === one.line) === at),
   };
 }

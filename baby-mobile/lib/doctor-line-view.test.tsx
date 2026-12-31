@@ -3,16 +3,16 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { BabyRecord } from "./models";
 
-const m = vi.hoisted(() => ({ rows: [] as unknown[], reads: [] as unknown[], push: vi.fn(), doctor: { name: "Dr. Cruz", phone: "671-555-0101" } as object | undefined }));
-vi.mock("react-native", () => ({ View: "View", Linking: { openURL: vi.fn() }, useWindowDimensions: () => ({ fontScale: 1 }) }));
+const m = vi.hoisted(() => ({ rows: [] as unknown[], reads: [] as unknown[], push: vi.fn(), doctor: { name: "Dr. Cruz", phone: "671-555-0101" } as object | undefined, opened: undefined as string[] | undefined, commit: vi.fn(), fontScale: 1 }));
+vi.mock("react-native", () => ({ View: "View", Linking: { openURL: vi.fn() }, useWindowDimensions: () => ({ fontScale: m.fontScale }) }));
 vi.mock("expo-router", () => ({ router: { push: m.push } }));
-vi.mock("@/lib/context", () => ({ useBaby: () => ({ units: undefined, state: { bootstrap: { profile: { timezone: "Pacific/Guam" }, children: [{ id: "juniper", name: "Juniper", revision: 1, birth_date: "2026-10-01", details: { doctor: m.doctor } }] } } }) }));
+vi.mock("@/lib/context", () => ({ useBaby: () => ({ units: undefined, commit: m.commit, state: { doctorOpened: m.opened, bootstrap: { profile: { timezone: "Pacific/Guam" }, children: [{ id: "juniper", name: "Juniper", revision: 1, birth_date: "2026-10-01", details: { doctor: m.doctor } }] } } }) }));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: unknown) => { m.reads.push(options); return { all: m.rows }; } }));
 vi.mock("../components/medical-source", () => ({ MedicalSource: "MedicalSource" }));
 vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", Icon: "Icon", PressTarget: "PressTarget", useColors: () => ({}), useToast: () => vi.fn() }));
 import { EntryDoctorLine } from "../components/doctor-line";
 import { TodayDoctorLines, useDoctorLines } from "../components/today-doctor-lines";
-import { babyFeverCallLine, babyFeverCallUrl, stoolLine, stoolUrl } from "./medical-wording";
+import { babyFeverCallLine, babyFeverCallUrl, stoolLines, stoolUrl } from "./medical-wording";
 
 const row = (id: string, kind: string, data: object) => ({ id, kind, data, child_id: "juniper", occurred_at: "2026-11-10T01:00:00Z", title: "", body: "" }) as unknown as BabyRecord;
 const white = row("d", "diaper", { type: "dirty", color: "white" }), hot = row("t", "temperature", { value: 101, unit: "f" });
@@ -27,14 +27,15 @@ function Page() {
   return <TodayDoctorLines entries={doctor.entries} now={new Date("2026-11-10T03:00:00Z")} />;
 }
 const today = () => draw(<Page />);
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.rows = []; m.reads = []; m.push.mockClear(); });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.rows = []; m.reads = []; m.opened = undefined; m.fontScale = 1; m.push.mockClear(); m.commit.mockReset().mockImplementation(async (change: (state: { doctorOpened?: string[] }) => { doctorOpened?: string[] }) => { m.opened = change({ doctorOpened: m.opened }).doctorOpened; }); });
 afterEach(async () => { await act(async () => renderer.unmount()); vi.unstubAllGlobals(); });
 
 it("shows an entry's line on its own page with the source and the baby's doctor, and nothing on any other", async () => {
   await draw(<EntryDoctorLine record={white} />);
-  expect(words()).toContain(stoolLine);
+  expect(words()).toContain(stoolLines.white);
   expect(sources()).toEqual([stoolUrl]);
-  expect(buttons()).toEqual(["Call Dr. Cruz\n671-555-0101"]);
+  // Help stays beside the number, never in its place.
+  expect(buttons()).toEqual(["Call Dr. Cruz\n671-555-0101", "Open Help"]);
   await act(async () => renderer.update(<EntryDoctorLine record={{ ...white, child_id: null }} />));
   expect(buttons()).toEqual(["Open Help"]);
   await act(async () => renderer.update(<EntryDoctorLine record={hot} />));
@@ -46,7 +47,7 @@ it("leads Today with each line, its source and the entry it's about, with the do
   m.rows = [white, hot];
   await today();
   expect(m.reads[0]).toEqual({ kinds: ["temperature", "diaper"], child: null, occurred_from: "2026-11-08T14:00:00.000Z", skip: false, pages: 3, limit: 300 });
-  expect(words()).toEqual(expect.arrayContaining([babyFeverCallLine, stoolLine]));
+  expect(words()).toEqual(expect.arrayContaining([babyFeverCallLine, stoolLines.white]));
   expect(sources()).toEqual([babyFeverCallUrl, stoolUrl]);
   expect(buttons()).toEqual(["Call Dr. Cruz\n671-555-0101"]);
   const links = all("PressTarget");
@@ -69,4 +70,28 @@ it("counts one the other parent just logged as new, and one corrected away as no
   m.rows = [];
   await act(async () => renderer.update(<Page />));
   expect([arrivals, renderer.toJSON()]).toEqual([1, null]);
+});
+it("is a row once she's opened the entry on this phone, with what to do still said, and whole again if it comes to say something else", async () => {
+  await draw(<EntryDoctorLine record={white} />);
+  expect(m.opened).toEqual(["d:white"]);
+  await act(async () => renderer.update(<EntryDoctorLine record={white} />));
+  expect(m.commit).toHaveBeenCalledOnce();
+  await act(async () => renderer.unmount());
+  m.rows = [white, hot];
+  await today();
+  // The fever, not opened yet, keeps its card and its number.
+  expect(words()).toEqual(expect.arrayContaining([babyFeverCallLine, stoolLines.white]));
+  expect(sources()).toEqual([babyFeverCallUrl]);
+  expect(buttons()).toEqual(["Call Dr. Cruz\n671-555-0101"]);
+  expect(all("PressTarget")[1].props.accessibilityLabel).toMatch(/^White poop needs your baby’s doctor\. Call now\. Diaper · Poo · White, /);
+  m.rows = [row("d", "diaper", { type: "dirty", color: "red" })];
+  await act(async () => renderer.update(<Page />));
+  expect(words()).toContain(stoolLines.red);
+  expect(sources()).toEqual([stoolUrl]);
+});
+it("puts the number under its button, and Help under that, at the largest text", async () => {
+  m.fontScale = 3.1;
+  await draw(<EntryDoctorLine record={white} />);
+  expect(buttons()).toEqual(["Call Dr. Cruz", "Open Help"]);
+  expect(words()).toContain("671-555-0101");
 });

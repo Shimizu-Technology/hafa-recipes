@@ -367,9 +367,9 @@ it("shows the same call lines as the app's own forms", async () => {
   expect(callFor(b.state, [{ ...bottle, id: "c8", record_id: "n8" }])).toEqual({ spitUp: false, fever: null, stool: [] });
   const white = change({ id: "c9", record_id: "n9", kind: "diaper", entry: { body: "", data: { type: "dirty", color: "white" } as never } });
   await saveAskChanges(b, [white], 8500, NOW);
-  expect(callFor(b.state, [white])).toEqual({ spitUp: false, fever: null, stool: ["juniper"] });
+  expect(callFor(b.state, [white])).toEqual({ spitUp: false, fever: null, stool: [{ child: "juniper", line: "white" }] });
   b.state = { ...b.state, records: [], outbox: b.state.outbox.map((m) => m.type === "save" ? { ...m, record: { ...m.record, child_id: null } } : m) };
-  expect(callFor(b.state, [white]).stool).toEqual([null]);
+  expect(callFor(b.state, [white]).stool).toEqual([{ child: null, line: "white" }]);
 });
 
 describe("one opened with Edit", () => {

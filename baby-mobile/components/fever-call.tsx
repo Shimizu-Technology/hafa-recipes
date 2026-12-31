@@ -7,20 +7,29 @@ import type { Bootstrap } from "../lib/models";
 import { MedicalSource } from "./medical-source";
 import { Button, Copy, useToast } from "./ui";
 
-/** The doctor of the baby an entry belongs to: after hours first when there's a number for it (#893). Help when none is saved. */
-export function DoctorDials({ childId }: { childId: string | null }) {
+/**
+ * The doctor of the baby an entry belongs to: after hours first when there's a number for it (#893). Help when none is
+ * saved, and beside the numbers `withHelp`.
+ */
+export function DoctorDials({ childId, withHelp }: { childId: string | null; withHelp?: boolean }) {
   const b = useBaby(), toast = useToast(), { fontScale } = useWindowDimensions(), bootstrap: Bootstrap | null | undefined = b.state.bootstrap,
     line = feverCallNumber(bootstrap?.children.find((one) => one.id === childId), bootstrap),
     // At the largest sizes a number in the button breaks mid-digits, so it goes under the button, as Help's do.
-    apart = fontScale >= 2;
-  if (!line) return <Button secondary title="Open Help" onPress={() => router.push("/help")} />;
-  return <>
-    <Copy kind="label">{line.heading}</Copy>
-    {line.dials.map(({ label, phone }) => <View key={label} style={{ gap: 4 }}>
+    apart = fontScale >= 2, help = <Button secondary title="Open Help" onPress={() => router.push("/help")} />;
+  if (!line) return help;
+  const dials = line.dials.map(({ label, phone }) => <View key={label} style={{ gap: 4, ...(withHelp && fontScale < 1.3 ? { flexGrow: 1, flexBasis: "45%" } : {}) }}>
       <Button numeric secondary title={apart ? (label.includes("\n") ? label.split("\n")[0] : "Call") : label} accessibilityLabel={label.replace("\n", ", ")}
         onPress={() => void Linking.openURL(dialUrl(phone)!).catch(() => toast(`This device couldn’t do that. The number is ${phone}.`))} />
       {apart && <Copy numeric kind="small" tone="muted">{phone}</Copy>}
-    </View>)}
+    </View>);
+  // Two across, or one under the other once the words need the width.
+  if (withHelp) return <View style={fontScale >= 1.3 ? { gap: 8 } : { flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+    {dials}
+    <View style={fontScale < 1.3 ? { flexGrow: 1, flexBasis: "35%", justifyContent: "center" } : undefined}>{help}</View>
+  </View>;
+  return <>
+    <Copy kind="label">{line.heading}</Copy>
+    {dials}
   </>;
 }
 

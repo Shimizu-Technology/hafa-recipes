@@ -1588,6 +1588,7 @@ export default function Edit() {
   />;
   // A doctor question with several babies says whose it is before Save, not under a toggle (#1206).
   const detailsOnly = ["collection", "source"].includes(draft.kind) || (draft.kind === "question" && b.state.bootstrap!.children.length < 2),
+    stool = draft.kind === "diaper" ? stoolCall(draft.data, b.state.bootstrap!.children.find((one) => one.id === draft.child_id)?.birth_date, new Date(draft.occurred_at), b.state.bootstrap!.profile.timezone) : null,
     detailsBaby = diaperDetails || milestoneForm || (spitUp && !assigningSpitUp) ? b.state.bootstrap!.children.find((one) => one.id === draft.child_id) : undefined,
     whoShown = <>
       {/* A milestone or quick diaper from a child's page stays with that child. */}
@@ -1835,7 +1836,7 @@ export default function Edit() {
             .map(([value, label]) => ({ value, label }))]}
           onChange={(color) => data({ color: (color || null) as RecordData["color"] })}
         />
-        {stoolCall(draft.data) && <StoolLine />}
+        {!!stool && <StoolLine line={stool} />}
         <Copy kind="small">Texture</Copy>
         <Chips
           value={draft.data.texture ?? ""}
