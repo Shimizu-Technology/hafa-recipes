@@ -5,7 +5,7 @@ import '../home.css';
 
 const appStore = 'https://apps.apple.com/us/app/recipe-extractor-gu/id6755892896';
 function Download() {
-  return <a href={appStore} target="_blank" rel="noopener noreferrer" className="btn btn-primary">Get the iPhone app</a>;
+  return <a href={appStore} target="_blank" rel="noopener noreferrer" className="btn btn-primary">Get the app</a>;
 }
 function Photo({ photo, priority = false }: { photo: typeof photos.cilantro; priority?: boolean }) {
   return <img src={imagePath(photo.file, 1280)} srcSet={imageSet(photo.file, [640, 1280, 1920])} sizes="(max-width: 800px) 100vw, 60vw" alt={photo.alt} width="1920" height="1280" loading={priority ? 'eager' : 'lazy'} fetchPriority={priority ? 'high' : 'auto'} decoding="async" />;
@@ -60,7 +60,7 @@ export default function Home() {
       <section className="week-at-home">
         <div className="container week-layout">
           <h2 data-motion="rise">Dinner, with a plan</h2>
-          <div data-motion="ink"><p>Put your saved recipes on a weekly meal plan. Bring the ingredients into your grocery list, then open Cook Mode when it’s time to eat.</p><p>Your grocery list works offline and syncs when you reconnect. Recipes you opened recently stay on your phone too.</p></div>
+          <div data-motion="ink"><p>Put your saved recipes on a weekly meal plan. Bring the ingredients into your grocery list, then open Cook Mode when it’s time to eat.</p><p>Your grocery list works offline and syncs when you reconnect. Saved recipes you opened recently stay on your device too.</p></div>
         </div>
       </section>
       <section className="island-section">

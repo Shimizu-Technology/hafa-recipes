@@ -54,7 +54,7 @@ export default function Support() {
 
         <h3>Can I use the app offline?</h3>
         <p>
-          Yes, for recipes and groceries. When you're signed in, recipes from your library that you opened recently stay on your phone, and you can mark others to keep offline. Your grocery list works offline and syncs when you reconnect. Importing a recipe needs an internet connection.
+          Yes, for recipes and groceries. When you're signed in, recipes from your library that you opened recently stay on your device, and you can mark others to keep offline. Your grocery list works offline and syncs when you reconnect. Importing a recipe needs an internet connection.
         </p>
 
         <h3>How do I delete my account?</h3>
