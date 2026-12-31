@@ -336,9 +336,9 @@ describe("Tracker's Day view, with each form in a sheet (UI-07)", () => {
     await show(false);
     /** The docked tiles, with their size and look: none may hide, shrink or change while a form is open. */
     const dock = () => all("Dock")[0].findAll((n) => String(n.type) === "Pressable").map((n) => [n.props.accessibilityLabel, JSON.stringify(n.props.style)]);
-    const before = page(), docked = dock(), upTo = above("Medicine");
+    const before = page(), docked = dock(), dayTop = above("Day after");
     expect(docked.map(([label]) => label)).toEqual(["Breastfeed", "Bottle", "Diaper", "Sleep"]);
-    expect(upTo).toContain("More to log");
+    expect(before).toContain("More to log");
 
     await open("Medicine");
     expect(scope.params).toEqual({ tracker: "medicine", child: "baby" });
@@ -347,7 +347,9 @@ describe("Tracker's Day view, with each form in a sheet (UI-07)", () => {
     await type("Name", "Tylenol");
     await save("Save medicine");
     await show(false);
-    expect(above("Medicine")).toBe(upTo);
+    // The new log leads the day, over More to log (#1164): the day's own controls and the docked tiles hold still.
+    expect(above("Day after")).toBe(dayTop);
+    expect(page().indexOf('"type":"TimelineRow"')).toBeLessThan(page().indexOf("More to log"));
     expect(dock()).toEqual(docked);
     expect(scope.toast.mock.calls.at(-1)![0]).toBe("Saved: Tylenol");
     await undo();

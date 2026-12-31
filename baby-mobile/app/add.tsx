@@ -24,7 +24,7 @@ const tileRow = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
 const close = () => (router.canGoBack() ? router.back() : router.replace("/(tabs)/(today)"));
 
 /**
- * This baby's main trackers, then what to keep, then the rest of what fits this stage. A feed, diaper or sleep opens its
+ * This baby's main trackers, with Medicine and Temperature always among them, then what to keep, then the rest of what fits this stage. A feed, diaper or sleep opens its
  * panel right under the row of tiles it was tapped in, so a feed is Breast, then side, and nothing above it moves. A form
  * takes this sheet's place with its own, the same one Today and Tracker open.
  */
@@ -68,7 +68,7 @@ function Track({ child, now, stage, opening, openKey }: { opening?: string; open
   }
   // Sent here for one that's switched off (Bottle while she's nursing, say): with the main ones for this visit, so its
   // panel opens at the top rather than under Save, off screen.
-  const on = listed.filter((tracker) => isOn(tracker) || (tracker === linked && !arrival.stays)),
+  const on = listed.filter((tracker) => isOn(tracker) || tracker.urgent || (tracker === linked && !arrival.stays)),
     rest = listed.filter((tracker) => !on.includes(tracker) && hasTile(tracker)),
     tile = (tracker: Tracker, big: boolean) => <TrackerTile key={tracker.id} tracker={tracker} big={big} {...(tracker.opens === "quick-log" ? quickFace(quick, tracker) : {})}
       open={tracker.opens === "quick-log" ? panel === tracker.id : undefined} onPress={() => open(tracker)} />,

@@ -156,7 +156,8 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
       <QuietRow title="Doctor summary" detail="One page to bring to an appointment"
         onPress={() => router.push({ pathname: "/doctor-summary", params: { child: scope ?? undefined } })} />
     </>,
-    quickLog = logging && !future ? <QuickLog key={`${scope}:${day}`} child={child!} rows={recent.all} absentFeeds={recent.absentFeeds} dayRows={care.all} now={now} pastDay={day === today ? undefined : { key: day, timezone }} tiles={onNow.filter((tracker) => tracker.opens === "quick-log")} docked={dockQuickLog} /> : null;
+    quickLog = logging && !future ? <QuickLog key={`${scope}:${day}`} child={child!} rows={recent.all} absentFeeds={recent.absentFeeds} dayRows={care.all} now={now} pastDay={day === today ? undefined : { key: day, timezone }} tiles={onNow.filter((tracker) => tracker.opens === "quick-log")} docked={dockQuickLog} /> : null,
+    more = (logging || expecting) && !future && <MoreLogs key={`more:${day}`} child={child!} shown={moreShown} title={logging ? undefined : day === today ? "Log now" : "Add to this day"} pastDay={day === today ? undefined : { key: day, timezone }} />;
   return (
     <Screen title="Tracker" back={pushed} scrollRef={scroller} onScrollY={(y) => { scrolled.current = y; }} onRefresh={() => {
       if (leadWithPlaces) setCalendarRefresh((key) => key + 1);
@@ -200,8 +201,8 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
       {day === today && <LegacyTimer />}
       {!!care.error && b.online !== false && !b.unreachable && <Notice>Showing what’s on this phone. {care.error}</Notice>}
       {!dockQuickLog && quickLog}
-      {/* Above the day's list, so what she logs joins the list under the tiles rather than pushing them down (UI-07). */}
-      {(logging || expecting) && !future && <MoreLogs key={`more:${day}`} child={child!} shown={moreShown} title={logging ? undefined : day === today ? "Log now" : "Add to this day"} pastDay={day === today ? undefined : { key: day, timezone }} />}
+      {/* Before the birth these are the page's log buttons, so they come first. */}
+      {!logging && more}
       {timeline.length ? <View style={{ gap: 4 }}>
         {/* Wraps as a whole at the largest text, rather than breaking mid-word beside the toggle. One day's logs, so it isn't
           read as Care logs, the page of every day below (#909). */}
@@ -214,6 +215,9 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
           : logRow(entry)
         )}</Grouped>
       </View> : <Empty icon="calendar-outline" {...blank} />}
+      {/* The day's logs lead, so the newest is in sight above the docked buttons (#1164). These each open a form of their own,
+        so the page never moves under a tap, and Today and Add have them at hand. */}
+      {logging && more}
       {/* The logs, searched across every day. Today has it too. */}
       <View>
         {reports}
