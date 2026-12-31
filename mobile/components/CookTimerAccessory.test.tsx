@@ -43,6 +43,33 @@ it('keeps saying Done, with its step and recipe, until it is tapped away', async
   expect(m.push).not.toHaveBeenCalled();
 });
 
+it('ignores a tap that lands as the pill changes what it says', async () => {
+  const first = await show(timer('Kelaguen', 0, 0), timer('Soup', 2, 0));
+  first.press();
+  // The next one is Done too. A quick second tap on the same spot is not for it.
+  const second = await show(timer('Kelaguen', 0, 0));
+  second.press();
+  expect(m.remove).toHaveBeenCalledTimes(1);
+  await act(async () => { vi.advanceTimersByTime(700); });
+  second.press();
+  expect(m.remove).toHaveBeenLastCalledWith('Kelaguen', 0);
+});
+
+it('never puts a timer away with the tap that was opening it', async () => {
+  const running = await show(timer('Soup', 2, 1));
+  const done = await show(timer('Soup', 2, 0));
+  // Released just as it finished, on the pill drawn before or after.
+  running.press();
+  done.press();
+  expect(m.push).not.toHaveBeenCalled();
+  expect(m.remove).not.toHaveBeenCalled();
+  // Counting down doesn't hold taps.
+  await show(timer('Kadun Pika', 1, 90));
+  await act(async () => { vi.advanceTimersByTime(700); });
+  (await show(timer('Kadun Pika', 1, 89))).press();
+  expect(m.push).toHaveBeenCalled();
+});
+
 it('leaves cook mode to its own row', async () => {
   m.isInCookMode = true;
   expect(await show(timer('Soup', 2, 0))).toBeNull();

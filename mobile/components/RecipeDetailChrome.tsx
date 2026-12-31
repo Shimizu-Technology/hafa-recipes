@@ -19,7 +19,7 @@ import Animated, {
 import { Text, useColors } from '@/components/Themed';
 import { layout, type ThemeColors } from '@/constants/Colors';
 import { useKeyboardVisible } from '@/components/chrome/HafaTabBar';
-import { ASK_PILL_HEIGHT, reportScreenDock } from '@/lib/bottomOverlay';
+import { ASK_PILL_HEIGHT, reportRecipeWithoutPhoto, reportScreenDock, useTimerPillRoom } from '@/lib/bottomOverlay';
 
 export type RecipeHeaderAction = {
   icon: keyof typeof Ionicons.glyphMap;
@@ -172,6 +172,13 @@ export function RecipeDetailScroll({ title, hero, expectHero, actions, children,
   const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState(0);
   const headerHeight = Math.max(insets.top + RECIPE_HEADER_BAR, measuredHeaderHeight);
   const [heroHeight, setHeroHeight] = useState(expectHero ? Math.round(width * 0.75) : 0);
+  const withoutPhoto = heroHeight === 0;
+  const pillRoom = useTimerPillRoom();
+  useEffect(() => {
+    if (!focused || !withoutPhoto) return undefined;
+    reportRecipeWithoutPhoto(owner, true);
+    return () => reportRecipeWithoutPhoto(owner, false);
+  }, [focused, owner, withoutPhoto]);
   const ranges = recipeHeaderRanges(heroHeight, headerHeight);
   const scrollY = useSharedValue(0);
   const onScroll = useAnimatedScrollHandler((event) => { scrollY.value = event.contentOffset.y; });
@@ -206,11 +213,12 @@ export function RecipeDetailScroll({ title, hero, expectHero, actions, children,
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={contentContainerStyle}
       >
-        {heroHeight === 0 && <View style={{ height: headerHeight }} />}
+        {withoutPhoto && <View style={{ height: headerHeight }} />}
         <Animated.View style={heroStyle} onLayout={(event) => setHeroHeight(Math.round(event.nativeEvent.layout.height))}>
           {hero}
         </Animated.View>
         {children}
+        {withoutPhoto && pillRoom > 0 && <View style={{ height: pillRoom }} />}
       </Animated.ScrollView>
       {floating && !keyboardVisible && dockHeight !== null && <View pointerEvents="box-none" style={[styles.floating, { bottom: pillBottom }]}>
         {floating(collapsed)}

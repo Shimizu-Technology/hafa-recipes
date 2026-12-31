@@ -35,6 +35,7 @@ import {
   cookTimerPlacement,
   isTabRoute,
   overlayBottom,
+  useRecipeWithoutPhoto,
   useScreenDockHeight,
   useTabScreenBottomInset,
 } from '@/lib/bottomOverlay';
@@ -48,7 +49,8 @@ export function FloatingTimerOverlay() {
   const tabInset = useTabScreenBottomInset();
   const dock = useScreenDockHeight(inTabs ? 'tab' : 'window');
   const running = useCookTimerRunning();
-  const placement = cookTimerPlacement({ running: running && summary !== null, segments });
+  const withoutPhoto = useRecipeWithoutPhoto();
+  const placement = cookTimerPlacement({ running: running && summary !== null, segments, withoutPhoto });
 
   // The clock icon pulses when the timer is about to end. Only the icon: a fading pill lets the page show
   // through and its text can't be read.
@@ -86,9 +88,9 @@ export function FloatingTimerOverlay() {
 
   const foreground = isUrgent ? colors.onError : colors.onTint;
 
-  // Above the tab bar or the screen's own bottom bar. Over a recipe's photo it goes under the header.
+  // Above the tab bar or the screen's own bottom bar. Over a recipe's photo it goes 8 pt under the 52 pt header.
   const position = placement === 'top'
-    ? { top: insets.top + 50 }
+    ? { top: insets.top + 60 }
     : { bottom: overlayBottom({ inTabs, tabInset, windowInset: insets.bottom, clearance: inTabs ? 72 : OVERLAY_GAP, dock }) };
 
   return (
@@ -126,15 +128,15 @@ export function FloatingTimerOverlay() {
         </Text>
 
         {primaryTimer.isPaused && (
-          <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.statusText, { color: foreground }]}>paused</Text>
+          <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.statusText, { color: foreground }]} numberOfLines={1}>paused</Text>
         )}
 
         {otherTimersCount > 0 && (
-          <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.statusText, { color: foreground }]}>+{otherTimersCount}</Text>
+          <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.statusText, { color: foreground }]} numberOfLines={1}>+{otherTimersCount}</Text>
         )}
 
         {otherDoneCount > 0 && (
-          <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.statusText, { color: foreground }]}>{isDone ? `+${otherDoneCount}` : `${otherDoneCount} done`}</Text>
+          <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.statusText, { color: foreground }]} numberOfLines={1}>{isDone ? `+${otherDoneCount}` : `${otherDoneCount} done`}</Text>
         )}
 
         <RNView style={[styles.separator, { backgroundColor: foreground, opacity: 0.3 }]} />
@@ -166,7 +168,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     minHeight: DOCKED_TIMER_HEIGHT,
-    paddingVertical: spacing.xs + 2,
+    maxWidth: '100%',
+    // Its words fit the height lists leave for it, up to the largest text the pill grows to.
+    paddingVertical: 4,
     paddingHorizontal: spacing.md,
     borderRadius: radius.full,
     gap: spacing.xs,

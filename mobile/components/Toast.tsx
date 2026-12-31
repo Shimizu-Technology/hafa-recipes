@@ -23,6 +23,7 @@ import {
   cookTimerPlacement,
   isTabRoute,
   overlayBottom,
+  useRecipeWithoutPhoto,
   useScreenDockHeight,
   useTabScreenBottomInset,
 } from '@/lib/bottomOverlay';
@@ -68,7 +69,7 @@ export function ToastHost({ announce = true }: { announce?: boolean } = {}) {
   const tabInset = useTabScreenBottomInset();
   const dock = useScreenDockHeight(inTabs ? 'tab' : 'window');
   const timerRunning = useCookTimerRunning();
-  const timer = cookTimerPlacement({ running: timerRunning, segments });
+  const timer = cookTimerPlacement({ running: timerRunning, segments, withoutPhoto: useRecipeWithoutPhoto() });
   const timerRoom = DOCKED_TIMER_HEIGHT + OVERLAY_GAP;
   const askPill = showsAskPill(segments, Boolean(isSignedIn));
   const place = { inTabs, tabInset, windowInset: insets.bottom, dock };

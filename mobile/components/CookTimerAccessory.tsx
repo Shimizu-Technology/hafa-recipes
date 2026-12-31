@@ -42,6 +42,9 @@ export function openCookTimer(router: ReturnType<typeof useRouter>, timer: CookT
   }, 100);
 }
 
+/** How long after the pill changes what it says before a tap counts: a tap meant for the last thing never does the next. */
+const SETTLE_MS = 700;
+
 /** The running timer that ends soonest and a way back to cook mode; with none left, the one that finished last, until it's put away. */
 export function useCookTimerSummary() {
   const { timers, isInCookMode, removeTimer } = useTimerContext();
@@ -50,6 +53,12 @@ export function useCookTimerSummary() {
   const ordered = React.useMemo(() => orderCookTimers(timers.values()), [timers]);
 
   const primaryTimer = ordered[0];
+  const showing = primaryTimer && !isInCookMode
+    ? `${primaryTimer.recipeId}:${primaryTimer.stepIndex}:${primaryTimer.remaining === 0}` : null;
+  const shown = React.useRef<{ what: string | null; since: number }>({ what: null, since: 0 });
+  React.useLayoutEffect(() => {
+    shown.current = { what: showing, since: shown.current.what === null ? 0 : Date.now() };
+  }, [showing]);
   if (isInCookMode || !primaryTimer) return null;
   const isDone = primaryTimer.remaining === 0;
   const doneCount = ordered.filter(timer => timer.remaining === 0).length;
@@ -63,6 +72,7 @@ export function useCookTimerSummary() {
     isUrgent: !isDone && primaryTimer.remaining <= 30 && !primaryTimer.isPaused,
     title: isDone ? cookTimerPlace(primaryTimer) : primaryTimer.recipeTitle,
     press: () => {
+      if (shown.current.what !== showing || Date.now() - shown.current.since < SETTLE_MS) return;
       if (!isDone) return openCookTimer(router, primaryTimer);
       lightHaptic();
       removeTimer(primaryTimer.recipeId, primaryTimer.stepIndex);

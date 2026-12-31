@@ -3,7 +3,7 @@ import { createRoot } from 'test-renderer';
 import { expect, it, vi } from 'vitest';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-const m = vi.hoisted(() => ({ canGoBack: true, back: vi.fn(), replace: vi.fn(), focused: true, keyboard: false, report: vi.fn() }));
+const m = vi.hoisted(() => ({ canGoBack: true, back: vi.fn(), replace: vi.fn(), focused: true, keyboard: false, report: vi.fn(), bare: vi.fn(), pillRoom: 0 }));
 function host(name: string) { return (props: any) => React.createElement(name, props, props.children); }
 vi.mock('react-native', () => ({
   Pressable: (props: any) => React.createElement('Pressable', props, props.children),
@@ -23,7 +23,7 @@ vi.mock('expo-router/react-navigation', () => ({ useIsFocused: () => m.focused }
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 54, bottom: 34 }) }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: host('Icon') }));
 vi.mock('@/components/chrome/HafaTabBar', () => ({ useKeyboardVisible: () => m.keyboard }));
-vi.mock('@/lib/bottomOverlay', () => ({ ASK_PILL_HEIGHT: 48, reportScreenDock: m.report }));
+vi.mock('@/lib/bottomOverlay', () => ({ ASK_PILL_HEIGHT: 48, reportScreenDock: m.report, reportRecipeWithoutPhoto: m.bare, useTimerPillRoom: () => m.pillRoom }));
 vi.mock('@/components/Themed', () => ({ Text: host('Text'), useColors: () => ({ background: '#FFFFFF', text: '#000000' }) }));
 
 import { RecipeDetailFrame, RecipeDetailScroll, recipeHeaderRanges } from '../components/RecipeDetailChrome';
@@ -120,4 +120,21 @@ it('keeps the Ask pill above the pinned bar, and hides both with the keyboard', 
     expect(find('dock')).toHaveLength(0);
     expect(find('pill')).toHaveLength(0);
   } finally { await act(async () => root.unmount()); m.keyboard = false; }
+});
+
+it('says when a recipe has no photo, and leaves the timer pill its room only then', async () => {
+  const root = createRoot();
+  const rooms = () => root.container.queryAll(node => node.type === 'View' && node.props.style?.height === 52);
+  m.pillRoom = 52; m.bare.mockClear();
+  try {
+    await act(async () => root.render(<RecipeDetailScroll title="Kelaguen" expectHero hero={null}><></></RecipeDetailScroll>));
+    expect(m.bare).not.toHaveBeenCalled();
+    expect(rooms()).toHaveLength(0);
+    // The photo failed: nothing was laid out for it.
+    const hero = root.container.queryAll(node => node.type === 'AnimatedView' && Boolean(node.props.onLayout))[0];
+    await act(async () => hero.props.onLayout({ nativeEvent: { layout: { height: 0 } } }));
+    expect(m.bare).toHaveBeenLastCalledWith(expect.anything(), true);
+    expect(rooms()).toHaveLength(1);
+  } finally { await act(async () => root.unmount()); m.pillRoom = 0; }
+  expect(m.bare).toHaveBeenLastCalledWith(expect.anything(), false);
 });

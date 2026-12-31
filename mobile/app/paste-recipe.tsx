@@ -22,6 +22,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button, Chip, Text, useColors } from '@/components/Themed';
 import { fontFamily, fontSize, fontWeight, radius, spacing } from '@/constants/Colors';
+import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import { RecipeVisibilitySelector } from '@/components/RecipeVisibilitySelector';
 import { usePublishingDisclosure } from '@/hooks/usePublishingDisclosure';
 import { CaptureAccountChangedError, saveCaptureOrRecover } from '@/lib/captureSave';
@@ -44,6 +45,7 @@ function PasteRecipeForm() {
   const router = useRouter();
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const pillRoom = useTimerPillRoom();
   const params = useLocalSearchParams<{
     location?: string;
     isPublic?: string;
@@ -191,7 +193,7 @@ function PasteRecipeForm() {
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <ScrollView
-          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xxl }]}
+          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xxl + pillRoom }]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >

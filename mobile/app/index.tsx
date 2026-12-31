@@ -42,6 +42,8 @@ import { getImportStatusPresentation } from '@/lib/importStatusPresentation';
 import { useAsyncExtraction } from '@/contexts/ExtractionContext';
 import { ImportActivityCard, importSourceLabel, importSourceDetail } from '@/components/ImportActivityCard';
 import { spacing, fontSize, fontWeight, layout, radius, fontFamily } from '@/constants/Colors';
+import { useScreenBar } from '@/hooks/useScreenBar';
+import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import type { JobStatus } from '@/types/recipe';
 import { api, type RecipeImageUpload } from '@/lib/api';
 import { consumePendingShareCapture, stagePendingShareCapture } from '@/lib/shareCapture';
@@ -149,6 +151,8 @@ function ExtractScreenContent() {
   const [isSavingSourceDraft, setIsSavingSourceDraft] = useState(false);
   const [selectedImages, setSelectedImages] = useState<RecipeImageUpload[]>([]); // Multi-image support
   const [showImageGallery, setShowImageGallery] = useState(false);
+  const galleryBar = useScreenBar(showImageGallery && selectedImages.length > 0);
+  const pillRoom = useTimerPillRoom();
   const [selectedInboxId, setSelectedInboxId] = useState<string | null>(null);
   useEffect(() => {
     imageImportInFlight.current = false;
@@ -809,7 +813,8 @@ function ExtractScreenContent() {
             disabled={!isSignedIn || !preferences.ready || isLoading || isCheckingDisclosure}
           />
 
-          <RNView style={[styles.galleryBottomBar, { backgroundColor: colors.background, borderTopColor: colors.border }]}>
+          {/* The cook timer pill goes in this gap, never over the choice above it. */}
+          <RNView onLayout={galleryBar.onLayout} style={[styles.galleryBottomBar, { marginTop: pillRoom, backgroundColor: colors.background, borderTopColor: colors.border }]}>
             <Button title={`Import Recipe from ${selectedImages.length} ${selectedImages.length === 1 ? 'Image' : 'Images'}`}
               onPress={extractFromImages} disabled={!isSignedIn || !preferences.ready || isLoading || isCheckingDisclosure} size="lg" />
           </RNView>
@@ -822,7 +827,7 @@ function ExtractScreenContent() {
     <RNView style={[styles.container, { backgroundColor: colors.background }]}>
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         keyboardVerticalOffset={insets.top + 64}>
-        <ScrollView ref={importScroll} contentContainerStyle={[styles.scrollContent, { paddingBottom: spacing.md }]}
+        <ScrollView ref={importScroll} contentContainerStyle={[styles.scrollContent, { paddingBottom: spacing.md + pillRoom }]}
           keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           {!isSignedIn && <SignInBanner message="Sign in to extract recipes" onSignIn={signInToImport} />}
           <RNView onLayout={(event) => { composerTop.current = event.nativeEvent.layout.y; }}

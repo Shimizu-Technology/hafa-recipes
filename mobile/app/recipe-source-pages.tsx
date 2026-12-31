@@ -3,11 +3,13 @@ import { useRecipeQuery as useQuery } from '@/hooks/useRecipeQuery';
 import { useRef, useState } from 'react';
 import { Alert, Image, ScrollView, View, useWindowDimensions } from 'react-native';
 import { Stack, useLocalSearchParams } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button, Text, useColors } from '@/components/Themed';
 import { api } from '@/lib/api';
 import { useCurrentUserIdentity, useRecipe } from '@/hooks/useRecipes';
 import { formatIngredientAmount, spokenQuantity } from '@/lib/quantityPresentation';
+import { useTimerPillRoom } from '@/lib/bottomOverlay';
 
 /** Original pages never enter public recipe data or the image disk cache. */
 export default function RecipeSourcePagesScreen() {
@@ -19,6 +21,8 @@ export default function RecipeSourcePagesScreen() {
   const removePages = api.removeRecipeSourcePages;
   const queryClient = useQueryClient();
   const colors = useColors();
+  const insets = useSafeAreaInsets();
+  const pillRoom = useTimerPillRoom();
   const { width } = useWindowDimensions();
   const [page, setPage] = useState(0);
   const [zoom, setZoom] = useState(1);
@@ -54,7 +58,7 @@ export default function RecipeSourcePagesScreen() {
   const components = recipe?.extracted.components || [];
   return <View style={{ flex: 1, backgroundColor: colors.background }}>
     <Stack.Screen options={{ title: 'Original pages' }} />
-    <ScrollView contentContainerStyle={{ padding: 16, gap: 8 }}>
+    <ScrollView contentContainerStyle={{ padding: 16, gap: 8, paddingBottom: 16 + insets.bottom + pillRoom }}>
       <Text>Private · Only you can open these pages. They are never published.</Text>
       {pages.isError && <><Text>Could not load original pages. Reconnect to view them.</Text><Button title="Retry" onPress={() => { void pages.refetch(); }} /></>}
       {pages.isLoading && <Text>Loading original pages…</Text>}

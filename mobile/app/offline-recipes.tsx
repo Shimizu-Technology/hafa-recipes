@@ -1,7 +1,8 @@
 import { fontFamily, layout } from '@/constants/Colors';
 import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import { useEffect, useState } from 'react';
-import { Alert, ScrollView, TouchableOpacity, View } from 'react-native';
+import { Alert, Platform, ScrollView, TouchableOpacity, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Stack, useRouter } from 'expo-router';
 import { useAuth } from '@clerk/expo';
 import { Button, Text, useColors } from '@/components/Themed';
@@ -11,7 +12,9 @@ export default function OfflineRecipesScreen() {
   const { userId } = useAuth();
   const router = useRouter();
   const colors = useColors();
-  const pillRoom = useTimerPillRoom();
+  // iOS adds the home indicator's room itself; Android doesn't.
+  const insets = useSafeAreaInsets();
+  const pillRoom = useTimerPillRoom() + (Platform.OS === 'android' ? insets.bottom : 0);
   const [error, setError] = useState(false);
   const lease = useOfflineLease(userId);
   const scope = lease ? `${lease.owner}:${lease.generation}` : null;

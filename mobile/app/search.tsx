@@ -4,6 +4,7 @@ import { useIsFocused } from 'expo-router/react-navigation';
 import { useAuth } from '@clerk/expo';
 import { ActivityIndicator, FlatList, Platform, Pressable, View } from 'react-native';
 import type { SearchBarCommands } from 'react-native-screens';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RecipeThumbnail } from '@/components/RecipeThumbnail';
 import { Card, Input, Text, Button, useColors } from '@/components/Themed';
 import { SignInBanner } from '@/components/SignInBanner';
@@ -28,7 +29,9 @@ function rowDetails(row: { id: string; recipe: RecipeListItem }): string {
 
 function LibrarySearch() {
   const colors = useColors();
-  const pillRoom = useTimerPillRoom();
+  // iOS adds the home indicator's room itself; Android doesn't.
+  const insets = useSafeAreaInsets();
+  const pillRoom = useTimerPillRoom() + (Platform.OS === 'android' ? insets.bottom : 0);
   const router = useRouter();
   const active = useIsFocused();
   const { isSignedIn } = useAuth();

@@ -45,6 +45,8 @@ import { formatPublishDisclosure } from '@/lib/recipePublishing';
 import { usePublishingDisclosure } from '@/hooks/usePublishingDisclosure';
 import { invalidateCreatedRecipeQueries } from '@/hooks/useRecipes';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
+import { useScreenBar } from '@/hooks/useScreenBar';
+import { useTimerPillRoom } from '@/lib/bottomOverlay';
 
 interface IngredientInput {
   id: string;
@@ -102,6 +104,9 @@ function ManualRecipeForm() {
   const router = useRouter();
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  // The cook timer pill and toasts sit above the save bar.
+  const bar = useScreenBar();
+  const pillRoom = useTimerPillRoom();
   const queryClient = useQueryClient();
   const { requestPublishing, isCheckingDisclosure, didChoosePrivate } = usePublishingDisclosure();
   
@@ -590,7 +595,7 @@ function ManualRecipeForm() {
         <View style={styles.container}>
           <ScrollView
             showsVerticalScrollIndicator={false}
-            contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + spacing.xl }]}
+            contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + spacing.xl + pillRoom }]}
             keyboardShouldPersistTaps="handled"
           >
             <RecipeDraftNotice draft={draft} />
@@ -872,7 +877,7 @@ function ManualRecipeForm() {
             )}
 
           </ScrollView>
-          <RNView style={{ padding: spacing.md, paddingBottom: insets.bottom + spacing.sm }}>
+          <RNView onLayout={bar.onLayout} style={{ padding: spacing.md, paddingBottom: insets.bottom + spacing.sm }}>
             <RecipeVisibilitySelector compact value={isPublic ? 'public' : 'private'}
               onChange={chooseVisibility}
               disabled={createMutation.isPending || isCheckingDisclosure || isRecoveredIncompleteDraft || defaultPending} />
