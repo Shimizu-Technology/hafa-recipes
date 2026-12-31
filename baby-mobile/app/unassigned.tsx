@@ -40,7 +40,7 @@ export default function Unassigned() {
     {!bootstrap.children.length ? <Empty title="No baby profile yet" body="Add a baby profile first. Then you can choose who each entry is for." />
       : loading && !unassignedCount(entries) ? <Loading label="Finding older entries…" />
       : !unassignedCount(entries) ? (more || historyError ? <Empty title="None found yet" body={historyError ? "Connect and try again to look through older entries." : "Load older entries to keep looking."} />
-        : <Empty title="Every entry has a baby" body="Photos and care entries saved on no baby show up here." />)
+        : <Empty title="Every entry has a baby" body="Photos and logs without a baby show up here." />)
       : !photos.length && !care.length ? <Empty title={filter === "photos" ? "No photos here" : "No care entries here"} body="Choose All to see the rest." />
       : <View style={{ gap: 24 }}>{list("Photos", photos)}{list("Care", care)}</View>}
     {more && <Button secondary title="Load older entries" busy={loading} onPress={loadMore} />}

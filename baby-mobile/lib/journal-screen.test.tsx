@@ -2,9 +2,9 @@ import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const m = vi.hoisted(() => ({ baby: { owner: "me", state: { outbox: [], drafts: {}, selectedChild: null, bootstrap: { generation: 1, children: [] } }, api: {}, sync: async () => undefined, current: () => true } }));
-vi.mock("react-native", () => ({ View: "View" }));
-vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, router: { push: vi.fn(), setParams: vi.fn() }, useFocusEffect: () => undefined, useLocalSearchParams: () => ({}) }));
+const m = vi.hoisted(() => ({ fontScale: 1, baby: { owner: "me", state: { outbox: [], drafts: {}, selectedChild: null, bootstrap: { generation: 1, children: [] } }, api: {}, sync: async () => undefined, current: () => true } }));
+vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: m.fontScale }) }));
+vi.mock("expo-router", () => ({ Stack: { Screen: ({ options }: { options?: { headerRight?: () => React.ReactNode } }) => options?.headerRight?.() ?? null }, router: { push: vi.fn(), setParams: vi.fn() }, useFocusEffect: () => undefined, useLocalSearchParams: () => ({}) }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
 vi.mock("@/lib/models", () => ({ messageFor: String }));
 vi.mock("@/lib/outbox", () => ({ replaceRecord: vi.fn() }));
@@ -19,12 +19,12 @@ vi.mock("@/components/record-row", () => ({ RecordRow: "RecordRow" }));
 vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter", everyBaby: "all" }));
 vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
 vi.mock("@/components/visit-sections", () => ({ LinkQuestions: "LinkQuestions" }));
-vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", headerActions: () => ({}) }));
+vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", HeaderIconButton: "HeaderIconButton", headerActions: (element: unknown) => ({ headerRight: () => element }) }));
 import { router } from "expo-router";
 import { JournalContent } from "../app/journal";
 
 let renderer: ReactTestRenderer | undefined;
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); });
+beforeEach(() => { m.fontScale = 1; vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 it("switching chips moves nothing above the chips she tapped, and the sync line keeps its room (UI-07)", async () => {
@@ -65,4 +65,17 @@ it("lists a half-typed question once its visit is gone, and takes the dead link 
     expect(baby.state.drafts[slot]).toMatchObject({ body: "Is this rash ok?", data: { event_id: null } });
     expect(router.push).toHaveBeenLastCalledWith({ pathname: "/edit", params: { draft: slot, kind: "question" } });
   } finally { m.baby = original; }
+});
+
+it("puts Help beside Write in Journal's header, folding Write to an icon at large text", async () => {
+  await act(async () => { renderer = create(<JournalContent />); });
+  const care = () => renderer!.root.findAll((n) => String(n.type) === "CareActions");
+  expect(care()).toHaveLength(1);
+  expect(care()[0].props.action.type).toBe("HeaderAction");
+  expect(care()[0].props.action.props.title).toBe("Write");
+  m.fontScale = 2;
+  await act(async () => renderer!.update(<JournalContent key="large" />));
+  expect(care()).toHaveLength(1);
+  expect(care()[0].props.action.type).toBe("HeaderIconButton");
+  expect(care()[0].props.action.props.label).toBe("Write");
 });

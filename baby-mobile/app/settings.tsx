@@ -1,14 +1,14 @@
 import { deviceWorkCount, recoverySummary, widgetTapSummary } from "@/lib/outbox";
 import { useRef, useState } from "react";
 import { Alert, View } from "react-native";
-import { Redirect, router, useLocalSearchParams } from "expo-router";
+import { Redirect, Stack, router, useLocalSearchParams } from "expo-router";
 import Constants from "expo-constants";
 import { useBaby } from "@/lib/context";
 import { messageFor } from "@/lib/models";
 import { Button, Chips, Choice, Copy, Grouped, Row, Screen, sectionHeadingLimit, useColors, useToast } from "@/components/ui";
 import { SettingsGroup } from "@/components/settings-group";
 import { NotificationsRow } from "@/components/notifications-row";
-import { initials } from "@/components/tab-stack";
+import { CareActions, headerActions, initials } from "@/components/tab-stack";
 import { removedWarning, waitingShareCount, useWaitingShareCount } from "@/lib/waiting-shares";
 import { peopleEditable } from "../lib/contacts";
 import { babyDetailLine } from "@/lib/child-setup";
@@ -58,6 +58,7 @@ export default function Settings() {
     addable = canAddBaby(b.state.bootstrap);
   return (
     <Screen title="Settings" back>
+      <Stack.Screen options={headerActions(<CareActions />)} />
       <Grouped>
         {name ? <Row title={name} detail="Your details" {...(letters ? { leading: <InitialsTile text={letters} /> } : { icon: "person-outline" as const })} onPress={() => router.push("/profile")} />
           : <Row title="Add your name" detail={familyOpen(b.state.bootstrap) ? "So your family can see who logged what" : "It puts your initials at the top of the app"} icon="person-add-outline" onPress={() => router.push("/profile")} />}

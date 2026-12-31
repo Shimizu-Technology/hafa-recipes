@@ -416,7 +416,7 @@ function noteLine(row: BabyRecord, timezone: string, letters: number, prepared: 
   const body = clipped(row.body, letters),
     title = row.kind === "journal" || row.kind === "question" ? (repeatsTitle(row) ? "" : row.title.trim()) : row.kind === "spit_up" ? spitUpLabel(row.data) : row.data.label ?? kindWord(row.kind),
     when = time(row.occurred_at) > prepared.getTime() ? `For ${shortDay(recordDay(row.occurred_at, timezone))}` : `${shortDay(recordDay(row.occurred_at, timezone))}, ${clockIn(new Date(row.occurred_at), timezone)}`,
-    colour = row.kind === "diaper" && row.data.color ? ` (colour: ${escape(row.data.color)})` : "",
+    colour = row.kind === "diaper" && row.data.color ? ` (color: ${escape(row.data.color)})` : "",
     texture = row.kind === "diaper" ? diaperTexture(row.data) : row.kind === "spit_up" ? spitUpFlags(row.data) : "",
     from = row.data.provenance === "clinician_instruction" ? " <i>Clinician instruction, labelled by the parent.</i>" : "",
     photos = photosLine(row, from ? "." : body, waiting);

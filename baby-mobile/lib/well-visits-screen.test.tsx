@@ -5,7 +5,8 @@ vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 
 const m = vi.hoisted(() => ({ zone: "Pacific/Guam", hold: undefined as Promise<void> | undefined, careOptions: undefined as unknown, child: {} as unknown, rows: [] as unknown[], logged: [] as { kind: string; title: string; body: string; occurred_at?: string; data: { label: string } }[], toast: vi.fn(), read: vi.fn(), params: {} as { child?: string }, others: [] as unknown[], setParams: vi.fn(), push: vi.fn(), keep: undefined as Promise<void | boolean | "offline"> | undefined, care: undefined as unknown[] | undefined, careRead: true, incomplete: false, spaces: undefined as unknown[] | undefined }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", Pressable: "Pressable", Linking: { openURL: vi.fn(async () => undefined) }, useWindowDimensions: () => ({ fontScale: 1 }) }));
-vi.mock("expo-router", () => ({ router: { push: m.push, setParams: m.setParams }, useLocalSearchParams: () => m.params }));
+vi.mock("expo-router", () => ({ Stack: { Screen: ({ options }: { options?: { headerRight?: () => React.ReactNode } }) => options?.headerRight?.() ?? null }, router: { push: m.push, setParams: m.setParams }, useLocalSearchParams: () => m.params }));
+vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", headerActions: (element: unknown) => ({ headerRight: () => element }) }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => ({ api: { record: m.read }, owner: "mom", latest: () => ({ records: [], outbox: [] }), state: { bootstrap: { children: m.child ? [m.child, ...m.others] : m.others, profile: { timezone: m.zone }, spaces: m.spaces }, selectedChild: null } }) }));
 vi.mock("@/lib/milestones", () => import("./milestones"));
@@ -495,4 +496,9 @@ it("keeps two same-name shots on separate clinic and profile dates across the da
   await mount();
   expect(renderer!.root.findAll(n => String(n.type) === "Row" && n.props.icon === "medkit-outline").map(n => n.props.detail))
     .toEqual(["March 10, 2027 · Checkup", "March 9, 2027"]);
+});
+
+it("puts Help in Well visits' header", async () => {
+  await mount();
+  expect(renderer!.root.findAll((n) => String(n.type) === "CareActions")).toHaveLength(1);
 });

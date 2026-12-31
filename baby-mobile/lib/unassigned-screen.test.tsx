@@ -79,6 +79,12 @@ it("shows it's loading, then offers older pages one at a time", async () => {
   expect(listed()).toEqual(["old-sleep"]);
 });
 
+it("says what shows up here once every entry has a baby", async () => {
+  setup(async () => page([]));
+  await mount();
+  expect(all("Empty")[0].props).toMatchObject({ title: "Every entry has a baby", body: "Photos and logs without a baby show up here." });
+});
+
 it("offline, says only what's on the phone is shown, and offers to try again", async () => {
   const b = setup(async () => { throw new ApiError("You're offline.", 0); });
   b.state = { ...b.state, records: [...newer, { ...old, id: "cached-sleep" }] };
