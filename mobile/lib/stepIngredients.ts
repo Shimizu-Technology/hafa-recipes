@@ -170,6 +170,11 @@ function isThing(tokens: Token[], at: number, listed: Listed, others: Listed[]):
 function leftOutWords(tokens: Token[], ingredients: Listed[]): boolean[] {
   const out = tokens.map(() => false);
   const isListed = (word: string | undefined) => ingredients.some((listed) => listed.all.has(word ?? ''));
+  /** Nothing but listed things up to the next comma or full stop. */
+  const onlyNames = (at: number): boolean => {
+    const { word, breakBefore } = tokens[at] ?? {};
+    return word === undefined || Boolean(breakBefore) || ((isListed(word) || DESCRIBING.has(word)) && onlyNames(at + 1));
+  };
   tokens.forEach(({ word }, i) => {
     const before = tokens[i - 1]?.word;
     const next = tokens[i + 1];
@@ -180,7 +185,7 @@ function leftOutWords(tokens: Token[], ingredients: Listed[]): boolean[] {
       if (/^(add|adding|use|using|include|put)$/.test(next.word)) from = i + 2;
       else if (word !== 'not' || !(next.word === 'the' || (isListed(next.word) && !VERBS.has(next.word) && !DESCRIBING.has(next.word)))
         || DETERMINERS.has(tokens[i + 2]?.word)) return;
-    } else if (word === 'no' ? !isListed(next.word)
+    } else if (word === 'no' ? before === 'until' || !(isListed(next.word) || (DESCRIBING.has(next.word) && isListed(tokens[i + 2]?.word)))
       : !(/^(without|omit|skip|except|excluding|minus)$/.test(word) || (word === 'of' && (before === 'instead' || (before === 'place' && tokens[i - 2]?.word === 'in')))
         || (word === 'than' && before === 'rather') || (word === 'out' && /^(leave|leaving)$/.test(before ?? '')))) return;
     // "Without burning the garlic" still uses it.
@@ -188,8 +193,8 @@ function leftOutWords(tokens: Token[], ingredients: Listed[]): boolean[] {
     for (let at = from; at < tokens.length; at += 1) {
       const { word: said, breakBefore, comma } = tokens[at];
       const then = tokens[at + 1]?.breakBefore ? undefined : tokens[at + 1]?.word;
-      // A comma goes on with the list, unless something else starts: "without butter, the garlic burns".
-      if (at > from && breakBefore && (!comma || DETERMINERS.has(said) || (then && DETERMINERS.has(then)))) break;
+      // A comma goes on with the list, unless something else starts: "without butter, the garlic burns", "skip the salt, butter the pan".
+      if (at > from && breakBefore && (!comma || (DETERMINERS.has(said) && !onlyNames(at + 1)) || (said !== 'and' && said !== 'or' && then && DETERMINERS.has(then)))) break;
       if ((VERBS.has(said) && !VERB_TOO.has(said) && !DESCRIBING.has(said)) || /^(until|till|while|when|if|so|in|into|on|onto|over|with|then|for|from|to|as|at|but|before|after)$/.test(said)) break;
       out[at] = true;
     }

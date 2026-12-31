@@ -220,6 +220,8 @@ describe('ingredientsByStep', () => {
     ['Cook without a lid until the butter is soft.', ['butter']], ['Do not brown the garlic.', ['garlic']],
     ['Serve without parmesan, basil, or garlic.', []], ['Omit the salt, garlic, and butter.', []], ['Do not add salt, garlic, or butter.', []],
     ['Use oil instead of butter, garlic, or basil.', ['oil']], ['Without butter, the garlic will burn.', ['garlic']], ['Skip the salt, butter the pan and add garlic.', ['garlic']],
+    ['Omit the parmesan, basil, and the garlic.', []], ['Serve without the parmesan, the basil, or the garlic.', []], ['Do not add salt, garlic, or the butter.', []],
+    ['Cook in oil with no diced garlic.', ['oil']], ['Stir until no dry salt is left, then add the garlic.', ['salt', 'garlic']],
     ['Do not burn the garlic.', ['garlic']], ["Don't forget the salt.", ['salt']], ['Never overcook the garlic.', ['garlic']],
     ['Add fresh, not dried basil.', ['basil']], ['Use cold, not melted butter.', ['butter']], ['Add the basil but not the salt.', ['basil']], ['Add the basil but not salt.', ['basil']],
     ['Cook until golden; do not salt the garlic.', ['garlic']], ['Cook the garlic until no longer raw, then add butter.', ['garlic', 'butter']],
