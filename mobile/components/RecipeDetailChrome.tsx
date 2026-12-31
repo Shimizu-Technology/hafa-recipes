@@ -136,7 +136,7 @@ export function RecipeDetailFrame({ children }: { children: ReactNode }) {
  * Scroll container for recipe detail. With a hero the photo runs full-bleed under the bar;
  * without one (missing or failed photo) content starts below an opaque bar.
  */
-export function RecipeDetailScroll({ title, hero, expectHero, actions, children, contentContainerStyle, floating }: {
+export function RecipeDetailScroll({ title, hero, expectHero, actions, children, contentContainerStyle, floating, dock }: {
   title: string;
   hero: ReactNode;
   /** Whether a photo is expected, so the first frame doesn't flash an opaque bar. */
@@ -146,12 +146,15 @@ export function RecipeDetailScroll({ title, hero, expectHero, actions, children,
   contentContainerStyle?: StyleProp<ViewStyle>;
   /** Bottom-right floating action (the Ask pill); folds while scrolling down, hidden with the keyboard. */
   floating?: (collapsed: boolean) => ReactNode;
+  /** A bar pinned under the scroll; it leaves while the keyboard is up. */
+  dock?: ReactNode;
 }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const keyboardVisible = useKeyboardVisible();
   const [collapsed, setCollapsed] = useState(false);
+  const [dockHeight, setDockHeight] = useState(0);
   const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState(0);
   const headerHeight = Math.max(insets.top + RECIPE_HEADER_BAR, measuredHeaderHeight);
   const [heroHeight, setHeroHeight] = useState(expectHero ? Math.round(width * 0.75) : 0);
@@ -181,6 +184,7 @@ export function RecipeDetailScroll({ title, hero, expectHero, actions, children,
       {/* First in reading order so VoiceOver reaches Back before the recipe; zIndex keeps it above the scroll. */}
       <RecipeDetailHeader title={title} actions={actions} solid={solid} titleShown={titleShown} onHeightChange={setMeasuredHeaderHeight} />
       <Animated.ScrollView
+        style={styles.scroll}
         onScroll={onScroll}
         scrollEventThrottle={16}
         showsVerticalScrollIndicator={false}
@@ -194,15 +198,17 @@ export function RecipeDetailScroll({ title, hero, expectHero, actions, children,
         </Animated.View>
         {children}
       </Animated.ScrollView>
-      {floating && !keyboardVisible && <View pointerEvents="box-none" style={[styles.floating, { bottom: insets.bottom + 16 }]}>
+      {floating && !keyboardVisible && <View pointerEvents="box-none" style={[styles.floating, { bottom: (dockHeight || insets.bottom) + 16 }]}>
         {floating(collapsed)}
       </View>}
+      {!keyboardVisible && <View onLayout={(event) => setDockHeight(Math.round(event.nativeEvent.layout.height))}>{dock}</View>}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  scroll: { flex: 1 },
   header: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 1, elevation: 3 },
   floating: { position: 'absolute', right: layout.margin, zIndex: 1 },
   hairline: { position: 'absolute', left: 0, right: 0, bottom: 0, height: StyleSheet.hairlineWidth },

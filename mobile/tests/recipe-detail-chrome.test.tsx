@@ -96,3 +96,19 @@ it('floats the Ask pill above the content and hides it with the keyboard', async
     expect(root.container.queryAll(node => node.props.testID === 'pill')).toHaveLength(0);
   } finally { await act(async () => root.unmount()); m.keyboard = false; }
 });
+
+it('keeps the Ask pill above the pinned bar, and hides both with the keyboard', async () => {
+  const root = createRoot();
+  const page = () => <RecipeDetailScroll title="Kelaguen" expectHero hero={null} dock={<View testID="dock" />}
+    floating={() => <View testID="pill" />}><></></RecipeDetailScroll>;
+  const find = (id: string) => root.container.queryAll(node => node.props.testID === id);
+  try {
+    await act(async () => root.render(page()));
+    await act(async () => find('dock')[0].parent!.props.onLayout({ nativeEvent: { layout: { height: 94 } } }));
+    expect(find('pill')[0].parent!.props.style[1].bottom).toBe(94 + 16);
+    m.keyboard = true;
+    await act(async () => root.render(page()));
+    expect(find('dock')).toHaveLength(0);
+    expect(find('pill')).toHaveLength(0);
+  } finally { await act(async () => root.unmount()); m.keyboard = false; }
+});
