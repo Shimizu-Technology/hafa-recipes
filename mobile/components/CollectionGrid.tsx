@@ -2,7 +2,8 @@ import { useContext } from 'react';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Ionicons from '@/components/Icon';
 import { RecipeThumbnail } from '@/components/RecipeThumbnail';
-import { Text, TextScaleContext, useColors } from '@/components/Themed';
+import { EmptyState } from '@/components/EmptyState';
+import { Button, Text, TextScaleContext, useColors } from '@/components/Themed';
 import { fontFamily, layout } from '@/constants/Colors';
 import type { Collection } from '@/types/recipe';
 
@@ -64,18 +65,20 @@ export function NewCollectionTile({ onPress }: { onPress: () => void }) {
   </Pressable>;
 }
 
-/** Two-column collection covers with a "New collection" tile first. */
+/** Two-column collection covers with a "New collection" tile first, or what a collection is for until there is one. */
 export function CollectionGrid({ collections, onOpen, onCreate }: { collections: Collection[]; onOpen: (collection: Collection) => void; onCreate: () => void }) {
-  const colors = useColors();
-  const width = useTileWidth();
+  if (!collections.length) return <EmptyState drawing="collections" title="Keep family recipes together"
+    body="Make a collection for Sunday dinners, fiesta food, or the recipes you grew up with.">
+    <Button title="New collection" onPress={onCreate} style={styles.create} />
+  </EmptyState>;
   return <View style={styles.grid}>
     <NewCollectionTile onPress={onCreate} />
-    {!collections.length && <View style={{ width, justifyContent: 'center' }}><Text style={{ color: colors.textSecondary }}>Keep recipes together, like Sunday dinners or party food.</Text></View>}
     {collections.map(collection => <CollectionCard key={collection.id} collection={collection} onPress={() => onOpen(collection)} />)}
   </View>;
 }
 
 const styles = StyleSheet.create({
+  create: { minWidth: 220 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', columnGap: GAP, rowGap: 24 },
   cover: { width: '100%', aspectRatio: 1, borderRadius: 12, overflow: 'hidden' },
   stack: { gap: 2 },

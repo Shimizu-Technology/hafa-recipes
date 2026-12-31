@@ -1,3 +1,4 @@
+vi.mock('@/components/EmptyState', () => ({ EmptyState: 'EmptyState' }));
 vi.mock('@/hooks/useLibraryOffline', () => ({ useLibraryOffline: () => library.offline }));
 vi.mock('@/components/chrome/Chips', () => ({ Chip: 'StatusChip' }));
 vi.mock('@/components/chrome/SegmentedControl', () => ({ SegmentedControl: 'SegmentedControl' }));
@@ -68,7 +69,7 @@ vi.mock('@/components/Animated', () => ({
 }));
 const library = vi.hoisted(() => ({
   offline: { ids: new Set<string>(), failed: false, disconnected: false },
-  error: null as unknown, push: vi.fn(),
+  error: null as unknown, loaded: true, push: vi.fn(),
   filters: {} as Record<string, unknown>,
   search: [] as RecipeListItem[],
   cached: [] as RecipeListItem[],
@@ -91,8 +92,8 @@ const library = vi.hoisted(() => ({
   refetchRecipes: vi.fn(), refetchSaved: vi.fn(),
 }));
 vi.mock('@/hooks/useRecipes', () => ({
-  useRecipes: (sourceType?: string) => ({ error: library.error, isError: Boolean(library.error), recipes: library.own, total: sourceType ? 10 : library.ownTotal, fetchNextPage: library.moreOwn, hasNextPage: library.hasMoreOwn, isFetchingNextPage: library.fetchingOwn, refetch: library.refetchRecipes, isLoading: library.loading }),
-  useSavedRecipes: () => ({ recipes: library.cached, total: library.savedTotal ?? library.cached.length, fetchNextPage: library.moreSaved, hasNextPage: library.hasMoreSaved, isFetchingNextPage: library.fetchingSaved, refetch: library.refetchSaved }),
+  useRecipes: (sourceType?: string) => ({ error: library.error, isError: Boolean(library.error), isSuccess: library.loaded, recipes: library.own, total: sourceType ? 10 : library.ownTotal, fetchNextPage: library.moreOwn, hasNextPage: library.hasMoreOwn, isFetchingNextPage: library.fetchingOwn, refetch: library.refetchRecipes, isLoading: library.loading }),
+  useSavedRecipes: () => ({ isSuccess: library.loaded, recipes: library.cached, total: library.savedTotal ?? library.cached.length, fetchNextPage: library.moreSaved, hasNextPage: library.hasMoreSaved, isFetchingNextPage: library.fetchingSaved, refetch: library.refetchSaved }),
   useSearchRecipes: (filters: Record<string, unknown>) => {
     library.filters = filters;
     return { recipes: library.search, total: library.searchTotal ?? library.search.length, isSuccess: true,
@@ -449,7 +450,7 @@ describe('Library shown selection', () => {
       await act(async () => header.render(list().props.ListHeaderComponent));
       await act(async () => header.container.queryAll(n => n.type === 'SegmentedControl')[0].props.onChange('collections'));
       expect(list()).toBeUndefined();
-      expect(renderer.container.queryAll(n => n.type === 'CollectionCard' || n.props.accessibilityLabel === 'New collection').length).toBeGreaterThan(0);
+      expect(renderer.container.queryAll(n => n.type === 'EmptyState').length).toBeGreaterThan(0);
       await act(async () => renderer.container.queryAll(n => n.props.accessibilityLabel === 'Select recipes')[0].props.onPress());
       expect(list()).toBeDefined();
       await act(async () => header.render(list().props.ListHeaderComponent));
@@ -570,7 +571,7 @@ describe('Library collection recovery', () => {
       expect(renderer.container.queryAll(instance =>
         instance.props.children === 'Create your first collection to organize recipes',
       )).toHaveLength(0);
-      const create = renderer.container.queryAll(instance => instance.props.accessibilityLabel === 'New collection')[0];
+      const create = renderer.container.queryAll(instance => instance.type === 'Button' && instance.props.title === 'New collection')[0];
       await act(async () => { create.props.onPress(); });
       expect(renderer.container.queryAll(instance => instance.type === 'CreateCollectionModal')[0].props.visible).toBe(true);
     } finally { await act(async () => renderer.unmount()); }
@@ -620,7 +621,40 @@ describe('Library collection recovery', () => {
 
 
 describe('Library browse controls', () => {
+  it('invites a first recipe only once the library has loaded and is empty, with nothing to search yet', async () => {
+    library.cached = []; library.own = [];
+    const show = async () => {
+      const renderer = createRoot(); const empty = createRoot();
+      await act(async () => renderer.render(<HistoryScreen />));
+      const list = renderer.container.queryAll(n => n.type === 'FlatList')[0];
+      await act(async () => empty.render(React.createElement(list.props.ListEmptyComponent)));
+      return { empty, searchRows: list.queryAll(n => n.type === 'SearchRow').length, end: () => act(async () => { empty.unmount(); renderer.unmount(); }) };
+    };
+    const loaded = await show();
+    try {
+      expect(loaded.searchRows).toBe(0);
+      expect(loaded.empty.container.queryAll(n => n.type === 'EmptyState')[0].props).toMatchObject({ title: 'Start with a family recipe' });
+      library.push.mockReset();
+      for (const title of ['Write a recipe', 'Import one']) await act(async () => loaded.empty.container.queryAll(n => n.type === 'Button' && n.props.title === title)[0].props.onPress());
+      expect(library.push.mock.calls).toEqual([['/add-recipe'], ['/']]);
+    } finally { await loaded.end(); }
+
+    // No connection and nothing kept: the recipes exist, so don't say there are none.
+    library.loaded = false;
+    const waiting = await show();
+    try {
+      expect(waiting.searchRows).toBe(1);
+      expect(waiting.empty.container.queryAll(n => n.type === 'EmptyState')).toHaveLength(0);
+      expect(waiting.empty.container.queryAll(n => n.props.children === 'Couldn’t load your recipes')).toHaveLength(1);
+    } finally { await waiting.end(); library.loaded = true; }
+
+    library.signedIn = false;
+    const guest = await show();
+    try { expect(guest.empty.container.queryAll(n => ['EmptyState', 'Button', 'TouchableOpacity'].includes(String(n.type)))).toHaveLength(0); } finally { await guest.end(); library.signedIn = true; }
+  });
+
   it('searches the library in place and opens the existing filter sheet from the filter button', async () => {
+    library.cached = [recipe('ready')];
     const renderer = createRoot();
     const header = createRoot();
     try {

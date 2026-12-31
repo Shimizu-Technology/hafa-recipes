@@ -28,6 +28,7 @@ function host(name: string) {
     React.createElement(name, props, props.children as React.ReactNode);
 }
 
+vi.mock('@/components/EmptyState', () => ({ EmptyState: 'EmptyState' }));
 vi.mock('react-native', () => ({
   ActivityIndicator: host('ActivityIndicator'),
   Alert: { alert: (...args: unknown[]) => mocks.alert(...args) },

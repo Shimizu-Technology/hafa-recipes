@@ -16,7 +16,8 @@ import FilterBottomSheet, { FilterState, OwnershipFilter, SourceFilter, TimeFilt
 import { RECIPE_GRID_GAP, RecipeGridCardFrame, } from '@/components/RecipeGridCardFrame';
 import { SignInBanner } from '@/components/SignInBanner';
 import { SkeletonRecipeList } from '@/components/Skeleton';
-import { Text, useColors, View } from '@/components/Themed';
+import { Button, Text, useColors, View } from '@/components/Themed';
+import { EmptyState } from '@/components/EmptyState';
 import { fontFamily, fontSize, fontWeight, layout, radius, spacing } from '@/constants/Colors';
 import { filterRecipesLocally, SearchFilters, usePopularTags, useRecipes, useSavedRecipes, useSearchRecipes, } from '@/hooks/useRecipes';
 import { getRecipeSourcePresentation } from '@/lib/recipeSource';
@@ -170,6 +171,7 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
     recipes,
     isLoading: isLoadingRecipes,
     isError: isRecipesError,
+    isSuccess: recipesLoaded,
     error: recipesError,
     refetch: refetchRecipes,
     fetchNextPage: fetchNextRecipes,
@@ -207,6 +209,7 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
     total: savedTotal,
     isLoading: isLoadingSaved,
     isError: isSavedRecipesError,
+    isSuccess: savedLoaded,
     error: savedRecipesError,
     refetch: refetchSaved,
     fetchNextPage: fetchNextSaved,
@@ -506,29 +509,37 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
     setSelectedTags([]); setOwnershipFilter('all'); setDisplayCount(ITEMS_PER_PAGE);
   };
 
-  const ListEmpty = () => seekingNeedsCheck ? (
+  // Their own library has loaded and holds nothing, so there is nothing to search either.
+  const nothingYet = Boolean(isSignedIn) && !filteredEmpty && !hasPrimaryLoadError && recipesLoaded && savedLoaded && !recipes?.length && !savedRecipes?.length;
+  // Still nothing to show and no answer either, as with no connection: that isn't an empty library.
+  const couldntLoad = hasPrimaryLoadError || (!filteredEmpty && !nothingYet);
+
+  const ListEmpty = () => !isSignedIn ? null : seekingNeedsCheck ? (
     <RNView style={styles.emptyContainer}>
       <ActivityIndicator accessibilityLabel="Looking for recipes needing a check" color={colors.actionText} />
       <Text style={{ color: colors.textSecondary }}>Looking for recipes needing a check…</Text>
     </RNView>
+  ) : nothingYet ? (
+    <EmptyState title="Start with a family recipe" body="Write down the one everyone asks for, or save one from a video, website or photo.">
+      <Button title="Write a recipe" onPress={() => router.push('/add-recipe')} style={styles.emptyWrite} />
+      <Button title="Import one" variant="ghost" onPress={() => router.push('/')} />
+    </EmptyState>
   ) : (
     <RNView style={styles.emptyContainer}>
       <Text style={[styles.emptyTitle, { color: colors.text }]}>
-        {hasPrimaryLoadError ? 'Couldn’t load your recipes' : filteredEmpty ? 'No recipes match' : 'No recipes yet'}
+        {couldntLoad ? 'Couldn’t load your recipes' : 'No recipes match'}
       </Text>
       <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
-        {hasPrimaryLoadError
-          ? 'Your recipes are still safe. Check your connection and try again.'
-          : filteredEmpty ? 'Try another search or clear your filters.' : 'Start building your recipe collection!'}
+        {couldntLoad ? 'Your recipes are still safe. Check your connection and try again.' : 'Try another search or clear your filters.'}
       </Text>
       <TouchableOpacity
         accessibilityRole="button"
         style={[styles.emptyButton, { backgroundColor: colors.tint }]}
-        onPress={hasPrimaryLoadError ? handleRefreshAll : filteredEmpty ? clearSearchAndFilters : () => router.push('/')}
+        onPress={couldntLoad ? handleRefreshAll : clearSearchAndFilters}
         activeOpacity={0.8}
       >
-        <Ionicons name={hasPrimaryLoadError ? 'refresh-outline' : filteredEmpty ? 'close-circle-outline' : 'add-circle-outline'} size={20} color={colors.onTint} />
-        <Text style={[styles.emptyButtonText, { color: colors.onTint }]}>{hasPrimaryLoadError ? 'Try Again' : filteredEmpty ? 'Clear search and filters' : 'Add Your First Recipe'}</Text>
+        <Ionicons name={couldntLoad ? 'refresh-outline' : 'close-circle-outline'} size={20} color={colors.onTint} />
+        <Text style={[styles.emptyButtonText, { color: colors.onTint }]}>{couldntLoad ? 'Try Again' : 'Clear search and filters'}</Text>
       </TouchableOpacity>
       {disconnected && offline.ids.size > 0 && <TouchableOpacity accessibilityRole="button" onPress={() => router.push('/offline-recipes')} style={styles.emptySecondary}>
         <Text style={[styles.emptyButtonText, { color: colors.actionText }]}>{`Open offline recipes · ${offline.ids.size}`}</Text>
@@ -643,8 +654,8 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
           columnWrapperStyle={isGrid && !largeText ? styles.gridRow : undefined}
           ListHeaderComponent={<>
             {librarySwitch}
-            {/* Signed out there is nothing to search yet. */}
-            {isSignedIn && !isSelectionMode && <SearchRow>
+            {/* Signed out, or before the first recipe, there is nothing to search yet. */}
+            {isSignedIn && !isSelectionMode && !nothingYet && <SearchRow>
               <SearchField value={searchQuery} onChangeText={text => { setSearchQuery(text); setDisplayCount(ITEMS_PER_PAGE); }} placeholder="Search your recipes" />
               <FilterButton count={activeFilterCount} onPress={() => setShowFilterModal(true)} />
             </SearchRow>}
@@ -774,6 +785,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.xl,
     borderRadius: radius.lg,
   },
+  emptyWrite: { minWidth: 220 },
   emptySecondary: { minHeight: 44, justifyContent: 'center', marginTop: spacing.sm },
   emptyButtonText: {
     fontSize: fontSize.md,

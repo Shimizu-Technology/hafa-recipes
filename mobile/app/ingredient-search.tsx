@@ -19,6 +19,7 @@ import Ionicons from '@/components/Icon';
 import { useAuth } from '@clerk/expo';
 
 import { View, Text, useColors } from '@/components/Themed';
+import { EmptyState } from '@/components/EmptyState';
 import { useSearchByIngredients } from '@/hooks/useRecipes';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 import { useTimerPillRoom } from '@/lib/bottomOverlay';
@@ -186,18 +187,8 @@ function IngredientSearchScreenContent() {
 
     if (queryIngredients.length === 0) {
       return (
-        <View style={styles.emptyContainer}>
-          <Ionicons name="nutrition-outline" size={64} color={colors.textMuted} />
-          <Text style={[styles.emptyTitle, { color: colors.text }]}>
-            What's in your kitchen?
-          </Text>
-          <Text style={[styles.emptyText, { color: colors.textMuted }]}>
-            Paste or add what you have, and we’ll show what’s ready and what only needs a few extras.
-          </Text>
-          <Text style={[styles.exampleText, { color: colors.textMuted }]}>
-            Separate ingredients with commas or new lines.
-          </Text>
-        </View>
+        <EmptyState drawing="make" tight={showEditor} title="What’s in your kitchen?"
+          body="Add what you have. We’ll show what’s ready to cook and what needs a few extras." />
       );
     }
     
@@ -212,7 +203,7 @@ function IngredientSearchScreenContent() {
         </Text>
       </View>
     );
-  }, [isLoading, isFetching, queryIngredients.length, colors]);
+  }, [isLoading, isFetching, queryIngredients.length, showEditor, colors]);
 
   return (
     <>
@@ -713,11 +704,6 @@ const styles = StyleSheet.create({
     fontSize: fontSize.md,
     textAlign: 'center',
     lineHeight: 22,
-  },
-  exampleText: {
-    fontSize: fontSize.sm,
-    marginTop: spacing.md,
-    fontStyle: 'italic',
   },
   retryButton: {
     flexDirection: 'row',
