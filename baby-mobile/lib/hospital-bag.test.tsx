@@ -30,6 +30,7 @@ describe("the list", () => {
     expect(items.every((item) => !item.done && item.id.length <= 80 && item.label.length <= 500)).toBe(true);
     expect(grouped(bag()).map((section) => section.title)).toEqual(bagSections.map((section) => section.title));
     expect(items.find((item) => item.id === "bag:baby:car-seat")?.label).toBe("Rear-facing car seat, installed before the day");
+    expect(items.find((item) => item.id === "bag:mom:pillow")?.label).toBe("Own pillow, in a colored pillowcase");
   });
   it("is found among her lists, newest first, and nothing else is", () => {
     const other = { ...bag({ id: "evening", title: "Evening routine" }), data: { routine_type: "checklist", items: [{ id: "x", label: "Bath", done: false }] } } as BabyRecord;

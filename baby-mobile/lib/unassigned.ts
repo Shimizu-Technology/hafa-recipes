@@ -86,7 +86,7 @@ export function unassignedEntries(bootstrap: Bootstrap | null | undefined, recor
 
 export const unassignedCount = (entries: UnassignedEntries) => entries.photos.length + entries.care.length;
 /** Settings' line for the row that opens it. */
-export const unassignedLine = (count: number) => !count ? "Older photos and care on no baby" : count === 1 ? "1 entry to choose a baby for" : `${count} entries to choose a baby for`;
+export const unassignedLine = (count: number) => !count ? "Older photos and logs without a baby" : count === 1 ? "1 entry to choose a baby for" : `${count} entries to choose a baby for`;
 
 /** Whether this save gives a baby to an entry saved on none, which asks first. Taking a baby off, or changing it, doesn't. */
 export const assigning = (saved: Pick<BabyRecord, "child_id"> | undefined, child: string | null | undefined) => !!saved && !saved.child_id && !!child;

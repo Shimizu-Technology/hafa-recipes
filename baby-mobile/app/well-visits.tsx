@@ -2,7 +2,7 @@ import { HealthNote } from "../components/health-note";
 import { bodyLimit, overBy, tooLongWords } from "../lib/text-limits";
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
-import { router, useLocalSearchParams } from "expo-router";
+import { Stack, router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { acceptableDay, dayOfRecord, milestoneInstant, milestones } from "@/lib/milestones";
 import { growthWords } from "../lib/care-format";
@@ -27,6 +27,7 @@ import { MedicalSource } from "@/components/medical-source";
 import { Sheet, SheetProblem } from "@/components/sheet";
 import { useMinuteClock } from "@/components/care-glance";
 import { useAddVisit } from "@/components/add-visit";
+import { CareActions, headerActions } from "@/components/tab-stack";
 
 const dayName = (key: string) => keyDate(key).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" });
 
@@ -37,6 +38,7 @@ const dayName = (key: string) => keyDate(key).toLocaleDateString(undefined, { mo
 export default function WellVisits() {
   const b = useBaby(), { child } = useLocalSearchParams<{ child?: string }>();
   if (child && !b.state.bootstrap!.children.some(one => one.id === child)) return <Screen title="Well visits & shots" back>
+    <Stack.Screen options={headerActions(<CareActions />)} />
     <Notice>That baby’s profile is no longer available.</Notice>
     <Button secondary title="Open Well visits & shots" onPress={() => router.setParams({ child: undefined })} />
   </Screen>;
@@ -150,6 +152,7 @@ function VisitHistory() {
     })()}
   </View>;
   return <Screen title="Well visits & shots" subtitle={child?.name} back>
+    <Stack.Screen options={headerActions(<CareActions />)} />
     <ChildFilter only={childId ?? undefined} onChoose={params.child ? (id) => router.setParams({ child: id || undefined }) : undefined} />
     {/* As Tracker has it, so the page for a visit is a tap from its history. */}
     {!!child && <QuietRow title="Doctor summary" detail="One page to bring to an appointment" onPress={() => router.push({ pathname: "/doctor-summary", params: { child: child.id } })} />}

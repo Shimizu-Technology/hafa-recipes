@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useState } from "react";
 import { Redirect, Stack, router, useLocalSearchParams } from "expo-router";
-import { View } from "react-native";
+import { View, useWindowDimensions } from "react-native";
 import { useBaby } from "@/lib/context";
 import { messageFor } from "@/lib/models";
 import { useHistoryPage } from "../lib/use-history-page";
@@ -16,7 +16,7 @@ import { RecordRow } from "@/components/record-row";
 import { ChildFilter, everyBaby } from "@/components/child-filter";
 import { SyncStatus } from "@/components/sync-status";
 import { LinkQuestions } from "@/components/visit-sections";
-import { headerActions } from "@/components/tab-stack";
+import { CareActions, HeaderIconButton, headerActions } from "@/components/tab-stack";
 import { careFilters } from "../lib/use-open-journal";
 import { keepSearch, pruneSearches, searchScope, typedSearch } from "../lib/journal-search";
 /** Journal is her writing only (D5). Care logs are their own page, in Tracker. */
@@ -26,6 +26,7 @@ export function JournalContent() {
   // A child's home opens it on that child (#1206). One whose profile has gone, or who this account no longer sees, isn't guessed at.
   if (params.child && params.child !== everyBaby && !b.state.bootstrap?.children.some((one) => one.id === params.child)) {
     return <Screen title="Journal" back>
+      <Stack.Screen options={headerActions(<CareActions />)} />
       <Notice>That baby’s profile is no longer available. Open Journal to see the entries you can still read.</Notice>
       <Button secondary title="Open Journal" onPress={() => router.replace({ pathname: "/journal", params: params.filter ? { filter: params.filter } : {} })} />
     </Screen>;
@@ -68,16 +69,17 @@ function AvailableJournal({ scoped }: { scoped?: string | null }) {
       router.push({ pathname: "/edit", params: { draft, kind } });
     } catch (e) { toast(messageFor(e)); }
   }
-  const write = <HeaderAction title="Write" onPress={() => router.push({ pathname: "/edit", params: { ...writing() } })} />;
+  const large = useWindowDimensions().fontScale >= 1.5,
+    openWrite = () => router.push({ pathname: "/edit", params: { ...writing() } }),
+    // A pushed screen has no tab bar, so Add isn't there to write from; fold to a circle at large text beside Help.
+    write = large ? <HeaderIconButton icon="create-outline" label="Write" onPress={openWrite} /> : <HeaderAction title="Write" onPress={openWrite} />;
   return (
     <Screen
       title="Journal"
       onRefresh={refresh}
       back
-      // A pushed screen has no tab bar, so Add isn't there to write from.
-      action={write}
     >
-      <Stack.Screen options={headerActions(write)} />
+      <Stack.Screen options={headerActions(<CareActions action={write} />)} />
       <HeaderSearch value={q} onChange={setQ} placeholder="Search notes and questions" />
       <SyncStatus reserve />
       <ChildFilter scroll chosen={shown} onChoose={scoped !== undefined ? (id) => router.setParams({ child: id || everyBaby }) : undefined} />

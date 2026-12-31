@@ -8,7 +8,8 @@ const m = vi.hoisted(() => ({ rows: [] as unknown[], child: {} as unknown, logge
 vi.mock("react-native", () => ({ View: "View", Text: "Text", Pressable: "Pressable", Modal: "Modal", Platform: { OS: "ios" }, Linking: { openURL: vi.fn(async () => undefined) }, useColorScheme: () => "light", useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("@react-native-community/datetimepicker", () => ({ default: "DateTimePicker" }));
 vi.mock("@/components/detail-chrome", () => ({ ActionSheet: "ActionSheet" }));
-vi.mock("expo-router", () => ({ router: { push: m.push, setParams: m.setParams }, useLocalSearchParams: () => m.params }));
+vi.mock("expo-router", () => ({ Stack: { Screen: ({ options }: { options?: { headerRight?: () => React.ReactNode } }) => options?.headerRight?.() ?? null }, router: { push: m.push, setParams: m.setParams }, useLocalSearchParams: () => m.params }));
+vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", headerActions: (element: unknown) => ({ headerRight: () => element }) }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: { children: [m.child, ...m.others], profile: { timezone: "Pacific/Guam" }, spaces: m.spaces }, selectedChild: null } }) }));
 vi.mock("@/lib/milestones", () => import("./milestones"));
@@ -323,4 +324,9 @@ it("opens the baby a page names, whoever Today shows, and keeps a switch to this
   expect(filter.props.only).toBe("twin");
   await act(async () => filter.props.onChoose("kid"));
   expect(m.setParams).toHaveBeenCalledWith({ child: "kid" });
+});
+
+it("puts Help in Milestones' header", async () => {
+  await mount();
+  expect(renderer!.root.findAll((n) => String(n.type) === "CareActions")).toHaveLength(1);
 });

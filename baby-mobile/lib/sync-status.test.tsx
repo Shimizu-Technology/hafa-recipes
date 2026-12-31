@@ -133,3 +133,18 @@ it("on Today, keeps the quiet line's room at the end of the date, and says it th
   await act(async () => view.update(<SyncMark />));
   expect(room()).toEqual(["Not sent yet", "Offline"]);
 });
+
+it("gives SyncMark a 44×44 touch and accessibility frame without growing the date row or exposing sync-mark", async () => {
+  await render({ push: true });
+  await act(async () => view.update(<SyncMark />));
+  const wrapper = view.root.findAll((n) => String(n.type) === "View")[0];
+  // No testID on the wrapper, so iOS never exposes "sync-mark" in the accessibility tree.
+  expect(wrapper.props.testID).toBeUndefined();
+  // Negative vertical margin cancels the 44pt minHeight back down to the 19pt date line height.
+  expect(wrapper.props.style.minHeight).toBeGreaterThanOrEqual(44);
+  expect(wrapper.props.style.minHeight + 2 * (wrapper.props.style.marginVertical ?? 0)).toBeLessThanOrEqual(19);
+  const button = view.root.findAll((n) => String(n.type) === "PressTarget")[0];
+  expect(button.props.style).toMatchObject({ position: "absolute", top: 0, right: 0, bottom: 0 });
+  expect(button.props.style.minHeight).toBeGreaterThanOrEqual(44);
+  expect(button.props.style.minWidth).toBeGreaterThanOrEqual(44);
+});
