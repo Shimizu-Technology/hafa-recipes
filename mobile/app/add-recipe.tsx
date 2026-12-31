@@ -884,18 +884,15 @@ function ManualRecipeForm() {
             <TouchableOpacity
               onPress={handleSubmit}
               disabled={createMutation.isPending || defaultPending}
-              style={styles.saveButton}
+              style={[styles.saveButton, { backgroundColor: colors.tint }]}
               accessibilityRole="button"
               accessibilityLabel={createMutation.isPending ? 'Saving recipe' : undefined}
               accessibilityState={{ disabled: createMutation.isPending || defaultPending, busy: createMutation.isPending }}
             >
-              {createMutation.isPending ? (
-                <ActivityIndicator size="small" color={colors.actionText} />
-              ) : (
-                <Text style={[styles.saveButtonText, { color: colors.actionText }]}>
-                  {isRecoveredIncompleteDraft ? 'Save draft' : (isPublic ? 'Publish' : 'Save private')}
-                </Text>
-              )}
+              <Text style={[styles.saveButtonText, { color: colors.onTint }, createMutation.isPending && styles.aiButtonHidden]}>
+                {isRecoveredIncompleteDraft ? 'Save draft' : (isPublic ? 'Publish' : 'Save private')}
+              </Text>
+              {createMutation.isPending && <ActivityIndicator style={styles.aiButtonSpinner} size="small" color={colors.onTint} />}
             </TouchableOpacity>
           </RNView>
         </View>
@@ -926,12 +923,14 @@ const styles = StyleSheet.create({
   scrollContent: {
     padding: spacing.lg,
   },
-  // A fixed height, so the spinner that replaces the label while saving doesn't shrink the bar (UI-07).
+  // The label stays laid out under the spinner, so the bar keeps its size while saving at any text size (UI-07).
   saveButton: {
-    minHeight: 44,
+    minHeight: 50,
+    borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.sm,
   },
   saveButtonText: {
     fontSize: fontSize.md,

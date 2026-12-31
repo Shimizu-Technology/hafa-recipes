@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
   .IS_REACT_ACT_ENVIRONMENT = true;
 
 vi.mock('react-native', () => ({
+  Platform: { OS: 'ios' },
   Modal: 'Modal',
   ScrollView: 'ScrollView',
   StyleSheet: { create: (styles: unknown) => styles },

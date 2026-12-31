@@ -11,6 +11,7 @@ import {
   View as RNView,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSheetTop } from '@/hooks/useSheetTop';
 import Ionicons from '@/components/Icon';
 import { inflectUnit, joinAmountAndUnit, spokenQuantity } from '@/lib/quantityPresentation';
 
@@ -51,6 +52,7 @@ export default function AddIngredientsModal({
 }: AddIngredientsModalProps) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const sheetTop = useSheetTop();
   
   // Track which ingredients are selected (all selected by default)
   const [selected, setSelected] = useState<Set<number>>(new Set());
@@ -119,7 +121,7 @@ export default function AddIngredientsModal({
       presentationStyle="pageSheet"
       onRequestClose={onClose}
     >
-      <View style={[styles.container, { paddingTop: insets.top }]}>
+      <View style={[styles.container, { paddingTop: sheetTop }]}>
         {/* Header */}
         <RNView style={[styles.header, { borderBottomColor: colors.hairline }]}>
           <TouchableOpacity accessibilityRole="button" onPress={onClose} style={styles.headerButton}>

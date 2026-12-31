@@ -1,6 +1,7 @@
 import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, View as RNView } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import { useAuth } from '@clerk/expo';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@/components/Icon';
 
@@ -22,6 +23,7 @@ export default function SharingLinksScreen() {
   const router = useRouter();
   const { isSignedIn } = useAuth();
   const links = useActiveRecipeLinks(!!isSignedIn);
+  const { isPullRefreshing, onPullRefresh } = usePullToRefresh(links.refetch);
   const revoke = useRevokeRecipeLink();
   const header = <Stack.Screen options={{ title: 'Sharing links' }} />;
 
@@ -50,7 +52,7 @@ export default function SharingLinksScreen() {
   return (
     <ScrollView style={{ backgroundColor: colors.groupedBackground }}
       contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xl + pillRoom }]}
-      refreshControl={<RefreshControl refreshing={links.isRefetching} onRefresh={() => void links.refetch()} />}>
+      refreshControl={<RefreshControl refreshing={isPullRefreshing} onRefresh={onPullRefresh} />}>
       {header}
       <Text style={[styles.intro, { color: colors.textSecondary }]}>
         Recipes you’ve sent with a private link. Anyone with one of these links can open the recipe until you turn the link off.

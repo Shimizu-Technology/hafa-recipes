@@ -343,6 +343,8 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
     await handleRefreshAll();
   }, [handleRefreshAll]);
   const { isPullRefreshing, onPullRefresh } = usePullToRefresh(refreshLibrary);
+  // Only a pull shows the spinner: opening Collections refetches too, and the spinner's room dropped the page about 60 points.
+  const collectionsPull = usePullToRefresh(collections.refetch);
 
   const handleLoadMore = () => {
     if (hasMoreLocal) {
@@ -613,7 +615,7 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
         <ScrollView ref={collectionsRef} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.listContent, { paddingBottom: endPadding }]}
           {...tabScroll}
           onScroll={onAskPillScroll} scrollEventThrottle={32}
-          refreshControl={<RefreshControl refreshing={collections.isRefetching} onRefresh={() => { void collections.refetch(); }} tintColor={colors.tint} />}>
+          refreshControl={<RefreshControl refreshing={collectionsPull.isPullRefreshing} onRefresh={collectionsPull.onPullRefresh} tintColor={colors.tint} />}>
           {librarySwitch}
           {collections.isLoading && <ActivityIndicator accessibilityLabel="Loading collections" color={colors.tint} style={{ marginVertical: 24 }} />}
           {collections.isError && <RNView accessibilityRole="alert" style={{ gap: 8, marginBottom: 16 }}>

@@ -11,6 +11,7 @@ import {
   View as RNView,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSheetTop } from '@/hooks/useSheetTop';
 import Ionicons from '@/components/Icon';
 
 import { Text, View, useColors } from '@/components/Themed';
@@ -75,6 +76,7 @@ export function RecipeOrganizer({
 }: RecipeOrganizerProps) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const sheetTop = useSheetTop();
   const [activePanel, setActivePanel] = useState<OrganizerPanel | null>(null);
   const [isEditingNote, setIsEditingNote] = useState(false);
   const [isSubmittingNote, setIsSubmittingNote] = useState(false);
@@ -161,7 +163,7 @@ export function RecipeOrganizer({
         allowSwipeDismissal={!isNoteSaveInFlight}
         onRequestClose={closeSheet}
       >
-        <View style={[styles.sheet, { paddingTop: insets.top }]}>
+        <View style={[styles.sheet, { paddingTop: sheetTop }]}>
           <RNView style={[styles.sheetHeader, { borderBottomColor: colors.border }]}>
             <RNView style={styles.sheetHeadingCopy}>
               <Text style={[styles.sheetTitle, { color: colors.text }]}>

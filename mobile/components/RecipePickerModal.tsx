@@ -20,6 +20,7 @@ import {
   ScrollView,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSheetTop } from '@/hooks/useSheetTop';
 import Ionicons from '@/components/Icon';
 
 import { View, Text, Chip, useColors } from '@/components/Themed';
@@ -104,6 +105,7 @@ export default function RecipePickerModal({
   title = 'Select Recipe',
 }: RecipePickerModalProps) {
   const insets = useSafeAreaInsets();
+  const sheetTop = useSheetTop();
   const colors = useColors();
   const [search, setSearch] = useState('');
   const [activeTab, setActiveTab] = useState<TabType>('all');
@@ -175,7 +177,7 @@ export default function RecipePickerModal({
         <RNView
           style={[
             styles.header,
-            { borderBottomColor: colors.border, paddingTop: insets.top > 0 ? insets.top : spacing.md },
+            { borderBottomColor: colors.border, paddingTop: sheetTop || spacing.md },
           ]}
         >
           <RNView style={styles.headerRow}>

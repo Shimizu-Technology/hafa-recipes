@@ -474,6 +474,11 @@ describe('AddRecipeScreen accessibility', () => {
     expect(save.props.accessibilityRole).toBe('button');
     expect(save.props.disabled).toBe(true);
     expect(save.props.accessibilityState).toEqual({ disabled: true, busy: true });
+    // The label stays laid out (hidden) under the spinner, so the button keeps its height at any text size (UI-07).
+    const label = save.findAllByType('ThemedText' as unknown as React.ComponentType)[0];
+    expect(label.props.children).toBe('Save private');
+    expect(label.props.style).toContainEqual({ opacity: 0 });
+    expect(save.findAllByType('ActivityIndicator' as unknown as React.ComponentType)).toHaveLength(1);
   });
 });
 
