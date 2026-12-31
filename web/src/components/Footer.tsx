@@ -34,7 +34,6 @@ export default function Footer() {
               <a href="https://apps.apple.com/us/app/recipe-extractor-gu/id6755892896" target="_blank" rel="noopener noreferrer">
                 App Store
               </a>
-              <span>Android is coming soon</span>
             </div>
           </div>
         </div>

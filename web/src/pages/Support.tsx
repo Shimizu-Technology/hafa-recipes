@@ -31,12 +31,20 @@ export default function Support() {
 
         <h3>How does the recipe extraction work?</h3>
         <p>
-          Our AI analyzes the audio and visual content of cooking videos to identify ingredients, steps, cooking times, and more. The extracted recipe is then formatted into a clean, easy-to-follow format.
+          Paste a link to a cooking video or recipe website, and our AI pulls out the ingredients, steps, and cooking times. For videos, it uses the caption, the audio, and what's shown on screen.
+        </p>
+        <p>
+          You can also paste recipe text, scan photos or screenshots, or write a recipe yourself. AI can make mistakes, so check the amounts and steps before you cook.
         </p>
 
         <h3>Can I extract recipes from photos?</h3>
         <p>
           Yes! You can scan handwritten or printed recipe cards using your camera. We support multi-page recipes with up to 10 images.
+        </p>
+
+        <h3>Who can see my recipes?</h3>
+        <p>
+          New recipes start public, so other people can find them in Discover with credit to you and the original source. You can make any recipe private, or change the default in the app under Settings, "New recipes start as."
         </p>
 
         <h3>Is my data secure?</h3>
@@ -46,7 +54,7 @@ export default function Support() {
 
         <h3>Can I use the app offline?</h3>
         <p>
-          Recipe extraction and account sync require an internet connection. Grocery lists support offline use and sync automatically when your connection returns.
+          Yes, for recipes and groceries. When you're signed in, recipes from your library that you opened recently stay on your phone, and you can mark others to keep offline. Your grocery list works offline and syncs when you reconnect. Importing a recipe needs an internet connection.
         </p>
 
         <h3>How do I delete my account?</h3>
@@ -56,7 +64,12 @@ export default function Support() {
 
         <h3>Is there an Android version?</h3>
         <p>
-          Android is coming soon! We're working on bringing Håfa Recipes to the Google Play Store.
+          No. Håfa Recipes is available on iPhone and iPad.
+        </p>
+
+        <h3>Does Håfa Recipes cost anything?</h3>
+        <p>
+          No, Håfa Recipes is free.
         </p>
 
         <h2>Bug Reports & Feature Requests</h2>

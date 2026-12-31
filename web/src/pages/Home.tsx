@@ -60,7 +60,7 @@ export default function Home() {
       <section className="week-at-home">
         <div className="container week-layout">
           <h2 data-motion="rise">Dinner, with a plan</h2>
-          <div data-motion="ink"><p>Put your saved recipes on a weekly meal plan. Bring the ingredients into your grocery list, then open Cook Mode when it’s time to eat.</p><p>Your grocery list works offline and syncs when you reconnect.</p></div>
+          <div data-motion="ink"><p>Put your saved recipes on a weekly meal plan. Bring the ingredients into your grocery list, then open Cook Mode when it’s time to eat.</p><p>Your grocery list works offline and syncs when you reconnect. Recipes you opened recently stay on your phone too.</p></div>
         </div>
       </section>
       <section className="island-section">
@@ -71,7 +71,7 @@ export default function Home() {
       </section>
       <section className="cta">
         <div className="container cta-content">
-          <div data-motion="rise"><h2>Keep your next recipe</h2><p>All features are free during beta while we improve extraction and prepare paid plans to cover AI costs.</p></div>
+          <div data-motion="rise"><h2>Keep your next recipe</h2><p>Håfa Recipes is free on iPhone and iPad.</p></div>
           <div data-motion="ink"><Download /></div>
         </div>
       </section>
