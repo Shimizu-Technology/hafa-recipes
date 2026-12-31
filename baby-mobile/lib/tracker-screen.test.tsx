@@ -107,15 +107,21 @@ describe("one baby at a time", () => {
     mock.baby.state.bootstrap.children = [{ id: "baby", name: "Mia", revision: 1, birth_date: "2026-10-25" }, { id: "sister", name: "Noa", revision: 1, birth_date: "2026-10-25" }];
     mock.baby.commit = vi.fn(async () => undefined);
   };
-  it("keeps no empty line over the day: the sync mark sits beside its logs, logged or not, and last on the other views (UI-07)", async () => {
+  it("keeps no empty line over the day: the sync mark sits beside its logs, or last on a page without any (UI-07)", async () => {
+    mock.care = [row("new", "feeding", "2026-11-04T02:00:00.000Z", { method: "breast", side: "left" })];
     await mount();
     const named = (name: string) => renderer!.root.findAll((n) => String(n.type) === name);
     // Only what needs her comes above the views.
     expect(named("SyncStatus").map((n) => n.props)).toEqual([{ only: "alerts" }]);
+    // Beside the name of the list, not the toggle, which can go under it.
     expect(named("SyncMark")).toHaveLength(1);
-    for (const view of ["month", "stats"]) {
-      await act(async () => named("Segmented")[0].props.onChange(view));
+    expect(named("SyncMark")[0].parent!.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children)).toEqual(["Logs for this day"]);
+    for (const view of ["month", "stats", "empty day"]) {
+      if (view === "empty day") { mock.care = []; await act(async () => renderer!.unmount()); await mount(); expect(copy()).not.toContain("Logs for this day"); }
+      else await act(async () => named("Segmented")[0].props.onChange(view));
       expect(named("SyncMark")).toHaveLength(0);
+      // A phone can't draw loose text on a page: even a stray space between two parts closes the app.
+      expect(screen().children.filter((child) => typeof child === "string")).toEqual([]);
       const line = named("SyncStatus").find((n) => n.props.only === "line")!;
       // Nothing is under it to move as it comes and goes.
       const page = line.parent!.children;

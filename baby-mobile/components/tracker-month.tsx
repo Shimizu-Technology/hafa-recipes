@@ -61,9 +61,7 @@ export function TrackerMonth({ today, day, childId, birthDate, onPick, onOpen, c
     void firstCareDay(latest.current, childId, timezone).then((key) => { if (active) setFirstDay(key); }).catch(() => undefined);
     return () => { active = false; };
   }, [childId, timezone]);
-  // The line at the top of the page says it's offline, unless a notice or a failed change has that line instead.
-  const offlineSaid = (b.online === false || !!b.unreachable) && !b.state.feedNotices?.length && !b.state.outbox.some((change) => (change.error || change.conflict) && !change.localOnly),
-    saved = remote[cacheKey], overlay = dayOverlay(b.state, childId, timezone), other = otherDayMark(b, childId, timezone, saved?.others, gone),
+  const saved = remote[cacheKey], overlay = dayOverlay(b.state, childId, timezone), other = otherDayMark(b, childId, timezone, saved?.others, gone),
     has = (key: string) => other(key) || overlay(saved?.days[key], key).dots.some((mark) => mark !== "event"),
     legend = [
       ...(monthDays.some(has) ? [{ key: "entries", label: "Entries", size: 5, color: c.muted }] : []),
@@ -112,7 +110,7 @@ export function TrackerMonth({ today, day, childId, birthDate, onPick, onOpen, c
         <Text key={fontScale} maxFontSizeMultiplier={1.3} style={{ fontFamily: fonts.regular, fontSize: 13, lineHeight: 18, color: c.muted }}>{item.label}</Text>
       </View>)}
     </View>
-    {error && !offlineSaid && <Notice>Showing what’s on this phone. Older dots will come back when you reconnect.</Notice>}
+    {error && <Notice>Showing what’s on this phone. Older dots will come back when you reconnect.</Notice>}
     {children}
     {jumps.length > 0 && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       {jumps.map((jump) => <PressTarget key={jump.label} accessibilityRole="button" accessibilityLabel={`${jump.label}, ${friendlyDate(jump.key)}`} accessibilityHint="Opens that day" onPress={() => onOpen(jump.key)}

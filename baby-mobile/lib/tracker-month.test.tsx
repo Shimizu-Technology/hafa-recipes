@@ -223,21 +223,10 @@ it("shows what it's given under the grid, above First log", async () => {
   await act(async () => { renderer = create(<TrackerMonth today={today} day={today} childId="baby" onOpen={onOpen} onPick={onPick}>{React.createElement("Selected")}</TrackerMonth>); });
   expect(renderer!.root.findAll((n) => String(n.type) === "Selected")).toHaveLength(1);
 });
-it("says it's showing what's on the phone only when nothing else on the page does", async () => {
+it("says older dots may be missing while offline: the page's own line about it is at the end", async () => {
   setup();
   mock.baby.api.records = vi.fn(async () => { throw new TypeError("offline"); });
   mock.baby.online = false;
-  await mount();
-  expect(renderer!.root.findAll((n) => String(n.type) === "Notice")).toHaveLength(0);
-});
-it.each([
-  ["a saved-feed notice", { feedNotices: ["Changed on the other phone"] }],
-  ["a change needing attention", { outbox: [{ id: "m", generation: 1, type: "save", files: [], error: "No", record: { id: "x", kind: "journal", title: "", body: "", child_id: null, occurred_at: "2026-11-01T00:00:00Z", data: {} } }] }],
-])("still says the dots may be behind when %s has the top line instead", async (_, state) => {
-  setup();
-  mock.baby.api.records = vi.fn(async () => { throw new TypeError("offline"); });
-  mock.baby.online = false;
-  mock.baby.state = { ...mock.baby.state, ...state };
   await mount();
   expect(renderer!.root.findAll((n) => String(n.type) === "Notice")).toHaveLength(1);
 });

@@ -10,7 +10,7 @@ import { messageFor, type BabyRecord, type Child } from "@/lib/models";
 import { feedTotals, retimedActions, runningFeed, runningLimit, touchedRecently, withFeedAction, type RunningFeed } from "@/lib/feed-reducer";
 import { careGlance, nextSide } from "@/lib/care-glance";
 import { amendCare, bottleStart, careWrite, changeUnit, holdLonger, lastAmountUnit, logCare, queueSleepEnds, sleepsChanged, stepAmount, takeBack, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
-import { careSummary, contentWords, diaperColorSwatches, duration, friendlyTime, hasPoo, textureNoteLimit, textureOptions, withDiaperTexture, type PoopColor } from "@/lib/care-format";
+import { nbsp, careSummary, contentWords, diaperColorSwatches, duration, friendlyTime, hasPoo, textureNoteLimit, textureOptions, withDiaperTexture, type PoopColor } from "@/lib/care-format";
 import { activeTimer, clockText, type FeedSide } from "@/lib/feed-timer";
 import { feedWrite, queueFeedTap, startFeed, type FeedControl, undoGrace, undoShown } from "@/lib/running-feed";
 import { router } from "expo-router";
@@ -46,14 +46,14 @@ export const undoClearance = 16;
  */
 export const statusTextLimit = 2;
 /**
- * Whether what just saved fits on one row with its ×: the tick, the words (at least two lines of "Saved · Tap to fix"),
+ * Whether what just saved fits on one row with its ×: the tick, the words (one line of "Saved · Fix"),
  * the time, Undo a full clearance from both, and the ×. Estimated from the text sizes, on Today's and Tracker's card, 16 pt
  * in from each edge. Without the time or without Undo it fits on any phone; with both, at 100% text, a clock time
  * ("10:40 PM") needs a 402 pt phone or wider.
  */
 export function savedRowFits({ width, fontScale, time, undo }: { width: number; fontScale: number; time?: string; undo: boolean }) {
   const text = Math.min(fontScale, statusTextLimit),
-    // Two lines of "Saved · Tap to fix" at 100% text.
+    // "Saved · Fix" at 100% text.
     words = 66 * text,
     chip = time ? rowGap + 36 + time.length * 7.4 * Math.min(fontScale, 1.4) : 0,
     undoBox = undo ? undoClearance + 32 + 40 * text : 0,
@@ -446,7 +446,9 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
         <Icon name="checkmark" size={17} color={c.onAdd} />
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text key={`l:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 19, color: c.text }}>{saved.label}</Text>
+        <Text key={`l:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 19, color: c.text }}>{
+          // An amount stays whole when the words wrap: "Formula, / 4 oz".
+          saved.label.replace(/(\d) (oz|mL)\b/g, `$1${nbsp}$2`)}</Text>
         <Text key={`s:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ ...typeScale.caption, color: c.muted }}>{detail}</Text>
       </View>
     </>,
@@ -535,7 +537,7 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
   const words = saved.recordId && !saved.faded
       ? <PressTarget accessibilityRole="button" accessibilityLabel={`Saved: ${saved.label}`} accessibilityHint="Opens it so you can fix it"
         onPress={() => openFix()} style={{ flex: stacked ? undefined : 1, minWidth: 0, minHeight: quickTarget, flexDirection: "row", alignItems: "center", gap: rowGap }}>
-        {said("Saved · Tap to fix")}
+        {said("Saved · Fix")}
       </PressTarget>
       : <View style={{ flex: stacked ? undefined : 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: rowGap }}>{said("Saved")}</View>,
     chip = !!time && <TimeChip label={time} open={choosing} onPress={() => { if (!settled() || dismissed.current || undone.current) return; tap(); setChoosing(!choosing); }}

@@ -171,7 +171,7 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
       {children.length > 1 && <ChildFilter only={scope ?? undefined} onChoose={pushed ? (child) => router.setParams({ child }) : undefined} />}
       {/* An Undo from Tracker's quick log the other phone changed first asks here, as it does on Today. */}
       <DeleteQuestions />
-      {/* What needs her. The quiet sync line sits beside the day's logs, or last on the other views, so no empty line is kept here. */}
+      {/* What needs her. The quiet sync line sits beside the day's logs, or last on the page without any, so no empty line is kept here. */}
       <SyncStatus only="alerts" />
       <Segmented label="Tracker view" value={view} onChange={setView} options={[{ label: "Day", value: "day" }, { label: "Calendar", value: "month" }, { label: "Stats", value: "stats" }]} />
       {view === "month" ? <>
@@ -181,7 +181,8 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
         <ComingUp childId={scope} today={today} except={dayEvents} />
         <View>{reports}</View>
         <SyncStatus only="line" />
-      </> : view === "stats" ? <> <TrackerStats answer={stats} lately={lately} view={statsView} today={today} childId={scope} on={onNow.map((tracker) => tracker.id)} now={now} growth={logging} growthCare={growthCare} rows={recent.all} busiestRefresh={busiestRefresh} onDay={statsDay} />
+      </> : view === "stats" ? <>
+        <TrackerStats answer={stats} lately={lately} view={statsView} today={today} childId={scope} on={onNow.map((tracker) => tracker.id)} now={now} growth={logging} growthCare={growthCare} rows={recent.all} busiestRefresh={busiestRefresh} onDay={statsDay} />
         <SyncStatus only="line" />
       </> : <>
       <WeekStrip day={day} today={today} marked={marked} onPick={pick} />
@@ -208,16 +209,16 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
       {/* Before the birth these are the page's log buttons, so they come first. */}
       {!logging && more}
       <View style={{ gap: 4 }}>
-        {/* Wraps as a whole at the largest text, rather than breaking mid-word beside the toggle. One day's logs, so it isn't
-          read as Care logs, the page of every day below (#909). */}
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
-          <Copy kind="small" tone="muted">Logs for this day</Copy>
-          {/* A log's "syncing" shows here, in room that's always kept, so it never moves the day (UI-07). */}
-          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 12, minHeight: 44 }}>
-            <SyncMark />
-            {timeline.length > 0 && <OrderToggle newest={newest} onFlip={() => setNewest(!newest)} />}
+        {/* The toggle goes under as a whole at the largest text. One day's logs, so it isn't read as Care logs, the page of
+          every day below (#909). */}
+        {timeline.length > 0 && <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", columnGap: 12 }}>
+          {/* A log's "syncing" shows beside the name, in room that's always kept, so it never moves the day (UI-07). */}
+          <View style={{ flexDirection: "row", alignItems: "center", columnGap: 10, minHeight: 44, flexShrink: 1 }}>
+            <View style={{ flexShrink: 1 }}><Copy kind="small" tone="muted" limit={2}>Logs for this day</Copy></View>
+            <SyncMark start />
           </View>
-        </View>
+          <OrderToggle newest={newest} onFlip={() => setNewest(!newest)} />
+        </View>}
         {timeline.length ? <Grouped separatorInset={0}>{timeline.map((entry) => "event_id" in entry
           ? <EventRow key={`${entry.event_id}:${entry.original_start}`} item={entry} day={day} />
           : logRow(entry)
@@ -239,6 +240,8 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
       </View>
       {/* A visit can wrap at large text sizes when the calendar loads. Keep it below the day's controls. */}
       {leadWithPlaces && child && <UpcomingChildVisit child={child} today={today} now={now} refreshKey={calendarRefresh} />}
+      {/* With no logs to sit beside, the quiet line is last, as on the other views. */}
+      {!timeline.length && <SyncStatus only="line" />}
       </>}
     </Screen>
   );

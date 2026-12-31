@@ -3,7 +3,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 
-const scope = vi.hoisted(() => ({ age: false, chooseAge: vi.fn(async () => undefined), push: vi.fn(), open: vi.fn(async (_url: string) => undefined), fontScale: 1, params: {} as { question?: string; child?: string }, focused: false, sessionArgs: [] as unknown[],
+const scope = vi.hoisted(() => ({ age: false, phase: "idle", chooseAge: vi.fn(async () => undefined), push: vi.fn(), open: vi.fn(async (_url: string) => undefined), fontScale: 1, params: {} as { question?: string; child?: string }, focused: false, sessionArgs: [] as unknown[],
   baby: { state: { bootstrap: { ai_available: false, children: [], profile: { ai_consent: false } } }, records: [], commit: vi.fn(async () => undefined), sync: vi.fn() },
   chat: { question: "", messages: [] as { role: string; content: string; help?: string; rich_message?: string }[], context: { scope: "all" }, history: [], showHistory: false, busy: false, resolving: false, error: "", turn: null as { text: string; state: string; started?: number } | null },
 }));
@@ -24,7 +24,7 @@ vi.mock("@/lib/ai-consent", () => ({ ASK_UPDATE_TITLE: "Ask can now do more", ac
 vi.mock("@/lib/chat-citations", () => ({ citationExcerpt: () => "", readableCitations: (text: string) => text }));
 vi.mock("@/components/record-row", () => ({ kindIcon: {} }));
 vi.mock("@/lib/models", () => ({ kindName: {} }));
-vi.mock("./use-dictation", () => ({ useDictation: () => ({ state: { phase: "idle", takes: [], current: 0, levels: [], nearCeiling: false, sendAfter: false }, available: false }) }));
+vi.mock("./use-dictation", () => ({ useDictation: () => ({ state: { phase: scope.phase, takes: [], current: 0, levels: [], nearCeiling: false, sendAfter: false }, available: false }) }));
 vi.mock("../components/dictation-bar", () => ({ DictationBar: "DictationBar", MicButton: "MicButton" }));
 vi.mock("@/lib/use-ask-session", () => ({ useAskSession: (...args: unknown[]) => { scope.sessionArgs = args; return scope.chat; }, askDraftKey: (context: unknown) => JSON.stringify(context) }));
 vi.mock("../components/tab-stack", () => ({ HelpButton: "HelpButton", HeaderIconButton: "HeaderIconButton", HeaderPill: "HeaderPill", TabActions: "TabActions", headerActions: () => ({}) }));
@@ -104,6 +104,24 @@ it.each([[1, false, false, 1], [1, true, false, 0], [1, false, true, 0], [1.5, f
       expect([at!.props.children[0]].flat().some((one: { type?: unknown } | null) => one?.type === AskUpdateNotice)).toBe(fontScale >= 1.5);
     }
   } finally { scope.age = false; scope.chat.showHistory = false; scope.baby.state.bootstrap = bootstrap; }
+});
+it.each([["she has typed", { question: "How" }, "idle"], ["she's speaking", {}, "recording"], ["Ask has an entry's switch", { focusContext: { scope: "all", record_id: "r" } }, "idle"]])("moves the age offer to the end of the page while %s, never both and never lost", async (_, chat, phase) => {
+  const bootstrap = scope.baby.state.bootstrap, before = { ...scope.chat };
+  scope.age = true; scope.phase = phase; Object.assign(scope.chat, chat);
+  scope.baby.state.bootstrap = { ...bootstrap, ai_available: true, profile: { ai_consent: true } };
+  try {
+    await act(async () => { renderer = create(<AskScreen />); });
+    const offers = renderer!.root.findAllByType(AskUpdateNotice), page = renderer!.root.findAll((n) => (n.type as unknown) === "Screen")[0];
+    expect(offers).toHaveLength(1);
+    expect(page.children).toContain(offers[0]);
+  } finally { scope.age = false; scope.phase = "idle"; Object.assign(scope.chat, { focusContext: undefined }, before); scope.baby.state.bootstrap = bootstrap; }
+});
+it("caps the lines over the questions to try, so a whole question shows at the largest text", async () => {
+  scope.fontScale = 3.1;
+  await act(async () => { renderer = create(<AskScreen />); });
+  const lines = renderer!.root.findAll((n) => (n.type as unknown) === "Screen")[0].findAll((n) => (n.type as unknown) === "Copy" && n.props.tone === "muted").filter((n) => /your entries|Ask/.test(String([n.props.children].flat().join(""))));
+  expect(lines.length).toBeGreaterThan(0);
+  expect(lines.map((n) => n.props.limit)).toEqual(lines.map(() => 2));
 });
 it("keeps the age offer off a first question on its way, and off a failed one", async () => {
   const bootstrap = scope.baby.state.bootstrap;

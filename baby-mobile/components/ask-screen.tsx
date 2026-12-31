@@ -264,10 +264,12 @@ function AskChat({ back }: { back: boolean }) {
     // New chat and History stay in the header from every state. Neither can interrupt an answer on its way.
     locked = chat.resolving || busy || dictating,
     large = fontScale >= 1.5,
-    // An answer that only couldn't tell has its own quiet Open Help, so it isn't pinned a second time.
-    // It's about her privacy, so on an empty chat it's in sight as the page opens, over the question box.
+    // It's about her privacy, so on an empty chat it's in sight as the page opens, over the question box. Once she's
+    // typing or speaking, beside an entry's switch, or in large text, that room is needed and it's last on the page.
     ageOffer = available && !needsHelp && !showHistory && !messages.length && !turn && needsSearchAgeChoice(b.state.bootstrap)
       && <AskUpdateNotice age onReview={reviewAge} />,
+    agePinned = !large && !home && !question.trim() && !recordingBar && !dictation.state.notice,
+    // An answer that only couldn't tell has its own quiet Open Help, so it isn't pinned a second time.
     pinsHelp = needsHelp && large && (failed || !latestAnswer || !onlyCantTell(latestAnswer)),
     historyTitle = showHistory ? "Done" : "History",
     // History can't open over a held recording, but Done always closes it: a kept one can be offered while it's open.
@@ -307,7 +309,7 @@ function AskChat({ back }: { back: boolean }) {
         </>}
         {!available && !urgentReply && !pinsHelp && <AiNotice service={b.state.bootstrap!.ai_available} consent={b.state.bootstrap!.profile.ai_consent} />}
         {available && !urgentReply && !pinsHelp && needsAskAcknowledgment(b.state.bootstrap) && <AskUpdateNotice onReview={() => void acknowledgeAsk(b).catch(() => undefined)} />}
-        {!large && ageOffer}
+        {agePinned && ageOffer}
         {/* Capped at 1.5× so, at the largest text sizes, the switch stays one short row above the question box. */}
         {!!home && !showHistory && <View style={{ opacity: dictating ? 0.5 : 1 }}><FilterChips wrap disabled={dictating} maxFontSizeMultiplier={1.5} label="What Ask looks at" value={chat.onFocus ? "entry" : chat.context.record_id || focusedDay ? "" : "all"}
           onChange={(value) => chat.switchFocus(value === "entry" ? "entry" : "all")}
@@ -436,8 +438,7 @@ function AskChat({ back }: { back: boolean }) {
         </Copy>
       )}
       {!urgentReply && <HealthNote />}
-      {/* In large text it's last on the page: pinned, it covered half of it. */}
-      {large && ageOffer}
+      {!agePinned && ageOffer}
     </Screen>
   );
 }

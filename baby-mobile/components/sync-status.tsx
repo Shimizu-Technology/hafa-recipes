@@ -39,9 +39,10 @@ export function SyncStatus({ reserve = false, snug, only }: { reserve?: boolean;
 /**
  * Today's quiet line, at the end of the date instead of on a row of its own, so Today keeps no empty line under the date
  * (Leon, Dec 9). Its room is always kept, at the width of its longest words, so the date never rewraps when it shows.
- * What needs her still goes in `<SyncStatus only="alerts" />`.
+ * What needs her still goes in `<SyncStatus only="alerts" />`. `start` sets its words at the start of that room, for a
+ * mark that follows a name.
  */
-export function SyncMark() {
+export function SyncMark({ start }: { start?: boolean }) {
   const b = useBaby(), c = useColors(), said = !!syncAlert(b, c.muted), waiting = waitingToSend(b.state), offline = !b.online || b.unreachable,
     message = said || (!offline && !waiting.length) ? null : offline ? waiting.length ? "Saved on this phone · offline" : "Offline · showing what’s on this phone"
       : b.syncing ? "Saved on this phone · syncing" : "Saved on this phone",
@@ -57,7 +58,7 @@ export function SyncMark() {
     {mark("Not sent yet", true)}
     {!!message && <PressTarget accessibilityRole="button" accessibilityLabel={`${message}. Review sync status`}
       onPress={() => router.push("/sync")}
-      style={{ position: "absolute", top: 0, right: 0, bottom: 0, minWidth: lineHeight, minHeight: lineHeight, alignItems: "flex-end", justifyContent: "center" }}>
+      style={{ position: "absolute", top: 0, right: 0, bottom: 0, minWidth: lineHeight, minHeight: lineHeight, alignItems: start ? "flex-start" : "flex-end", justifyContent: "center" }}>
       {mark(words)}
     </PressTarget>}
   </View>;

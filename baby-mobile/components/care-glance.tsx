@@ -95,8 +95,9 @@ export function CareGlance({ child, rows, now, running, timeZone, sides = true, 
           : feed ? <Text key={`value:${fontScale}`} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} maxFontSizeMultiplier={1.4} style={{ ...typeScale.number, color: c.text }}>
             {!Number.isFinite(elapsed) ? "Time not recorded" : elapsed < 1 ? "Just now" : <>{value} <Text style={{ fontSize: typeScale.footnote.fontSize, color: c.muted }}>ago</Text></>}
           </Text> : <Copy kind="heading">No recent feed</Copy>}
-        {stacked && !next && facts}
       </View>
+      {/* A block of its own on either side of "Next side", so starting or ending a feed keeps the card's height (UI-07). */}
+      {stacked && !next && <View style={{ gap: 2 }}>{facts}</View>}
       {/* At most half the row, so it never squeezes "Last fed" out of sight. */}
       {(!!next || (held && stacked)) && <View accessibilityElementsHidden={!next} importantForAccessibility={next ? "auto" : "no-hide-descendants"} style={{ opacity: next ? 1 : 0, gap: 2, alignItems: stacked ? "flex-start" : "flex-end", paddingLeft: stacked ? 0 : 14, flexShrink: 1, maxWidth: stacked ? undefined : "50%",
         borderLeftWidth: stacked ? 0 : 1, borderLeftColor: c.border }}>

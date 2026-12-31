@@ -1021,6 +1021,21 @@ it.each([[1, false], [3.1, true]])("says the next side right after the time in l
   expect(card.findAllByType("Text" as React.ElementType).some(t => String(t.props.children).startsWith("Right · "))).toBe(sideFirst);
 });
 
+it("keeps the card's blocks and gaps in large text as a feed starts, so the log buttons don't move (UI-07)", async () => {
+  mock.fontScale = 3.1;
+  const now = new Date("2026-10-31T06:00:00Z"), child = { id: "baby", name: "Juniper", revision: 1 };
+  const feed = optimisticRecord({ id: "f", kind: "feeding", child_id: "baby", title: "Feed", body: "", occurred_at: new Date(now.getTime() - 66 * 60000).toISOString(), data: { method: "breast", side: "right", duration_minutes: 23, end_at: new Date(now.getTime() - 43 * 60000).toISOString() } });
+  const blocks = () => renderer!.root.findAllByType("View" as React.ElementType).find(v => v.props.style?.flexDirection === "column" && v.props.style?.gap === 12)!
+    .children.map((one) => (one as { props: { style?: { gap?: number } } }).props.style?.gap);
+  await mount(<CareGlance child={child} rows={[feed]} now={now} />);
+  const resting = blocks();
+  expect(resting).toEqual([2, 2, 2]);
+  const started = new Date(now.getTime() - 60000).toISOString();
+  await act(async () => renderer!.update(<CareGlance child={child} rows={[feed]} now={now} running={{ record: feed, started_at: started, segments: [{ side: "left", start: started }] } as never} />));
+  expect(renderer!.root.findAllByType("Text" as React.ElementType).map(t => t.props.children)).toContain("Feeding now");
+  expect(blocks()).toEqual(resting);
+});
+
 it("offers a useful feed glance when there is no feed or its time is unavailable", async () => {
   const child = { id: "baby", name: "Isla", revision: 1 }, now = new Date();
   await mount(<CareGlance child={child} rows={[]} now={now} />);
