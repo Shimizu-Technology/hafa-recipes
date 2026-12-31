@@ -157,7 +157,10 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
         onPress={() => router.push({ pathname: "/doctor-summary", params: { child: scope ?? undefined } })} />
     </>,
     quickLog = logging && !future ? <QuickLog key={`${scope}:${day}`} child={child!} rows={recent.all} absentFeeds={recent.absentFeeds} dayRows={care.all} now={now} pastDay={day === today ? undefined : { key: day, timezone }} tiles={onNow.filter((tracker) => tracker.opens === "quick-log")} docked={dockQuickLog} /> : null,
-    more = (logging || expecting) && !future && <MoreLogs key={`more:${day}`} child={child!} shown={moreShown} title={logging ? undefined : day === today ? "Log now" : "Add to this day"} pastDay={day === today ? undefined : { key: day, timezone }} />;
+    // A past day is read as she opens it. Until it's here, or can't be, its list would come in above these and move them
+    // from under her finger, so they wait for it (UI-07).
+    dayHere = !logging || day === today || care.read || !!care.error || b.online === false || !!b.unreachable,
+    more = (logging || expecting) && !future && dayHere && <MoreLogs key={`more:${day}`} child={child!} shown={moreShown} title={logging ? undefined : day === today ? "Log now" : "Add to this day"} pastDay={day === today ? undefined : { key: day, timezone }} />;
   return (
     <Screen title="Tracker" back={pushed} scrollRef={scroller} onScrollY={(y) => { scrolled.current = y; }} onRefresh={() => {
       if (leadWithPlaces) setCalendarRefresh((key) => key + 1);

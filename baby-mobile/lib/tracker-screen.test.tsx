@@ -3,7 +3,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState } from "./models";
 
-const mock = vi.hoisted(() => ({ more: [] as any[], events: { items: [], byDay: new Map(), failed: false, complete: true } as any, summaries: [] as unknown[][], otherAsks: [] as unknown[][], others: undefined as ReadonlyMap<string, string[]> | undefined, gone: new Set<string>(), baby: null as any, care: [] as any[], requests: [] as any[], params: {} as Record<string, string>, push: vi.fn(), fontScale: 1, quick: [] as any[], error: "", summary: undefined as any, statsAsks: [] as unknown[][], statsRefresh: vi.fn() }));
+const mock = vi.hoisted(() => ({ more: [] as any[], events: { items: [], byDay: new Map(), failed: false, complete: true } as any, summaries: [] as unknown[][], otherAsks: [] as unknown[][], others: undefined as ReadonlyMap<string, string[]> | undefined, gone: new Set<string>(), baby: null as any, care: [] as any[], requests: [] as any[], params: {} as Record<string, string>, push: vi.fn(), fontScale: 1, quick: [] as any[], error: "", unread: false, summary: undefined as any, statsAsks: [] as unknown[][], statsRefresh: vi.fn() }));
 vi.mock("react-native", () => ({ AccessibilityInfo: { announceForAccessibility: () => undefined }, Platform: { OS: "ios" },
   View: "View", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView",
   useWindowDimensions: () => ({ width: 390, fontScale: mock.fontScale }),
@@ -35,7 +35,7 @@ vi.mock("../components/event-row", () => ({ EventRow: "EventRow", ComingUp: "Com
 vi.mock("@/components/feed-timer", () => ({ LegacyTimer: "LegacyTimer" }));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: any = {}) => {
   mock.requests.push(options);
-  return { all: mock.care, rows: mock.care, read: true, loading: false, error: options.occurred_from ? mock.error : "", refresh: vi.fn() };
+  return { all: mock.care, rows: mock.care, read: !mock.unread, loading: false, error: options.occurred_from ? mock.error : "", refresh: vi.fn() };
 } }));
 const ui = vi.hoisted(() => ({ undoSettle: 0, 
   Button: "Button", Card: "Card", FilterChips: "FilterChips", HeaderAction: "HeaderAction", Segmented: "Segmented", QuietRow: "QuietRow", PressTarget: "Pressable", Icon: "Icon", Copy: "Copy", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen", Empty: "Empty",
@@ -823,6 +823,24 @@ describe("Tracker follows the trackers", () => {
     const shown = ids(mock.more.at(-1).shown);
     expect(shown).toContain("pumping");
     expect(shown).not.toContain("medicine");
+  });
+  it("holds a past day's tiles until its logs are here, so they can't move from under her finger (UI-07)", async () => {
+    baby({});
+    mock.params = { day: "2026-11-01", at: "1" };
+    mock.unread = true;
+    const tiles = () => JSON.stringify(renderer!.toJSON()).includes("more-logs");
+    try {
+      await mount();
+      expect(tiles()).toBe(false);
+      // It couldn't be read: she can still log on it.
+      mock.error = "Not now";
+      await mount();
+      expect(tiles()).toBe(true);
+      mock.error = "";
+      mock.unread = false;
+      await mount();
+      expect(tiles()).toBe(true);
+    } finally { mock.unread = false; mock.error = ""; }
   });
   it("before the birth, its tiles follow the switches too", async () => {
     mock.baby.state.bootstrap.children = [{ id: "baby", name: "Mia", revision: 1, due_date: "2026-12-10", details: { tracking: { expecting_kicks: false, expecting_blood_pressure: false } } }];
