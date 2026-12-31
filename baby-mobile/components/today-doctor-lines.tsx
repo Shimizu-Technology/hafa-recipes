@@ -18,7 +18,8 @@ const kinds: readonly Kind[] = ["temperature", "diaper"];
  */
 export function useDoctorLines(today: string, skip: boolean) {
   const b = useBaby(), from = doctorFrom(today, b.state.bootstrap?.profile.timezone),
-    care = useTodayCare({ kinds, child: null, occurred_from: from, skip }), entries = skip ? [] : doctorEntries(care.all, from, b.state.bootstrap),
+    // Every baby's two days, past one page of them, so however many came after it an entry isn't cut off.
+    care = useTodayCare({ kinds, child: null, occurred_from: from, skip, pages: 3, limit: 300 }), entries = skip ? [] : doctorEntries(care.all, from, b.state.bootstrap),
     ids = entries.map(({ record }) => record.id), [seen, setSeen] = useState(() => ({ ids, arrivals: 0 }));
   // Counted, so the page can say something new is at its top when she's further down it.
   if (ids.join() !== seen.ids.join()) setSeen({ ids, arrivals: seen.arrivals + (ids.some((id) => !seen.ids.includes(id)) ? 1 : 0) });

@@ -352,7 +352,7 @@ export function callFor(state: DeviceState, changes: readonly AskChange[]) {
       !(change.was && spitUpCall({ ...row, ...change.was, data: { ...row.data, ...change.was.data } }, rows) && !change.now?.data.blood && !change.now?.data.bile)),
     fever: saved.find(({ row }) => row.kind === "temperature" && feverCall(row.data, state.bootstrap?.children.find((child) => child.id === row.child_id)?.birth_date,
       new Date(row.occurred_at), state.bootstrap?.profile.timezone))?.row.child_id ?? null,
-    // One saved with no baby on it still has the line, with Help in place of a doctor.
-    stool: saved.filter(({ row }) => doctorLine(row, state.bootstrap) === "stool").map(({ row }) => ({ child: row.child_id }))[0] ?? null,
+    // Each baby it was saved for, by child id. One saved with no baby on it (null) still has the line, with Help in place of a doctor.
+    stool: [...new Set(saved.flatMap(({ row }) => doctorLine(row, state.bootstrap) === "stool" ? [row.child_id ?? null] : []))],
   };
 }

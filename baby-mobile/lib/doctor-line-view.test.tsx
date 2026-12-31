@@ -45,7 +45,7 @@ it("shows an entry's line on its own page with the source and the baby's doctor,
 it("leads Today with each line, its source and the entry it's about, with the doctor's number once", async () => {
   m.rows = [white, hot];
   await today();
-  expect(m.reads[0]).toEqual({ kinds: ["temperature", "diaper"], child: null, occurred_from: "2026-11-08T14:00:00.000Z", skip: false });
+  expect(m.reads[0]).toEqual({ kinds: ["temperature", "diaper"], child: null, occurred_from: "2026-11-08T14:00:00.000Z", skip: false, pages: 3, limit: 300 });
   expect(words()).toEqual(expect.arrayContaining([babyFeverCallLine, stoolLine]));
   expect(sources()).toEqual([babyFeverCallUrl, stoolUrl]);
   expect(buttons()).toEqual(["Call Dr. Cruz\n671-555-0101"]);

@@ -169,7 +169,7 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
       </View>;
     })}
     {!!fever && <FeverCall childId={fever} />}
-    {!!stool && <StoolLine childId={stool.child} />}
+    {stool.map((child) => <StoolLine key={child ?? "none"} childId={child} />)}
     {!!error && <Notice error>{error}</Notice>}
     {offered && !!blocked.length && <Notice error>{`${blocked.length > 1 ? "Some of these" : "One of these"} can’t be saved as it was. Take it off with ✕ to save the rest, or ask again.`}</Notice>}
     {offered && !!open.length && !blocked.length && <>
