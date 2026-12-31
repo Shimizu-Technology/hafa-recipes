@@ -276,7 +276,7 @@ export function useVisitAsk(items: readonly EventOccurrence[], now: Date): { row
   if (!event) return resolution.retry ? { retry: <AppointmentRetry resolution={resolution} /> } : {};
   if (b.state.bootstrap?.spaces?.find((one) => one.id === event.space_id)?.role === "caregiver") return {};
   const saved = visitQuestions(b.records, visit.event_id).length;
-  return { row: <Row title="Questions for the doctor" detailLines={fontScale >= 1.3 ? 3 : 1} numericDetail icon={kindIcon.question} hint="Opens a place to write one"
+  return { row: <Row title="Questions for the doctor" {...(fontScale >= 1.3 ? { reservedDetailLines: 3 } : { detailLines: 1 })} numericDetail icon={kindIcon.question} hint="Opens a place to write one"
     detail={typed ? `Not added yet: ${typed}` : saved ? `${saved} saved for this visit · Add another` : "Write one down for this visit"}
     onPress={() => router.push({ pathname: "/visit/[part]", params: { part: "question", id: visit.event_id, at: visit.original_start } })} /> };
 }

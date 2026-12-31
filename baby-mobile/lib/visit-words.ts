@@ -112,7 +112,7 @@ const noBox = new Box();
 /** What's in a visit's box, for a line that only says so: typed now, or kept on this phone. */
 export function useWordsIn(b: Account, kind: WordsKind, visit?: Visit) {
   const box = visit ? boxFor(b, slotFor(kind, visit)) : noBox, words = useSyncExternalStore(box.subscribe, box.read);
-  return visit ? words.text ?? b.state.drafts[slotFor(kind, visit)]?.body ?? "" : "";
+  return visit ? words.text ?? (b.latest ? b.latest() : b.state).drafts[slotFor(kind, visit)]?.body ?? "" : "";
 }
 
 /**
