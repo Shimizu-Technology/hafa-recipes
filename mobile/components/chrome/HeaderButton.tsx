@@ -66,15 +66,20 @@ export function HeaderMenuButton({ title, accessibilityLabel, actions }: { title
   </>;
 }
 
+const plainItem = (render: () => React.ReactElement) =>
+  () => [{ type: 'custom' as const, element: <View style={styles.row}>{render()}</View>, hidesSharedBackground: true }];
+
 /**
  * Stack options for a header's trailing buttons. iOS 26 would wrap them in a shared glass capsule;
  * hiding it keeps the same tonal circles there as on iOS 18 and Android.
  */
 export function headerRightOptions(render: () => React.ReactElement) {
-  return {
-    headerRight: render,
-    unstable_headerRightItems: () => [{ type: 'custom' as const, element: <View style={styles.row}>{render()}</View>, hidesSharedBackground: true }],
-  };
+  return { headerRight: render, unstable_headerRightItems: plainItem(render) };
+}
+
+/** The same for a leading button of our own, such as Import's close. */
+export function headerLeftOptions(render: () => React.ReactElement) {
+  return { headerLeft: render, unstable_headerLeftItems: plainItem(render) };
 }
 
 const styles = StyleSheet.create({

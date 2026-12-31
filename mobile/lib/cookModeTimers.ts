@@ -45,9 +45,9 @@ export function timersForRecipe(timers: CookTimers, recipeId: string | undefined
   return new Map([...timers.values()].filter(timer => timer.recipeId === recipeId).map(timer => [timer.stepIndex, timer]));
 }
 
-/** What to call a timer away from its own step. */
+/** What to call a timer away from its own step. The step comes first, so a long title can be cut short. */
 export const cookTimerPlace = (timer: CookTimer, currentRecipeId?: string) =>
-  timer.recipeId === currentRecipeId ? `Step ${timer.stepIndex + 1}` : timer.recipeTitle;
+  `Step ${timer.stepIndex + 1}${timer.recipeId === currentRecipeId ? '' : `, ${timer.recipeTitle}`}`;
 
 const HOUR = 60 * 60 * 1000;
 /** A finished timer still matters for a while after the app reopens; yesterday's does not. */

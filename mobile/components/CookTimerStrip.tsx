@@ -40,7 +40,7 @@ export function CookTimerStrip({ timers, recipeId, onOpen, onDismiss }: {
             {!done && <Ionicons name={timer.isPaused ? 'pause-circle' : 'timer-outline'} size={18} color={colors.actionText} />}
             <Text style={[styles.place, { color: done ? colors.onTint : colors.text },
               // A long title gives way; a step number never does.
-              timer.recipeId !== recipeId && { maxWidth: 160 * Math.max(1, fontScale) }]} numberOfLines={1}>{place}</Text>
+              timer.recipeId !== recipeId && { maxWidth: 200 * Math.max(1, fontScale) }]} numberOfLines={1}>{place}</Text>
             <Text style={[styles.time, { color: done ? colors.onTint : colors.actionText }]}>{done ? 'Done' : time}</Text>
             {done && <Ionicons name="close" size={16} color={colors.onTint} />}
           </TouchableOpacity>

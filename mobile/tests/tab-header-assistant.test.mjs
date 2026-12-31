@@ -19,7 +19,7 @@ describe('tab shell', () => {
   });
   it('gives every root Import entry an exit independent of Back history', () => {
     const root = readFileSync(new URL('../app/_layout.tsx', import.meta.url), 'utf8');
-    expect(root).toMatch(/name="index" options=\{\{[^]*?headerLeft: \(\) => <ImportCloseButton \/>/);
+    expect(root).toMatch(/name="index" options=\{\{[^]*?headerLeftOptions\(\(\) => <ImportCloseButton \/>\)/);
   });
 });
 

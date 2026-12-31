@@ -44,6 +44,7 @@ const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
 const BOTTOM_CLEARANCE = 80;
 
 // One dark surface in both appearances keeps the toast distinct from cream cards and photos.
+// It sits a shade above dark mode's own cards, with an edge, so it doesn't melt into them.
 const surface = Colors.dark;
 
 export { showToast, hideToast } from '@/lib/toast';
@@ -120,7 +121,7 @@ export function ToastHost({ announce = true }: { announce?: boolean } = {}) {
         accessibilityLiveRegion={announce ? 'polite' : 'none'}
         style={[
           styles.toast,
-          { backgroundColor: surface.backgroundElevated, shadowColor: surface.shadowColor },
+          { backgroundColor: surface.surface2, borderColor: surface.chipBorder, shadowColor: surface.shadowColor },
           { paddingRight: shown.actionLabel ? spacing.xs : spacing.md },
           animatedStyle,
         ]}
@@ -174,6 +175,7 @@ const styles = StyleSheet.create({
     paddingLeft: spacing.md,
     paddingVertical: spacing.xs,
     borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
     ...shadows.medium,
   },
   message: {
