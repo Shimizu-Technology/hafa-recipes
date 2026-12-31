@@ -14,13 +14,13 @@ import { ScalePressable } from '@/components/Animated';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 
 // Filter options
-const SOURCE_FILTERS = [
+export const SOURCE_FILTERS = [
   { key: 'all', label: 'All Sources', icon: 'apps-outline' },
   { key: 'tiktok', label: 'TikTok', icon: 'logo-tiktok' },
   { key: 'youtube', label: 'YouTube', icon: 'logo-youtube' },
   { key: 'instagram', label: 'Instagram', icon: 'logo-instagram' },
   { key: 'website', label: 'Website', icon: 'globe-outline' },
-  { key: 'manual', label: 'Manual', icon: 'create-outline' },
+  { key: 'manual', label: 'Written in Håfa', icon: 'create-outline' },
 ] as const;
 
 const TIME_FILTERS = [

@@ -88,14 +88,14 @@ export function RecipeCard({
         <Text style={[styles.cardTitle, { color: colors.text }]} numberOfLines={2}>
           {recipe.title}
         </Text>
-        <RNView style={styles.metaRow}>
+        {(facts.length > 0 || Boolean(sourceLabel)) && <RNView style={styles.metaRow}>
           {facts.length ? facts.map((fact) => (
             <RNView key={fact.icon} style={styles.metaItem}>
               <Ionicons name={fact.icon} size={14} color={colors.textSecondary} />
               <Text style={[styles.metaText, { color: colors.textSecondary }]}>{fact.text}</Text>
             </RNView>
           )) : <Text style={[styles.metaText, { color: colors.textSecondary }]}>{sourceLabel}</Text>}
-        </RNView>
+        </RNView>}
         </RNView>
       </ScalePressable>
       {/* A solid circle stays readable on any photo; Remove still asks first. */}

@@ -14,7 +14,7 @@ import Constants from 'expo-constants';
 import { View, Text, Card, Divider, useColors, TextScaleContext } from '@/components/Themed';
 import { BrandMark } from '@/components/BrandMark';
 import { SettingsProfileCard } from '@/components/SettingsProfileCard';
-import { useCurrentUserIdentity, useRecipeCount } from '@/hooks/useRecipes';
+import { useCurrentUserIdentity, useRecipeCount, useSavedRecipes } from '@/hooks/useRecipes';
 import { useImportPreferences } from '@/hooks/useImportPreferences';
 import { useRecipeDefaults } from '@/hooks/useRecipeDefaults';
 import type { DefaultVisibility } from '@/lib/recipeDefaults';
@@ -34,7 +34,7 @@ import { useTextSize, TEXT_SIZE_LABELS, TextSizeOption } from '@/hooks/useTextSi
 import { layout, spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 import { resolveAppVersion } from '@/lib/appVersion';
 import { resolveSettingsProfileName } from '@/lib/settingsProfile';
-import { formatSavedRecipeCount } from '@/lib/recipeCount';
+import { formatLibraryRecipeCount } from '@/lib/recipeCount';
 import { loadUsageAnalyticsPreference, setUsageAnalyticsPreference } from '@/lib/usageAnalytics';
 
 const APP_STORE_URL = 'https://apps.apple.com/us/app/recipe-extractor-gu/id6755892896';
@@ -77,7 +77,7 @@ function NewRecipeVisibilityRow({ colors, sheet }: { colors: ReturnType<typeof u
                 index === options.length - 1 && styles.segmentedLast,
               ]}
             >
-              <Text style={[styles.segmentedText, { color: current === option.key ? colors.text : colors.textSecondary }]}>{option.label}</Text>
+              <Text style={[styles.segmentedText, { color: current === option.key ? colors.onChromeSegment : colors.textSecondary }]}>{option.label}</Text>
             </Pressable>
           ))}
         </RNView>
@@ -146,7 +146,10 @@ export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const { isSignedIn, isLoaded, sessionId } = useAuth();
   const { user } = useUser();
-  const { data: countData, isError: isCountError, refetch: refetchCount } = useRecipeCount(undefined, !!isSignedIn);
+  const ownCount = useRecipeCount(undefined, !!isSignedIn);
+  const savedRecipes = useSavedRecipes(!!isSignedIn);
+  const isCountError = (ownCount.isError && !ownCount.data) || (savedRecipes.isError && !savedRecipes.data);
+  const refetchCount = () => { void ownCount.refetch(); void savedRecipes.refetch(); };
   const { signOut } = useClerk();
   const [isDeleting, setIsDeleting] = useState(false);
   const { api } = require('@/lib/api');
@@ -435,7 +438,7 @@ export default function SettingsScreen() {
             isCountError ? (
               <TouchableOpacity
                 style={styles.recipeCountRow}
-                onPress={() => void refetchCount()}
+                onPress={refetchCount}
                 accessibilityRole="button"
                 accessibilityLabel="Try loading your recipe count again"
               >
@@ -447,7 +450,7 @@ export default function SettingsScreen() {
             ) : (
               <RNView style={styles.recipeCountRow}>
                 <Text style={[styles.recipeCountText, { color: colors.textSecondary }]}>
-                  {countData?.count !== undefined ? formatSavedRecipeCount(countData.count) : 'Counting your recipes…'}
+                  {ownCount.data && savedRecipes.data ? formatLibraryRecipeCount(ownCount.data.count, savedRecipes.total) : 'Counting your recipes…'}
                 </Text>
               </RNView>
             )
@@ -522,7 +525,7 @@ export default function SettingsScreen() {
                   >
                     <Text style={[
                       styles.segmentedText,
-                      { color: themePreference === theme.key ? colors.text : colors.textSecondary },
+                      { color: themePreference === theme.key ? colors.onChromeSegment : colors.textSecondary },
                     ]}>
                       {theme.label}
                     </Text>
@@ -558,7 +561,7 @@ export default function SettingsScreen() {
                   >
                     <Text style={[
                       styles.segmentedText,
-                      { color: textSize === size.key ? colors.text : colors.textSecondary },
+                      { color: textSize === size.key ? colors.onChromeSegment : colors.textSecondary },
                     ]}>
                       {size.label}
                     </Text>
@@ -836,7 +839,7 @@ export default function SettingsScreen() {
             </RNView>
           </RNView>
           <Text style={[styles.sectionFooter, { color: colors.textSecondary }]}>
-            In production, PostHog counts screen visits and actions such as starting Cook Mode.
+            We use PostHog to count screen visits and actions, such as starting Cook Mode.
             Events include a random app installation ID, device model and type, operating system,
             app version, and locale. Analytics never includes recipe content, search text, or
             your account information.

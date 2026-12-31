@@ -46,6 +46,13 @@ describe('mobile color contrast', () => {
       }
     });
 
+    it(`${themeName} shows which half of a switch is chosen`, () => {
+      // Every switch draws the chosen half on this track. Dark mode was once 1.03:1.
+      if (themeName === 'dark') expect(contrastRatio(theme.chromeSegment, theme.surface2)).toBeGreaterThanOrEqual(3);
+      expect(contrastRatio(theme.onChromeSegment, theme.chromeSegment)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(theme.textSecondary, theme.surface2)).toBeGreaterThanOrEqual(4.5);
+    });
+
     it(`${themeName} semantic text colors remain readable on cards`, () => {
       for (const foreground of [theme.accent, theme.success, theme.warning, theme.error]) {
         expect(contrastRatio(foreground, theme.card)).toBeGreaterThanOrEqual(4.5);

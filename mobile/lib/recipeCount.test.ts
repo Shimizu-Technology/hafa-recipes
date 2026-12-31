@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatRecipeCount, formatSavedRecipeCount } from './recipeCount';
+import { formatRecipeCount, formatLibraryRecipeCount } from './recipeCount';
 
 describe('formatRecipeCount', () => {
   it('pluralizes the library total', () => {
@@ -14,8 +14,8 @@ describe('formatRecipeCount', () => {
     expect(formatRecipeCount(24, 24)).toBe('24 recipes');
   });
 
-  it('describes the saved total for Settings', () => {
-    expect(formatSavedRecipeCount(9)).toBe('9 recipes saved');
-    expect(formatSavedRecipeCount(1)).toBe('1 recipe saved');
+  it('describes the added total for Settings', () => {
+    expect(formatLibraryRecipeCount(8, 3)).toBe('11 recipes in your library');
+    expect(formatLibraryRecipeCount(1, 0)).toBe('1 recipe in your library');
   });
 });

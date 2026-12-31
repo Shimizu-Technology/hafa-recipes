@@ -27,14 +27,14 @@ export function SegmentedControl<T extends string>({ options, value, onChange, a
   return <View accessibilityRole="tablist" accessibilityLabel={accessibilityLabel} style={styles.control}
     onLayout={event => setWidth(event.nativeEvent.layout.width)}>
     <View pointerEvents="none" style={[styles.track, { backgroundColor: colors.surface2 }]} />
-    {width > 0 && <Animated.View pointerEvents="none" style={[styles.selected, { width: segmentWidth, backgroundColor: colors.chromeSegment, borderColor: colors.border, transform: [{ translateX: x }] }]} />}
+    {width > 0 && <Animated.View pointerEvents="none" style={[styles.selected, { width: segmentWidth, backgroundColor: colors.chromeSegment, borderColor: colors.chromeSegmentBorder, transform: [{ translateX: x }] }]} />}
     {options.map(option => {
       const selected = option.value === value;
       return <Pressable key={option.value} onPress={() => { if (!selected) onChange(option.value); }}
         accessibilityRole="tab" accessibilityState={{ selected }} accessibilityLabel={option.label} testID={`segment-${option.value}`}
         style={styles.target}>
         <View style={styles.segment}>
-          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} style={[styles.label, { color: selected ? colors.text : colors.textSecondary }]}>{option.label}</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} style={[styles.label, { color: selected ? colors.onChromeSegment : colors.textSecondary }]}>{option.label}</Text>
         </View>
       </Pressable>;
     })}

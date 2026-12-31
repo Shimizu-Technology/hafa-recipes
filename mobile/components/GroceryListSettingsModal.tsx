@@ -205,7 +205,7 @@ export default function GroceryListSettingsModal({
                 {/* Share Section */}
                 <RNView style={styles.section}>
                   <Text style={[styles.sectionTitle, { color: colors.text }]}>
-                    Share Household
+                    Invite someone
                   </Text>
                   <Text style={[styles.sectionDescription, { color: colors.textMuted }]}>
                     One invite shares the grocery list and household pantry. Members can shop and keep track of food together. Your personal pantry stays private until you copy items over.

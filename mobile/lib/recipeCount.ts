@@ -5,7 +5,7 @@ export function formatRecipeCount(total: number, shown?: number): string {
   return `${total} ${noun}`;
 }
 
-/** Describe the saved-recipe total shown in Settings, e.g. "9 recipes saved". */
-export function formatSavedRecipeCount(total: number): string {
-  return `${formatRecipeCount(total)} saved`;
+/** The Settings total: everything Library shows, the account's own recipes and the ones saved from Discover. */
+export function formatLibraryRecipeCount(own: number, saved: number): string {
+  return `${formatRecipeCount(own + saved)} in your library`;
 }

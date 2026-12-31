@@ -8,7 +8,8 @@ const SOURCE_PRESENTATION: Record<string, RecipeSourcePresentation> = {
   youtube: { icon: 'logo-youtube', label: 'YouTube' },
   instagram: { icon: 'logo-instagram', label: 'Instagram' },
   website: { icon: 'globe-outline', label: 'Website' },
-  manual: { icon: 'create-outline', label: 'Manual' },
+  /** Written in the app, so there is no source to name on a card. */
+  manual: { icon: 'create-outline', label: '' },
   photo: { icon: 'camera-outline', label: 'Photo import' },
   text: { icon: 'document-text-outline', label: 'Text import' },
 };
