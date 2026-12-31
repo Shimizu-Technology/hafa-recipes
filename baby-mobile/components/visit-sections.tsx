@@ -27,21 +27,20 @@ import { addMutation } from "../lib/outbox";
 import { undoSaved } from "../lib/quick-care";
 import { assignmentLabel, babyLabel, choiceFor, generationOf, herLog, spaceForNew, startsShared } from "../lib/spaces";
 import type { EditorDraft } from "../lib/models";
-import { draftTarget, useVisitWords } from "../lib/visit-words";
+import { useVisitWords } from "../lib/visit-words";
 const useVisitAt = (visit: { occurred_at?: string; return_at?: string }) => useLocalSearchParams<{ at?: string }>().at ?? visit.return_at ?? visit.occurred_at;
 
 /**
- * A box and a button that saves what's in it, offline too, and clears for the next one (`save` does both). Its words belong to `target`:
- * when the baby changes the box is another one, and what's saved goes where it was typed, wherever the screen has moved on to.
+ * A box and a button that saves what's in it, offline too, and clears for the next one (`save` does both, and is false when these words
+ * are already being saved). They belong to `target`, a visit, and what's saved goes where it was typed, wherever the screen has moved on to.
  * `between` goes under the box and above the button: who sees it, chosen once she's written it.
  */
-function QuickAdd({ target, text, write, label, action, placeholder, multiline, between, save }: { target: string; text: string; write: (text: string) => void; label: string; action: string; placeholder: string; multiline?: boolean; between?: ReactNode; save: (text: string) => Promise<void> }) {
-  const toast = useToast(), [busy, setBusy] = useState(false);
+function QuickAdd({ target, text, write, label, action, placeholder, multiline, between, busy, save }: { target: string; text: string; write: (text: string) => void; label: string; action: string; placeholder: string; multiline?: boolean; between?: ReactNode; busy: boolean; save: (text: string) => Promise<boolean> }) {
+  const toast = useToast();
   async function add() {
     if (!text.trim() || busy) return;
-    setBusy(true);
     // A problem goes in a toast, so nothing lands above the box she's typing in. Her words stay in it to try again.
-    try { await save(text); tap("success"); } catch (e) { toast(messageFor(e)); } finally { setBusy(false); }
+    try { if (await save(text)) tap("success"); } catch (e) { toast(messageFor(e)); }
   }
   return <View style={{ gap: 8 }}>
     <Field key={target} label={label} value={text} onChange={write} placeholder={placeholder} multiline={multiline} maxLength={multiline ? 4000 : 1000} onSubmit={multiline ? undefined : () => void add()} returnKeyType={multiline ? undefined : "done"} />
@@ -54,7 +53,7 @@ function QuickAdd({ target, text, write, label, action, placeholder, multiline, 
  * closes it, and `open` takes the way to Journal's editor so it can close first.
  */
 function VisitCapture({ visit, kind, onSaved, open }: { visit: Visit; kind: "question" | "journal"; onSaved?: () => void; open?: (go: () => void) => void }) {
-  const b = useBaby(), toast = useToast(), target = draftTarget(visit),
+  const b = useBaby(), toast = useToast(), target = visit.id,
     // Questions are for the family's visit; her notes start where her new entries do (Settings, #999).
     defaultShared = kind === "question" || startsShared(b.state.bootstrap),
     event = b.records.find((row) => row.id === visit.id) ?? visit,
@@ -67,6 +66,7 @@ function VisitCapture({ visit, kind, onSaved, open }: { visit: Visit; kind: "que
   /** The doctor's words with photos, in Journal's editor: what she's typed so far goes along, with the same sharing. */
   async function withPhotos() {
     const id = Crypto.randomUUID(), slot = `visit-note:${id}`, typed = box.text, taken = box.take();
+    if (!taken) return;
     try {
       await b.commit((state) => {
         const record = visitCapture(state, id, "journal", typed, visit, shared),
@@ -81,7 +81,7 @@ function VisitCapture({ visit, kind, onSaved, open }: { visit: Visit; kind: "que
   }
   return <View style={{ gap: 8 }}>
     {kind === "journal" && <Copy kind="small" tone="muted">Your own words, kept in your Journal too.</Copy>}
-    <QuickAdd target={target} text={box.text} write={box.write} multiline={kind === "journal"}
+    <QuickAdd target={target} text={box.text} write={box.write} busy={box.saving} multiline={kind === "journal"}
       label={kind === "journal" ? "In your words" : "Add a question for the doctor"}
       action={kind === "journal" ? "Save this note" : "Add question"}
       placeholder={kind === "journal" ? "Write it here" : "What do you want to ask?"}
@@ -105,6 +105,7 @@ function VisitCapture({ visit, kind, onSaved, open }: { visit: Visit; kind: "que
       </>}
       save={async (text) => {
         const id = Crypto.randomUUID(), change = Crypto.randomUUID(), taken = box.take(); let privateNote = false, saved: RecordWrite | undefined;
+        if (!taken) return false;
         await b.commit((state) => {
           const record = visitCapture(state, id, kind, text, visit, shared),
             space = record.data.just_me ? state.bootstrap!.personal_space_id : (state.records.find((row) => row.id === visit.id)?.space_id ?? visit.space_id);
@@ -120,6 +121,7 @@ function VisitCapture({ visit, kind, onSaved, open }: { visit: Visit; kind: "que
         else toast(said);
         void b.sync();
         onSaved?.();
+        return true;
       }} />
     {kind === "journal" && <Button variant="ghost" icon="camera-outline" title="Add a photo with the doctor’s words" onPress={() => void withPhotos()} />}
   </View>;

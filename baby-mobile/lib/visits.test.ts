@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FamilyMember } from "./family";
 import { emptyState, optimisticRecord, type BabyRecord, type Child, type DeviceState, type EventOccurrence, type RecordData } from "./models";
-import { visitReturn, visitCapture, fitsVisit, heldDrafts, holdDraft, looseQuestions, newQuestion, newVisitNote, nextAppointment, nextFitting, nextVisitDraft, numbersLink, parentsFrom, questionDefault, readParents, questionFits, questionVisits, questionWords, visitAfter, visitFollowUps, visitMember, visitNumbers, visitPeople, visitBaby, visitNotes, visitQuestions, withFittingVisit, withVisitLink, withVisitRows } from "./visits";
+import { visitReturn, visitCapture, fitsVisit, hasItsBox, heldDrafts, holdDraft, looseQuestions, newQuestion, newVisitNote, nextAppointment, nextFitting, nextVisitDraft, numbersLink, parentsFrom, questionDefault, readParents, questionFits, questionVisits, questionWords, visitAfter, visitFollowUps, visitMember, visitNumbers, visitPeople, visitBaby, visitNotes, visitQuestions, withFittingVisit, withVisitLink, withVisitRows } from "./visits";
 
 const guam = "Pacific/Guam", isQuestion = (item: BabyRecord) => item.kind === "question";
 const row = (id: string, kind: BabyRecord["kind"], data: RecordData = {}, occurred_at = "2026-11-01T00:00:00Z", body = "") => optimisticRecord({ id, kind, title: id, body, child_id: null, occurred_at, data });
@@ -309,4 +309,11 @@ describe("whose a visit and a question are (D3b)", () => {
     const slow = { ...b, api: { ...b.api, familyMembers: async () => { lease = 2; return { items: [] }; } } };
     await expect(readParents(slow, { id: "fam", generation: 2 })).rejects.toThrow("Your account changed.");
   });
+});
+
+it("lists a half-typed question in Journal only once its visit isn't on this phone, since its box is there until then", () => {
+  const slot = "visit-words:question:visit";
+  expect(hasItsBox(slot, [{ id: "other" }, { id: "visit" }])).toBe(true);
+  expect(hasItsBox(slot, [{ id: "other" }])).toBe(false);
+  expect(hasItsBox("visit-note:visit", [{ id: "visit" }])).toBe(false);
 });

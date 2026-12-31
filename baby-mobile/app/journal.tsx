@@ -6,7 +6,7 @@ import { useHistoryPage } from "../lib/use-history-page";
 import { Button, Copy, HeaderAction, FilterChips, Grouped, Empty, Loading, Notice, Row, Screen } from "@/components/ui";
 import { HeaderSearch } from "@/components/header-search";
 import { firstWords, writtenTitle } from "../lib/journal-title";
-import { isVisitWords } from "../lib/visits";
+import { hasItsBox } from "../lib/visits";
 import { concernLabel, isConcern } from "../lib/concerns";
 import { isMoment, momentLabel } from "../lib/moments";
 import { assignmentLabel } from "../lib/spaces";
@@ -97,7 +97,7 @@ function AvailableJournal({ scoped }: { scoped?: string | null }) {
         <Button secondary title="Try loading again" busy={loading} onPress={retry} />
       </>}
       {Object.entries(b.state.drafts)
-        .filter(([key, d]) => !key.startsWith("chat:") && !isVisitWords(key) && (d.kind === "journal" || d.kind === "question"))
+        .filter(([key, d]) => !key.startsWith("chat:") && !hasItsBox(key, b.records) && (d.kind === "journal" || d.kind === "question"))
         .map(([key, d]) => {
           // A concern's draft is one per baby, so it says whose, ahead of what she wrote. It's usually shared, not private.
           // With several babies, every draft says whose it is, since it opens for that baby whichever this page shows.

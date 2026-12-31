@@ -246,9 +246,11 @@ export function visitCapture(state: DeviceState, id: string, kind: "question" | 
     data: { ...result.data, event_id: null, just_me: true, ...(kind === "journal" ? { own_event_id: visit.id } : {}) } } : result;
 }
 
-/** Where a visit's half-typed question or note is kept on this phone. The box it was typed in is its way back, so Journal doesn't list it. */
+/** Where a visit's half-typed question or note is kept on this phone, by its kind and visit. */
 export const visitWords = "visit-words:";
 export const isVisitWords = (slot: string) => slot.startsWith(visitWords);
+/** The box it was typed in is its way back, so Journal lists it only once this phone doesn't hold that visit. */
+export const hasItsBox = (slot: string, rows: readonly Pick<BabyRecord, "id">[]) => isVisitWords(slot) && rows.some((row) => slot.endsWith(`:${row.id}`));
 /** Without the kept words: they were saved, or she cleared the box. */
 export function withoutVisitWords(state: DeviceState, slot: string): DeviceState {
   if (!state.drafts[slot]) return state;

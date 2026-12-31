@@ -4,7 +4,7 @@ import { AppState } from "react-native";
 import type { useBaby } from "./context";
 import type { DeviceState } from "./models";
 import { useSaveBeforeReload } from "./offline-account";
-import { generationOf } from "./spaces";
+import { familySpaces, generationOf } from "./spaces";
 import { visitCapture, visitWords, withoutVisitWords, type Visit } from "./visits";
 
 type Account = ReturnType<typeof useBaby>;
@@ -12,8 +12,8 @@ export type WordsKind = "question" | "journal";
 /** How long typing rests before it's written to the phone. Leaving the box or the app writes it at once. */
 export const wordsRest = 500;
 
-export const draftTarget = ({ id, child_id }: Visit) => `${id}:${child_id ?? ""}`;
-const slotFor = (kind: WordsKind, visit: Visit) => `${visitWords}${kind}:${draftTarget(visit)}`;
+/** By visit alone, so moving it to another baby takes its half-typed words along. */
+const slotFor = (kind: WordsKind, visit: Visit) => `${visitWords}${kind}:${visit.id}`;
 /**
  * Her half-typed words as an ordinary unsent draft in the space they'd be saved to, so closing the app keeps them, and
  * leaving a family, losing access or signing out treats them as any other draft. Never sent: only the box's button saves.
@@ -26,17 +26,21 @@ function withVisitWords(state: DeviceState, slot: string, kind: WordsKind, text:
     ...(space ? { space_id: space, generation: generationOf(state.bootstrap, space) ?? state.bootstrap.generation } : {}) } } };
 }
 
-/** What's in a box now, before the phone has it. Undefined is as the phone kept it. */
-interface Words { text?: string; shared?: boolean; /** Not on the phone yet. */ waiting?: boolean }
+/** What the phone doesn't have yet: words not written, and her sharing choice for an empty box. The draft is the rest. */
+interface Words { text?: string; shared?: boolean; saving?: boolean }
 /**
- * One box's words, however many places show it: Today and the visit's own page are the same question, with one write
- * between them, so neither can put back what the other saved or cleared.
+ * One box's words, however many places show it: Today and the visit's own page are the same question, with one write and
+ * one save between them. Once written they're the phone's draft and nothing else, so whatever takes that away (saving,
+ * erasing, leaving a family) takes them out of the box too.
  */
 class Box {
   words: Words = {};
   private listeners = new Set<() => void>();
   private timer: ReturnType<typeof setTimeout> | undefined;
+  /** What's typed, waiting to be written, and the one being written now. */
   private write: (() => Promise<void>) | undefined;
+  private writing: { write: () => Promise<void>; run: Promise<void> } | undefined;
+  private saving: Promise<void> | undefined;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   read = () => this.words;
   private set(words: Words) { this.words = words; this.listeners.forEach((listener) => listener()); }
@@ -44,47 +48,74 @@ class Box {
   keep(text: string, shared: boolean, write: () => Promise<void>) {
     clearTimeout(this.timer);
     this.write = write;
-    this.set({ text, shared, waiting: true });
+    this.set({ ...this.words, text, shared });
     this.timer = setTimeout(() => void this.flush().catch(() => undefined), wordsRest);
   }
-  /** Writes what's waiting now. If it can't be written it goes on waiting, and says so to whoever asked. */
+  /** Writes what's waiting now, after any save under way. If it can't be written it goes on waiting, and says so to whoever asked. */
   flush = async () => {
     clearTimeout(this.timer);
+    while (this.saving) await this.saving;
     const write = this.write;
     if (!write) return;
-    await write();
+    // Two places leaving at once are one write.
+    if (this.writing?.write !== write) this.writing = { write, run: write() };
+    const { run } = this.writing;
+    try { await run; } finally { if (this.writing?.run === run) this.writing = undefined; }
     if (this.write !== write) return;
     this.write = undefined;
-    this.set({ ...this.words, waiting: false });
+    this.set({ ...this.words, text: undefined });
   };
-  /** A save is taking these words: the write waiting would only bring them back. What it returns puts them back, for a save that failed. */
-  take() {
+  /**
+   * A save takes these words: the write waiting would only bring them back, and nothing is written until it's `done` or
+   * `failed`. Undefined while another place is already saving them.
+   */
+  take(text: string, shared: boolean) {
+    if (this.saving) return;
     clearTimeout(this.timer);
-    const write = this.write, words = this.words;
+    const write = this.write;
+    let end = () => {};
     this.write = undefined;
-    // With nothing waiting, the phone still has them: the failed save never dropped them.
-    return () => { if (write && this.words === words) this.keep(words.text!, words.shared!, write); };
+    this.saving = new Promise((resolve) => { end = resolve; });
+    this.set({ ...this.words, saving: true });
+    const over = (words: Words) => { this.saving = undefined; this.set({ ...words, saving: false }); end(); };
+    return {
+      /** Empty for the next one, unless she's written something else since. Her sharing choice stays. */
+      done: () => {
+        const more = this.write && this.words.text !== text;
+        if (!more) { clearTimeout(this.timer); this.write = undefined; }
+        over({ shared: this.words.shared ?? shared, text: more ? this.words.text : undefined });
+      },
+      /** Still there to try again. With nothing waiting before, the phone still has them: the failed save never dropped them. */
+      failed: () => {
+        over(this.words);
+        if (write && !this.write) this.keep(text, shared, write);
+      },
+    };
   }
-  /** Saved: empty for the next one, unless she's typed since. Her sharing choice stays. */
-  saved(text: string) { if (this.words.text === undefined || this.words.text === text) this.set({ shared: this.words.shared, text: "" }); }
   choose(shared: boolean) { if (this.words.shared !== shared) this.set({ ...this.words, shared }); }
 }
-/** By sign-in (its API client), so nothing typed outlasts signing out, and another account never sees it. */
-const boxes = new WeakMap<object, Map<string, Box>>();
-function boxFor(account: Account, slot: string) {
-  const held = boxes.get(account.api) ?? new Map<string, Box>();
-  boxes.set(account.api, held);
-  const box = held.get(slot) ?? new Box();
-  held.set(slot, box);
+/**
+ * By sign-in (its API client), and by which families she's in and each space's generation, so nothing typed outlasts
+ * signing out, erasing or leaving, and another account never sees it. A change of role keeps it: her note goes on as her own.
+ */
+const boxes = new WeakMap<object, { access: string; held: Map<string, Box> }>();
+function boxFor(b: Account, slot: string) {
+  const boot = b.state.bootstrap, access = [boot?.generation, ...familySpaces(boot).map((space) => `${space.id}:${space.generation}`).sort()].join("|");
+  let mine = boxes.get(b.api);
+  if (mine?.access !== access) boxes.set(b.api, mine = { access, held: new Map() });
+  const box = mine.held.get(slot) ?? new Box();
+  mine.held.set(slot, box);
   return box;
 }
 
 /**
- * A visit's box: what's typed now, or what this phone kept when the app last closed. `fallback` is the sharing choice
- * until she makes one, and `open` is false when the box isn't offered to her at all.
+ * A visit's box: what's typed now, or what this phone kept. `fallback` is the sharing choice until she makes one, and
+ * `open` is false when the box isn't offered to her at all.
  */
 export function useVisitWords(b: Account, kind: WordsKind, visit: Visit, fallback: boolean, open = true) {
-  const slot = slotFor(kind, visit), box = boxFor(b, slot), words = useSyncExternalStore(box.subscribe, box.read), kept = b.state.drafts[slot],
+  const slot = slotFor(kind, visit), box = boxFor(b, slot), words = useSyncExternalStore(box.subscribe, box.read),
+    // The newest write, which can land a moment before the account redraws, so the box never shows the words before it.
+    kept = (b.latest ? b.latest() : b.state).drafts[slot],
     text = words.text ?? kept?.body ?? "", shared = words.shared ?? kept?.shared ?? fallback;
   const writes = (body: string, share: boolean) => async () => {
     if (b.current?.() === false) return;
@@ -97,13 +128,13 @@ export function useVisitWords(b: Account, kind: WordsKind, visit: Visit, fallbac
   }, [box]);
   // Until they're on the phone, a reload of Clerk the app would start by itself waits, and one that's needed writes them
   // first, or stops if it can't.
-  useSaveBeforeReload(box.flush, open && !!words.waiting);
+  useSaveBeforeReload(box.flush, open && words.text !== undefined);
   return {
-    slot, text, shared,
+    slot, text, shared, saving: !!words.saving,
     write: (next: string) => box.keep(next, shared, writes(next, shared)),
     /** With words in the box the choice is kept with them. An empty box has nothing to keep. */
     choose: (next: boolean) => { if (!text.trim()) box.choose(next); else if (next !== shared) box.keep(text, next, writes(text, next)); },
-    /** For a save of what's in the box now, whose own write drops `slot`: `done` empties it and `failed` keeps it. */
-    take: () => { const taken = box.take(); return { done: () => box.saved(text), failed: taken }; },
+    /** For a save of what's in the box now, whose own write drops `slot`: then `done`, or `failed` to keep it. */
+    take: () => box.take(text, shared),
   };
 }

@@ -208,10 +208,14 @@ describe("a half-typed question when the app closes", () => {
       await act(async () => { boxes()[1].props.onChange("Rash on arms"); });
       await rest();
       expect(kept(b)).toMatchObject([{ body: "Rash on arms" }]);
+      // Part way to Today's write, it's saved on the visit's page, which then goes: only Today is left to write.
       await act(async () => { boxes()[0].props.onChange("Rash on arms?"); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(wordsRest / 2); });
       await act(async () => { await all("Button").filter((n) => n.props.title === "Add question")[1].props.onPress(); });
-      await rest();
       expect([b.state.outbox.length, kept(b), boxes().map((n) => n.props.value)]).toEqual([1, [], ["", ""]]);
+      await act(async () => renderer!.update(<><VisitQuestions visit={visit} /></>));
+      await rest();
+      expect([b.state.outbox.length, kept(b), boxes().map((n) => n.props.value)]).toEqual([1, [], [""]]);
     } finally { vi.useRealTimers(); }
   });
   it("keeps what she types during a slow save", async () => {
@@ -228,16 +232,74 @@ describe("a half-typed question when the app closes", () => {
     await reopen();
     expect([box().props.value, b.state.outbox.length]).toEqual(["Second", 1]);
   });
-  it("is gone from memory with the sign-in, so another account never sees it", async () => {
+  it("goes from the box when the phone's copy goes, as erasing Baby data or leaving the family does, in the same sign-in", async () => {
     const b = setup([]);
     await mount(<VisitQuestions visit={visit} />);
     await type("Private");
     await act(async () => renderer!.unmount());
+    expect(kept(b)).toHaveLength(1);
     b.state = { ...b.state, drafts: {} };
     await mount(<VisitQuestions visit={visit} />);
+    expect(box().props.value).toBe("");
+  });
+  it("not written yet, is never shown to another sign-in, or after her own space or family starts again", async () => {
+    const b = setup([]), full = () => b.commit.mockRejectedValue(Error("Storage is full.")), working = b.commit.getMockImplementation();
+    full();
+    await mount(<VisitQuestions visit={visit} />);
+    await type("Private");
+    await act(async () => renderer!.unmount());
+    await mount(<VisitQuestions visit={visit} />);
+    // It couldn't be written, so it's still here to her.
     expect(box().props.value).toBe("Private");
+    b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, generation: 2 } };
+    await act(async () => renderer!.update(<VisitQuestions visit={visit} />));
+    expect(box().props.value).toBe("");
+    await type("Another");
     await reopen();
     expect(box().props.value).toBe("");
+    b.commit.mockImplementation(working);
+  });
+  it("goes with the visit when it's moved to another baby", async () => {
+    const b = setup([]);
+    await mount(<VisitQuestions visit={visit} />);
+    await type("Ask about fever");
+    await act(async () => renderer!.update(<VisitQuestions visit={{ ...visit, child_id: "kai" }} />));
+    expect(box().props.value).toBe("Ask about fever");
+    await act(async () => { await all("Button")[0].props.onPress(); });
+    expect(b.state.outbox).toMatchObject([{ record: { body: "Ask about fever", child_id: "kai" } }]);
+    expect(kept(b)).toEqual([]);
+  });
+  it("typed the same again during a slow save, isn't kept as a second one, and is saved once from both places", async () => {
+    vi.useFakeTimers();
+    try {
+      const b = setup([]), commit = b.commit.getMockImplementation(), rest = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+      const boxes = () => all("Field").filter((n) => n.props.label === label), adds = () => all("Button").filter((n) => n.props.title === "Add question");
+      let land = () => {};
+      await mount(<><VisitQuestions visit={visit} /><VisitSections visit={visit} /></>);
+      await act(async () => { boxes()[1].props.onChange("Ask about rash"); });
+      await rest(wordsRest);
+      b.commit.mockImplementationOnce((change: any) => new Promise<void>((done) => { land = () => { void commit(change).then(done); }; }));
+      let pressing: Promise<void> | undefined;
+      await act(async () => { pressing = adds()[1].props.onPress(); });
+      // Today knows the visit's page is already saving it.
+      expect(adds().map((n) => n.props.busy)).toEqual([true, true]);
+      await act(async () => { await adds()[0].props.onPress(); });
+      await act(async () => { boxes()[0].props.onChange("Ask about rash?"); });
+      await act(async () => { boxes()[0].props.onChange("Ask about rash"); });
+      await rest(wordsRest * 2);
+      await act(async () => { land(); await pressing; });
+      await rest(wordsRest * 2);
+      expect([b.state.outbox.length, kept(b), boxes().map((n) => n.props.value)]).toEqual([1, [], ["", ""]]);
+    } finally { vi.useRealTimers(); }
+  });
+  it("is one write when both places leave at once", async () => {
+    const b = setup([]);
+    await mount(<><VisitQuestions visit={visit} /><VisitSections visit={visit} /></>);
+    await type("Once");
+    b.commit.mockClear();
+    await act(async () => { for (const run of mock.appListeners) run("inactive"); });
+    expect(b.commit).toHaveBeenCalledTimes(1);
+    expect(kept(b)).toMatchObject([{ body: "Once" }]);
   });
   it("keeps the sharing choice with the words", async () => {
     const b = setup([record("visit", "event", { category: "appointment", timezone: guam })]);
@@ -250,6 +312,9 @@ describe("a half-typed question when the app closes", () => {
     await reopen();
     expect([box().props.value, mine().props.selected]).toEqual(["Just mine", true]);
     expect(kept(b)).toMatchObject([{ shared: false, space_id: "me" }]);
+    // Saved, the choice stays for the next one, though she made it before the app closed.
+    await act(async () => { await all("Button")[0].props.onPress(); });
+    expect([box().props.value, mine().props.selected]).toEqual(["", true]);
   });
 });
 
@@ -1140,4 +1205,7 @@ it("holds off a reload of Clerk the app would start by itself only until what's 
   b.commit.mockRejectedValueOnce(Error("Storage is full."));
   await act(async () => { await expect([...reloadSaves][0]()).rejects.toThrow("Storage is full."); });
   expect(reloadSaves.size).toBe(1);
+  // Asked again, it's written.
+  await act(async () => { await [...reloadSaves][0](); });
+  expect(Object.values(b.state.drafts)).toMatchObject([{ body: "Ask about this" }]);
 });
