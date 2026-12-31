@@ -26,7 +26,7 @@ export type DoctorLine = "fever" | StoolCall;
 type Entry = Pick<BabyRecord, "kind" | "data" | "child_id" | "occurred_at">;
 /**
  * The doctor line an entry carries, read from the entry as it is now, so both parents see it and it lasts as long as the
- * entry says so. It goes only when the colour, reading or time is corrected (or the birth date, for a fever), or the
+ * entry says so. It goes only when the colour, reading or time is corrected (or the birth date, for a fever or black poop), or the
  * entry is deleted. Nothing dismisses it, and a later normal diaper or reading doesn't take it away.
  */
 export function doctorLine(record: Entry, bootstrap: Pick<Bootstrap, "children" | "profile"> | null | undefined): DoctorLine | null {

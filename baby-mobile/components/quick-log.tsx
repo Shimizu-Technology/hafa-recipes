@@ -306,13 +306,45 @@ function Follow({ colors, under, color, texture, note, textureNote, onNoteChange
   onOpen: () => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), input = useRef<TextInput>(null), [other, setOther] = useState(false),
     // Colours first: the rest waits behind one button, in whose place it opens. What's already there is never hidden.
-    [open, setOpen] = useState(!!texture || !!note || !!textureNote), wantsNote = useRef(false);
+    [open, setOpen] = useState(!!texture || !!note || !!textureNote), wantsNote = useRef(false),
+    // The dock grows upward from its bottom edge, so there the rest opens over the colours: they, and the button that opens
+    // and closes it, stay under her thumb (UI-07).
+    up = useContext(GrowsUp);
   useEffect(() => { if (open && wantsNote.current) { wantsNote.current = false; input.current?.focus(); } }, [open]);
   // Hidden while a box has focus (another panel opening over it), no blur comes: it isn't held for that any more.
   useEffect(() => () => onFocusChange(false), []);
   const noteStyle = { minHeight: 52, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 16, backgroundColor: c.tile, color: c.text, fontFamily: fonts.regular, fontSize: 16, lineHeight: 21 };
   const detailsButton = { minHeight: quickTarget, borderRadius: 16, paddingHorizontal: 14, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: c.tile } as const;
+  const details = open && <>
+    {colors && <>
+      <Copy kind="small">Texture</Copy>
+      <Chips label="Texture" options={textureOptions} value={texture ?? ""} onChange={(value) => {
+        if (texture === "other") {
+          onTextureLeft();
+          onFocusChange(false);
+        }
+        onTexture?.(value === texture ? null : value as Texture);
+      }} />
+      {texture === "other" && <TextInput accessibilityLabel="Texture note" value={textureNote} placeholder="Texture note (optional)"
+        placeholderTextColor={c.muted} selectionColor={c.accentText} returnKeyType="done" maxLength={textureNoteLimit} maxFontSizeMultiplier={0}
+        onChangeText={onTextureNoteChange} onFocus={() => onFocusChange(true)} onSubmitEditing={() => onNoteDone(true)}
+        onBlur={() => { onNoteDone(); onFocusChange(false); }} style={noteStyle} />}
+    </>}
+    <View style={{ flexDirection: up ? "row" : "column", gap: 8 }}>
+    <TextInput key={fontScale} ref={input} accessibilityLabel="Add a note" value={note} onChangeText={onNoteChange} placeholder={other ? "What color? (optional)" : "Add a note (optional)"} placeholderTextColor={c.muted} selectionColor={c.accentText}
+      returnKeyType="done" maxLength={1000} maxFontSizeMultiplier={0} onFocus={() => onFocusChange(true)} onSubmitEditing={() => onNoteDone(true)}
+      onBlur={() => { onNoteDone(); onFocusChange(false); }}
+      style={{ ...noteStyle, ...(up ? { flex: 1 } : {}) }} />
+    {/* In the dock it sits beside the note, so the dock is no taller for the button that closes it. */}
+    {!!onPhoto && <PressTarget accessibilityRole="button" accessibilityLabel="Add photo" accessibilityHint="Opens this diaper so you can add photos. What you wrote here stays."
+      onPress={onPhoto} style={detailsButton}>
+      <Icon name="camera-outline" size={20} color={c.accentText} />
+      <Text key={`p:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ flexShrink: 1, fontFamily: fonts.semibold, fontSize: 15, lineHeight: 19, color: c.text }}>{up ? "Photo" : "Add photo"}</Text>
+    </PressTarget>}
+    </View>
+  </>;
   return <View style={{ gap: 8, paddingHorizontal: 12, paddingBottom: 12 }}>
+    {up && details}
     {colors && <View accessibilityRole="radiogroup" accessibilityLabel="Color" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
       {swatches.map((swatch) => {
         const on = swatch.value ? color === swatch.value : other;
@@ -331,34 +363,13 @@ function Follow({ colors, under, color, texture, note, textureNote, onNoteChange
       })}
     </View>}
     {under}
-    {!open && <PressTarget accessibilityRole="button" accessibilityLabel={`Add details: ${[colors && "texture", "a note", onPhoto && "a photo"].filter(Boolean).join(", ")}`} accessibilityState={{ expanded: false }}
-      onPress={() => { tap(); setOpen(true); onOpen(); }} style={detailsButton}>
-      <Icon name="add" size={20} color={c.accentText} />
-      <Text key={`a:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ flexShrink: 1, fontFamily: fonts.semibold, fontSize: 15, lineHeight: 19, color: c.text }}>Add details</Text>
+    {(!open || up) && <PressTarget accessibilityRole="button" accessibilityLabel={open ? "Hide details" : `Add details: ${[colors && "texture", "a note", onPhoto && "a photo"].filter(Boolean).join(", ")}`} accessibilityState={{ expanded: open }}
+      // Closing takes a box she's typing in with it, and no blur comes, so what's in it is sent here.
+      onPress={() => { tap(); if (open) { onNoteDone(); onFocusChange(false); } setOpen(!open); onOpen(); }} style={detailsButton}>
+      <Icon name={open ? "remove" : "add"} size={20} color={c.accentText} />
+      <Text key={`a:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ flexShrink: 1, fontFamily: fonts.semibold, fontSize: 15, lineHeight: 19, color: c.text }}>{open ? "Hide details" : "Add details"}</Text>
     </PressTarget>}
-    {open && colors && <>
-      <Copy kind="small">Texture</Copy>
-      <Chips label="Texture" options={textureOptions} value={texture ?? ""} onChange={(value) => {
-        if (texture === "other") {
-          onTextureLeft();
-          onFocusChange(false);
-        }
-        onTexture?.(value === texture ? null : value as Texture);
-      }} />
-      {texture === "other" && <TextInput accessibilityLabel="Texture note" value={textureNote} placeholder="Texture note (optional)"
-        placeholderTextColor={c.muted} selectionColor={c.accentText} returnKeyType="done" maxLength={textureNoteLimit} maxFontSizeMultiplier={0}
-        onChangeText={onTextureNoteChange} onFocus={() => onFocusChange(true)} onSubmitEditing={() => onNoteDone(true)}
-        onBlur={() => { onNoteDone(); onFocusChange(false); }} style={noteStyle} />}
-    </>}
-    {open && <TextInput key={fontScale} ref={input} accessibilityLabel="Add a note" value={note} onChangeText={onNoteChange} placeholder={other ? "What color? (optional)" : "Add a note (optional)"} placeholderTextColor={c.muted} selectionColor={c.accentText}
-      returnKeyType="done" maxLength={1000} maxFontSizeMultiplier={0} onFocus={() => onFocusChange(true)} onSubmitEditing={() => onNoteDone(true)}
-      onBlur={() => { onNoteDone(); onFocusChange(false); }}
-      style={noteStyle} />}
-    {open && !!onPhoto && <PressTarget accessibilityRole="button" accessibilityLabel="Add photo" accessibilityHint="Opens this diaper so you can add photos. What you wrote here stays."
-      onPress={onPhoto} style={detailsButton}>
-      <Icon name="camera-outline" size={20} color={c.accentText} />
-      <Text key={`p:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ flexShrink: 1, fontFamily: fonts.semibold, fontSize: 15, lineHeight: 19, color: c.text }}>Add photo</Text>
-    </PressTarget>}
+    {!up && details}
   </View>;
 }
 
@@ -1056,7 +1067,8 @@ export function QuickPanels({ quick, keepsPlace, section = "all", pageSays, twoC
     // Read top-down, it goes straight under the colours, and grows only what's below the one she tapped.
     underColors = topDown && saved?.follow === "color" && !flow.panel;
   const doctor = !!call && call !== "fever" && (underColors ? <StoolLine compact line={call} childId={savedRow!.child_id} />
-    : <Card style={{ paddingTop: 12, paddingBottom: 2, paddingHorizontal: 14 }}><StoolLine compact line={call} /></Card>);
+    : <Card style={{ paddingTop: 12, paddingBottom: 2, paddingHorizontal: 14 }}>{/* Read top-down, Today's own card waits while this says it, so this has the doctor to call. */}
+      <StoolLine compact line={call} childId={topDown ? savedRow!.child_id : undefined} /></Card>);
   const justSaved = showStatus && !!saved && <SavedRow key={saved.key} saved={saved.held && !saved.held.every((id) => undoable(b.state.outbox.find((m) => m.id === id))) ? { ...saved, undo: undefined } : saved} compact={!!flow.panel} under={underColors && doctor} now={now} day={pastDay} timeZone={timeZone} color={savedRow?.data.color ?? undefined}
       texture={savedRow?.data.texture} textureNote={savedRow?.data.texture_note} photos={savedRow?.kind === "diaper" && photos(savedRow.space_id)} onUndo={() => void undo()}
       onGone={() => setSaved(keepsPlace ? keepPlace(saved) : (current) => (current?.key === saved.key ? null : current))}
@@ -1138,8 +1150,10 @@ export function statusArrived(before: readonly string[], after: readonly string[
 export type LogNews = { words?: string; saying?: string };
 /** What just saved, in a sentence: "Poo saved.", and a tap that says what it did as it is ("Sleep started."). */
 export function savedWords({ label, recordId }: Pick<Saved, "label" | "recordId">, runningId?: string) {
-  if (recordId && recordId === runningId && (label === word.left || label === word.right)) return `Feed started, ${label.toLowerCase()} side.`;
-  return /^(Slept|Switched|Feed (paused|resumed))|\b(started|ended)$/.test(label) ? `${label}.` : `${label} saved.`;
+  // With several babies a label ends with whose it is ("Left, for Juniper"), which goes last here too.
+  const [, what, whose = ""] = /^(.*?)(, for .+)?$/s.exec(label)!;
+  if (recordId && recordId === runningId && (what === word.left || what === word.right)) return `Feed started, ${what.toLowerCase()} side${whose}.`;
+  return /^(Slept|Switched|Feed (paused|resumed))|\b(started|ended)$/.test(what) ? `${what}${whose}.` : `${what} saved${whose}.`;
 }
 export function QuickLog({ tiles = quickTiles, renderDock, docked = !!renderDock, ...props }: QuickProps & {
   /** What this baby has on. A tile with no quick panel goes where it goes. */

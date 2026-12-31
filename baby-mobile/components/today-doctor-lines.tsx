@@ -23,11 +23,11 @@ export function useDoctorLines(today: string, skip: boolean) {
   const b = useBaby(), from = doctorFrom(today, b.state.bootstrap?.profile.timezone),
     // Every baby's two days, past one page of them, so however many came after it an entry isn't cut off.
     care = useTodayCare({ kinds, child: null, occurred_from: from, skip, pages: 3, limit: 300 }), entries = skip ? [] : doctorEntries(care.all, from, b.state.bootstrap),
-    ids = entries.map(({ record, line }) => openedKey(record, line)), [seen, setSeen] = useState(() => ({ ids, arrivals: 0, words: undefined as string | undefined })),
+    ids = entries.map(({ record, line }) => openedKey(record, line)), [seen, setSeen] = useState(() => ({ ids, arrivals: 0, words: undefined as string | undefined, last: undefined as string | undefined })),
     arrived = entries.find((one, at) => !seen.ids.includes(ids[at]));
   // Counted, so the page can say something new is at its top when she's further down it.
-  if (ids.join() !== seen.ids.join()) setSeen({ ids, arrivals: seen.arrivals + (arrived ? 1 : 0), words: arrived ? doctorSays(arrived.line) : seen.words });
-  return { care, entries, arrivals: seen.arrivals, words: seen.words };
+  if (ids.join() !== seen.ids.join()) setSeen({ ids, arrivals: seen.arrivals + (arrived ? 1 : 0), words: arrived ? doctorSays(arrived.line) : seen.words, last: arrived?.record.id ?? seen.last });
+  return { care, entries, arrivals: seen.arrivals, words: seen.words, last: seen.last };
 }
 /**
  * Nothing dismisses it: it goes when the entry is corrected or deleted, or the day after next. Once she's opened the entry
@@ -46,7 +46,7 @@ export function TodayDoctorLines({ entries, now }: { entries: ReturnType<typeof 
         says = doctorSays(line);
       return <View key={`${record.id}:${line}`} style={{ gap: 4 }}>
         {!opened && (line === "fever" ? <FeverCall childId={record.child_id!} /> : <StoolLine line={line} childId={dialled ? undefined : record.child_id} />)}
-        <PressTarget accessibilityRole="button" accessibilityLabel={[opened && says, words.join(", ")].filter(Boolean).join(" ")} accessibilityHint="Opens this entry"
+        <PressTarget accessibilityRole="button" accessibilityLabel={[opened && says.replace(/\.?$/, "."), words.join(", ")].filter(Boolean).join(" ")} accessibilityHint="Opens this entry"
           onPress={() => router.push({ pathname: "/record/[id]", params: { id: record.id } })}
           style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8 }}>
           <View style={{ flex: 1 }}>

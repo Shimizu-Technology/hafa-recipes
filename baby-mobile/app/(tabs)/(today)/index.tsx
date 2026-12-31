@@ -230,7 +230,7 @@ export default function Today() {
   const screen = (footer?: ReactNode, quickStatus?: ReactNode, quickContent?: ReactNode, arrivals?: number, about?: LogNews) => (
     <Screen title={titleText} onRefresh={older ? () => setCalendarRefresh((key) => key + 1) : undefined}
       footer={footer} lead={footer ? leading(quickStatus, doctorCard(about?.saying)) : quickStatus} leadKey={footer ? (arrivals ?? 0) + doctor.arrivals : arrivals}
-      leadNews={[{ count: arrivals ?? 0, words: about?.words }, ...(footer ? [{ count: doctor.arrivals, words: doctor.words }] : [])]}>
+      leadNews={[{ count: arrivals ?? 0, words: about?.words }, ...(footer ? [{ count: doctor.arrivals, words: doctor.words, quiet: !!about?.saying && about.saying === doctor.last }] : [])]}>
       <Stack.Screen options={{ title: titleText }} />
       <View style={{ gap: 4 }}>
         {dateLine}

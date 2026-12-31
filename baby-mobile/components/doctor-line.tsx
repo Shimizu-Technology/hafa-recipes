@@ -14,7 +14,7 @@ import { Card, Copy } from "./ui";
  * clinician review is required before any public release.
  */
 export function StoolLine({ line, childId, compact }: { line: StoolCall; childId?: string | null; /** In the quick log, where every line covers the page. */ compact?: boolean }) {
-  return <View accessibilityRole="alert" style={{ gap: compact ? 0 : 8 }}>
+  return <View accessibilityRole="alert" style={{ gap: compact && childId === undefined ? 0 : 8 }}>
     <Copy kind={compact ? "small" : "label"}>{stoolLines[line]}</Copy>
     {childId !== undefined && <DoctorDials childId={childId} withHelp />}
     <MedicalSource source={stoolSource} url={stoolUrl} />

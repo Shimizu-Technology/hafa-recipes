@@ -3,10 +3,10 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { BabyRecord } from "./models";
 
-const m = vi.hoisted(() => ({ rows: [] as unknown[], reads: [] as unknown[], push: vi.fn(), doctor: { name: "Dr. Cruz", phone: "671-555-0101" } as object | undefined, opened: undefined as string[] | undefined, commit: vi.fn(), fontScale: 1 }));
+const m = vi.hoisted(() => ({ rows: [] as unknown[], reads: [] as unknown[], push: vi.fn(), doctor: { name: "Dr. Cruz", phone: "671-555-0101" } as object | undefined, opened: undefined as string[] | undefined, commit: vi.fn(), fontScale: 1, others: [] as object[] }));
 vi.mock("react-native", () => ({ View: "View", Linking: { openURL: vi.fn() }, useWindowDimensions: () => ({ fontScale: m.fontScale }) }));
 vi.mock("expo-router", () => ({ router: { push: m.push } }));
-vi.mock("@/lib/context", () => ({ useBaby: () => ({ units: undefined, commit: m.commit, state: { doctorOpened: m.opened, bootstrap: { profile: { timezone: "Pacific/Guam" }, children: [{ id: "juniper", name: "Juniper", revision: 1, birth_date: "2026-10-01", details: { doctor: m.doctor } }] } } }) }));
+vi.mock("@/lib/context", () => ({ useBaby: () => ({ units: undefined, commit: m.commit, state: { doctorOpened: m.opened, bootstrap: { profile: { timezone: "Pacific/Guam" }, children: [{ id: "juniper", name: "Juniper", revision: 1, birth_date: "2026-10-01", details: { doctor: m.doctor } }, ...m.others] } } }) }));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: unknown) => { m.reads.push(options); return { all: m.rows }; } }));
 vi.mock("../components/medical-source", () => ({ MedicalSource: "MedicalSource" }));
 vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", Icon: "Icon", PressTarget: "PressTarget", useColors: () => ({}), useToast: () => vi.fn() }));
@@ -83,6 +83,7 @@ it("is a row once she's opened the entry on this phone, with what to do still sa
   expect(words()).toEqual(expect.arrayContaining([babyFeverCallLine, stoolLines.white]));
   expect(sources()).toEqual([babyFeverCallUrl]);
   expect(buttons()).toEqual(["Call Dr. Cruz\n671-555-0101"]);
+  expect(all("PressTarget")[0].props.accessibilityLabel).toMatch(/^Temperature/);
   expect(all("PressTarget")[1].props.accessibilityLabel).toMatch(/^White poop needs your baby’s doctor\. Call now\. Diaper · Poo · White, /);
   m.rows = [row("d", "diaper", { type: "dirty", color: "red" })];
   await act(async () => renderer.update(<Page />));
@@ -94,4 +95,22 @@ it("puts the number under its button, and Help under that, at the largest text",
   await draw(<EntryDoctorLine record={white} />);
   expect(buttons()).toEqual(["Call Dr. Cruz", "Open Help"]);
   expect(words()).toContain("671-555-0101");
+});
+it("says whose doctor it is with another baby, or when the button alone would only say Call", async () => {
+  const saved = m.doctor;
+  await draw(<EntryDoctorLine record={white} />);
+  expect(words()).not.toContain("Juniper’s doctor");
+  m.others = [{ id: "wren", name: "Wren", revision: 1, birth_date: "2026-10-01" }];
+  await act(async () => renderer.update(<EntryDoctorLine record={{ ...white }} />));
+  expect(words()).toContain("Juniper’s doctor");
+  Object.assign(m, { others: [], fontScale: 3.1, doctor: { phone: "671-555-0101" } });
+  await act(async () => renderer.update(<EntryDoctorLine record={{ ...white }} />));
+  expect([buttons(), words().includes("Juniper’s doctor")]).toEqual([["Call", "Open Help"], true]);
+  m.doctor = saved;
+});
+it("ends a fever's row in a full stop before whose it is, so VoiceOver pauses", async () => {
+  m.rows = [hot];
+  m.opened = ["t:fever"];
+  await today();
+  expect(all("PressTarget")[0].props.accessibilityLabel).toMatch(/^Call your pediatrician now\. Temperature/);
 });

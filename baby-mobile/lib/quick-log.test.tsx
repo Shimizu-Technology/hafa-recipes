@@ -801,6 +801,25 @@ it("offers the colours first, and the rest in Add details' place, moving nothing
   expect(target("Add photo")).toBeDefined();
 });
 
+it("in the dock, which grows upward, opens the rest over the colours, and the button under her thumb stays and closes it", async () => {
+  const b = setup();
+  scope.thumbReach = true;
+  await mount();
+  await press("Diaper");
+  await press("Poo");
+  const order = () => targets().map((n) => String(n.props.accessibilityLabel)).filter((label) => /^(Runny|Add photo|Yellow|White|Add details|Hide details|Breastfeed)/.test(label)).map((label) => label.split(":")[0]);
+  expect(order()).toEqual(["Yellow", "White", "Add details", "Breastfeed"]);
+  await openDetails();
+  expect(order()).toEqual(["Runny", "Add photo", "Yellow", "White", "Hide details", "Breastfeed"]);
+  await act(async () => renderer!.root.findAll((n) => String(n.type) === "TextInput")[0].props.onFocus());
+  await act(async () => renderer!.root.findAll((n) => String(n.type) === "TextInput")[0].props.onChangeText("Seedy"));
+  await press("Hide details");
+  expect(order()).toEqual(["Yellow", "White", "Add details", "Breastfeed"]);
+  // Nothing she wrote goes with it.
+  expect(pendingRecords(b.state)[0].body).toBe("Seedy");
+  scope.thumbReach = false;
+});
+
 it("opens the note for Other, which asks what colour it was", async () => {
   setup();
   await mount();
@@ -837,6 +856,9 @@ it("says what just saved in a sentence", () => {
   expect(["Poo", "Formula, 3 oz", "Slept 1 h 20 min", "Sleep started"].map((label) => savedWords({ label }))).toEqual(["Poo saved.", "Formula, 3 oz saved.", "Slept 1 h 20 min.", "Sleep started."]);
   expect(savedWords({ label: "Left", recordId: "f" }, "f")).toBe("Feed started, left side.");
   expect(savedWords({ label: "Left", recordId: "f" })).toBe("Left saved.");
+  // Several babies: whose it is goes last.
+  expect(savedWords({ label: "Left, for Juniper", recordId: "f" }, "f")).toBe("Feed started, left side, for Juniper.");
+  expect(["Poo, for Juniper", "2 sleeps ended, for Juniper", "Formula, 3 oz, for Juniper"].map((label) => savedWords({ label }))).toEqual(["Poo saved, for Juniper.", "2 sleeps ended, for Juniper.", "Formula, 3 oz saved, for Juniper."]);
 });
 
 it.each([["White", false], ["Red", false], ["White", true]] as const)("names %s and says its line as soon as it's saved, and takes it away when the colour is corrected (docked: %s)", async (colour, docked) => {

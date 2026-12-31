@@ -400,7 +400,7 @@ export function Screen({
    */
   leadKey?: number;
   /** What a new `leadKey` is about, for the toast: the last whose count went up says it. */
-  leadNews?: readonly { count: number; words?: string }[];
+  leadNews?: readonly { count: number; words?: string; /** Said already, where she tapped. */ quiet?: boolean }[];
   /** Toasts sit at the bottom edge, below what this screen keeps on its first screen (the contraction timer's numbers). */
   lowToasts?: boolean;
   children: React.ReactNode;
@@ -473,10 +473,10 @@ export function Screen({
     // Every tab stays mounted, so one she isn't on waits to say so until she comes back to it.
     if (leadKey === leadShown.current || !focused) return;
     leadShown.current = leadKey;
-    const before = newsShown.current, news = leadNews?.filter((one, at) => one.count > (before?.[at]?.count ?? 0)).pop()?.words;
+    const before = newsShown.current, fresh = leadNews?.filter((one, at) => one.count > (before?.[at]?.count ?? 0)), news = fresh?.filter((one) => !one.quiet).pop()?.words;
     newsShown.current = leadNews;
     const y = restingY(restingTop);
-    if (!leadKey || y === null || scrolledTo.current <= y + 40) return;
+    if (!leadKey || y === null || scrolledTo.current <= y + 40 || (fresh?.length && fresh.every((one) => one.quiet))) return;
     toast(news ?? "New at the top of the page.", { label: "Show", onPress: () => void AccessibilityInfo.isReduceMotionEnabled().catch(() => false)
       .then((reduced) => scroller.current?.scrollTo({ y, animated: !reduced })) });
   }, [leadKey, focused]);
