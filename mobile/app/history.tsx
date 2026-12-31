@@ -19,7 +19,7 @@ import { SkeletonRecipeList } from '@/components/Skeleton';
 import { Button, Text, useColors, View } from '@/components/Themed';
 import { EmptyState } from '@/components/EmptyState';
 import { fontFamily, fontSize, fontWeight, layout, radius, spacing } from '@/constants/Colors';
-import { filterRecipesLocally, SearchFilters, usePopularTags, useRecipes, useSavedRecipes, useSearchRecipes, } from '@/hooks/useRecipes';
+import { useCurrentUserIdentity, filterRecipesLocally, SearchFilters, usePopularTags, useRecipes, useSavedRecipes, useSearchRecipes, } from '@/hooks/useRecipes';
 import { getRecipeSourcePresentation } from '@/lib/recipeSource';
 import { RecipeListItem } from '@/types/recipe';
 import { haptics } from '@/utils/haptics';
@@ -217,6 +217,8 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
     isFetchingNextPage: isFetchingNextSaved,
     isFetching: isFetchingSaved,
   } = useSavedRecipes(isAuthenticated);
+  // Both lists wait for the account check, so while they do, its failure is theirs.
+  const { isError: accountFailed, refetch: checkAccount } = useCurrentUserIdentity(isAuthenticated && !(recipesLoaded && savedLoaded));
 
   const isLoading = (showOwnRecipes && isLoadingRecipes) || (showSavedRecipes && isLoadingSaved);
   const hasPrimaryLoadError = hasActiveFilters
@@ -224,12 +226,14 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
     : (showOwnRecipes && isRecipesError) || (showSavedRecipes && isSavedRecipesError);
 
   const handleRefreshAll = useCallback(async () => {
+    // The lists load by themselves once it passes.
+    if (accountFailed) { await checkAccount(); return; }
     await Promise.all([
       hasActiveFilters ? refetchSearch() : Promise.resolve(),
       showOwnRecipes ? refetchRecipes() : Promise.resolve(),
       showSavedRecipes ? refetchSaved() : Promise.resolve(),
     ]);
-  }, [hasActiveFilters, isAuthenticated, refetchRecipes, refetchSaved, refetchSearch, showOwnRecipes, showSavedRecipes]);
+  }, [accountFailed, checkAccount, hasActiveFilters, isAuthenticated, refetchRecipes, refetchSaved, refetchSearch, showOwnRecipes, showSavedRecipes]);
 
   // Handle filter apply
   const handleApplyFilters = useCallback((filters: FilterState) => {
@@ -511,9 +515,9 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
 
   // Their own library has loaded and holds nothing, so there is nothing to search either.
   const nothingYet = Boolean(isSignedIn) && !filteredEmpty && !hasPrimaryLoadError && recipesLoaded && savedLoaded && !recipes?.length && !savedRecipes?.length;
-  // No answer yet, as while the account is still being checked: the recipes are on their way, unless there is no connection.
+  // No answer yet, as while the account is still being checked: the recipes are on their way, unless that failed or there is no connection.
   const waiting = Boolean(isSignedIn) && !filteredEmpty && !hasPrimaryLoadError && !(recipesLoaded && savedLoaded);
-  const couldntLoad = hasPrimaryLoadError || (waiting && disconnected);
+  const couldntLoad = hasPrimaryLoadError || (waiting && (disconnected || accountFailed));
 
   const ListEmpty = () => !isSignedIn ? null : seekingNeedsCheck ? (
     <RNView style={styles.emptyContainer}>
@@ -637,7 +641,7 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
           {(collections.data || !collections.isLoading && !collections.isError) && <CollectionGrid collections={collections.data ?? []}
             onOpen={collection => router.push(`/collection/${collection.id}`)} onCreate={() => setShowCreateCollection(true)} />}
         </ScrollView>
-      ) : (isLoading || (waiting && !disconnected)) && !displayRecipes?.length ? (
+      ) : (isLoading || (waiting && !couldntLoad)) && !displayRecipes?.length ? (
         // A scroll view, so iOS insets the skeleton below the large-title bar instead of behind it.
         <ScrollView testID="library-loading" contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ paddingTop: layout.underHeader }}>
           <SkeletonRecipeList count={isGrid ? 6 : 4} layout={isGrid ? 'grid' : 'list'} />

@@ -89,9 +89,10 @@ const library = vi.hoisted(() => ({
     data: [] as Collection[] | undefined,
     isLoading: false, isError: false, isFetching: false, refetch: vi.fn(),
   },
-  refetchRecipes: vi.fn(), refetchSaved: vi.fn(),
+  refetchRecipes: vi.fn(), refetchSaved: vi.fn(), accountFailed: false, checkAccount: vi.fn(),
 }));
 vi.mock('@/hooks/useRecipes', () => ({
+  useCurrentUserIdentity: (enabled: boolean) => ({ isError: enabled && library.accountFailed, refetch: library.checkAccount }),
   useRecipes: (sourceType?: string) => ({ error: library.error, isError: Boolean(library.error), isSuccess: library.loaded, recipes: library.own, total: sourceType ? 10 : library.ownTotal, fetchNextPage: library.moreOwn, hasNextPage: library.hasMoreOwn, isFetchingNextPage: library.fetchingOwn, refetch: library.refetchRecipes, isLoading: library.loading }),
   useSavedRecipes: () => ({ isSuccess: library.loaded, recipes: library.cached, total: library.savedTotal ?? library.cached.length, fetchNextPage: library.moreSaved, hasNextPage: library.hasMoreSaved, isFetchingNextPage: library.fetchingSaved, refetch: library.refetchSaved }),
   useSearchRecipes: (filters: Record<string, unknown>) => {
@@ -654,7 +655,18 @@ describe('Library browse controls', () => {
       await act(async () => checking.render(<HistoryScreen />));
       expect(checking.container.queryAll(n => n.type === 'SkeletonRecipeList')).toHaveLength(1);
       expect(checking.container.queryAll(n => n.type === 'FlatList')).toHaveLength(0);
-    } finally { await act(async () => checking.unmount()); library.loaded = true; }
+    } finally { await act(async () => checking.unmount()); }
+
+    // The check itself failed: say so, and Try Again runs it again rather than lists that can't answer yet.
+    library.accountFailed = true;
+    const failed = await show();
+    try {
+      expect(failed.empty.container.queryAll(n => n.props.children === 'Couldn’t load your recipes')).toHaveLength(1);
+      library.refetchRecipes.mockClear();
+      await act(async () => failed.empty.container.queryAll(n => n.type === 'TouchableOpacity')[0].props.onPress());
+      expect(library.checkAccount).toHaveBeenCalledOnce();
+      expect(library.refetchRecipes).not.toHaveBeenCalled();
+    } finally { await failed.end(); library.accountFailed = false; library.loaded = true; }
 
     library.signedIn = false;
     const guest = await show();
