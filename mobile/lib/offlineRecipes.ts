@@ -17,6 +17,8 @@ export function createOfflineRecipes(storage: typeof AsyncStorage) {
   let version = 0;
   const listeners = new Set<() => void>();
   const retirementListeners = new Set<(previous: Authority | null) => void>();
+  const forgetListeners = new Set<() => void>();
+  const forgotten = () => forgetListeners.forEach(listener => listener());
   const emit = () => { version++; listeners.forEach(listener => listener()); };
   const retire = () => { const previous = authority; epoch++; authority = null; observed.clear(); eligible.clear(); revisions.clear(); retirementListeners.forEach(listener => listener(previous)); emit(); };
   let tail: Promise<unknown> = Promise.resolve();
@@ -83,6 +85,8 @@ export function createOfflineRecipes(storage: typeof AsyncStorage) {
     ownerGeneration: () => authority ? JSON.stringify([authority.owner, authority.generation]) : null,
     scope: () => JSON.stringify([subject, authority?.owner ?? null, authority?.generation ?? null, epoch]),
     onRetire: (listener: (previous: Authority | null) => void) => { retirementListeners.add(listener); return () => { retirementListeners.delete(listener); }; },
+    /** Someone else's private data was just erased from this phone, even if this launch never opened it. */
+    onForget: (listener: () => void) => { forgetListeners.add(listener); return () => { forgetListeners.delete(listener); }; },
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     version: () => version,
     lease: (currentSubject?: string | null): Lease | null => authority && subject && currentSubject === subject ? { ...authority, epoch } : null,
@@ -93,6 +97,8 @@ export function createOfflineRecipes(storage: typeof AsyncStorage) {
         const raw = await storage.getItem(META);
         const prior: Authority | null = raw ? JSON.parse(raw) : null;
         if (!next || prior?.subject !== next) await erase();
+        // Even if someone else has signed in since: the record of whose data this was is gone now.
+        if (prior && prior.subject !== next) forgotten();
         if (epoch === currentEpoch && next && prior?.subject === next) { authority = prior; emit(); }
       });
     },
@@ -166,6 +172,7 @@ export function createOfflineRecipes(storage: typeof AsyncStorage) {
     },
     clear() {
       retire();
+      forgotten();
       return run(erase);
     },
   };

@@ -232,7 +232,8 @@ function AuthTokenSync({ children }: { children: React.ReactNode }) {
 
     void (async () => {
       try {
-        await offlineRecipes.bindSubject(currentUserId);
+        // Binding the same person again, such as from Retry, would erase what was just restored, timers included.
+        if (!offlineRecipes.lease(currentUserId)) await offlineRecipes.bindSubject(currentUserId);
         await bindGroceryWidgetIdentity(currentUserId);
         await bindOfflineGroceryIdentity(currentUserId);
       } catch (error) {
@@ -243,7 +244,7 @@ function AuthTokenSync({ children }: { children: React.ReactNode }) {
         try {
           await bindGroceryWidgetIdentity(currentUserId);
           await bindOfflineGroceryIdentity(currentUserId);
-        await offlineRecipes.bindSubject(currentUserId);
+          if (!offlineRecipes.lease(currentUserId)) await offlineRecipes.bindSubject(currentUserId);
         } catch (recoveryError) {
           captureError(
             recoveryError instanceof Error
