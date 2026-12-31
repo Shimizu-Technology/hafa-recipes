@@ -104,18 +104,20 @@ export function Text(props: TextProps) {
 
 /** App preference scales the base metrics; native text applies Dynamic Type once. */
 export type TextInput = DefaultTextInput;
-export const TextInput = forwardRef<DefaultTextInput, DefaultTextInput['props']>(function TextInput({ style, ...props }, ref) {
+export const TextInput = forwardRef<DefaultTextInput, DefaultTextInput['props']>(function TextInput({ style, maxFontSizeMultiplier, ...props }, ref) {
   const scale = useContext(TextScaleContext);
   const resolved = StyleSheet.flatten(style);
   const face = resolveFont(resolved ?? {});
   const { fontScale } = useWindowDimensions();
+  // A limit is written against the base size, as Text's is. The box is measured with the same one the letters use.
+  const limit = maxFontSizeMultiplier == null ? maxFontSizeMultiplier : limitFromBase(maxFontSizeMultiplier, scale);
   const points = (value: unknown) => typeof value === 'number' ? value : 0;
   const size = Math.round((resolved?.fontSize ?? typography.body.fontSize) * scale);
   const padding = points(resolved?.paddingTop ?? resolved?.paddingVertical ?? resolved?.padding)
     + points(resolved?.paddingBottom ?? resolved?.paddingVertical ?? resolved?.padding);
   const minHeight = Math.max(points(resolved?.minHeight), points(resolved?.height),
-    Math.ceil((resolved?.lineHeight ? resolved.lineHeight * scale : lineHeightForSize(size)) * Math.min(fontScale, props.maxFontSizeMultiplier || fontScale) + padding));
-  return <DefaultTextInput ref={ref} {...props} style={[style, face, { fontSize: size, minHeight,
+    Math.ceil((resolved?.lineHeight ? resolved.lineHeight * scale : lineHeightForSize(size)) * Math.min(fontScale, limit || fontScale) + padding));
+  return <DefaultTextInput ref={ref} {...props} maxFontSizeMultiplier={limit} style={[style, face, { fontSize: size, minHeight,
     ...(typeof resolved?.height === 'number' ? { height: undefined } : {}),
     ...(resolved?.lineHeight !== undefined ? { lineHeight: Math.round(resolved.lineHeight * scale) } : {}),
   }]} />;
