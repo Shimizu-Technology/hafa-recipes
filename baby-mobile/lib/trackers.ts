@@ -27,6 +27,8 @@ export interface Tracker {
    * "Buttons & cards" too, except while it's on, so its tile can still go. Once on, its tile works on Today and Tracker.
    */
   retired?: "add" | "both";
+  /** With the main ones in Add even while it has no button on Today: what she needs in a hurry isn't under Save. */
+  urgent?: true;
 }
 
 const born: readonly Stage[] = ["born"], expecting: readonly Stage[] = ["expecting"], both: readonly Stage[] = ["expecting", "born"], none: readonly Stage[] = [];
@@ -41,8 +43,8 @@ export const trackers: readonly Tracker[] = [
   { id: "kicks", label: "Kick counter", icon: "footsteps-outline", kind: "kick_session", defaultOn: expecting, offeredIn: both, about: "baby", opens: "/kicks", detail: "A tap for each movement, and your history" },
   { id: "contractions", label: "Contraction timer", icon: "pulse-outline", kind: "contraction", defaultOn: expecting, offeredIn: both, about: "baby", opens: "/contractions", detail: "Start, stop, and this session" },
   { id: "pumping", label: "Pumping", icon: "water-outline", kind: "pumping", defaultOn: none, offeredIn: born, about: "baby", listed: "her", opens: "panel" },
-  { id: "medicine", label: "Medicine", icon: "bandage-outline", kind: "medicine", defaultOn: none, offeredIn: born, about: "baby", opens: "panel" },
-  { id: "temperature", label: "Temperature", icon: "thermometer-outline", kind: "temperature", defaultOn: none, offeredIn: born, about: "baby", opens: "panel" },
+  { id: "medicine", label: "Medicine", icon: "bandage-outline", kind: "medicine", defaultOn: none, offeredIn: born, about: "baby", opens: "panel", urgent: true },
+  { id: "temperature", label: "Temperature", icon: "thermometer-outline", kind: "temperature", defaultOn: none, offeredIn: born, about: "baby", opens: "panel", urgent: true },
   // On from the birth, so the hospital's measurements and every checkup's land on one chart (#978). Off stays off.
   { id: "growth", label: "Growth", icon: "trending-up-outline", kind: "growth", defaultOn: born, offeredIn: born, about: "baby", opens: "panel" },
   // Its tile opens the Note editor about this baby. Saved Note logs still edit in their own sheet.
