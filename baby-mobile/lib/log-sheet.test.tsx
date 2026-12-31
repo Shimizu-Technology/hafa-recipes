@@ -89,7 +89,6 @@ for (const [path, names] of Object.entries({ "@/components/child-filter": ["Chil
   "@/components/tips": ["PregnancyHero", "TipSection", "WeekDetails"], "@/components/age-card": ["AgeCard"], "../components/date-field": ["DateField"],
   "@/components/tracker-month": ["TrackerMonth"], "@/components/calendar-day": ["CalendarDay"], "@/components/tracker-stats": ["TrackerStats"] }))
   vi.doMock(path, () => Object.fromEntries(names.map((name) => [name, name])));
-vi.mock("@/components/visit-sections", () => ({ useVisitDrafts: () => ({ typed: {}, write() {} }) }));
 const tabStack = vi.hoisted(() => ({ HeaderPill: "HeaderPill", HeaderIconButton: "HeaderIconButton", CareActions: "CareActions", TabActions: "TabActions", headerActions: () => ({}) }));
 vi.mock("@/components/tab-stack", () => tabStack);
 vi.mock("../components/tab-stack", () => tabStack);

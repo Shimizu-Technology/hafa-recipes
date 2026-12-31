@@ -32,9 +32,10 @@ vi.mock("../components/visit-papers", () => ({ VisitPapers: "VisitPapers" }));
 vi.mock("../components/visit-shots", () => ({ VisitShots: "VisitShots" }));
 vi.mock("../components/visit-numbers", () => ({ VisitNumbers: "VisitNumbers" }));
 vi.mock("../components/visit-actions", () => ({ VisitActions: "VisitActions" }));
-import { EventNotes, LinkQuestions, NextVisitQuestions, QuestionVisit, RecordVisit, useVisitDrafts, VisitLinks, wordsRest, VisitQuestions, VisitSaid, VisitSections } from "../components/visit-sections";
+import { EventNotes, LinkQuestions, NextVisitQuestions, QuestionVisit, RecordVisit, VisitLinks, VisitQuestions, VisitSaid, VisitSections } from "../components/visit-sections";
 import { useVisitRecords } from "@/lib/use-visit";
-import { forgetHeldDrafts, isVisitWords } from "./visits";
+import { isVisitWords } from "./visits";
+import { wordsRest } from "./visit-words";
 import { OfflineAccount, type OfflineSession } from "./offline-account";
 const reloadSaves = new Set<() => Promise<unknown>>();
 const offlineSession: OfflineSession = { account: { instance: "i", userId: "u", sessionId: "s" }, end: async () => {}, settles: () => () => {},
@@ -63,7 +64,7 @@ async function add(label: string, action: string, text: string) {
   await act(async () => { all("Field").find((n) => n.props.label === label)!.props.onChange(text); });
   await act(async () => { await all("Button").find((n) => n.props.title === action)!.props.onPress(); });
 }
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined); vi.clearAllMocks(); forgetHeldDrafts(); mock.ids = 0; mock.upcoming = []; mock.focuses.clear(); mock.deferEffects = false; mock.params = {}; });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined); vi.clearAllMocks(); mock.ids = 0; mock.upcoming = []; mock.focuses.clear(); mock.deferEffects = false; mock.params = {}; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it("adds a question from the appointment through the outbox, links it, and clears for the next", async () => {
@@ -140,8 +141,9 @@ it("keeps a half-typed question and note when she leaves the appointment and com
 
 describe("a half-typed question when the app closes", () => {
   const visit = { id: "visit", child_id: null }, label = "Add a question for the doctor", box = () => all("Field").find((n) => n.props.label === label)!;
-  const type = (text: string) => act(async () => { box().props.onChange(text); }), kept = (b: any) => Object.entries(b.state.drafts).filter(([slot]) => isVisitWords(slot)).map(([, draft]) => draft as any);
-  const reopen = async (node = <VisitQuestions visit={visit} />) => { await act(async () => renderer!.unmount()); forgetHeldDrafts(); await mount(node); };
+  const type = (text: string) => act(async () => { box().props.onChange(text); }), kept = (b: any) => Object.entries(b.state.drafts).filter(([slot]) => isVisitWords(slot)).map(([, draft]) => draft as any),
+    /** The app closed and opened again: another sign-in's API client, and only what the phone kept. */
+    reopen = async () => { await act(async () => renderer!.unmount()); mock.baby.api = { ...mock.baby.api }; await mount(<VisitQuestions visit={visit} />); };
   it("is still in the box after, exactly as typed, and nothing was sent", async () => {
     const b = setup([]);
     await mount(<VisitQuestions visit={visit} />);
@@ -196,11 +198,58 @@ describe("a half-typed question when the app closes", () => {
     await reopen();
     expect(box().props.value).toBe("Keep me");
   });
-  it("begun on Today is there on the visit's own page, as one question", async () => {
-    setup([]);
-    await mount(<><VisitQuestions visit={visit} /><VisitSections visit={visit} /></>);
-    await type("From Today");
-    expect(all("Field").filter((n) => n.props.label === label).map((n) => n.props.value)).toEqual(["From Today", "From Today"]);
+  it("begun on Today is there on the visit's own page, as one question: saved or changed there, Today can't put the old words back", async () => {
+    vi.useFakeTimers();
+    try {
+      const b = setup([]), boxes = () => all("Field").filter((n) => n.props.label === label), rest = () => act(async () => { await vi.advanceTimersByTimeAsync(wordsRest * 2); });
+      await mount(<><VisitQuestions visit={visit} /><VisitSections visit={visit} /></>);
+      await act(async () => { boxes()[0].props.onChange("Rash"); });
+      expect(boxes().map((n) => n.props.value)).toEqual(["Rash", "Rash"]);
+      await act(async () => { boxes()[1].props.onChange("Rash on arms"); });
+      await rest();
+      expect(kept(b)).toMatchObject([{ body: "Rash on arms" }]);
+      await act(async () => { boxes()[0].props.onChange("Rash on arms?"); });
+      await act(async () => { await all("Button").filter((n) => n.props.title === "Add question")[1].props.onPress(); });
+      await rest();
+      expect([b.state.outbox.length, kept(b), boxes().map((n) => n.props.value)]).toEqual([1, [], ["", ""]]);
+    } finally { vi.useRealTimers(); }
+  });
+  it("keeps what she types during a slow save", async () => {
+    const b = setup([]), commit = b.commit.getMockImplementation();
+    let land = () => {};
+    await mount(<VisitQuestions visit={visit} />);
+    await type("First");
+    b.commit.mockImplementationOnce((change: any) => new Promise<void>((done) => { land = () => { void commit(change).then(done); }; }));
+    let pressing: Promise<void> | undefined;
+    await act(async () => { pressing = all("Button")[0].props.onPress(); });
+    await type("Second");
+    await act(async () => { land(); await pressing; });
+    expect(box().props.value).toBe("Second");
+    await reopen();
+    expect([box().props.value, b.state.outbox.length]).toEqual(["Second", 1]);
+  });
+  it("is gone from memory with the sign-in, so another account never sees it", async () => {
+    const b = setup([]);
+    await mount(<VisitQuestions visit={visit} />);
+    await type("Private");
+    await act(async () => renderer!.unmount());
+    b.state = { ...b.state, drafts: {} };
+    await mount(<VisitQuestions visit={visit} />);
+    expect(box().props.value).toBe("Private");
+    await reopen();
+    expect(box().props.value).toBe("");
+  });
+  it("keeps the sharing choice with the words", async () => {
+    const b = setup([record("visit", "event", { category: "appointment", timezone: guam })]);
+    b.state = { ...b.state, records: b.state.records.map((row: BabyRecord) => ({ ...row, space_id: "fam" })), bootstrap: { ...b.state.bootstrap!, personal_space_id: "me",
+      spaces: [{ id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1, access_version: 1 }] as never } };
+    const mine = () => all("Choice").find((n) => n.props.label === "Keep to myself")!;
+    await mount(<VisitQuestions visit={visit} />);
+    await type("Just mine");
+    await act(async () => mine().props.onPress());
+    await reopen();
+    expect([box().props.value, mine().props.selected]).toEqual(["Just mine", true]);
+    expect(kept(b)).toMatchObject([{ shared: false, space_id: "me" }]);
   });
 });
 
@@ -417,15 +466,11 @@ describe("a half-typed question when the baby changes", () => {
   });
   it("keeps it while the other baby has no appointment at all", async () => {
     prepared();
-    function Holder({ items }: { items: EventOccurrence[] }) {
-      const drafts = useVisitDrafts();
-      return <NextVisitQuestions items={items} drafts={drafts} />;
-    }
-    await mount(<Holder items={[forA]} />);
+    await mount(today([forA]));
     await type("Still here");
-    await act(async () => { renderer!.update(<Holder items={[]} />); });
+    await act(async () => { renderer!.update(today([])); });
     expect(all("Field")).toHaveLength(0);
-    await act(async () => { renderer!.update(<Holder items={[forA]} />); });
+    await act(async () => { renderer!.update(today([forA])); });
     expect(value()).toBe("Still here");
   });
 });
@@ -1090,4 +1135,9 @@ it("holds off a reload of Clerk the app would start by itself only until what's 
   expect(Object.values(b.state.drafts)).toMatchObject([{ body: "Ask about" }]);
   await act(async () => { renderer!.update(<OfflineAccount.Provider value={offlineSession}><VisitQuestions visit={{ id: "visit", child_id: null }} /></OfflineAccount.Provider>); });
   expect(reloadSaves.size).toBe(0);
+  // What can't be written stops the reload, and goes on waiting.
+  await act(async () => all("Field")[0].props.onChange("Ask about this"));
+  b.commit.mockRejectedValueOnce(Error("Storage is full."));
+  await act(async () => { await expect([...reloadSaves][0]()).rejects.toThrow("Storage is full."); });
+  expect(reloadSaves.size).toBe(1);
 });

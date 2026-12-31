@@ -2,7 +2,7 @@ import { nextEvent, occurrenceAt } from "./events";
 import { withoutFollowedVisit } from "./outbox";
 import type { FamilyMember } from "./family";
 import type { BabyRecord, BabySpace, Bootstrap, Child, DeviceState, EditorDraft, EventOccurrence, Kind, RecordData, RecordWrite } from "./models";
-import { generationOf, herLog } from "./spaces";
+import { herLog } from "./spaces";
 import { addDays, recordDay, zonedInstant, zoneParts } from "./tracker";
 
 export type Visit = Pick<BabyRecord, "id" | "child_id"> & Partial<Pick<BabyRecord, "space_id" | "occurred_at" | "data" | "created_by">>;
@@ -148,29 +148,12 @@ export function withFollowedVisit<T extends Pick<BabyRecord, "data"> & { space_i
 }
 export const questionWords = (row: Pick<BabyRecord, "title" | "body">) => row.body.trim() || row.title;
 
-/**
- * What's half-typed on an appointment, outlasting its screen, by account. Every box for the same visit reads the same
- * words, so a question begun on Today is there on the visit's page too. It's in memory: `withVisitWords` keeps it on the phone.
- */
-const heldWords = new Map<string, Record<string, string>>(), heldListeners = new Set<() => void>();
-let heldAt = 0;
-const heldChanged = () => { heldAt++; heldListeners.forEach((listener) => listener()); };
-export const heldVersion = () => heldAt;
-export const onHeldDrafts = (listener: () => void) => { heldListeners.add(listener); return () => { heldListeners.delete(listener); }; };
+/** A shot's name half-typed on an appointment, outlasting its screen. By account, and in memory only, so it goes when the app closes. */
+const heldWords = new Map<string, Record<string, string>>();
 export const heldDrafts = (key: string) => heldWords.get(key) ?? {};
 export function holdDraft(key: string, target: string, text: string) {
   const next = { ...heldDrafts(key), [target]: text };
   heldWords.set(key, next);
-  heldChanged();
-  return next;
-}
-
-const heldVisibility = new Map<string, Record<string, boolean>>();
-export const heldChoices = (key: string) => heldVisibility.get(key) ?? {};
-export function holdChoice(key: string, target: string, shared: boolean) {
-  const next = { ...heldChoices(key), [target]: shared };
-  heldVisibility.set(key, next);
-  heldChanged();
   return next;
 }
 
@@ -262,12 +245,9 @@ export function visitCapture(state: DeviceState, id: string, kind: "question" | 
     occurred_at: privateVisitAt(visit.occurred_at ?? event.occurred_at ?? result.occurred_at, { ...event.data, ...visit.data }, boot.profile.timezone),
     data: { ...result.data, event_id: null, just_me: true, ...(kind === "journal" ? { own_event_id: visit.id } : {}) } } : result;
 }
-/** As closing the app does: only what `withVisitWords` kept is left. For tests. */
-export const forgetHeldDrafts = () => { heldWords.clear(); heldVisibility.clear(); };
 
 /** Where a visit's half-typed question or note is kept on this phone. The box it was typed in is its way back, so Journal doesn't list it. */
-const visitWords = "visit-words:";
-export const visitWordsSlot = (kind: "question" | "journal", target: string) => `${visitWords}${kind}:${target}`;
+export const visitWords = "visit-words:";
 export const isVisitWords = (slot: string) => slot.startsWith(visitWords);
 /** Without the kept words: they were saved, or she cleared the box. */
 export function withoutVisitWords(state: DeviceState, slot: string): DeviceState {
@@ -275,18 +255,6 @@ export function withoutVisitWords(state: DeviceState, slot: string): DeviceState
   const { [slot]: _, ...drafts } = state.drafts;
   return { ...state, drafts };
 }
-/**
- * Her half-typed words as an ordinary unsent draft in the space they'd be saved to, so closing the app keeps them and
- * leaving a family, losing access or signing out treats them as any other draft. Never sent: only the box's button saves.
- */
-export function withVisitWords(state: DeviceState, slot: string, id: string, kind: "question" | "journal", text: string, visit: Visit, shared: boolean): DeviceState {
-  if (!text.trim() || !state.bootstrap) return withoutVisitWords(state, slot);
-  const record = visitCapture(state, id, kind, text, visit, shared),
-    space = record.data.just_me ? state.bootstrap.personal_space_id : (state.records.find((row) => row.id === visit.id)?.space_id ?? visit.space_id);
-  return { ...state, drafts: { ...state.drafts, [slot]: { ...record, body: text, files: [], shared,
-    ...(space ? { space_id: space, generation: generationOf(state.bootstrap, space) ?? state.bootstrap.generation } : {}) } } };
-}
-
 /**
  * Where a journal entry from a visit ends up once its space is settled: on the visit when it's in the visit's space, and
  * kept by her own link when it's in her personal space, so her phone still shows it there. A family copy never carries
