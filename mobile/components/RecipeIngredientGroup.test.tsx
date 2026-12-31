@@ -45,6 +45,19 @@ it('keeps grouped names, notes, scaled estimates and costs available when checki
   } finally { await act(async () => root.unmount()); }
 });
 
+it('says each ingredient once: on its checkbox when it has one, on its words when it has none', async () => {
+  const root = createRoot({ textComponentTypes: ['Text'] });
+  const said = () => root.container.queryAll(n => ['Text', 'TouchableOpacity'].includes(String(n.type)) && n.props.accessibilityLabel === 'powdered sugar').map(n => n.type);
+  const silent = () => root.container.queryAll(n => n.type === 'Text' && n.props.accessible === false).length;
+  const page = (onToggle?: () => void) => <RecipeIngredientGroup ingredients={ingredients} scaleFactor={1} isScaled={false} scaleFontSize={n => n} onToggle={onToggle} />;
+  try {
+    await act(async () => root.render(page(vi.fn())));
+    expect([said(), silent()]).toEqual([['TouchableOpacity'], 2]);
+    await act(async () => root.render(page()));
+    expect([said(), silent()]).toEqual([['Text'], 0]);
+  } finally { await act(async () => root.unmount()); }
+});
+
 it('supports read-only Cook rows without costs while retaining estimate explanations', async () => {
   const root = createRoot();
   try {

@@ -53,7 +53,8 @@ export function RecipeIngredientGroup({ title, caption, ingredients, scaleFactor
             <Ionicons name={isChecked ? 'checkmark-circle' : 'ellipse-outline'} size={24} color={isChecked ? colors.actionText : colors.textSecondary} />
           </TouchableOpacity>}
           <View style={styles.main}>
-            <Text selectable={selectable} accessibilityLabel={spokenQuantity(`${prefix}${ingredient.name}`)} style={[styles.name, { color, fontSize: scaleFontSize(17), lineHeight }, isChecked && styles.checked]}>
+            {/* With a checkbox, the checkbox says the ingredient, so VoiceOver doesn't stop on it twice. */}
+            <Text selectable={selectable} {...(onToggle ? { accessible: false, importantForAccessibility: 'no' as const } : { accessibilityLabel: spokenQuantity(`${prefix}${ingredient.name}`) })} style={[styles.name, { color, fontSize: scaleFontSize(17), lineHeight }, isChecked && styles.checked]}>
               {prefix ? <Text style={[styles.amount, isScaled && !isChecked && { color: colors.actionText }]}>{prefix}</Text> : null}
               {ingredient.name}
             </Text>
