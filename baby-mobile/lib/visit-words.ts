@@ -108,6 +108,13 @@ function boxFor(b: Account, slot: string) {
   return box;
 }
 
+const noBox = new Box();
+/** What's in a visit's box, for a line that only says so: typed now, or kept on this phone. */
+export function useWordsIn(b: Account, kind: WordsKind, visit?: Visit) {
+  const box = visit ? boxFor(b, slotFor(kind, visit)) : noBox, words = useSyncExternalStore(box.subscribe, box.read);
+  return visit ? words.text ?? (b.latest ? b.latest() : b.state).drafts[slotFor(kind, visit)]?.body ?? "" : "";
+}
+
 /**
  * A visit's box: what's typed now, or what this phone kept. `fallback` is the sharing choice until she makes one, and
  * `open` is false when the box isn't offered to her at all.
