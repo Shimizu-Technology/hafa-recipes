@@ -49,8 +49,8 @@ export function ChipRow({ children, accessibilityLabel }: { children: React.Reac
 
 const styles = StyleSheet.create({
   target: { minHeight: MIN_TOUCH, justifyContent: 'center' },
-  chip: { minHeight: CHIP_HEIGHT, borderRadius: 10, borderWidth: 1, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6 },
-  label: { fontSize: 15, lineHeight: 20, fontWeight: '500' },
+  chip: { minHeight: CHIP_HEIGHT, borderRadius: 10, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  label: { flexShrink: 1, fontSize: 15, lineHeight: 20, fontWeight: '500' },
   rowWrap: { marginHorizontal: -layout.margin, marginTop: -touchInset(CHIP_HEIGHT), marginBottom: 12 - touchInset(CHIP_HEIGHT) },
   scroll: { flexGrow: 0 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: layout.margin },

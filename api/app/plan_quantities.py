@@ -18,7 +18,7 @@ FRACTIONS = {
 
 def parse_plan_quantity(quantity):
     """Parse a stated numeric amount exactly, including source mixed numbers."""
-    value = str(quantity).strip().replace("⁄", "/")
+    value = " ".join(str(quantity).split()).replace("⁄", "/")
     for glyph, fraction in FRACTIONS.items():
         if value.endswith(glyph):
             value = f"{value[:-1].strip()} {fraction}".strip()
