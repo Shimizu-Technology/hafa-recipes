@@ -14,8 +14,9 @@ vi.mock("../components/ui", () => ({ PressTarget: "PressTarget", Row: "Row", fon
 vi.mock("../components/saved-post-row", () => ({ SavedPostRow: "SavedPostRow" }));
 vi.mock("expo-image", () => ({ Image: "Image" }));
 vi.mock("../components/saved-thumb", () => ({ SavedThumb: "SavedThumb" }));
-import { RecordRow } from "../components/record-row";
+import { RecordRow, kindIcon } from "../components/record-row";
 import { rememberAttachmentType } from "./concerns";
+import { trackers } from "./trackers";
 
 const row = (kind: BabyRecord["kind"], data: Record<string, unknown>, title: string, body = "", child: string | null = "baby") =>
   ({ id: "x", kind, title, body, child_id: child, occurred_at: "2026-11-04T04:14:00.000Z", data, revision: 1, created_at: "", updated_at: "" }) as BabyRecord;
@@ -230,6 +231,11 @@ describe("under a day's header on Stats' logs (#6)", () => {
     await act(async () => { renderer = create(<RecordRow record={bottle} now={now} />); });
     expect(renderer!.root.findByType("Row" as never).props.icon).toBe("care:baby-bottle-outline");
   });
+});
+
+it("shows a saved entry with the icon its tracker has", () => {
+  const kinds = ["diaper", "spit_up", "pumping", "medicine", "temperature"] as const;
+  expect(kinds.map((kind) => kindIcon[kind])).toEqual(kinds.map((kind) => trackers.find((tracker) => tracker.id === kind)!.icon));
 });
 
 it("puts its pressable row in a long-press menu when given one, opening the entry's page, and never with its own tap", async () => {

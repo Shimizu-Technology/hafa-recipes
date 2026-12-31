@@ -3,9 +3,9 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { emptyState, type DeviceState, type Mutation } from "./models";
 
-const scope = vi.hoisted(() => ({ account: null as any }));
+const scope = vi.hoisted(() => ({ account: null as any, fontScale: 1 }));
 vi.mock("expo-router", () => ({ router: { push: vi.fn() } }));
-vi.mock("react-native", () => ({ View: "View" }));
+vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: scope.fontScale }) }));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("../components/ui", () => ({ Copy: "Copy", PressTarget: "PressTarget", Row: "Row", Icon: "Icon", useColors: () => ({}) }));
 import { heldUpgradeNotice } from "./outbox";
@@ -147,4 +147,27 @@ it("gives SyncMark a 44×44 touch and accessibility frame without growing the da
   expect(button.props.style).toMatchObject({ position: "absolute", top: 0, right: 0, bottom: 0 });
   expect(button.props.style.minHeight).toBeGreaterThanOrEqual(44);
   expect(button.props.style.minWidth).toBeGreaterThanOrEqual(44);
+});
+it("keeps the line's room the same size with and without words, snug to what's around it (UI-07)", async () => {
+  await render();
+  await act(async () => view.update(<SyncStatus reserve snug={{ above: 18, below: 18 }} />));
+  const { opacity, ...kept } = view.root.findByType("View" as never).props.style;
+  expect([opacity, kept]).toEqual([0, { minHeight: 44, justifyContent: "center", marginTop: -18, marginBottom: -18 }]);
+  scope.account.online = false;
+  await act(async () => view.update(<SyncStatus reserve snug={{ above: 18, below: 18 }} />));
+  expect(view.root.findByType("PressTarget" as never).props.style).toEqual(kept);
+  // What needs her isn't pulled against its neighbors.
+  scope.account.needsSignIn = true;
+  await act(async () => view.update(<SyncStatus reserve snug={{ above: 18, below: 18 }} />));
+  expect(view.root.findByType("Row" as never).props.style).toBeUndefined();
+  expect(view.root.findAll((n) => n.props.style?.marginTop)).toEqual([]);
+});
+it("right under the header, gives up only the room its words leave, and none once large text fills it (UI-08)", async () => {
+  await render();
+  const top = async (fontScale: number) => {
+    scope.fontScale = fontScale;
+    await act(async () => view.update(<SyncStatus key={fontScale} reserve snug={{ above: "air" }} />));
+    return Math.abs(view.root.findByType("View" as never).props.style.marginTop);
+  };
+  expect([await top(1), await top(2), await top(3.1)]).toEqual([12.5, 3, 0]);
 });

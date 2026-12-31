@@ -44,7 +44,7 @@ vi.mock("@/lib/use-share-session", () => ({ useShareSession: vi.fn() }));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("@/lib/files", () => ({ preserveFile: scope.copy, removeLocal: scope.remove }));
 vi.mock("@/lib/reminders", () => ({ requestReminders: vi.fn() }));
-vi.mock("../components/feed-timing", () => ({ FeedTiming: "FeedTiming" }));
+vi.mock("../components/feed-timing", () => ({ FeedTiming: "FeedTiming", onMinute: (iso: string) => iso }));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/collection-sources", () => ({ CollectionSources: "CollectionSources" }));
 vi.mock("../components/journal-composer", () => ({ JournalComposer: "JournalComposer", ComposerOpening: "ComposerOpening" }));

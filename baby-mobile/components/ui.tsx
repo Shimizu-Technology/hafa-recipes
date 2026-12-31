@@ -194,7 +194,7 @@ export const PressTarget = forwardRef<View, PressableProps & { /** Set false whe
     style={[typeof style === "function" ? style({ pressed, hovered }) : style, { opacity, transform: [{ scale }] }]} />;
 });
 
-type CareGlyph = "baby-bottle-outline" | "human-baby-changing-table" | "mother-nurse";
+type CareGlyph = "baby-bottle-outline" | "cup-water" | "diaper-outline" | "mother-nurse";
 /** Ionicons throughout, plus the baby-care glyphs Ionicons lacks (prefixed "care:"). */
 export type IconName = React.ComponentProps<typeof Ionicons>["name"] | `care:${CareGlyph}`;
 export function Icon({ name, size = 22, color }: { name: IconName; size?: number; color?: ColorValue }) {

@@ -7,7 +7,7 @@ import { Button, Copy, KeyboardDone, Notice, PressTarget, fonts, tap, useColors 
 const word = { left: "Left", right: "Right", both: "Both" } as const;
 export const feedLengths = [5, 10, 15, 20, 30, 45] as const;
 const minute = 60_000;
-const onMinute = (iso: string) => new Date(Math.floor(Date.parse(iso) / minute) * minute).toISOString();
+export const onMinute = (iso: string) => new Date(Math.floor(Date.parse(iso) / minute) * minute).toISOString();
 
 export function useFeedChip() {
   const c = useColors(), { fontScale } = useWindowDimensions();
@@ -19,9 +19,11 @@ export function useFeedChip() {
     </PressTarget>;
 }
 
-export function FeedTiming({ input, change, side, now, timeZone, busy, justEnded, interval, timerEnd, editor }: {
+export function FeedTiming({ input, change, side, now, timeZone, busy, justEnded, interval, timerEnd, editor, startShown }: {
   input: FeedTimingInput; change: (value: FeedTimingInput) => void;
   side?: keyof typeof word; now: Date; timeZone?: string | null; busy: boolean;
+  /** The form already shows Started, above. */
+  startShown?: boolean;
   editor?: boolean; justEnded?: boolean; interval: ReturnType<typeof feedInterval>; timerEnd?: string | null;
 }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), chip = useFeedChip(),
@@ -40,9 +42,9 @@ export function FeedTiming({ input, change, side, now, timeZone, busy, justEnded
       : `${word[side]} · started ${when(start)} · length not known`;
   return <>
     {chosen !== null ? <>
-      <DateField disabled={busy} label="Started" value={chosen || null} initialValue={now.toISOString()} timeZone={timeZone}
+      {!startShown && <DateField disabled={busy} label="Started" value={chosen || null} initialValue={now.toISOString()} timeZone={timeZone}
         nudges={editor ? () => ({ latest: new Date() }) : undefined}
-        onChange={iso => change({ ...input, start: onMinute(iso) })} />
+        onChange={iso => change({ ...input, start: onMinute(iso) })} />}
       <View accessibilityRole="radiogroup" accessibilityLabel="Enter by" style={{ flexDirection: "row", gap: 8 }}>
         {chip(busy, "Duration", !byEnd, false, "Duration", () => {
           if (byEnd) change(keepsTimer ? { ...input, showDuration: true } : { start: chosen, minutes: length && length > 0 && length <= 1440 ? length : undefined });
