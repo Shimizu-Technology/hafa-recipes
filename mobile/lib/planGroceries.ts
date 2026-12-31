@@ -29,11 +29,11 @@ export function shoppingDaysLabel({ start, end }: { start: Date; end: Date }, to
   return `${MONTHS[start.getMonth()]} ${start.getDate()} to ${MONTHS[end.getMonth()]} ${end.getDate()}`;
 }
 
-/** "Dinner, serves 4" */
-export function mealDetails(entry: Pick<MealPlanEntry, 'planned_servings' | 'servings'>, mealLabel: string): string {
+/** "Serves 4", or the recipe's own words such as "12 pieces". */
+export function mealServings(entry: Pick<MealPlanEntry, 'planned_servings' | 'servings'>): string {
   const stated = String(entry.planned_servings ?? entry.servings ?? '').trim();
-  if (!stated) return mealLabel;
-  return /^\d+$/.test(stated) ? `${mealLabel}, serves ${stated}` : `${mealLabel}, ${stated}`;
+  if (!stated) return 'Servings';
+  return /^\d+$/.test(stated) ? `Serves ${stated}` : stated;
 }
 
 /** Lines that start unticked: what every kitchen has, and what these same recipes already put on the list. */

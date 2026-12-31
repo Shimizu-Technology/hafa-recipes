@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { itemsToSkip, lineDetails, lineTitle, linesLeftOut, mealDetails, shoppingDays, shoppingDaysLabel, spokenDays } from './planGroceries';
+import { itemsToSkip, lineDetails, lineTitle, linesLeftOut, mealServings, shoppingDays, shoppingDaysLabel, spokenDays } from './planGroceries';
 import type { PlanGroceryLine, PlanGroceryReview } from '@/types/recipe';
 
 const day = (date: number, month = 0) => new Date(2027, month, date, 9);
@@ -66,11 +66,11 @@ describe('a review line', () => {
   });
 });
 
-it('writes a meal in plain words', () => {
-  expect(mealDetails({ planned_servings: 6, servings: '4' }, 'Dinner')).toBe('Dinner, serves 6');
-  expect(mealDetails({ planned_servings: null, servings: '4' }, 'Dinner')).toBe('Dinner, serves 4');
-  expect(mealDetails({ planned_servings: null, servings: '12 pieces' }, 'Snack')).toBe('Snack, 12 pieces');
-  expect(mealDetails({ planned_servings: null, servings: null }, 'Lunch')).toBe('Lunch');
+it('writes servings in plain words', () => {
+  expect(mealServings({ planned_servings: 6, servings: '4' })).toBe('Serves 6');
+  expect(mealServings({ planned_servings: null, servings: '4' })).toBe('Serves 4');
+  expect(mealServings({ planned_servings: null, servings: '12 pieces' })).toBe('12 pieces');
+  expect(mealServings({ planned_servings: null, servings: null })).toBe('Servings');
 });
 
 it('gives VoiceOver whole words for days and months', () => {

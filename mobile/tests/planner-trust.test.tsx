@@ -544,7 +544,7 @@ it('makes planned servings editable on an entry', async () => {
       onEditServings={onEdit} isAdding={false} isAddDisabled={false} />));
     await act(async () => renderer.container.queryAll(node => node.props.accessibilityLabel?.endsWith('Edit servings for Chicken Kelaguen'))[0].props.onPress());
     expect(onEdit).toHaveBeenCalledWith(selected);
-    expect(renderer.container.queryAll(node => node.props.children === 'Dinner, serves 8')).toHaveLength(1);
+    expect(renderer.container.queryAll(node => node.props.children === 'Serves 8')).toHaveLength(1);
   } finally { await act(async () => renderer.unmount()); }
 });
 
@@ -557,8 +557,8 @@ it('gives the recipe title its own 44pt target, separate from servings and remov
     await act(async () => root.render(<MealSlot mealType={{ type: 'dinner', label: 'Dinner', icon: 'restaurant-outline' }}
       entries={[meal]} colors={colors} onAdd={vi.fn()} onRemove={onRemove} onViewRecipe={onView}
       onEditServings={onEdit} isAdding={false} isAddDisabled={false} />));
-    const title = root.container.queryAll(node => node.props.accessibilityLabel === 'Open Chicken Kelaguen')[0];
-    expect(title.props.style.minHeight).toBeGreaterThanOrEqual(44);
+    const title = root.container.queryAll(node => node.props.accessibilityLabel === 'Open Chicken Kelaguen, Dinner')[0];
+    expect(title.props.style[0].minHeight).toBeGreaterThanOrEqual(44);
     await act(async () => title.props.onPress());
     expect(onView).toHaveBeenCalledWith('recipe-1');
     expect(onEdit).not.toHaveBeenCalled(); expect(onRemove).not.toHaveBeenCalled();

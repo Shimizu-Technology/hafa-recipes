@@ -11,7 +11,7 @@ import { useQuery } from '@tanstack/react-query';
  * ingredients to their grocery list.
  */
 
-import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { useState, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 import {
   StyleSheet,
   ScrollView,
@@ -24,6 +24,7 @@ import {
   Modal,
   ActionSheetIOS,
   Platform,
+  useWindowDimensions,
 } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
@@ -32,7 +33,7 @@ import Ionicons from '@/components/Icon';
 import { useAuth } from '@clerk/expo';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 
-import { IconButton, View, Text, Button, useColors } from '@/components/Themed';
+import { IconButton, View, Text, TextScaleContext, Button, useColors } from '@/components/Themed';
 import { SignInBanner } from '@/components/SignInBanner';
 import { AnimatedListItem, ScalePressable } from '@/components/Animated';
 import RecipePickerModal from '@/components/RecipePickerModal';
@@ -58,7 +59,7 @@ import { useRecipe } from '@/hooks/useRecipes';
 import { layout, spacing, fontSize, fontWeight, radius, fontFamily } from '@/constants/Colors';
 import { reportScreenDock, useTabScrollEndPadding } from '@/lib/bottomOverlay';
 import { useAskPillScroll } from '@/lib/askPill';
-import { mealDetails, shoppingDays, shoppingDaysLabel, spokenDays } from '@/lib/planGroceries';
+import { mealServings, shoppingDays, shoppingDaysLabel, spokenDays } from '@/lib/planGroceries';
 import { useToday } from '@/hooks/useToday';
 import { useTabScrollToTop } from '@/lib/tabScrollToTop';
 import { haptics, lightHaptic, successHaptic } from '@/utils/haptics';
@@ -199,6 +200,8 @@ export function MealSlot({
   isAdding: boolean;
   isAddDisabled: boolean;
 }) {
+  const { fontScale } = useWindowDimensions();
+  const largeText = fontScale * useContext(TextScaleContext) >= 1.3;
   return (
     <RNView style={styles.mealSlot}>
       {!entriesOnly && entries.length > 0 && <RNView style={styles.mealSlotHeader}>
@@ -257,17 +260,18 @@ export function MealSlot({
                 placeholderIconSize={16}
               /></TouchableOpacity>
               <RNView style={styles.mealCardContent}>
-                <ScalePressable onPress={() => onViewRecipe(entry.recipe_id)} style={{ minHeight: 44, justifyContent: 'flex-end' }}
-                  accessibilityRole="button" accessibilityLabel={`Open ${entry.recipe_title}`}>
-                <Text
-                  style={[styles.mealCardTitle, { color: colors.text }]}
-                >
-                  {entry.recipe_title}
-                </Text></ScalePressable>
-              <TouchableOpacity onPress={() => onEditServings?.(entry)} style={{ minHeight: 44, paddingTop: 2 }}
-                accessibilityRole="button" accessibilityLabel={`${mealDetails(entry, mealType.label)}. Edit servings for ${entry.recipe_title}`}>
-                <Text style={{ color: colors.textSecondary, fontSize: 15, lineHeight: 20 }}>{mealDetails(entry, mealType.label)}</Text>
-              </TouchableOpacity>
+                {/* Two 44pt targets side by side, or one above the other when large text needs the width. */}
+                <RNView style={largeText ? null : styles.mealCardRow}>
+                  <ScalePressable onPress={() => onViewRecipe(entry.recipe_id)} style={[{ minHeight: 44, justifyContent: 'center' }, !largeText && { flex: 1 }]}
+                    accessibilityRole="button" accessibilityLabel={`Open ${entry.recipe_title}, ${mealType.label}`}>
+                    <Text style={[styles.mealCardTitle, { color: colors.text }]}>{entry.recipe_title}</Text>
+                    <Text style={[styles.mealCardLabel, { color: colors.textSecondary }]}>{mealType.label}</Text>
+                  </ScalePressable>
+                  <TouchableOpacity onPress={() => onEditServings?.(entry)} style={styles.mealServings}
+                    accessibilityRole="button" accessibilityLabel={`${mealServings(entry)}. Edit servings for ${entry.recipe_title}`}>
+                    <Text style={[styles.mealCardLabel, { color: colors.actionText }]}>{mealServings(entry)}</Text>
+                  </TouchableOpacity>
+                </RNView>
                 {entry.notes && (
                   <Text
                     style={[styles.mealCardNotes, { color: colors.textSecondary }]}
@@ -1261,6 +1265,9 @@ const styles = StyleSheet.create({
   mealCardTitle: {
     fontSize: 16, lineHeight: 21, fontFamily: fontFamily.semibold,
   },
+  mealCardRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  mealCardLabel: { fontSize: 15, lineHeight: 20 },
+  mealServings: { minHeight: 44, minWidth: 44, maxWidth: 120, justifyContent: 'center', flexShrink: 0 },
   mealCardNotes: {
     fontSize: 15,
     lineHeight: 21,
