@@ -157,6 +157,8 @@ export const stoolLines = {
   white: "White poop needs your baby’s doctor. Call now.",
   red: "Red poop can mean blood, so call your baby’s doctor.",
   black: "Black poop after the first few days can mean blood, so call your baby’s doctor.",
+  /** With no birth date to count from, she's the one who knows how old the baby is, so the line says when it counts. */
+  blackNoAge: "Black poop after the first 5 days needs your baby’s doctor.",
 } as const;
 /**
  * The first day black poop is no longer meconium: 5 days old, with day 0 the birth date. AAP says "by day 5" without saying

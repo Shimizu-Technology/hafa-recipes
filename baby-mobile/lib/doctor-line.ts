@@ -8,15 +8,18 @@ import { addDays, dayRange } from "./tracker";
 export type StoolCall = keyof typeof stoolLines;
 /**
  * The doctor line a diaper as saved gets, by its colour: white, red (AAP: "Seeing red can mean blood"), or black once the
- * baby is past the first days (`blackStoolDay`), when it's no longer meconium. Black before then is expected, and with no
- * birth date the age isn't known, so neither says anything. Every other colour says nothing, which isn't "all is well".
+ * baby is past the first days (`blackStoolDay`), when it's no longer meconium. Black before then is expected, so it says
+ * nothing. With no birth date, or one after the diaper, the age isn't known, and silence would be the worse mistake: the
+ * line then says which days it's about. Every other colour says nothing, which isn't "all is well".
  *
  * Family-only. A clinician review is required before any public release (docs/hafa-baby/DELIBERATE-EXCLUSIONS.md).
  */
 export function stoolCall(data: RecordData, birthDate: string | null | undefined, at: Date, timeZone?: string | null): StoolCall | null {
   if (!hasPoo(data.type)) return null;
   if (data.color === "white" || data.color === "red") return data.color;
-  return data.color === "black" && (daysOld(birthDate, at, timeZone) ?? -1) >= blackStoolDay ? "black" : null;
+  if (data.color !== "black") return null;
+  const days = daysOld(birthDate, at, timeZone);
+  return days === null || days < 0 ? "blackNoAge" : days >= blackStoolDay ? "black" : null;
 }
 
 export type DoctorLine = "fever" | StoolCall;
@@ -35,14 +38,15 @@ export function doctorLine(record: Entry, bootstrap: Pick<Bootstrap, "children" 
 /** The same, in the few words a list row has room for. Opening the row has the whole line and its source. */
 export function doctorMark(record: Entry, bootstrap: Parameters<typeof doctorLine>[1]) {
   const line = doctorLine(record, bootstrap);
-  return line === "fever" ? babyFeverCallTitle : line ? stoolMark : undefined;
+  // Its condition stays with it: on its own, "Needs your baby's doctor" would be wrong for a newborn's first days.
+  return line === "fever" ? babyFeverCallTitle : line === "blackNoAge" ? stoolLines.blackNoAge : line ? stoolMark : undefined;
 }
 /** Today shows the line for entries from yesterday on, on the family's calendar. After that it's on the entry and its row. */
 export const doctorFrom = (today: string, timeZone?: string | null) => dayRange(addDays(today, -1), timeZone).from;
 /** The newest entry with each line since then, for every baby (whichever one the page shows) and for no baby. */
 export function doctorEntries(rows: readonly BabyRecord[], from: string, bootstrap: Parameters<typeof doctorLine>[1]) {
   const newest = rows.filter((row) => Date.parse(row.occurred_at) >= Date.parse(from)).sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at));
-  return [...(bootstrap?.children ?? []).map((child) => child.id), null].flatMap((child_id) => (["fever", "white", "red", "black"] as const).flatMap((line) => {
+  return [...(bootstrap?.children ?? []).map((child) => child.id), null].flatMap((child_id) => (["fever", "white", "red", "black", "blackNoAge"] as const).flatMap((line) => {
     const record = newest.find((row) => (row.child_id ?? null) === child_id && doctorLine(row, bootstrap) === line);
     return record ? [{ line, record }] : [];
   }));

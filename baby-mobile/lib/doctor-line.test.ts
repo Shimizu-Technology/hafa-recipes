@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { doctorEntries, doctorLine, doctorFrom, doctorMark, openedKey, stoolCall, withOpened } from "./doctor-line";
-import { stoolLine, stoolMark } from "./medical-wording";
+import { blackStoolDay, stoolLine, stoolLines, stoolMark } from "./medical-wording";
 import type { BabyRecord } from "./models";
 
 const zone = "Pacific/Guam", bootstrap = { children: [{ id: "juniper", name: "Juniper", revision: 1, birth_date: "2026-10-01" }], profile: { timezone: zone } } as never;
@@ -23,13 +23,18 @@ describe("which entries carry the doctor line", () => {
     // October 6 in Guam, five days after the birth date, begins at 14:00 UTC on the 5th.
     for (const at of ["2026-10-01T02:00:00Z", "2026-10-04T02:00:00Z", "2026-10-05T13:59:59Z"]) expect(call(black, at), at).toBeNull();
     for (const at of ["2026-10-05T14:00:00Z", "2026-11-12T02:00:00Z"]) expect(call(black, at), at).toBe("black");
-    // Without a birth date the age isn't known, and an entry before it isn't from the first days either.
-    for (const none of [null, "", "not a date"]) expect(call(black, "2026-11-12T02:00:00Z", none)).toBeNull();
-    expect(call(black, "2026-09-30T02:00:00Z")).toBeNull();
+    // With no age to go by (no birth date, or one after the diaper), it speaks, and says which days it means.
+    for (const none of [null, "", "not a date"]) expect(call(black, "2026-11-12T02:00:00Z", none)).toBe("blackNoAge");
+    expect(call(black, "2026-09-30T02:00:00Z")).toBe("blackNoAge");
+    expect(stoolLines.blackNoAge).toContain(`after the first ${blackStoolDay} days`);
   });
   it("marks a late black poo's row, by its own time and not today's", () => {
     const black = (at: string) => doctorMark(row("d", "diaper", at, { type: "dirty", color: "black" }), bootstrap);
     expect([black("2026-10-03T02:00:00Z"), black("2026-11-12T02:00:00Z")]).toEqual([undefined, stoolMark]);
+    // With no baby on it there's no age, so the row keeps the condition too, and Today shows it.
+    const loose = row("d", "diaper", "2026-11-12T02:00:00Z", { type: "dirty", color: "black" }, null);
+    expect(doctorMark(loose, bootstrap)).toBe(stoolLines.blackNoAge);
+    expect(doctorEntries([loose], doctorFrom("2026-11-12", zone), bootstrap).map(({ line }) => line)).toEqual(["blackNoAge"]);
   });
   it("remembers what she opened by what it says, and only the last few", () => {
     expect(openedKey({ id: "d" }, "white")).not.toBe(openedKey({ id: "d" }, "red"));
