@@ -401,3 +401,11 @@ The reviewed lockfile SHA-256 is `2ae407b66fd3e4dde304aaef99287442b76801a6ea99a2
 Two new advisories cover minimatch 11.0.0 to 11.0.24 and ua-parser-js 1.0.41. minimatch 11 arrives through expo-updates' glob, on the build machine; ua-parser-js arrives through react-native-web. The lock moves to 11.0.25 and 1.0.42, with the two packages minimatch 11.0.25 needs (brace-expansion 5.1.6 and @isaacs/nonrecursive-glob-match 1.1.14), and no exception is added. None has an install script. The existing exceptions expire on January 15, 2027.
 
 The reviewed lockfile SHA-256 is `06e2c02674e6346fe981b002399eea254bee96a26c77f4a920b49b384bb2d25c`.
+
+## ws 7.5.16 / 8.23.4, js-yaml 4.3.3 and glob 15.0.14 (2027-01-01)
+
+Advisories published on December 31 cover ws before 7.5.16 and 8.23.4 (four, high), js-yaml 4 before 4.3.3 (high) and glob before 15.0.14 (three moderate, one low). js-yaml and glob run on the build machine. ws serves the Expo CLI, Metro and React Native's developer tools, and sits in Clerk's unused wallet path; the app uses the phone's own WebSocket.
+
+ws and js-yaml move within their parents' ranges. Two overrides cover the rest: `viem` pins ws 8.21.0 exactly, and Expo asks for glob 14. glob 15 removes `globStream`. Only `anyMatchAsync` in `@expo/cli` 57.0.35 mentions it, and nothing calls that function. Check again when Expo's packages change, and drop the override once they ask for glob 15 themselves. No new exception is added, and the ws exception is no longer needed. The native fingerprint is unchanged, so over-the-air updates still reach the current build. The remaining exceptions expire on January 15, 2027.
+
+The reviewed lockfile SHA-256 is `e20707dc572fb11c3192a638581f5304ad153bbcefdab97aafac6613dc9f6514`.

@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 
 // Exact reviewed dependency tree: any lock change requires renewed reachability
 // assessment. These are temporary documented exceptions, not security fixes.
-const reviewedLock = "0196c7e01a23c58512ff1955703d407ef77047a063d1be6510702ab56cb7635a";
+const reviewedLock = "3d2fc5fd52864588ca3779461afa3123ef843a17f9c1f4b5cf62ea4b5deec1b1";
 // Expo CLI/config/fingerprint and Metro file matching; absent from native bundles.
 const reviewed = new Set([
   "css-what:1252497",
@@ -19,10 +19,6 @@ const reviewed = new Set([
   "domutils:1254538",
   "decode-uri-component:1147955",
   "decode-uri-component:1243857",
-  "glob:1244013",
-  "glob:1250742",
-  "glob:1250818",
-  "glob:1251594",
   "minimatch:1244623",
   "minimatch:1251034",
   "picomatch:1247710",
