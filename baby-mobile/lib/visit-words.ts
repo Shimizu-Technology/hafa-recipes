@@ -108,8 +108,12 @@ function boxFor(b: Account, slot: string) {
   return box;
 }
 
+const noBox = new Box();
 /** What's in a visit's box, for a line that only says so: typed now, or kept on this phone. */
-export const wordsFor = (b: Account, kind: WordsKind, visit: Visit) => boxFor(b, slotFor(kind, visit)).read().text ?? b.state.drafts[slotFor(kind, visit)]?.body ?? "";
+export function useWordsIn(b: Account, kind: WordsKind, visit?: Visit) {
+  const box = visit ? boxFor(b, slotFor(kind, visit)) : noBox, words = useSyncExternalStore(box.subscribe, box.read);
+  return visit ? words.text ?? b.state.drafts[slotFor(kind, visit)]?.body ?? "" : "";
+}
 
 /**
  * A visit's box: what's typed now, or what this phone kept. `fallback` is the sharing choice until she makes one, and

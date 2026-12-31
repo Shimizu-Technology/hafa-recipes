@@ -10,7 +10,7 @@ vi.mock("react", async () => {
   const actual = await vi.importActual<typeof import("react")>("react");
   return { ...actual, useEffect: (run: Parameters<typeof actual.useEffect>[0], deps: Parameters<typeof actual.useEffect>[1]) => actual.useEffect(mock.deferEffects ? () => undefined : run, deps) };
 });
-vi.mock("react-native", () => ({ AppState: { addEventListener: (_: string, run: (state: string) => void) => { mock.appListeners.add(run); return { remove: () => { mock.appListeners.delete(run); } }; } }, View: "View" }));
+vi.mock("react-native", () => ({ useWindowDimensions: () => ({ fontScale: 1 }), AppState: { addEventListener: (_: string, run: (state: string) => void) => { mock.appListeners.add(run); return { remove: () => { mock.appListeners.delete(run); } }; } }, View: "View" }));
 vi.mock("expo-router", () => ({ router: { push: mock.push }, useLocalSearchParams: () => mock.params, useFocusEffect: (fn: () => void) => React.useEffect(() => { mock.focuses.add(fn); fn(); return () => { mock.focuses.delete(fn); }; }, [fn]) }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `id-${++mock.ids}` }));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
@@ -58,7 +58,7 @@ function setup(records: BabyRecord[]) {
 /** The visit's page with its What they said sheet open over it, as the two are on the phone. */
 const Page = ({ visit }: { visit: React.ComponentProps<typeof VisitSections>["visit"] }) => <><VisitSections visit={visit} /><VisitSaid visit={visit} onSaved={mock.saved} open={(go) => go()} /></>;
 /** Today's row for the next visit, and the sheet it opens (`/visit/question`). */
-const TodayRow = ({ items }: { items: EventOccurrence[] }) => { const { row, retry } = useVisitAsk(items); return <>{row}{retry}</>; };
+const TodayRow = ({ items }: { items: EventOccurrence[] }) => { const { row, retry } = useVisitAsk(items, new Date()); return <>{row}{retry}</>; };
 const TodaySheet = ({ items }: { items: EventOccurrence[] }) => {
   const visit = items[0], event = visit && mock.baby.records.find((one: BabyRecord) => one.id === visit.event_id);
   return visit ? <VisitQuestions visit={{ ...event, id: visit.event_id, child_id: visit.child_id }} /> : null;
@@ -369,9 +369,9 @@ it("on Today, is one row under the visit that opens the question box in a sheet,
   b.state = { ...b.state, records: [...b.state.records, record("q1", "question", { event_id: "v" }), record("q2", "question", { event_id: "v" })] };
   await act(async () => renderer!.update(<TodayRow items={[appointment("v", future)]} />));
   expect(row("Questions for the doctor").props.detail).toBe("2 saved for this visit · Add another");
-  await mount(<TodaySheet items={[appointment("v", future)]} />);
+  // Today stays on screen under the sheet, so the row follows as she types, before anything is written to the phone.
+  await mount(<><TodayRow items={[appointment("v", future)]} /><TodaySheet items={[appointment("v", future)]} /></>);
   await act(async () => { all("Field")[0].props.onChange("Is this\nrash normal?"); });
-  await mount(<TodayRow items={[appointment("v", future)]} />);
   expect(row("Questions for the doctor").props.detail).toBe("Not added yet: Is this rash normal?");
 });
 it("has no row on Today for a caregiver, who can't ask on the family's visit", async () => {
@@ -382,7 +382,7 @@ it("has no row on Today for a caregiver, who can't ask on the family's visit", a
 });
 it("in the sheet, takes the keyboard once it's still, closes after a save, and closes before opening a saved question", async () => {
   const saved = vi.fn(), order: string[] = [], open = (go: () => void) => { order.push("close"); go(); }, focus = vi.fn();
-  setup([record("q1", "question", { event_id: "v" })]);
+  const b = setup([]);
   const sheet = (arrived: boolean) => <VisitQuestions visit={{ id: "v", child_id: null }} arrived={arrived} onSaved={saved} open={open} />;
   await mount(sheet(false));
   all("Field")[0].props.inputRef.current = { focus };
@@ -391,6 +391,12 @@ it("in the sheet, takes the keyboard once it's still, closes after a save, and c
   expect(focus).toHaveBeenCalledTimes(1);
   await add("Add a question for the doctor", "Add question", "How much sleep?");
   expect(saved).toHaveBeenCalledTimes(1);
+  // With questions saved already the keyboard would cover them, so it waits for a tap.
+  b.state = { ...b.state, records: [record("q1", "question", { event_id: "v" })] };
+  await mount(sheet(false));
+  all("Field")[0].props.inputRef.current = { focus };
+  await act(async () => renderer!.update(sheet(true)));
+  expect(focus).toHaveBeenCalledTimes(1);
   mock.push.mockImplementationOnce(() => { order.push("open"); });
   await act(async () => row("q1").props.onPress());
   expect(order).toEqual(["close", "open"]);

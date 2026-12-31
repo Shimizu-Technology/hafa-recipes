@@ -112,4 +112,10 @@ it("shows the checkup in Next up behind something sooner, once each, with its qu
   await act(async () => view!.unmount());
   await act(async () => { view = create(<NextEvent childId={child.id} visitChild={child} today={today} now={now} />); });
   expect(titles()).toEqual(["Questions for the doctor"]);
+  // With something else sooner, they stay under her visit, never under the other event.
+  await act(async () => view!.unmount());
+  m.items = [family, { ...checkup, child_id: child.id }];
+  await act(async () => { view = create(<NextEvent childId={child.id} visitChild={child} today={today} now={now} />); });
+  const groups = view!.root.findAllByType("Grouped" as never).map((group) => group.findAllByType("Row" as never).map((node) => node.props.title));
+  expect(groups).toEqual([["Questions for the doctor"], ["Grandparents"]]);
 });

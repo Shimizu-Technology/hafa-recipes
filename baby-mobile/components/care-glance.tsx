@@ -58,8 +58,6 @@ export function CareGlance({ child, rows, now, running, timeZone, sides = true, 
     bottleRoom = !!bottle || !!child.details?.bottle,
     // Only with nothing running: "Feeding now Right, Next side Right" reads like a contradiction.
     next = running || !sides ? undefined : nextSide(rows, child.id),
-    // With nursing on, the card is as tall with a side to suggest as without one (a feed running, the very first one, or a
-    // bottle last), so starting or ending a feed never moves the page. Without one, the feed's own words get the whole width.
     held = sides,
     elapsed = feed ? Math.max(0, Math.floor((now.getTime() - new Date(feed.occurred_at).getTime()) / 60_000)) : 0,
     value = elapsed < 60 ? `${elapsed}m` : elapsed < 2880 ? `${Math.floor(elapsed / 60)}h ${elapsed % 60}m` : `${Math.floor(elapsed / 1440)}d`,
@@ -79,30 +77,40 @@ export function CareGlance({ child, rows, now, running, timeZone, sides = true, 
     ].filter(Boolean).join(" · ") : "Log a feed below.",
     stacked = fontScale >= 1.5,
     eyebrow = (text: string) => <Text key={`${text}:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: c.accentText }}>{text}</Text>;
-  // Beside the feed it needs no room of its own: the words about the feed always have two lines, which is the taller. Stacked, it does.
-  const words = held && !stacked ? { minHeight: 2 * typeScale.footnote.lineHeight * fontScale } : undefined;
-  const content = <Card tone="hero" style={{ gap: 12, flexDirection: stacked ? "column" : "row", alignItems: stacked ? "stretch" : "center" }}>
-    <View style={{ flex: stacked ? undefined : 1, gap: 2, minWidth: 0 }}>
-      {eyebrow(side ? status : "Last fed")}
-      {side ? <Text key={`now:${fontScale}`} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} maxFontSizeMultiplier={1.4} style={{ ...typeScale.number, color: c.text }}>{sideWord[side]}</Text>
-        : feed ? <Text key={`value:${fontScale}`} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} maxFontSizeMultiplier={1.4} style={{ ...typeScale.number, color: c.text }}>
-          {!Number.isFinite(elapsed) ? "Time not recorded" : elapsed < 1 ? "Just now" : <>{value} <Text style={{ fontSize: typeScale.footnote.fontSize, color: c.muted }}>ago</Text></>}
-        </Text> : <Copy kind="heading">No recent feed</Copy>}
-      <View style={words}><Copy numeric kind="small" tone="muted">{side ? `Started ${friendlyTime(running!.started_at, now, timeZone)} · ${active} active` : detail}</Copy></View>
+  // Starting or ending a feed never moves the page (UI-07). The side to suggest comes and goes, so the top of the card is
+  // always as tall as it, and the words about the feed go under both, on the same width with a side or without. They're one
+  // line that shrinks to fit, or two lines' room at larger text. Stacked, the side keeps its own room instead.
+  const top = held && !stacked ? { minHeight: typeScale.footnote.lineHeight * fontScale + 46 * Math.min(fontScale, 1.4) + 24 + 2 * 2 } : undefined,
+    roomy = !stacked && fontScale > 1.15,
+    about = side ? `Started ${friendlyTime(running!.started_at, now, timeZone)} · ${active} active` : detail,
+    facts = <>
+      <View style={roomy ? { minHeight: 2 * typeScale.footnote.lineHeight * fontScale } : undefined}><Copy fit={!stacked && !roomy} lines={roomy ? 2 : undefined} numeric kind="small" tone="muted">{about}</Copy></View>
       {bottleRoom && <HeldLine text={bottle ? leftoverLine(bottle) : ""} room={leftoverRoom} tone={bottle?.expired ? "accent" : undefined} />}
-    </View>
-    {/* At most half the row, so it never squeezes "Last fed" out of sight. */}
-    {(!!next || (held && stacked)) && <View accessibilityElementsHidden={!next} importantForAccessibility={next ? "auto" : "no-hide-descendants"} style={{ opacity: next ? 1 : 0, gap: 2, alignItems: stacked ? "flex-start" : "flex-end", paddingLeft: stacked ? 0 : 14, flexShrink: 1, maxWidth: stacked ? undefined : "50%",
-      borderLeftWidth: stacked ? 0 : 1, borderLeftColor: c.border }}>
-      {eyebrow("Next side")}
-      <Text key={`next:${fontScale}`} maxFontSizeMultiplier={1.4} style={{ fontFamily: fonts.display, fontSize: 40, lineHeight: 46, color: c.text }}>{sideWord[next ?? "left"]}</Text>
-      <View style={{ flexDirection: "row", gap: 6 }}>
-        {(["left", "right"] as const).map((s) => <View key={s} style={{ width: 24, height: 24, borderRadius: 12, alignItems: "center", justifyContent: "center",
-          borderWidth: 1.5, borderColor: s === next ? c.addFill : c.outline, backgroundColor: s === next ? c.addFill : "transparent" }}>
-          <Text allowFontScaling={false} style={{ fontFamily: fonts.semibold, fontSize: 12, lineHeight: 15, color: s === next ? c.onAdd : c.muted }}>{s === "left" ? "L" : "R"}</Text>
-        </View>)}
+    </>;
+  const content = <Card tone="hero" style={{ gap: stacked ? 12 : 8 }}>
+    <View style={{ gap: 12, flexDirection: stacked ? "column" : "row", alignItems: stacked ? "stretch" : "center", ...top }}>
+      <View style={{ flex: stacked ? undefined : 1, gap: 2, minWidth: 0 }}>
+        {eyebrow(side ? status : "Last fed")}
+        {side ? <Text key={`now:${fontScale}`} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} maxFontSizeMultiplier={1.4} style={{ ...typeScale.number, color: c.text }}>{sideWord[side]}</Text>
+          : feed ? <Text key={`value:${fontScale}`} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} maxFontSizeMultiplier={1.4} style={{ ...typeScale.number, color: c.text }}>
+            {!Number.isFinite(elapsed) ? "Time not recorded" : elapsed < 1 ? "Just now" : <>{value} <Text style={{ fontSize: typeScale.footnote.fontSize, color: c.muted }}>ago</Text></>}
+          </Text> : <Copy kind="heading">No recent feed</Copy>}
+        {stacked && facts}
       </View>
-    </View>}
+      {/* At most half the row, so it never squeezes "Last fed" out of sight. */}
+      {(!!next || (held && stacked)) && <View accessibilityElementsHidden={!next} importantForAccessibility={next ? "auto" : "no-hide-descendants"} style={{ opacity: next ? 1 : 0, gap: 2, alignItems: stacked ? "flex-start" : "flex-end", paddingLeft: stacked ? 0 : 14, flexShrink: 1, maxWidth: stacked ? undefined : "50%",
+        borderLeftWidth: stacked ? 0 : 1, borderLeftColor: c.border }}>
+        {eyebrow("Next side")}
+        <Text key={`next:${fontScale}`} maxFontSizeMultiplier={1.4} style={{ fontFamily: fonts.display, fontSize: 40, lineHeight: 46, color: c.text }}>{sideWord[next ?? "left"]}</Text>
+        <View style={{ flexDirection: "row", gap: 6 }}>
+          {(["left", "right"] as const).map((s) => <View key={s} style={{ width: 24, height: 24, borderRadius: 12, alignItems: "center", justifyContent: "center",
+            borderWidth: 1.5, borderColor: s === next ? c.addFill : c.outline, backgroundColor: s === next ? c.addFill : "transparent" }}>
+            <Text allowFontScaling={false} style={{ fontFamily: fonts.semibold, fontSize: 12, lineHeight: 15, color: s === next ? c.onAdd : c.muted }}>{s === "left" ? "L" : "R"}</Text>
+          </View>)}
+        </View>
+      </View>}
+    </View>
+    {!stacked && <View style={{ gap: 2 }}>{facts}</View>}
   </Card>;
   const spoken = `${side ? `${status}, ${side} side, started ${friendlyTime(running!.started_at, now, timeZone)}, ${active} active.` : feed ? `Last fed ${timeAgo(feed.occurred_at, now)}. ${detail}.` : "No feed logged yet."}${next ? ` Next side ${next}.` : ""}${bottle ? ` ${leftoverSpoken(bottle)}` : ""}`;
   // The card names the running feed when there is one, which may not be the newest record (a bottle top-up can be newer).

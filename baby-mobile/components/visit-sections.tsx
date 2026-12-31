@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
-import { View, type TextInput } from "react-native";
+import { View, useWindowDimensions, type TextInput } from "react-native";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import * as Crypto from "expo-crypto";
 import { useBaby } from "@/lib/context";
@@ -27,7 +27,7 @@ import { addMutation } from "../lib/outbox";
 import { undoSaved } from "../lib/quick-care";
 import { assignmentLabel, babyLabel, choiceFor, generationOf, herLog, spaceForNew, startsShared } from "../lib/spaces";
 import type { EditorDraft } from "../lib/models";
-import { useVisitWords, wordsFor } from "../lib/visit-words";
+import { useVisitWords, useWordsIn } from "../lib/visit-words";
 const useVisitAt = (visit: { occurred_at?: string; return_at?: string }) => useLocalSearchParams<{ at?: string }>().at ?? visit.return_at ?? visit.occurred_at;
 
 /**
@@ -140,7 +140,9 @@ function useWhose(visit: Visit) {
  */
 export function VisitQuestions({ visit, arrived, onSaved, open = (go) => go() }: { visit: Visit; arrived?: boolean; onSaved?: () => void; open?: (go: () => void) => void }) {
   const b = useBaby(), rows = visitQuestions(b.records, visit.id), whose = useWhose(visit), at = useVisitAt(visit), series = visitIsSeries(visit, b.records), field = useRef<TextInput>(null);
-  useEffect(() => { if (arrived) field.current?.focus(); }, [arrived]);
+  // With questions saved already, the keyboard would cover them, so she taps the box when she's ready to add one.
+  const empty = !rows.length;
+  useEffect(() => { if (arrived && empty) field.current?.focus(); }, [arrived]);
   // The box leads, so a question she adds goes in under it and never pushes the box down.
   return <View style={{ gap: 10 }}>
     <VisitCapture visit={visit} kind="question" onSaved={onSaved} inputRef={field} />
@@ -266,14 +268,15 @@ function AppointmentRetry({ resolution }: { resolution: ReturnType<typeof useVis
  * log buttons, and the page stays short. What she's typed and not added is on the row until she does. A caregiver can't
  * ask on the family's visit, so has no row. `retry` is there instead when the visit couldn't be opened.
  */
-export function useVisitAsk(items: readonly EventOccurrence[]): { row?: ReactElement; retry?: ReactElement } {
-  const b = useBaby(), timeZone = b.state.bootstrap?.profile.timezone, visit = nextAppointment(items, new Date(), timeZone), resolution = useVisitEvent(visit?.event_id), event = resolution.event;
+export function useVisitAsk(items: readonly EventOccurrence[], now: Date): { row?: ReactElement; retry?: ReactElement } {
+  const b = useBaby(), timeZone = b.state.bootstrap?.profile.timezone, visit = nextAppointment(items, now, timeZone), resolution = useVisitEvent(visit?.event_id), event = resolution.event,
+    typed = useWordsIn(b, "question", visit && { id: visit.event_id, child_id: visit.child_id }).trim().replace(/\s+/g, " "), { fontScale } = useWindowDimensions();
   useVisitRecords(visit?.event_id);
   if (!visit) return {};
   if (!event) return resolution.retry ? { retry: <AppointmentRetry resolution={resolution} /> } : {};
   if (b.state.bootstrap?.spaces?.find((one) => one.id === event.space_id)?.role === "caregiver") return {};
-  const saved = visitQuestions(b.records, visit.event_id).length, typed = wordsFor(b, "question", { id: visit.event_id, child_id: visit.child_id }).trim().replace(/\s+/g, " ");
-  return { row: <Row title="Questions for the doctor" detailLines={1} numericDetail icon={kindIcon.question} hint="Opens a place to write one"
+  const saved = visitQuestions(b.records, visit.event_id).length;
+  return { row: <Row title="Questions for the doctor" detailLines={fontScale >= 1.3 ? 3 : 1} numericDetail icon={kindIcon.question} hint="Opens a place to write one"
     detail={typed ? `Not added yet: ${typed}` : saved ? `${saved} saved for this visit · Add another` : "Write one down for this visit"}
     onPress={() => router.push({ pathname: "/visit/[part]", params: { part: "question", id: visit.event_id, at: visit.original_start } })} /> };
 }

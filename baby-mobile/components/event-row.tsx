@@ -81,8 +81,10 @@ export function NextEvent({ childId, today, now, quiet, visitChild, refreshKey }
   const b = useBaby(), timeZone = b.state.bootstrap?.profile.timezone, { items, failed } = useUpcomingEvents(childId, today, refreshKey), next = nextEvent(items, now, timeZone);
   // The visit to get ready for shows even when something else comes first.
   const visit = visitChild && childVisit(items, visitChild, now, timeZone), appointment = nextAppointment(items, now, timeZone),
-    questions = useVisitAsk(items),
-    coming = [next, appointment].filter((item, at, all): item is EventOccurrence => !!item && item !== visit && all.indexOf(item) === at);
+    questions = useVisitAsk(items, now),
+    coming = [next, appointment].filter((item, at, all): item is EventOccurrence => !!item && item !== visit && all.indexOf(item) === at),
+    // The questions go under the visit they're for: the child's own row above, or the checkup in the list.
+    ownVisit = !!visit && visit === appointment;
   if (!next && !visitChild) {
     if (quiet) return null;
     return <Row title="Add to the calendar" detail="A visit, a birthday, anything with a date" icon="calendar-outline"
@@ -90,10 +92,11 @@ export function NextEvent({ childId, today, now, quiet, visitChild, refreshKey }
   }
   return <View style={{ gap: 8 }}>
     {visitChild && <ChildVisitRow child={visitChild} visit={visit} today={today} failed={failed} />}
+    {ownVisit && !!questions.row && <Grouped>{questions.row}</Grouped>}
     {coming.length > 0 && <Copy kind="label" tone="muted">Next up</Copy>}
-    {(coming.length > 0 || !!questions.row) && <Grouped>
+    {(coming.length > 0 || (!ownVisit && !!questions.row)) && <Grouped>
       {coming.map((item) => <EventListRow key={`${item.event_id}:${item.original_start}`} item={item} today={today} timeZone={timeZone} />)}
-      {questions.row}
+      {!ownVisit && questions.row}
     </Grouped>}
     {questions.retry}
   </View>;

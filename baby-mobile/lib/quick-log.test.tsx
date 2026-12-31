@@ -576,16 +576,20 @@ it("shows the running side on the hero while feeding, and the next side comes ba
   const running = runningFeed(pendingRecords(b.state), "baby", new Date())!;
   await act(async () => renderer!.update(<CareGlance child={child} rows={pendingRecords(b.state)} now={new Date()} running={running} />));
   expect(texts()).toEqual(expect.arrayContaining(["Feeding now", "Left"]));
-  // The words about the feed keep two lines either way, so starting or ending a feed never changes the card's height (UI-07).
+  // The top of the card is as tall as the side to suggest either way, and the words about the feed are one line under it,
+  // as wide with a side as without, so starting or ending a feed never changes the card's height (UI-07).
   const column = () => renderer!.root.findAll((n) => String(n.type) === "View" && n.props.style?.borderLeftWidth === 1)[0],
-    words = () => renderer!.root.findAll((n) => String(n.type) === "View" && n.props.style?.minHeight === 38)[0];
+    top = () => renderer!.root.findAll((n) => String(n.type) === "View" && n.props.style?.minHeight === 19 + 46 + 24 + 4)[0],
+    words = () => renderer!.root.findAll((n) => String(n.type) === "Copy" && n.props.fit === true && !top().findAll((inside) => inside === n).length);
   expect(column()).toBeUndefined();
-  expect(words()).toBeDefined();
+  expect(top()).toBeDefined();
+  expect(words()).toHaveLength(1);
   expect(renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children)).toContain("Last record only. Follow your care team’s feeding plan.");
   await act(async () => renderer!.update(<CareGlance child={child} rows={pendingRecords(b.state)} now={new Date()} />));
   expect(texts()).toEqual(expect.arrayContaining(["Next side", "Right"]));
   expect(column()).toBeDefined();
-  expect(words()).toBeDefined();
+  expect(top().findAll((n) => n === column())).toHaveLength(1);
+  expect(words()).toHaveLength(1);
   expect(renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children)).toContain("Last record only. Follow your care team’s feeding plan.");
 });
 it("opens the breastfeed the card names when a newer bottle top-up came after it", async () => {
