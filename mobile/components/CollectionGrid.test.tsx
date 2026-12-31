@@ -23,3 +23,12 @@ it.each([1, 1.4])('keeps long collection names and creation/open actions distinc
     expect(create).toHaveBeenCalledOnce();
   } finally { await act(async () => root.unmount()); metrics.fontScale = 1; }
 });
+
+it('says what a collection is for until there is one', async () => {
+  const root = createRoot();
+  const words = () => root.container.queryAll(n => n.type === 'Text').map(n => n.props.children);
+  try {
+    await act(async () => root.render(<CollectionGrid collections={[]} onOpen={vi.fn()} onCreate={vi.fn()} />));
+    expect(words()).toEqual(['New collection', 'Keep recipes together, like Sunday dinners or party food.']);
+  } finally { await act(async () => root.unmount()); }
+});

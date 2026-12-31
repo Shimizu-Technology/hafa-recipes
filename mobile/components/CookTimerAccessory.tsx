@@ -5,12 +5,39 @@ import { useRouter } from 'expo-router';
 
 import { useTimerContext } from '@/contexts/TimerContext';
 import { currentCookModeScope, suggestCookModeStep } from '@/lib/cookModeProgress';
+import type { CookTimer } from '@/lib/cookModeTimers';
 import { lightHaptic } from '@/utils/haptics';
 
 export function formatTime(seconds: number): string {
   const mins = Math.floor(seconds / 60);
   const secs = seconds % 60;
   return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+/** Opens cook mode at a timer's step, with its recipe underneath. */
+export function openCookTimer(router: ReturnType<typeof useRouter>, timer: CookTimer) {
+  lightHaptic();
+  void suggestCookModeStep(timer.recipeId, timer.stepIndex, currentCookModeScope()).catch(() => undefined);
+
+  // Push recipe detail first, then cook mode
+  // Stack becomes: [current] → Recipe Detail → Cook Mode
+  // When leaving cook mode, user lands on Recipe Detail (with back button to previous screen)
+  router.push({
+    pathname: '/recipe/[id]',
+    params: { id: timer.recipeId },
+  });
+
+  // Small delay to let the push complete, then push cook mode on top
+  setTimeout(() => {
+    router.push({
+      pathname: '/cook-mode/[id]',
+      params: {
+        id: timer.recipeId,
+        ...(timer.scaleFactor !== undefined && { scaleFactor: timer.scaleFactor.toString() }),
+        ...(timer.servings !== undefined && { servings: timer.servings.toString() }),
+      },
+    });
+  }, 100);
 }
 
 /** The most urgent running timer and a way back to cook mode, or null when none runs. */
@@ -28,30 +55,7 @@ export function useCookTimerSummary() {
   const primaryTimer = sortedTimers[0];
   if (isInCookMode || !primaryTimer) return null;
 
-  const resume = () => {
-    lightHaptic();
-    void suggestCookModeStep(primaryTimer.recipeId, primaryTimer.stepIndex, currentCookModeScope()).catch(() => undefined);
-
-    // Push recipe detail first, then cook mode
-    // Stack becomes: [current] → Recipe Detail → Cook Mode
-    // When leaving cook mode, user lands on Recipe Detail (with back button to previous screen)
-    router.push({
-      pathname: '/recipe/[id]',
-      params: { id: primaryTimer.recipeId },
-    });
-
-    // Small delay to let the push complete, then push cook mode on top
-    setTimeout(() => {
-      router.push({
-        pathname: '/cook-mode/[id]',
-        params: {
-          id: primaryTimer.recipeId,
-          ...(primaryTimer.scaleFactor !== undefined && { scaleFactor: primaryTimer.scaleFactor.toString() }),
-          ...(primaryTimer.servings !== undefined && { servings: primaryTimer.servings.toString() }),
-        },
-      });
-    }, 100);
-  };
+  const resume = () => openCookTimer(router, primaryTimer);
 
   return {
     primaryTimer,

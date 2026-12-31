@@ -62,8 +62,11 @@ export function NewCollectionTile({ onPress }: { onPress: () => void }) {
 
 /** Two-column collection covers with a "New collection" tile first. */
 export function CollectionGrid({ collections, onOpen, onCreate }: { collections: Collection[]; onOpen: (collection: Collection) => void; onCreate: () => void }) {
+  const colors = useColors();
+  const width = useTileWidth();
   return <View style={styles.grid}>
     <NewCollectionTile onPress={onCreate} />
+    {!collections.length && <View style={{ width, justifyContent: 'center' }}><Text style={{ color: colors.textSecondary }}>Keep recipes together, like Sunday dinners or party food.</Text></View>}
     {collections.map(collection => <CollectionCard key={collection.id} collection={collection} onPress={() => onOpen(collection)} />)}
   </View>;
 }

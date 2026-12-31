@@ -42,6 +42,7 @@ import { SignInUnreachable } from '@/components/SignInUnreachable';
 import { createReconnectPace, signInReachable, signInWaitMs, useSignInState, type ReconnectPace } from '@/lib/signInFallback';
 import { OfflineBanner } from '@/components/OfflineBanner';
 import { EnvironmentBanner } from '@/components/EnvironmentBanner';
+import { CookTimerDoneNotice } from '@/components/CookTimerDoneNotice';
 import { FloatingTimerOverlay } from '@/components/FloatingTimerOverlay';
 import { ToastHost } from '@/components/Toast';
 import { AuthProtection } from '@/components/AuthProtection';
@@ -365,6 +366,7 @@ function RootLayoutNav() {
                   <OfflineBanner />
                   {/* Floating timer when leaving cook mode with active timers */}
                   <FloatingTimerOverlay />
+                  <CookTimerDoneNotice />
                   <Stack
                     screenOptions={{
                       headerStyle: { backgroundColor: colors.headerBand },
