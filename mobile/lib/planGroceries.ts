@@ -5,6 +5,14 @@ import type { MealPlanEntry, PlanGroceryLine, PlanGroceryReview } from '@/types/
 const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+const SPOKEN: Record<string, string> = {
+  Sun: 'Sunday', Mon: 'Monday', Tue: 'Tuesday', Wed: 'Wednesday', Thu: 'Thursday', Fri: 'Friday', Sat: 'Saturday',
+  Jan: 'January', Feb: 'February', Mar: 'March', Apr: 'April', Jun: 'June', Jul: 'July', Aug: 'August', Sep: 'September', Oct: 'October', Nov: 'November', Dec: 'December',
+};
+
+/** VoiceOver reads "Fri" as a word, so it gets "Friday". */
+export const spokenDays = (label: string) => label.replace(/\b[A-Z][a-z]{2}\b/g, (word) => SPOKEN[word] ?? word);
+
 const dayNumber = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
 
 /** The days still worth shopping for in a week: all of a coming week, the rest of this one, none of a past one. */
@@ -46,15 +54,18 @@ export function lineTitle(line: PlanGroceryLine): string {
   return [amounts.join(' + '), line.name.trim()].filter(Boolean).join(' ');
 }
 
-/** Which recipes need it, then anything to check about the amount. */
-export function lineDetails(line: PlanGroceryLine, review: PlanGroceryReview, index: number): string {
-  const sources = line.sources.map(({ recipe_title, meals }) => {
-    const title = recipe_title.trim() || 'Untitled recipe';
-    return meals > 2 ? `${title}, ${meals} times` : meals === 2 ? `${title}, twice` : title;
-  }).join(' · ');
+/** Which recipes need it, then anything to check about the amount. `allOnList`: the sheet already says so for every line. */
+export function lineDetails(line: PlanGroceryLine, review: PlanGroceryReview, index: number, allOnList = false): string {
+  // Two recipes can share a name, such as someone's own copy of a saved one.
+  const meals = new Map<string, number>();
+  line.sources.forEach((source) => {
+    const title = source.recipe_title.trim() || 'Untitled recipe';
+    meals.set(title, (meals.get(title) ?? 0) + source.meals);
+  });
+  const sources = [...meals].map(([title, count]) => (count > 2 ? `${title}, ${count} times` : count === 2 ? `${title}, twice` : title)).join(' · ');
   const hasAmount = Boolean(line.quantity) || line.apart.length > 0;
   const notes = [
-    review.on_list?.some((entry) => entry.line === index) ? 'Already on your list' : null,
+    !allOnList && review.on_list?.some((entry) => entry.line === index) ? 'Already on your list' : null,
     line.missing > 0 ? (hasAmount ? 'Plus some with no amount given' : 'No amount given') : null,
     line.items.some((position) => review.items[position].unscaled) ? 'Not adjusted for servings' : null,
   ].filter(Boolean);

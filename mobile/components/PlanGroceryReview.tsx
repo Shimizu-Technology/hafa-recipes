@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, Modal, ScrollView, StyleSheet, TouchableOpacity, View as RNView } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import Ionicons from '@/components/Icon';
 import { Button, Text, View, useColors } from '@/components/Themed';
 import { fontWeight, layout, radius, spacing } from '@/constants/Colors';
-import { itemsToSkip, lineDetails, lineTitle, linesLeftOut } from '@/lib/planGroceries';
+import { itemsToSkip, lineDetails, lineTitle, linesLeftOut, spokenDays } from '@/lib/planGroceries';
 import { spokenQuantity } from '@/lib/quantityPresentation';
 import type { PlanGroceryReview as Review } from '@/types/recipe';
 
@@ -28,14 +28,16 @@ export function PlanGroceryReview({ visible, days, review, pendingSkip, isError,
   const insets = useSafeAreaInsets();
   // The cook's own choices belong to one exact review; a changed plan starts from the suggested ones again.
   const [choice, setChoice] = useState<{ token: string; leftOut: Set<number> } | null>(null);
+  // Closing forgets them too: next time, what was just added has to start unticked.
+  useEffect(() => { if (!visible) setChoice(null); }, [visible]);
   const lines = review?.lines ?? [];
   const locked = pendingSkip !== null || isAdding;
   const leftOut = !review ? new Set<number>()
     : pendingSkip ? new Set(lines.flatMap((line, index) => (line.items.every((item) => pendingSkip.includes(item)) ? [index] : [])))
       : choice?.token === review.preview_token ? choice.leftOut : new Set(linesLeftOut(review));
   const count = lines.length - leftOut.size;
-  const allOnList = Boolean(review && lines.length) && lines.every((line, index) => line.at_home
-    || review!.on_list?.some((entry) => entry.line === index && entry.same_recipes));
+  const addedBefore = (index: number) => Boolean(review?.on_list?.some((entry) => entry.line === index && entry.same_recipes));
+  const allOnList = lines.some((_, index) => addedBefore(index)) && lines.every((line, index) => line.at_home || addedBefore(index));
   const toggle = (index: number) => {
     if (!review) return;
     const next = new Set(leftOut);
@@ -46,7 +48,7 @@ export function PlanGroceryReview({ visible, days, review, pendingSkip, isError,
   return (
     <Modal visible={visible} onRequestClose={() => { if (!isAdding) onClose(); }} animationType="slide" presentationStyle="pageSheet">
       <View style={[styles.sheet, { backgroundColor: colors.background, paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
-        <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>{`Groceries for ${days}`}</Text>
+        <Text accessibilityRole="header" accessibilityLabel={spokenDays(`Groceries for ${days}`)} style={[styles.title, { color: colors.text }]}>{`Groceries for ${days}`}</Text>
         {!review && !isError && <ActivityIndicator accessibilityLabel="Loading groceries" style={styles.loading} />}
         {isError && <>
           <Text accessibilityRole="alert" style={[styles.summary, { color: colors.textSecondary }]}>Couldn’t load the latest groceries. Check your connection.</Text>
@@ -65,7 +67,7 @@ export function PlanGroceryReview({ visible, days, review, pendingSkip, isError,
               {lines.map((line, index) => {
                 const ticked = !leftOut.has(index);
                 const title = lineTitle(line);
-                const details = lineDetails(line, review, index);
+                const details = lineDetails(line, review, index, allOnList);
                 return (
                   <TouchableOpacity key={index} onPress={() => toggle(index)} disabled={locked} activeOpacity={0.7}
                     accessibilityRole="checkbox" accessibilityState={{ checked: ticked, disabled: locked }}

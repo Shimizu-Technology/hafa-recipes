@@ -58,7 +58,8 @@ import { useRecipe } from '@/hooks/useRecipes';
 import { layout, spacing, fontSize, fontWeight, radius, fontFamily } from '@/constants/Colors';
 import { reportScreenDock, useTabScrollEndPadding } from '@/lib/bottomOverlay';
 import { useAskPillScroll } from '@/lib/askPill';
-import { mealDetails, shoppingDays, shoppingDaysLabel } from '@/lib/planGroceries';
+import { mealDetails, shoppingDays, shoppingDaysLabel, spokenDays } from '@/lib/planGroceries';
+import { useToday } from '@/hooks/useToday';
 import { useTabScrollToTop } from '@/lib/tabScrollToTop';
 import { haptics, lightHaptic, successHaptic } from '@/utils/haptics';
 import { showToast } from '@/lib/toast';
@@ -256,14 +257,14 @@ export function MealSlot({
                 placeholderIconSize={16}
               /></TouchableOpacity>
               <RNView style={styles.mealCardContent}>
-                <ScalePressable onPress={() => onViewRecipe(entry.recipe_id)} style={{ minHeight: 44, justifyContent: 'flex-start' }}
+                <ScalePressable onPress={() => onViewRecipe(entry.recipe_id)} style={{ minHeight: 44, justifyContent: 'flex-end' }}
                   accessibilityRole="button" accessibilityLabel={`Open ${entry.recipe_title}`}>
                 <Text
                   style={[styles.mealCardTitle, { color: colors.text }]}
                 >
                   {entry.recipe_title}
                 </Text></ScalePressable>
-              <TouchableOpacity onPress={() => onEditServings?.(entry)} style={{ minHeight: 44, justifyContent: 'center' }}
+              <TouchableOpacity onPress={() => onEditServings?.(entry)} style={{ minHeight: 44, paddingTop: 2 }}
                 accessibilityRole="button" accessibilityLabel={`${mealDetails(entry, mealType.label)}. Edit servings for ${entry.recipe_title}`}>
                 <Text style={{ color: colors.textSecondary, fontSize: 15, lineHeight: 20 }}>{mealDetails(entry, mealType.label)}</Text>
               </TouchableOpacity>
@@ -369,7 +370,7 @@ function PlannerScreenContent() {
 
   // This week opens on today; the days already gone wait behind one row.
   const [showEarlier, setShowEarlier] = useState(false);
-  const today = new Date();
+  const today = useToday();
   const todayStr = formatDateForApi(today);
   const isThisWeek = formatDateForApi(getWeekStart(today)) === formatDateForApi(currentWeekStart);
 
@@ -418,7 +419,8 @@ function PlannerScreenContent() {
     const sameWeek = formatDateForApi(requestedWeek) === formatDateForApi(currentWeekStart);
     if (!sameWeek) dayPositions.current = {};
     pendingScrollDate.current = formatDateForApi(requestedDate);
-    if (formatDateForApi(requestedDate) < formatDateForApi(new Date())) setShowEarlier(true);
+    setShowEarlier(formatDateForApi(requestedWeek) === formatDateForApi(getWeekStart(new Date()))
+      && formatDateForApi(requestedDate) < formatDateForApi(new Date()));
     if (sameWeek) scrollToRequestedDay();
     else setCurrentWeekStart(requestedWeek);
     setSelectedDate(requestedDate);
@@ -448,17 +450,17 @@ function PlannerScreenContent() {
   const reviewOwner = useRef(reviewAccount);
   if (reviewOwner.current !== reviewAccount) { pendingReview.current = null; reviewOwner.current = reviewAccount; }
   const days = shoppingDays(currentWeekStart, today);
-  const reviewStart = formatDateForApi(days?.start ?? currentWeekStart);
-  const reviewEnd = formatDateForApi(days?.end ?? currentWeekStart);
-  const review = useQuery({ queryKey: [...mealPlanKeys.review(reviewStart), reviewAccount],
-    queryFn: () => api.previewMealPlanGroceries(reviewStart, reviewEnd),
-    enabled: reviewVisible && isSignedIn === true && days !== null,
-    // The list and the plan can both have changed since the last look.
+  // Set when the sheet opens, so midnight or another week can't change what is being reviewed.
+  const [reviewDays, setReviewDays] = useState({ start: '', end: '', label: '' });
+  const review = useQuery({
+    // One read per opening: the list and the plan can both have changed since the last look.
+    queryKey: [...mealPlanKeys.review(reviewDays.start), reviewAccount, reviewMutationId],
+    queryFn: () => api.previewMealPlanGroceries(reviewDays.start, reviewDays.end),
+    enabled: reviewVisible && isSignedIn === true && reviewDays.start !== '',
     staleTime: 0, refetchOnMount: 'always',
   });
   useEffect(() => { setReviewVisible(false); setReviewAdding(false); }, [reviewAccount]);
   const reviewData = pendingReview.current?.review?.review ?? review.data;
-  const pendingDays = useRef('');
   const deleteMeal = useDeleteMeal();
   const addToGrocery = useAddPlanToGrocery();
 
@@ -508,6 +510,8 @@ function PlannerScreenContent() {
 
   const goToToday = useCallback(() => {
     lightHaptic();
+    // Folding the earlier days moves today up: wait for its new place instead of scrolling to the old one.
+    if (showEarlier) dayPositions.current = {};
     setShowEarlier(false);
     const today = new Date();
     const target = formatDateForApi(today);
@@ -520,7 +524,7 @@ function PlannerScreenContent() {
     }
     setCurrentWeekStart(getWeekStart(today));
     setSelectedDate(today);
-  }, [weekOfStr, headerHeight, weekPlan, isLoading, insets.bottom]);
+  }, [showEarlier, weekOfStr, headerHeight, weekPlan, isLoading, insets.bottom]);
 
   const addRecipeToMeal = useCallback(
     async (recipe: MealPlanRecipe, mealType: MealType, date = selectedDate) => {
@@ -593,14 +597,23 @@ function PlannerScreenContent() {
   );
 
   // Handle adding to grocery
-  const handleAddToGrocery = () => { if (!pendingReview.current) setReviewMutationId(Crypto.randomUUID()); setReviewVisible(true); };
+  const handleAddToGrocery = () => {
+    if (!pendingReview.current) {
+      const now = new Date();
+      const current = shoppingDays(currentWeekStart, now);
+      // Left open past the end of the week: there is nothing here to shop for any more.
+      if (!current) { goToToday(); return; }
+      setReviewDays({ start: formatDateForApi(current.start), end: formatDateForApi(current.end), label: shoppingDaysLabel(current, now) });
+      setReviewMutationId(Crypto.randomUUID());
+    }
+    setReviewVisible(true);
+  };
   const confirmGroceries = async (skip: number[]) => {
     if (!reviewData || reviewAdding) return;
     setReviewAdding(true);
     const owner = reviewAccount;
     try {
-      if (!pendingReview.current) pendingDays.current = daysLabel;
-      pendingReview.current ??= { startDate: reviewStart, endDate: reviewEnd, review: {
+      pendingReview.current ??= { startDate: reviewDays.start, endDate: reviewDays.end, review: {
         preview_token: reviewData.preview_token, mutation_id: reviewMutationId, list_id: reviewData.list_id, review: reviewData, skip,
       } };
       await addToGrocery.mutateAsync(pendingReview.current);
@@ -612,7 +625,7 @@ function PlannerScreenContent() {
       if (reviewOwner.current !== owner) return;
       if (error?.response?.status === 409) Alert.alert('Review needed', error.response.data?.detail ?? 'Your plan or household changed.', [
         { text: 'Keep previous request', style: 'cancel' },
-        { text: 'Review current list', onPress: () => { pendingReview.current = null; setReviewMutationId(Crypto.randomUUID()); void review.refetch(); } },
+        { text: 'Review current list', onPress: () => { pendingReview.current = null; setReviewMutationId(Crypto.randomUUID()); } },
       ]);
       else if (error?.response?.status === 400) {
         pendingReview.current = null;
@@ -652,9 +665,13 @@ function PlannerScreenContent() {
   };
   const earlierMeals = earlierDays.reduce((total, date) => total + mealsOn(date), 0);
   const shownDays = showEarlier ? weekDates : weekDates.filter(date => !earlierDays.includes(date));
-  const mealsToShopFor = days ? weekDates.filter(date => formatDateForApi(date) >= reviewStart).reduce((total, date) => total + mealsOn(date), 0) : 0;
+  const mealsToShopFor = days ? weekDates.filter(date => formatDateForApi(date) >= formatDateForApi(days.start)).reduce((total, date) => total + mealsOn(date), 0) : 0;
   const daysLabel = days ? shoppingDaysLabel(days, today) : '';
-  const showDock = isSignedIn === true && Boolean(weekPlan) && days !== null;
+  // An addition that lost its connection can be finished from any week.
+  const unfinished = pendingReview.current !== null;
+  const showDock = isSignedIn === true && Boolean(weekPlan) && (days !== null || unfinished);
+  const canShop = unfinished || mealsToShopFor > 0;
+  const dockLabel = unfinished ? `Finish adding, ${reviewDays.label}` : canShop ? `Add groceries, ${daysLabel}` : `No meals to shop for, ${daysLabel}`;
 
   // The bar's height lifts the Ask button, the cook timer and toasts while Plan is on screen.
   const dockHeight = useRef(0);
@@ -899,21 +916,21 @@ function PlannerScreenContent() {
       {showDock && <RNView style={[styles.dock, { backgroundColor: colors.groupedBackground, borderTopColor: colors.hairline }]}
         testID="plan-dock" onLayout={event => { dockHeight.current = event.nativeEvent.layout.height; if (focused.current) reportScreenDock(dockHeight.current); }}>
         <TouchableOpacity
-          style={[styles.groceryButton, { backgroundColor: mealsToShopFor ? colors.tint : colors.surface2 }]}
+          style={[styles.groceryButton, { backgroundColor: canShop ? colors.tint : colors.surface2 }]}
           onPress={handleAddToGrocery}
           accessibilityRole="button"
-          accessibilityLabel={mealsToShopFor ? `Add groceries, ${daysLabel}` : `No meals to shop for, ${daysLabel}`}
-          accessibilityState={{ disabled: addToGrocery.isPending || !mealsToShopFor, busy: addToGrocery.isPending }}
-          disabled={addToGrocery.isPending || !mealsToShopFor}
+          accessibilityLabel={spokenDays(dockLabel)}
+          accessibilityState={{ disabled: addToGrocery.isPending || !canShop, busy: addToGrocery.isPending }}
+          disabled={addToGrocery.isPending || !canShop}
           activeOpacity={0.8}
         >
           {addToGrocery.isPending ? (
             <ActivityIndicator size="small" color={colors.onTint} />
           ) : (
             <>
-              <Ionicons name="cart-outline" size={20} color={mealsToShopFor ? colors.onTint : colors.textSecondary} />
-              <Text style={[styles.groceryButtonText, { color: mealsToShopFor ? colors.onTint : colors.textSecondary }]}>
-                {mealsToShopFor ? `Add groceries, ${daysLabel}` : `No meals to shop for, ${daysLabel}`}
+              <Ionicons name="cart-outline" size={20} color={canShop ? colors.onTint : colors.textSecondary} />
+              <Text style={[styles.groceryButtonText, { color: canShop ? colors.onTint : colors.textSecondary }]}>
+                {dockLabel}
               </Text>
             </>
           )}
@@ -940,7 +957,7 @@ function PlannerScreenContent() {
           <Button title="Cancel" variant="secondary" onPress={() => setEditingServings(null)} />
         </View>
       </Modal>
-      <PlanGroceryReview visible={reviewVisible} days={pendingReview.current ? pendingDays.current : daysLabel} review={reviewData}
+      <PlanGroceryReview visible={reviewVisible} days={reviewDays.label} review={reviewData}
         pendingSkip={pendingReview.current?.review?.skip ?? null}
         isError={review.isError && !pendingReview.current} canConfirm={Boolean(pendingReview.current) || !(review.isFetching || review.isError)}
         isAdding={reviewAdding} onRetry={() => { void review.refetch(); }}
@@ -1226,8 +1243,8 @@ const styles = StyleSheet.create({
   },
   mealCard: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    paddingVertical: 12,
+    alignItems: 'center',
+    paddingVertical: 4,
     borderRadius: radius.md,
     borderWidth: 0,
   },

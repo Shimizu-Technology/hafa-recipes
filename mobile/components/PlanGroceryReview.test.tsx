@@ -61,10 +61,23 @@ it('keeps choices while the same review refreshes, and starts over when the plan
   expect(sheet.add().title).toBe('Add 2 items');
 });
 
+it('starts from the suggested ticks each time it opens, so the same days are not added twice', async () => {
+  const sheet = await open();
+  await act(async () => sheet.rows()[2].props.onPress());
+  expect(sheet.add().title).toBe('Add 1 item');
+  await sheet.render({ visible: false });
+  await sheet.render({ review: { ...REVIEW, on_list: [{ line: 0, same_recipes: true }] } });
+  expect(sheet.rows().map((row) => row.props.accessibilityState.checked)).toEqual([false, false, true]);
+});
+
 it('says when these days were already added', async () => {
   const sheet = await open({ review: { ...REVIEW, on_list: [{ line: 0, same_recipes: true }, { line: 2, same_recipes: true }] } });
   expect(sheet.words()).toContain('You already added these days. Tick anything you need more of.');
+  expect(sheet.words()).not.toContain('Already on your list'); // Said once, not on every line.
   expect(sheet.add().disabled).toBe(true);
+  const water = { ...REVIEW, lines: [REVIEW.lines[1]] };
+  await sheet.render({ review: water });
+  expect(sheet.words()).not.toContain('You already added these days');
 });
 
 it('holds the choices of an addition that may have reached the server', async () => {

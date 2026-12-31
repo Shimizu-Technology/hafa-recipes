@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { itemsToSkip, lineDetails, lineTitle, linesLeftOut, mealDetails, shoppingDays, shoppingDaysLabel } from './planGroceries';
+import { itemsToSkip, lineDetails, lineTitle, linesLeftOut, mealDetails, shoppingDays, shoppingDaysLabel, spokenDays } from './planGroceries';
 import type { PlanGroceryLine, PlanGroceryReview } from '@/types/recipe';
 
 const day = (date: number, month = 0) => new Date(2027, month, date, 9);
@@ -47,6 +47,11 @@ describe('a review line', () => {
     expect(lineDetails(none, review([none]), 0)).toBe('Kelaguen\nNo amount given');
   });
 
+  it('joins two recipes that share a name', () => {
+    const copies = line({ sources: [{ recipe_id: 'a', recipe_title: 'Red Rice', meals: 1 }, { recipe_id: 'b', recipe_title: 'Red Rice', meals: 2 }] });
+    expect(lineDetails(copies, review([copies]), 0)).toBe('Red Rice, 3 times');
+  });
+
   it('says which meals need it, and what is already on the list', () => {
     const shared = line({ sources: [{ recipe_id: 'a', recipe_title: 'Kelaguen', meals: 2 }, { recipe_id: 'b', recipe_title: 'Red Rice', meals: 1 }, { recipe_id: 'c', recipe_title: 'Stew', meals: 3 }] });
     expect(lineDetails(shared, review([shared], { on_list: [{ line: 0, same_recipes: false }] }), 0))
@@ -66,4 +71,10 @@ it('writes a meal in plain words', () => {
   expect(mealDetails({ planned_servings: null, servings: '4' }, 'Dinner')).toBe('Dinner, serves 4');
   expect(mealDetails({ planned_servings: null, servings: '12 pieces' }, 'Snack')).toBe('Snack, 12 pieces');
   expect(mealDetails({ planned_servings: null, servings: null }, 'Lunch')).toBe('Lunch');
+});
+
+it('gives VoiceOver whole words for days and months', () => {
+  expect(spokenDays('Add groceries, Fri to Sun')).toBe('Add groceries, Friday to Sunday');
+  expect(spokenDays('Groceries for Jan 4 to May 10')).toBe('Groceries for January 4 to May 10');
+  expect(spokenDays('No meals to shop for, today')).toBe('No meals to shop for, today');
 });
