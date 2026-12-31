@@ -1,30 +1,16 @@
 import { useRef, useState } from "react";
-import { AccessibilityInfo, Alert, Platform, View, useWindowDimensions } from "react-native";
+import { AccessibilityInfo, View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { messageFor, type BabyRecord, type Child, type RecordData } from "@/lib/models";
 import { careWrite, logCare } from "@/lib/quick-care";
-import { againData, checkWords, medicineDetail, medicineLines, type MedicineLine } from "@/lib/medicine-checks";
-import { timeAgo } from "@/lib/care-format";
+import { againData, checkWords, doseNear, medicineDetail, medicineLines, type MedicineLine } from "@/lib/medicine-checks";
 import { undoShown } from "../lib/running-feed";
+import { anotherDose } from "./another-dose";
 import { Button, Card, Copy, PressTarget, tap, useToast } from "./ui";
 
 /** At large text the two buttons stack and stop at twice their size, so "Log again" and "Daily check" never break mid-word (#909). */
 export const medicineTextLimit = 2;
-
-/** A second dose this soon after the last is far more likely a double tap or a second parent than a plan, so it asks first. */
-export const doseRecheck = 30 * 60_000;
-
-/** "Logged 4 min ago. Log another dose?", answered. The only "are you sure" on a log, because a double dose can hurt. */
-function anotherDose(line: MedicineLine, last: BabyRecord, now: Date) {
-  const title = `Logged ${timeAgo(last.occurred_at, now)}.`, question = `Log another dose of ${line.name}?`;
-  // On the web Alert never answers, which would leave the card waiting for good. The browser's own dialog always does.
-  if (Platform.OS === "web") return Promise.resolve(globalThis.confirm?.(`${title} ${question}`) ?? false);
-  return new Promise<boolean>((resolve) => Alert.alert(title, question, [
-    { text: "Don’t log", style: "cancel", onPress: () => resolve(false) },
-    { text: "Log another dose", onPress: () => resolve(true) },
-  ], { onDismiss: () => resolve(false) }));
-}
 
 /**
  * "Did you already give it?": each medicine from the last few days, when it was last given and by whom, and one tap to log it
@@ -44,11 +30,12 @@ export function MedicineToday({ child, rows, now }: { child: Child; rows: BabyRe
     writing.current = true;
     setBusy(line.name);
     try {
-      const at = new Date();
-      if (line.last && at.getTime() - new Date(line.last.occurred_at).getTime() < doseRecheck && !(await anotherDose(line, line.last, at))) return;
+      const dose = againData(line) as unknown as RecordData,
+        near = doseNear(rows, { kind: "medicine", child_id: child.id, title: line.name, data: dose, occurred_at: new Date().toISOString() });
+      if (near && !(await anotherDose(line.name, near))) return;
       // It goes at once, so the other phone sees the dose in seconds. Undo takes it back, or deletes it once it's gone.
       const shown = undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false)),
-        record = { ...careWrite("medicine", child.id, againData(line) as unknown as RecordData), title: line.name },
+        record = { ...careWrite("medicine", child.id, dose), title: line.name },
         undo = await logCare(b, record, undefined, undefined, true),
         // Undo's time starts when its toast shows.
         until = Date.now() + shown;

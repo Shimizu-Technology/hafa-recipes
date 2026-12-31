@@ -2,9 +2,10 @@ import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const scope = vi.hoisted(() => ({ b: undefined as unknown, toasts: [] as string[], alerts: [] as string[], pushed: [] as { params: Record<string, string> }[], asked: 0, drawn: new Set<() => void>() }));
+const scope = vi.hoisted(() => ({ b: undefined as unknown, toasts: [] as string[], alerts: [] as string[], answer: "", pushed: [] as { params: Record<string, string> }[], asked: 0, drawn: new Set<() => void>() }));
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
-vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: 1, width: 402 }), Alert: { alert: (title: string) => { scope.alerts.push(title); } },
+vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: 1, width: 402 }), Platform: { OS: "ios" },
+  Alert: { alert: (title: string, _words: string, buttons: { text: string; onPress?: () => void }[]) => { scope.alerts.push(title); buttons.find((one) => one.text === scope.answer)?.onPress?.(); } },
   AccessibilityInfo: { isScreenReaderEnabled: async () => false } }));
 vi.mock("expo-router", () => ({ router: { push: (to: never) => { scope.pushed.push(to); } } }));
 // As the provider does: every write draws the card again.
@@ -175,4 +176,18 @@ it("shows the call lines after a worrying entry", async () => {
   await show([change({ id: "c9", record_id: "n9", kind: "spit_up", entry: { body: "", data: { type: "spit_up", size: "small", blood: true } as never } })]);
   await press("Save");
   expect(scope.alerts).toEqual(["Call your pediatrician now"]);
+});
+
+it("asks before a second dose this soon, and saves nothing in the card until she says so", async () => {
+  const given = { ...wet, id: "m", kind: "medicine", title: "Tylenol", occurred_at: "2026-11-04T09:50:00.000Z", data: { name: "Tylenol" } } as unknown as BabyRecord,
+    dose = change({ id: "c9", record_id: "n9", kind: "medicine", title: "Tylenol", occurred_at: "2026-11-04T10:00:00.000Z", lines: [{ label: "Medicine", before: null, after: "Tylenol" }], entry: { body: "", data: { name: "Tylenol" } as never } });
+  state = { ...state, records: [wet, given] };
+  scope.answer = "Don’t log";
+  await show([dose]);
+  await press("Save");
+  expect(scope.alerts).toEqual(["Logged 10 min ago."]);
+  expect(state.outbox).toEqual([]);
+  scope.answer = "Log another dose";
+  await press("Save");
+  expect(state.outbox).toMatchObject([{ record: { kind: "medicine", title: "Tylenol" } }]);
 });

@@ -13,6 +13,8 @@ import { askToNotify } from "../lib/reminder-permission";
 import { undoGrace, undoShown, undoWindow } from "../lib/running-feed";
 import { babyLabel } from "../lib/spaces";
 import { recordDay } from "../lib/tracker";
+import { doseNear } from "../lib/medicine-checks";
+import { anotherDose } from "./another-dose";
 import { StoolLine } from "./doctor-line";
 import { FeverCall } from "./fever-call";
 import { recordIcon } from "./record-row";
@@ -107,6 +109,12 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
     finally { working.current = false; setBusy(false); }
   }
   const save = () => once(async () => {
+    // A dose from Ask asks as one from Today or Add does, before anything in the card is saved.
+    const here = pendingRecords(b.latest?.() ?? b.state);
+    for (const change of open) {
+      const added = change.action === "add" ? editorDraft(b.latest?.() ?? b.state, change, b.owner) : null, near = added && doseNear(here, added);
+      if (near && !(await anotherDose(added.title, near))) return;
+    }
     const reader = await AccessibilityInfo.isScreenReaderEnabled().catch(() => false), waits = open.filter((change) => change.action === "delete" || change.action === "tap").map((change) => change.id);
     await saveAskChanges(b, open, undoWindow(reader));
     // As every delete and timer tap here: Undo's time starts once it's written, and what it takes back waits a moment past it.

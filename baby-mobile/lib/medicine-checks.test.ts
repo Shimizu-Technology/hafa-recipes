@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { againData, checkWords, medicineDetail, medicineLines, medicineReminders, medicineRemindersFor, reminderDaysAhead, withCheck } from "./medicine-checks";
+import { doseNear, againData, checkWords, medicineDetail, medicineLines, medicineReminders, medicineRemindersFor, reminderDaysAhead, withCheck } from "./medicine-checks";
 import { emptyState, optimisticRecord, type BabyRecord, type Bootstrap, type DeviceState, type MedicineCheck } from "./models";
 
 const family = "f";
@@ -113,5 +113,28 @@ describe("daily check reminders", () => {
   it("leave room for routines and offline copies", () => {
     const many = ["A", "B", "C", "D", "E"].map((name) => ({ child_id: "baby", name, remind_at: "09:00" }));
     expect(medicineReminders(many, [], ["baby"], morning).length).toBeLessThanOrEqual(15);
+  });
+});
+
+describe("a second dose", () => {
+  const at = (minutes: number) => new Date(Date.parse("2026-12-20T18:00:00.000Z") + minutes * 60_000).toISOString(),
+    one = (over: object = {}) => ({ id: "new", kind: "medicine" as const, child_id: "baby", title: "Tylenol", data: { name: "tylenol " } as never, occurred_at: at(0), ...over });
+  it("is found within half an hour of the same medicine, however its name was typed, on either side of its time", () => {
+    const given = { ...dose("a", at(-29)), title: "Tylenol", data: { name: "Tylenol", dose: "2.5 mL" } as never };
+    expect(doseNear([given], one())?.id).toBe("a");
+    // Logged late: the other parent already logged this one just after.
+    expect(doseNear([given], one({ occurred_at: at(-50) }))?.id).toBe("a");
+    expect(doseNear([given], one({ occurred_at: at(1) }))).toBeUndefined();
+  });
+  it("isn't another medicine, another baby's, the entry itself or another kind of log", () => {
+    const given = { ...dose("a", at(-5)), title: "Tylenol", data: { name: "Tylenol" } as never };
+    expect(doseNear([given], one({ title: "Vitamin D", data: { name: "Vitamin D" } }))).toBeUndefined();
+    expect(doseNear([given], one({ child_id: "twin" }))).toBeUndefined();
+    expect(doseNear([given], one({ id: "a" }))).toBeUndefined();
+    expect(doseNear([{ ...given, kind: "custom" }], one({ kind: "custom", data: { label: "Tummy time" } }))).toBeUndefined();
+  });
+  it("covers a parent's own vitamins and medicine, kept by their title", () => {
+    const mine = { ...dose("v", at(-5)), kind: "custom" as const, child_id: null, title: "Prenatal", data: { label: "Vitamins and medicine" } as never };
+    expect(doseNear([mine], one({ kind: "custom", child_id: null, title: "prenatal", data: { label: "Vitamins and medicine" } }))?.id).toBe("v");
   });
 });

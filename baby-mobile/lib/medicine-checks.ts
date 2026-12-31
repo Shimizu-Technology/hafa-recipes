@@ -4,6 +4,7 @@ import { loggedByName } from "./logged-by";
 import { friendlyTime } from "./care-format";
 import { pendingRecords } from "./outbox";
 import { addDays, recordDay, zonedInstant } from "./tracker";
+import { trackerById } from "./trackers";
 
 /** How far back Today looks for a medicine to show. A daily check shows whatever its last time. */
 export const recentMedicineDays = 3;
@@ -18,10 +19,24 @@ const day = 24 * 60 * 60_000;
  */
 const ahead = (iso: string, now: Date) => new Date(iso).getTime() > now.getTime() + 60_000;
 
+const ownMedicine = trackerById("vitamins")?.dataLabel;
 /** One medicine however its name was typed: "Vitamin D" and "vitamin d " are the same drops. */
 export const medicineKey = (name: string) => name.trim().toLowerCase();
-const medicineName = (row: BabyRecord) => (row.data as { name?: string }).name?.trim() || row.title.trim();
+const medicineName = (row: Pick<BabyRecord, "title" | "data">) => (row.data as { name?: string }).name?.trim() || row.title.trim();
 const medicineDose = (row: BabyRecord) => (row.data as { dose?: string }).dose?.trim() ?? "";
+
+/** A second dose this close to another is far more likely a double tap or a second parent than a plan, so it asks first. */
+export const doseRecheck = 30 * 60_000;
+type Dose = Pick<BabyRecord, "kind" | "child_id" | "title" | "data" | "occurred_at"> & { id?: string };
+/** What a dose is of: the baby's medicine, or one in a parent's own vitamins and medicine. Nothing for any other log. */
+const doseOf = (row: Pick<Dose, "kind" | "title" | "data">) => row.kind === "medicine" ? medicineKey(medicineName(row))
+  : row.kind === "custom" && row.data.label === ownMedicine ? medicineKey(row.title) : "";
+/** The newest dose of the same medicine for the same person within half an hour either side of this one's time, so one logged late is caught too. */
+export function doseNear(rows: readonly BabyRecord[], dose: Dose): BabyRecord | undefined {
+  const name = doseOf(dose), at = new Date(dose.occurred_at).getTime();
+  return !name ? undefined : rows.filter((row) => row.id !== dose.id && row.kind === dose.kind && (row.child_id ?? null) === (dose.child_id ?? null) && doseOf(row) === name
+    && Math.abs(new Date(row.occurred_at).getTime() - at) < doseRecheck).sort(newestFirst)[0];
+}
 
 export interface MedicineLine {
   name: string;
