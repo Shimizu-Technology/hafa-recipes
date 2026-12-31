@@ -577,6 +577,12 @@ def test_an_edited_shared_row_counts_only_while_it_still_holds_every_share(edits
     assert _again(items, more, **edits) is known
 
 
+def test_dots_in_a_name_or_unit_do_not_excuse_a_lowered_amount():
+    items = [_item("1/8", f"{name}...", unit="fl. oz.") for name in ("Stew", "Chili")]
+    assert _again(items, items[:1])
+    assert not _again(items, items[:1], quantity="0.20")
+
+
 def test_what_a_recipe_says_about_an_ingredient_is_never_an_amount():
     said = [_item("1", "Kelaguen", notes="2 for Rice"), _item("1", "Rice", notes="some for Stew")]
     assert not _again(said, [_item("3", "Rice")])
@@ -591,12 +597,38 @@ def test_a_shared_row_says_when_part_of_an_amount_was_missing():
     assert row["notes"] == (
         "1 for Stew · 1 for Soup · some for Rice\nplus some with no amount given"
     )
-    assert _again(items, items[:2])
+    assert _again(items, items) and _again(items, items[2:])
+    # The note doesn't say whose amount was missing.
+    assert not _again(items, items[:2])
+
+
+def test_an_unstated_amount_is_not_covered_by_a_stated_one():
+    stated, unstated = _item("1", "Stew"), _item(None, "Stew")
+    assert not _again([stated], [stated, unstated])
+    assert not _again([stated, _item("1", "Soup")], [stated, unstated])
+    assert _again([unstated], [unstated]) and _again([stated, unstated], [stated, unstated])
+
+
+def test_recipes_without_a_name_are_never_taken_for_each_other():
+    def waiting(items):
+        rows = [
+            SimpleNamespace(**{**item, "recipe_id": f"r{n}", "recipe_title": None})
+            for n, item in enumerate([_item("1")] * 2, 1)
+        ]
+        lines = shopping_lines([{**item, "meal": 0} for item in items])
+        return lines_on_list(lines, items, rows)[0]["same_recipes"]
+
+    assert waiting([_item("1", "Kelaguen", "r1")])
+    assert not waiting([_item("2", "Kelaguen", "r1")])
+    unnamed = [{**_item("1", recipe="r1"), "recipe_title": None}] * 2
+    assert not _again(unnamed, [{**item, "recipe_id": "r2"} for item in unnamed])
 
 
 def test_a_cut_off_note_is_not_read_back():
     items = [_item("2", f"{n} " + "long name " * 6) for n in range(5)]
-    assert _again(items, items)
+    # The last recipe was cut off, so another in its place would look the same.
+    assert not _again(items, [*items[:4], _item("2", "5 another " + "long name " * 6)])
+    assert not _again(items, items)
     assert not _again(items, items[:1], quantity="8")
 
 

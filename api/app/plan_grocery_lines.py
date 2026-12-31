@@ -248,8 +248,11 @@ def _title(title):
 
 
 def recipe_name(title):
-    """What makes two copies one recipe to a shopper: a saved recipe and the one it came from have the same name."""
-    return _title(title).casefold()
+    """What makes two copies one recipe to a shopper: a saved recipe and the one it came from have the same name.
+
+    Nothing for a recipe without a name, which is only ever itself.
+    """
+    return _title(title).casefold() if str(title or "").strip() else ""
 
 
 def _recipes(line, items, waiting=()):
@@ -264,7 +267,7 @@ def _recipes(line, items, waiting=()):
         for item in (items[i] for i in line["items"])
     ]
     for recipe_id, title, amounts in [*asked, *((row.recipe_id, row.recipe_title, []) for row in waiting)]:
-        found = ({str(recipe_id)}, {recipe_name(title)}, amounts)
+        found = ({str(recipe_id)}, {recipe_name(title)} - {""}, amounts)
         apart = []
         for recipe in recipes:
             if recipe[0] & found[0] or recipe[1] & found[1]:
@@ -358,7 +361,8 @@ def _read_shares(item):
     if total is not None:
         have, _ = _total([item.quantity] if item.quantity else [])
         # Someone lowered the amount: what's left can't be shared out again.
-        if have is None or have + ROUNDING * line.count(".") < total:
+        rounded = sum("." in amount for amounts in found.values() for amount in amounts if amount)
+        if have is None or have + ROUNDING * rounded < total:
             return {}
     return found
 
@@ -372,7 +376,9 @@ def _covered(needed, own, shared):
     # Only a share written as a decimal was rounded.
     slack = ROUNDING if any("." in amount for amount in shared if amount) else 0
     enough = total is None or (have is not None and total <= have + slack)
-    return enough and Counter(apart) <= Counter(have_apart)
+    # An amount nobody stated is only covered by another like it: a stated one doesn't include it.
+    unstated = needed.count(None) <= (own + shared).count(None)
+    return enough and unstated and Counter(apart) <= Counter(have_apart)
 
 
 def lines_on_list(lines, items, grocery_items):
@@ -396,9 +402,11 @@ def lines_on_list(lines, items, grocery_items):
         if not name or name not in names:
             continue
         key = (name, _unit_key(line["unit"]))
-        # The very row this line would add.
+        # The very row this line would add, as long as its recipes and all its amounts are written on it.
         same = (
             len(line["items"]) > 1
+            and bool(row["recipe_title"])
+            and not str(row["notes"] or "").split("\n")[0].endswith("…")
             and (
                 *key,
                 row["quantity"],

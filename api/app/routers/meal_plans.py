@@ -606,8 +606,9 @@ async def add_plan_to_grocery(request: AddToGroceryRequest, db: AsyncSession = D
         for name, recipe_id in waiting:
             groups.setdefault(name, recipe_id)
         for item in rows:
-            if item["recipe_id"] and str(item["recipe_id"]) not in listed:
-                item["recipe_id"] = groups.setdefault(recipe_name(item["recipe_title"]), str(item["recipe_id"]))
+            name = recipe_name(item["recipe_title"])
+            if name and item["recipe_id"] and str(item["recipe_id"]) not in listed:
+                item["recipe_id"] = groups.setdefault(name, str(item["recipe_id"]))
     for item in rows:
         db.add(GroceryItem(user_id=user.id, list_id=grocery_list.id, checked=False, added_by_name=user.display_name,
             **from_plan, **{key: UUID(value) if key == "recipe_id" and value else value for key, value in item.items() if key != "unscaled"}))
