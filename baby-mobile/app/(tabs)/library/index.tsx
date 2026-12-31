@@ -141,10 +141,8 @@ export default function Library() {
       : <HeaderPill title={selecting ? "Cancel" : "Select"}
         disabled={listingCategories || !history.rows.length} onPress={() => { setSelecting(!selecting); setSelected([]); }} />} />)} />
     {/* The sync line's room is kept, tight under search, so organizing's "syncing" never moves the card she tapped. */}
-    <View style={{ gap: 4 }}>
-      <HeaderSearch value={q} onChange={setQ} placeholder="Search Saved" />
-      <SyncStatus reserve />
-    </View>
+    <HeaderSearch value={q} onChange={setQ} placeholder="Search Saved" />
+    <SyncStatus reserve snug={{ above: 22, below: 18 }} />
     <ChildFilter scroll />
     <FilterChips value={collection ? `topic:${collection}` : view} label="Saved" options={[
       { label: "All saved", value: "all" },

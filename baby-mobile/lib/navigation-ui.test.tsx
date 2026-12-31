@@ -620,10 +620,11 @@ it("keeps Saved's sync line room tight under search, so organizing never moves t
   await mount(<Library />);
   const status = renderer!.root.findAll(n => String(n.type) === "SyncStatus");
   expect(status.map(n => n.props.reserve)).toEqual([true]);
-  // The mock renders a host element: its group is two levels up.
-  const group = status[0].parent!.parent!;
-  expect(group.props.style).toEqual({ gap: 4 });
-  expect(group.findAll(n => n.props.accessibilityLabel === "Search Saved").length).toBeGreaterThan(0);
+  // The page's 26pt gap less this, and a direct child of the page, where the whole line can be tapped.
+  expect(status[0].props.snug).toEqual({ above: 22, below: 18 });
+  const page = status[0].parent!.parent!;
+  expect(page.props.style).toMatchObject({ gap: 26, paddingTop: 16 });
+  expect(page.findAll(n => n.props.accessibilityLabel === "Search Saved").length).toBeGreaterThan(0);
 });
 it("leads Saved's header with one Help, beside Select and the account, and fits at the largest text", async () => {
   await mount(<Library />);

@@ -44,7 +44,7 @@ function AvailableCareLogs({ scoped, filter: requested }: { scoped?: string | nu
     <Screen title="Care logs" onRefresh={refresh} back>
       <Stack.Screen options={headerActions(<CareActions />)} />
       <HeaderSearch value={q} onChange={setQ} placeholder="Search care logs" />
-      <SyncStatus reserve />
+      <SyncStatus reserve snug={{ above: 18, below: 18 }} />
       {/* A log deleted from its long press that the other phone changed first asks here. */}
       <DeleteQuestions />
       <ChildFilter scroll chosen={scoped} onChoose={scoped !== undefined ? (id) => router.setParams({ child: id || everyBaby }) : undefined} />

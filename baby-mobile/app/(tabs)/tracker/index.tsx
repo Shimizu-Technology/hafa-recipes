@@ -172,10 +172,8 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
       {/* An Undo from Tracker's quick log the other phone changed first asks here, as it does on Today. */}
       <DeleteQuestions />
       {/* The sync line's room is kept, tight over the views, so a log's "syncing" never moves the day below. */}
-      <View style={{ gap: 4 }}>
-        <SyncStatus reserve />
-        <Segmented label="Tracker view" value={view} onChange={setView} options={[{ label: "Day", value: "day" }, { label: "Calendar", value: "month" }, { label: "Stats", value: "stats" }]} />
-      </View>
+      <SyncStatus reserve snug={{ above: "air", below: 22 }} />
+      <Segmented label="Tracker view" value={view} onChange={setView} options={[{ label: "Day", value: "day" }, { label: "Calendar", value: "month" }, { label: "Stats", value: "stats" }]} />
       {view === "month" ? <>
         <TrackerMonth today={today} day={day} childId={scope} birthDate={child?.birth_date} onPick={pick} onOpen={(key) => { pick(key); setView("day"); }}>
           <CalendarDay key={day} day={day} today={today} items={dayEvents} known={!events.failed && events.complete} logged={future ? undefined : dayWords} logs={rows.map((entry) => logRow(entry))} onAdd={() => addEvent(day)} onOpen={future ? undefined : () => { setView("day"); startAt(0); }} />

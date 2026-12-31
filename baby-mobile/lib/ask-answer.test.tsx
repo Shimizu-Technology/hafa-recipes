@@ -24,6 +24,7 @@ import published from "./ask-layout-replies.json";
 import apiLines from "./ask-day-lines.json";
 import { answerParts, askV2Active, openableSources, openableUrl } from "./ask-sources";
 import type { WebSource } from "./models";
+import { trackers } from "./trackers";
 
 const cdc: WebSource = { url: "https://www.cdc.gov/sleep", title: "Safe sleep", domain: "www.cdc.gov", ref: "S1" };
 const aap: WebSource = { url: "https://www.aap.org/x", title: "Sleep", domain: "www.aap.org", ref: "S2" };
@@ -171,6 +172,12 @@ it("draws a day's labelled lines as one card, a row per kind, read as one senten
   // The lead above and the caveat below are unchanged.
   expect(shown(renderer!.root.findAll((node) => (node.type as unknown) === "Copy")[0])).toBe("Here’s Juniper’s day.");
   expect(renderer!.root.findAll((node) => node.props.tone === "muted" && node.props.kind === "small").at(-1)!.props.children).toBe("This only reflects what’s logged in the app.");
+});
+
+it("gives each kind the icon its tracker has", async () => {
+  await mount(<AnswerText text="Plain fallback" richText={day("- **Diapers**: 6 changes, 5 pee.\n- **Spit-up**: 2 spit-ups.\n- **Pumping**: 3 sessions.")} />);
+  const icon = (id: string) => trackers.find((tracker) => tracker.id === id)!.icon;
+  expect(dayRows().map((row) => row.findAll((node) => (node.type as unknown) === "Icon")[0].props.name)).toEqual([icon("diaper"), icon("spit_up"), icon("pumping")]);
 });
 
 it.each([
