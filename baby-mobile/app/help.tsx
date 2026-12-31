@@ -13,11 +13,11 @@ import { MedicalSource } from "@/components/medical-source";
 
 /** The everyday things, in a line or two each, for a tired parent or a grandparent's first time (#909). Folded, so 911 and the signs come first. */
 const howTo = [
-  { title: "Log a feed, diaper or sleep", steps: "On Today, tap its button. A diaper is one more tap: Pee, Poo, Both or Dry. To add its details in the same save, like a photo, colour or a note, tap the button under those four instead, then Save. A feed or a sleep keeps time until you tap to end it. Add, in the middle of the bar at the bottom, has everything else." },
+  { title: "Log a feed, diaper or sleep", steps: "On Today, tap its button. A diaper is one more tap: Pee, Poo, Both or Dry. To add its details in the same save, like a photo, color or a note, tap the button under those four instead, then Save. A feed or a sleep keeps time until you tap to end it. Add, in the middle of the bar at the bottom, has everything else." },
   { title: "Take back what you just saved", steps: "Tap Undo in the message at the bottom of the screen, while it shows." },
   { title: "Change or delete something", steps: "Open it, then tap Edit at the top right. Delete is at the bottom, or in Details for a journal entry." },
   { title: "Time contractions", steps: "Tap Add, then Contraction timer. Tap Start when one begins and Stop when it ends. Tap any row in the list to fix its times. Your first person to call is right under it. From 37 weeks it’s on Today too." },
-  { title: "Call someone", steps: "Tap Help at the top of any screen. 911 and your people to call are first. Edit beside People to call changes who’s there." },
+  { title: "Call someone", steps: "Tap Help at the top of any tab or most pages (not on forms like Edit or Add). 911 and your people to call are first. Edit beside People to call changes who’s there." },
   { title: "Get ready for a checkup", steps: "Open Tracker, then Doctor summary: one page with your questions, notes and daily totals." },
   { title: "Share with your family", steps: "On Today, tap the circle at the top right, then Family, to invite a partner or a caregiver." },
   { title: "Make the words bigger", steps: "Håfa Baby uses your phone’s text size. On iPhone: Settings, then Display & Brightness, then Text Size." },

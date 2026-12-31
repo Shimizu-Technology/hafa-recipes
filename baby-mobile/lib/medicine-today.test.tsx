@@ -89,7 +89,7 @@ describe("a second dose within 30 minutes", () => {
     setup();
     await act(async () => { view = create(<MedicineToday child={child} rows={[given({ occurred_at: "2026-12-20T17:50:00.000Z" })]} now={now} />); });
     await press();
-    expect(scope.alert).toHaveBeenCalledWith("Logged 10 min ago.", "Log another dose of Vitamin D?", expect.any(Array), expect.anything());
+    expect(scope.alert).toHaveBeenCalledWith("Logged 10\u00A0min ago.", "Log another dose of Vitamin D?", expect.any(Array), expect.anything());
     expect(scope.logCare).not.toHaveBeenCalled();
     await answer("Don’t log");
     expect(scope.logCare).not.toHaveBeenCalled();
@@ -135,7 +135,7 @@ describe("on the web, where Alert never answers", () => {
     setup();
     await act(async () => { view = create(<MedicineToday child={child} rows={[given({ occurred_at: "2026-12-20T17:50:00.000Z" })]} now={now} />); });
     await act(async () => { buttons()[0].props.onPress(); });
-    expect(confirm).toHaveBeenCalledWith("Logged 10 min ago. Log another dose of Vitamin D?");
+    expect(confirm).toHaveBeenCalledWith("Logged 10\u00A0min ago. Log another dose of Vitamin D?");
     expect(scope.alert).not.toHaveBeenCalled();
     expect(scope.logCare).not.toHaveBeenCalled();
     confirm.mockReturnValue(true);

@@ -3,7 +3,7 @@ import { Text, View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
 import type { BabyRecord, Child } from "@/lib/models";
 import { feedTotals, runningLimit, type RunningFeed } from "../lib/feed-reducer";
-import { duration, friendlyTime, timeAgo } from "@/lib/care-format";
+import { bottleAmountText, duration, friendlyTime, nbsp, timeAgo } from "@/lib/care-format";
 import { babyAge, careGlance, nextSide } from "@/lib/care-glance";
 import { bottleLeftover, expiredShowsFor, leftoverLine, leftoverRoom, leftoverSpoken, type BottleLeftover } from "../lib/bottle-leftover";
 import { Card, Copy, PressTarget, fonts, typeScale, useColors } from "./ui";
@@ -60,7 +60,7 @@ export function CareGlance({ child, rows, now, running, timeZone, sides = true, 
     next = running || !sides ? undefined : nextSide(rows, child.id),
     held = sides,
     elapsed = feed ? Math.max(0, Math.floor((now.getTime() - new Date(feed.occurred_at).getTime()) / 60_000)) : 0,
-    value = elapsed < 60 ? `${elapsed}m` : elapsed < 2880 ? `${Math.floor(elapsed / 60)}h ${elapsed % 60}m` : `${Math.floor(elapsed / 1440)}d`,
+    value = elapsed < 2880 ? duration(elapsed) : `${Math.floor(elapsed / 1440)}${nbsp}days`,
     side = running?.segments[running.segments.length - 1]?.side,
     // A feed nobody finished doesn't read as "Feeding now" forever: past the hour it asks, and the card below says how to answer.
     seconds = running ? feedTotals(running.segments, now).total : 0,
@@ -70,7 +70,7 @@ export function CareGlance({ child, rows, now, running, timeZone, sides = true, 
     detail = feed ? [
       feed.data.method === "breast" && feed.data.side ? sideWord[feed.data.side]
         : feed.data.method === "bottle" ? "Bottle" : "Feeding",
-      feed.data.amount ? `${feed.data.amount} ${feed.data.unit === "oz" ? "oz" : "mL"}` : "",
+      feed.data.amount ? bottleAmountText(feed.data.amount, feed.data.unit) : "",
       feed.data.duration_minutes != null ? duration(feed.data.duration_minutes) : "",
       friendlyTime(feed.occurred_at, now, timeZone),
       whoLogged?.(feed),

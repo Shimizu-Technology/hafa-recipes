@@ -53,10 +53,10 @@ describe("the day's summary", () => {
       // The day before, on the family's clock.
       row("feeding", "2026-11-03T13:30:00Z", { method: "breast" }),
     ];
-    expect(daySummary(rows, "2026-11-04", guam, late)).toBe("2 feeds · 2 pee · 2 poo · 0h sleep");
+    expect(daySummary(rows, "2026-11-04", guam, late)).toBe("2 feeds · 2 pee · 2 poo · 0\u00A0min sleep");
   });
   it("is singular for one feed", () => {
-    expect(daySummary([row("feeding", "2026-11-03T20:00:00Z", { method: "breast" })], "2026-11-04", guam, late)).toBe("1 feed · 0 pee · 0 poo · 0h sleep");
+    expect(daySummary([row("feeding", "2026-11-03T20:00:00Z", { method: "breast" })], "2026-11-04", guam, late)).toBe("1 feed · 0 pee · 0 poo · 0\u00A0min sleep");
   });
   it("counts a sleep over midnight on both days, and overlaps once", () => {
     const over = row("sleep", "2026-11-03T12:00:00Z", { end_at: "2026-11-03T16:00:00Z" });
@@ -84,8 +84,13 @@ describe("the day's summary", () => {
     const now = new Date("2026-11-03T21:00:00Z");
     expect(dayTotals([row("diaper", "2026-11-03T22:00:00Z", { type: "wet" })], "2026-11-04", guam, now).diapers.count).toBe(0);
   });
-  it("says under an hour rather than rounding it away", () => {
-    expect(daySummary([row("sleep", "2026-11-03T20:00:00Z", { end_at: "2026-11-03T20:20:00Z" })], "2026-11-04", guam, late)).toContain("<1h sleep");
+  it("says minutes rather than rounding a short sleep away", () => {
+    expect(daySummary([row("sleep", "2026-11-03T20:00:00Z", { end_at: "2026-11-03T20:20:00Z" })], "2026-11-04", guam, late)).toContain("20\u00A0min sleep");
+  });
+  it("formats sleep in the day's summary exact to the minute", () => {
+    expect(daySummary([row("sleep", "2026-11-03T20:00:00Z", { end_at: "2026-11-03T21:20:00Z" })], "2026-11-04", guam, late)).toContain("1\u00A0h 20\u00A0min sleep");
+    expect(daySummary([row("sleep", "2026-11-03T20:00:00Z", { end_at: "2026-11-03T20:20:00Z" })], "2026-11-04", guam, late)).toContain("20\u00A0min sleep");
+    expect(daySummary([], "2026-11-04", guam, late)).toContain("0\u00A0min sleep");
   });
 });
 

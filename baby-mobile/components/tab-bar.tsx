@@ -62,7 +62,9 @@ export function BabyTabBar({ state, navigation, insets }: BottomTabBarProps) {
     const route = state.routes.find((r) => r.name === tab.route);
     if (!route) return null;
     const selected = focused === tab.route, color = selected ? c.tabInk : c.muted;
-    return <PressTarget key={tab.route} testID={`tab-${tab.label.toLowerCase()}`} accessibilityRole="tab"
+    // React Native on iOS maps accessibilityRole="tab" and role="tab" to UIAccessibilityTraitNone ("other");
+    // pairing tabbar (UIAccessibilityTraitTabBar) on the row with button + selected on each tab matches native UITabBar semantics.
+    return <PressTarget key={tab.route} testID={`tab-${tab.label.toLowerCase()}`} accessibilityRole={Platform.OS === "ios" ? "button" : "tab"}
       accessibilityLabel={tab.label} accessibilityShowsLargeContentViewer accessibilityLargeContentTitle={tab.label} accessibilityState={{ selected }}
       onPress={() => {
         // A second tap on the current tab lets its stack return to the top.
@@ -81,8 +83,8 @@ export function BabyTabBar({ state, navigation, insets }: BottomTabBarProps) {
   return <View onLayout={(event) => reportTabBarHeight(event.nativeEvent.layout.height)}
     style={{ backgroundColor: c.tabBar, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.tabBarBorder,
       paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }}>
-    <View style={styles.row} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
-      {slot > 0 && selectedIndex >= 0 && <Animated.View pointerEvents="none" testID="tab-indicator"
+    <View accessibilityRole={Platform.OS === "ios" ? "tabbar" : "tablist"} style={styles.row} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+      {slot > 0 && selectedIndex >= 0 && <Animated.View pointerEvents="none" accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
         style={[styles.track, { width: slot, transform: [{ translateX: x }] }]}>
         <View style={[styles.pill, { backgroundColor: c.tabIndicator }]} />
       </Animated.View>}

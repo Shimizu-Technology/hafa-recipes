@@ -533,3 +533,20 @@ describe("a log's Add a photo (its long press), on a saved entry", () => {
     expect(scope.pickPhotos.mock.calls[0][0].selectionLimit).toBe(2);
   });
 });
+
+it("asks before a second dose from the editor too, where Ask's Edit and a medicine link end", async () => {
+  const dose = { ...optimisticRecord({ id: "new-dose", kind: "medicine", title: "Tylenol", body: "", child_id: "a", occurred_at: now.toISOString(), data: { name: "Tylenol" } }), files: [] } as unknown as EditorDraft,
+    given = { ...optimisticRecord({ id: "given", kind: "medicine", title: "tylenol", body: "", child_id: "a", occurred_at: earlier, data: { name: "tylenol" } }), revision: 1 };
+  setup({ "ask:1": dose }, twins, [given]);
+  let answer = "Don’t log";
+  scope.alert.mockImplementation((_title: string, _words: string, buttons: { text: string; onPress: () => void }[]) => buttons.find((one) => one.text === answer)?.onPress());
+  await open({ draft: "ask:1", kind: "medicine" });
+  const save = () => act(async () => { await footer().props.onPress(); await scope.account.drain(); });
+  await save();
+  expect(scope.alert.mock.calls[0].slice(0, 2)).toEqual(["Logged 20\u00A0min ago.", "Log another dose of Tylenol?"]);
+  expect(saves()).toHaveLength(0);
+  expect(scope.back).not.toHaveBeenCalled();
+  answer = "Log another dose";
+  await save();
+  expect(saves()).toMatchObject([{ record: { kind: "medicine", title: "Tylenol" } }]);
+});

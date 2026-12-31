@@ -5,6 +5,7 @@ import { prepareFeed } from "./feed-timing";
 import { doctorLine } from "./doctor-line";
 import { repeatsBody } from "./journal-title";
 import { kindName, type AskChange, type AskChangeFields, type AskChangeKept, type BabyRecord, type DeviceState, type EditorDraft, type Mutation, type RecordData, type RecordWrite } from "./models";
+import { doseNear } from "./medicine-checks";
 import { mutationRecordIds } from "./mutation-chain";
 import { addMutation, heldUntil, inheritedFiles, pendingRecords, queueRemovedUploads, withoutQueued } from "./outbox";
 import { takeable, withoutSaved } from "./quick-care";
@@ -116,6 +117,21 @@ export function editorDraft(state: DeviceState, change: AskChange, owner: string
   if (draft?.kind !== "question") return draft;
   return { ...draft, title: repeatsBody(draft.title, draft.body) ? "" : draft.title, data: draft.data.event_id || draft.data.own_event_id ? draft.data : { ...draft.data, event_id: null } };
 }
+/**
+ * The doses in a card that are close to another of the same medicine: one already logged, unless the card deletes it, or
+ * one saved with it (no `last`). `key` is that pair, so an answer covers only what she was asked.
+ */
+export function secondDoses(state: DeviceState, changes: readonly AskChange[], owner: string) {
+  const leaving = new Set(changes.flatMap((change) => change.action === "delete" ? [change.record_id] : [])), together: EditorDraft[] = [],
+    here = pendingRecords(state).filter((row) => !leaving.has(row.id));
+  return changes.flatMap((change) => {
+    const added = change.action === "add" ? editorDraft(state, change, owner) : null;
+    if (!added) return [];
+    const last = doseNear(here, added), twin = last ? undefined : doseNear(together, added);
+    together.push(added);
+    return last || twin ? [{ key: `${change.id}:${(last ?? twin)!.id}`, name: added.title, last }] : [];
+  });
+}
 /** She changed it in the editor and left without saving. Saving the card would leave out what she wrote, so it waits for her. */
 export function leftInEditor(state: DeviceState, change: AskChange, owner: string, rows?: readonly BabyRecord[]) {
   const left = state.drafts[editSlot(change)], made = left && editorDraft(state, change, owner, rows),
@@ -226,10 +242,10 @@ const turn = { delete: 0, tap: 1, edit: 1, add: 2 } as const;
 /**
  * Save these changes in one write: all of them, or none and why. Each is queued under its own id, so a second tap or a
  * retry can't save it twice. Deletes and a timer's taps wait on this phone for `hold`, as they always do, so Undo can
- * take them back.
+ * take them back. `shown` is the phone as it was when she tapped Save, whose card she agreed to.
  */
-export async function saveAskChanges(b: Account, changes: readonly AskChange[], hold: number, now = new Date()) {
-  const began = Date.now(), shown = b.latest?.() ?? b.state, here = pendingRecords(shown), read = new Map<string, BabyRecord>(),
+export async function saveAskChanges(b: Account, changes: readonly AskChange[], hold: number, now = new Date(), shown = b.latest?.() ?? b.state) {
+  const began = Date.now(), here = pendingRecords(shown), read = new Map<string, BabyRecord>(),
     place = (state: DeviceState, change: AskChange) => { const draft = addedDraft(state, change, b.owner, here); return [draft?.space_id, draft?.child_id]; };
   for (const change of changes)
     if (change.action !== "add" && !here.some((row) => row.id === change.record_id)) read.set(change.record_id, await b.api.record(change.record_id));

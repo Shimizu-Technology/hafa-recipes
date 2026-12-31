@@ -64,6 +64,8 @@ import { firstWords, noTitle, repeatsBody } from "../lib/journal-title";
 import { tooLong, titleLimit } from "../lib/text-limits";
 import { canChangeBaby, everyBaby, addsDiaperPhotos, babiesFor, babyLabel, caregiverKeeps, spaceForNew, choiceFor, familySpaces, fittingChild, generationOf, spaceOf, spacesLive, stampedDraft, visibilityWord } from "../lib/spaces";
 import { assignChoices, assignmentLabel, assigning, assignStillFits, confirmAssign } from "../lib/unassigned";
+import { doseNear } from "../lib/medicine-checks";
+import { anotherDose } from "../components/another-dose";
 import { holdsSpace } from "../lib/family-access";
 import { useOpenJournal } from "../lib/use-open-journal";
 import { birthPhotoInstant, onCorrectedBirth } from "../lib/birth";
@@ -1010,6 +1012,11 @@ export default function Edit() {
         if (!(await confirmAssign(b.state.bootstrap!, saved!, about.child_id!))) return;
         if (assignOnly && (!b.current() || !assignStillFits(before, b.latest ? b.latest() : b.state, saved as BabyRecord, about.child_id!)))
           throw Error("This entry or your access changed while you were choosing. Nothing was saved. Open it again from No child assigned.");
+      }
+      // A new dose asks here as it does from Today, Add and Ask, which can all end in this editor.
+      if (!d.existing) {
+        const near = doseNear(pendingRecords(b.latest?.() ?? b.state), about);
+        if (near && (!(await anotherDose([{ name: String(d.data.name ?? "").trim() || d.title.trim(), last: near }], timezone)) || gone.current || !latest.current || !b.current())) return;
       }
       // A first is one milestone, so it holds one entry's worth. Without First, a big Photo is saved as several entries.
       const batched = batching && !d.existing && !firstHeld(b.state.bootstrap, d);

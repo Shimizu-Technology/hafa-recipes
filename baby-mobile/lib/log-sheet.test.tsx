@@ -599,6 +599,26 @@ describe("the log sheet", () => {
       await act(async () => scope.alerts[0].buttons[1].onPress!());
       expect(scope.dispatch).toHaveBeenCalledWith({ type: "POP" });
     });
+    it("asks from Close too, so a tap there loses nothing she typed", async () => {
+      setup([newborn]);
+      await sheet("medicine", newborn);
+      await type("Name", "Tylenol");
+      await act(async () => all("TopBar")[0].props.onClose());
+      expect(scope.alerts.map((alert) => alert.title)).toEqual(["Discard this?"]);
+      expect(scope.back).not.toHaveBeenCalled();
+      await act(async () => scope.alerts[0].buttons[1].onPress!());
+      expect(scope.back).toHaveBeenCalledOnce();
+    });
+    it("doesn't take a second tap on Save, while the sheet goes, for a second dose", async () => {
+      const b = setup([newborn]);
+      await sheet("medicine", newborn);
+      await type("Name", "Tylenol");
+      scope.keyboard = true;
+      await save("Save medicine");
+      await save("Save medicine");
+      expect(scope.alerts).toEqual([]);
+      expect(b.state.outbox).toHaveLength(1);
+    });
     it("asks about a note too", async () => {
       setup([newborn]);
       await sheet("note", newborn);

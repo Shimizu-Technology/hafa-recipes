@@ -18,7 +18,7 @@ describe("the API's day with this phone's changes on top", () => {
   it("adds a queued log", () => {
     const day = dayOverlay(state([], [save(row("d", "diaper", "2026-11-04T01:00:00Z", { type: "both" }))]), "baby", guam, now)(api(), key);
     expect(day.diapers).toEqual({ count: 2, pee: 2, poo: 1, dry: 0 });
-    expect(summaryLine(day)).toBe("2 feeds · 2 pee · 1 poo · 2h sleep");
+    expect(summaryLine(day)).toBe("2 feeds · 2 pee · 1 poo · 2\u00A0h sleep");
   });
   it("swaps a queued change for what the API has, rather than counting it twice", () => {
     const held = row("d", "diaper", "2026-11-04T01:00:00Z", { type: "wet" });

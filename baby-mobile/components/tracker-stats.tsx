@@ -4,7 +4,7 @@ import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { summaryMaxDays } from "@/lib/doctor-summary";
 import { spitUpCountsLine } from "../lib/spit-up";
-import { averageNote, blankStats, bottleSplit, bottlesUsed, feedingMix, diaperColorsForDay, diaperStack, nothingLogged, nothingYet, ownLatest, splitAtMidnight, statsNote, waitingEntries, type CareStats, type StatsDay } from "@/lib/care-stats";
+import { averageNote, blankStats, bottleSplit, bottlesUsed, feedingMix, diaperColorsForDay, diaperStack, longestSleep, nothingLogged, nothingYet, ownLatest, splitAtMidnight, spokenAverageNote, statsNote, waitingEntries, type CareStats, type StatsDay } from "@/lib/care-stats";
 import { statWindow, type StatKind } from "../lib/stat-details";
 import { bottleIn, bottleNote, bottleTotal, bottleUnit, duration, shortHours, textureOptions, diaperColorSwatches } from "@/lib/care-format";
 import { secondsWords } from "@/lib/contractions";
@@ -31,7 +31,7 @@ const nothing = "–", barHint = "Shows this day's totals";
 function Tile({ label, spoken, value, note, open }: { open: () => void; label: string; spoken?: string; value: string; note?: string }) {
   // At large text a tile is a label and value on one row, so a number doesn't take a third of the screen.
   const c = useColors(), { fontScale } = useWindowDimensions(), row = fontScale >= 1.5;
-  return <Pressable accessibilityRole="button" onPress={open} accessibilityLabel={[`${spoken ?? label}: ${value}`, note].filter(Boolean).join(", ")} style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1, minHeight: 44, flexGrow: 1, flexBasis: row ? "100%" : "40%", minWidth: row ? undefined : 124 * Math.min(fontScale, 2), gap: 1 })}>
+  return <Pressable accessibilityRole="button" onPress={open} accessibilityLabel={[`${spoken ?? label}: ${value}`, note && spokenAverageNote(note)].filter(Boolean).join(", ")} style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1, minHeight: 44, flexGrow: 1, flexBasis: row ? "100%" : "40%", minWidth: row ? undefined : 124 * Math.min(fontScale, 2), gap: 1 })}>
     <View style={row ? { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", justifyContent: "space-between", columnGap: 12 } : { gap: 1 }}>
       <Copy kind={row ? "label" : "small"} tone={row ? undefined : "muted"}>{label}</Copy>
       {/* In a row it may shrink and wrap, so a long value at the largest text stays on screen. */}
@@ -228,6 +228,8 @@ export function TrackerStats({ answer, lately, view, today, childId, on, now, gr
     ownLogs = stats?.own?.logs ?? [], ownOrder = trackers.filter((tracker) => tracker.about === "her").map((tracker) => tracker.dataLabel),
     quiet = stats && logged ? nothingYet(stats, on, blank) : "",
     averages = !single && days.some((day) => !day.partial),
+    hasPartial = days.some((day) => day.partial),
+    longest = stats ? longestSleep(stats, single, timezone, rows) : { minutes: 0, clipped: false },
     // The count of each kind of feed leads; formula against breast milk by bottle is for an API that can't count nursing yet.
     milk = stats && !feedingMix(stats.feeding) ? bottleSplit(stats.feeding) : null,
     fullDays = days.filter((day) => !day.partial),
@@ -253,7 +255,7 @@ export function TrackerStats({ answer, lately, view, today, childId, on, now, gr
       {!logged && (waitingHere ? <Empty icon="stats-chart-outline" title="Nothing has reached Håfa yet" body="What you’ve logged will add up here once it’s synced." />
         : <Empty icon="stats-chart-outline" title={blank} body={single && !isToday ? "Anything you add to this day will show here." : blankStats(on)} />)}
       {/* A baby's care only: contractions, kicks and her own logs have their own sections below. */}
-      {care && <StatsGlance stats={stats} averages={averages} rows={rows} {...(view.unit !== "custom" && single ? { title: `${viewTitle(view, today).title}${isToday ? " so far" : ""}` } : {})} single={single} isToday={isToday} childId={childId} now={now} open={open} />}
+      {care && <StatsGlance stats={stats} averages={averages} timeZone={timezone} rows={rows} {...(view.unit !== "custom" && single ? { title: `${viewTitle(view, today).title}${isToday ? " so far" : ""}` } : {})} single={single} isToday={isToday} childId={childId} now={now} open={open} />}
       {isToday && lately && <StatsLast24 stats={lately.stats} stale={!!lately.error && !!lately.stats} today={today} timeZone={timezone} />}
       {/* Not when these numbers are already too many to add up: its logs would be more again. */}
       {care && stats.complete && !single && !!growth && !!childId && fullDays.length >= 2 && <StatsBusiest child={childId} days={fullDays.map((day) => day.date)} today={today} refresher={busiestRefresh} />}
@@ -300,7 +302,7 @@ export function TrackerStats({ answer, lately, view, today, childId, on, now, gr
           <Card>
             <Tiles>
               <Tile open={() => open("diaper")} label="Diapers" value={String(stats.diapers.count)} />
-              {averages && <Tile open={() => open("diaper")} label="All per day" spoken="All diapers per day" value={stats.diapers.average_per_day === null ? nothing : String(stats.diapers.average_per_day)} note={averageNote(stats.diapers.days_logged, stats.diapers.days_total)} />}
+              {averages && <Tile open={() => open("diaper")} label="All per day" spoken="All diapers per day" value={stats.diapers.average_per_day === null ? nothing : String(stats.diapers.average_per_day)} note={averageNote(stats.diapers.days_logged, stats.diapers.days_total, hasPartial)} />}
             </Tiles>
             {!single && <ByDay what="Diapers" />}
             {!single && <StatBars colors={colors} onOpen={openDay} hint={barHint} bars={days.map((day) => {
@@ -316,8 +318,8 @@ export function TrackerStats({ answer, lately, view, today, childId, on, now, gr
       {stats.sleep.total_minutes + stats.sleep.open.length + stats.sleep.unusable > 0 && <StatSection title="Sleep" open={() => open("sleep")}>
           <Card>
             <Tiles>
-              <Tile open={() => open("sleep")} label={averages ? "Per day" : "Total"} spoken={averages ? "Sleep per day" : "Total sleep"} value={averages ? (stats.sleep.average_minutes_per_day === null ? nothing : duration(stats.sleep.average_minutes_per_day)) : duration(stats.sleep.total_minutes)} note={averages ? averageNote(stats.sleep.days_logged, stats.sleep.days_total) : undefined} />
-              <Tile open={() => open("sleep")} label="Longest stretch" value={stats.sleep.longest_minutes ? duration(stats.sleep.longest_minutes) : nothing} />
+              <Tile open={() => open("sleep")} label={averages ? "Per day" : "Total"} spoken={averages ? "Sleep per day" : "Total sleep"} value={averages ? (stats.sleep.average_minutes_per_day === null ? nothing : duration(stats.sleep.average_minutes_per_day)) : duration(stats.sleep.total_minutes)} note={averages ? averageNote(stats.sleep.days_logged, stats.sleep.days_total, hasPartial) : undefined} />
+              <Tile open={() => open("sleep")} label={longest.clipped ? (isToday ? "Longest today" : "Longest this day") : "Longest stretch"} value={longest.minutes ? duration(longest.minutes) : nothing} />
             </Tiles>
             {!single && <ByDay what="Sleep" />}
             {!single && <StatBars colors={fill} onOpen={openDay} hint={barHint} bars={days.map((day) => bar(day, [day.sleep.total_minutes], shortHours(day.sleep.total_minutes), `${duration(day.sleep.total_minutes)} of sleep`))} />}

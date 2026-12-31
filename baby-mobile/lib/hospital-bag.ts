@@ -28,7 +28,7 @@ export const starterBag: Record<BagSection, [key: string, label: string][]> = {
     ["socks", "Warm socks and slippers"],
     ["toiletries", "Toothbrush, lip balm, hair ties and toiletries"],
     ["glasses", "Glasses or contacts"],
-    ["pillow", "Own pillow, in a coloured pillowcase"],
+    ["pillow", "Own pillow, in a colored pillowcase"],
     ["snacks", "Snacks and a water bottle"],
     ["outfit", "Loose going-home outfit"],
   ],

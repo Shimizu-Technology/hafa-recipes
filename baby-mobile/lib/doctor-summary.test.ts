@@ -49,7 +49,7 @@ describe("the newborn reference line", () => {
 describe("the page", () => {
   it("carries daily totals, the baby and the dates, and leaves out days with nothing logged", () => {
     const html = summaryHtml(page());
-    for (const text of ["Mia", "Born October 10, 2026", "November 3, 2026", "to November 5, 2026", "Pacific/Guam", "4 / 3 / 1", "4 oz", "8 h", "not a medical assessment"]) expect(html).toContain(text);
+    for (const text of ["Mia", "Born October 10, 2026", "November 3, 2026", "to November 5, 2026", "Pacific/Guam", "4 / 3 / 1", "4 oz", "8\u00A0h", "not a medical assessment"]) expect(html).toContain(text);
     expect(html).toContain("left out: 2 days of 3");
   });
   it("adds contractions and kicks only when there are some", () => {
@@ -83,7 +83,7 @@ describe("the page", () => {
       row("d", "diaper", "2026-11-03T01:00:00Z", "Looked dark", { data: { type: "dirty", color: "black" } }),
     ] }));
     expect(html).toContain("Clinician instruction, labelled by the parent");
-    expect(html).toContain("colour: black");
+    expect(html).toContain("color: black");
   });
   it("lists an Other texture note without a general log note, escaped and intact, but not a bare texture", () => {
     const diaper = row("d", "diaper", "2026-11-03T01:00:00Z", "", { data: { type: "dirty", texture: "other", texture_note: "<b>bits</b> & 'specks'" } });
@@ -113,7 +113,7 @@ describe("the page", () => {
     const html = summaryHtml(page({ stats: month }), lastSummaryLevel);
     expect(html).toContain("font-size:7.5pt");
     expect(html.match(/<td class="day">/g)).toHaveLength(31);
-    expect(html).toContain("<b>Longest gap between feeds:</b> 2 h");
+    expect(html).toContain("<b>Longest gap between feeds:</b> 2\u00A0h");
     expect(html).toContain("<b>Poo colors:</b> Yellow 62");
     expect(html).toContain("<b>Poo textures:</b> Other 62");
     expect(summaryHtml(page())).toContain("font-size:8.5pt");
@@ -499,7 +499,7 @@ describe("health concerns and photos (#977)", () => {
     expect(html).toContain("<li><b>Tue, Nov 3, 3:30 PM, Looks yellow.</b> Eyes and chest. Attachments in the app.</li>");
     expect(html).toContain("<li><b>Wed, Nov 4, 11:00 AM, Health concern.</b> Small red dots on her cheek</li>");
     expect(html).toContain("<li><b>Wed, Nov 4, 12:00 PM, Health concern.</b> Attachments in the app.</li>");
-    expect(html).toMatch(/Diaper \(colour: yellow\)\.<\/b> Photos in the app\./);
+    expect(html).toMatch(/Diaper \(color: yellow\)\.<\/b> Photos in the app\./);
     expect(html).not.toMatch(/<img|data:image|background-image|url\(|https?:\/\/(?!www\.cdc)/i);
     expect(html).not.toContain(photo);
     expect(html.indexOf("Health concerns")).toBeGreaterThan(html.indexOf("Day by day"));
@@ -516,7 +516,7 @@ describe("health concerns and photos (#977)", () => {
     expect(withoutVideos(noted, [{ mime_type: "image/jpeg" }]).waiting).toEqual([]);
     const html = summaryHtml(page({ notes: [noted, poo] }));
     expect(html).toMatch(/Spat up a little<\/li>/);
-    expect(html).toMatch(/Diaper \(colour: yellow\)\.<\/b> Photos in the app\./);
+    expect(html).toMatch(/Diaper \(color: yellow\)\.<\/b> Photos in the app\./);
     expect(html.match(/in the app\./g)).toHaveLength(1);
     expect(html).not.toContain(photo);
     forgetAttachmentTypes();

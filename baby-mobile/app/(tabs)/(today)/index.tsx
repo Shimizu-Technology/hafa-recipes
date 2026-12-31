@@ -89,8 +89,8 @@ export default function Today() {
     careError = latestCare.error || medicineCare.error || (showCare && spitUpCare.error) || doctor.care.error,
     summary = useCareSummary(child?.id ?? null, todayKey, todayKey, { poll: true });
   const sleepEntry = glance.openSleep ?? glance.lastSleep,
-    sleepTitle = glance.openSleeps.length > 1 ? `${glance.openSleeps.length} sleeps running` : glance.openSleep ? "Sleeping now" : glance.lastSleep ? "Awake" : "Sleep",
-    sleepDetail = sleepGlanceDetail(glance, now),
+    sleepTitle = glance.openSleeps.length > 1 ? `${glance.openSleeps.length} sleeps running` : glance.openSleep ? "Sleeping now" : "Sleep",
+    sleepDetail = sleepGlanceDetail(glance, now, timezone),
     lastChange = child ? lastChangeLine(glance.lastDiaper, child, b.state.bootstrap, b.owner) : "",
     routine = routines[0],
     trackerAge = child ? trackerStage(child, today) : "born",

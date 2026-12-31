@@ -7,7 +7,7 @@ import { expectNothingAboveMoves } from "./expect-ui07";
 const m = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), setParams: vi.fn(), open: vi.fn(), gallery: [] as unknown[], upcoming: [] as unknown[], care: {} as Record<string, unknown[]>,
   titles: {} as Record<string, string>, fontScale: 1, realGallery: false }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", useWindowDimensions: () => ({ fontScale: m.fontScale }) }));
-vi.mock("expo-router", () => ({ router: { push: m.push, setParams: m.setParams } }));
+vi.mock("expo-router", () => ({ Stack: { Screen: ({ options }: { options?: { headerRight?: () => React.ReactNode } }) => options?.headerRight?.() ?? null }, router: { push: m.push, setParams: m.setParams } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
 vi.mock("./context", () => ({ useBaby: () => m.baby }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
@@ -22,6 +22,7 @@ vi.mock("../components/event-row", () => ({ openEvent: m.open }));
 vi.mock("../components/saved-thumb", () => ({ SavedThumb: "SavedThumb" }));
 const ui = vi.hoisted(() => ({ Chips: "Chips", Copy: "Copy", Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", PressTarget: "PressTarget", Row: "Row", Screen: "Screen",
   radii: { card: 24 }, typeScale: { caption: {} }, useColors: () => ({ surface: "#fff", muted: "#999" }) }));
+vi.mock("../components/tab-stack", () => ({ CareActions: "CareActions", HeaderIconButton: "HeaderIconButton", headerActions: (element: unknown) => ({ headerRight: () => element }) }));
 vi.mock("../components/ui", () => ui);
 import { BabyOverview, atBirthWords, lastGrowth, latestPhoto, nextVisit, photoHeight } from "../components/baby-overview";
 import { galleryItems, type GalleryItem } from "./gallery";
@@ -95,10 +96,23 @@ it("shows a born baby's photo, next visit, last growth, shots, firsts and Birth 
     { pathname: "/birth-record", params: { id: "mia" } }]);
   await act(async () => renderer!.root.findByProps({ accessibilityHint: "Opens Photos & papers" }).props.onPress());
   expect(m.push).toHaveBeenLastCalledWith({ pathname: "/photos", params: { child: "mia" } });
-  const edit = renderer!.root.findByType("Screen" as never).props.action;
+  const care = renderer!.root.findByType("CareActions" as never);
+  const edit = care.props.action;
   expect(edit.props.title).toBe("Edit details");
   await act(async () => edit.props.onPress());
   expect(m.push).toHaveBeenLastCalledWith({ pathname: "/child", params: { id: "mia", edit: "1" } });
+});
+
+it("keeps Help beside Edit details on the Baby page, folding Edit details to an icon at large text", async () => {
+  const juniper = mia({ id: "juniper", name: "Juniper" });
+  setup(juniper);
+  m.fontScale = 2;
+  await mount(juniper);
+  const care = renderer!.root.findByType("CareActions" as never);
+  expect(care.props.action.type).toBe("HeaderIconButton");
+  expect(care.props.action.props.label).toBe("Edit details");
+  await act(async () => care.props.action.props.onPress());
+  expect(m.push).toHaveBeenLastCalledWith({ pathname: "/child", params: { id: "juniper", edit: "1" } });
 });
 
 it("says what's missing on each card rather than leaving one out, and Add a visit adds one for this baby", async () => {
@@ -289,7 +303,7 @@ describe("a caregiver", () => {
     const theirs = mia({ space_id: "f" });
     setup(theirs, caregiverSpaces); filled();
     await mount(theirs);
-    expect(renderer!.root.findByType("Screen" as never).props.action).toBeUndefined();
+    expect(renderer!.root.findByType("CareActions" as never).props.action).toBeUndefined();
     expect(rows().map((row) => row.title)).toEqual(["Next visit", "Measurements & growth", "Stats", "Shots", "Firsts"]);
   });
   it("sees only a photo a parent showed them as the latest, never a parent-only one or the hospital's papers", () => {
@@ -451,7 +465,7 @@ describe("each child's home (#1205)", () => {
     const theirs = mia({ space_id: "f" });
     setup(theirs, caregiverSpaces); m.baby.state.bootstrap.children.push(kai({ space_id: "f" })); filled();
     await mount(theirs);
-    expect(renderer!.root.findByType("Screen" as never).props.action).toBeUndefined();
+    expect(renderer!.root.findByType("CareActions" as never).props.action).toBeUndefined();
     expect(chips()).toHaveLength(1);
     expect(titles()).toEqual(["Next visit", "Measurements & growth", "Stats", "Shots", "Firsts", "Visits & results", "Care logs", "Doctor summary", "Journal", "Lists & routines"]);
   });
@@ -520,7 +534,7 @@ describe("the baby's details, read from Edit details", () => {
     const [lead, last] = groups();
     expect(lead.map((row) => row.title)).toEqual(["Next visit", "Measurements & growth", "Stats", "Shots", "Firsts", "Birth record"]);
     expect(last.map((row) => [row.title, row.detail])).toEqual([
-      ["Usual formula bottle", "60 mL"], ["Feeding", "Nursing and bottle"], ["Weeks pregnant at birth", "38 weeks"], ["Due date", "Dec 4"], ["Girl or boy", "Girl"]]);
+      ["Usual formula bottle", "60\u00A0mL"], ["Feeding", "Nursing and bottle"], ["Weeks pregnant at birth", "38 weeks"], ["Due date", "Dec 4"], ["Girl or boy", "Girl"]]);
     for (const row of last) await act(async () => row.onPress());
     expect(m.push.mock.calls.map(([to]) => to.params.field)).toEqual(["bottle", "feeding", "weeks", "due", "sex"]);
     expect(m.push.mock.calls[0][0]).toEqual({ pathname: "/child", params: { id: "mia", edit: "1", field: "bottle" } });
