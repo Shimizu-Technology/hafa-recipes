@@ -1,5 +1,5 @@
 import { Pressable, View } from "react-native";
-import { averageNote, bottlesUsed, feedingMix, last24, perLoggedDay, type CareStats } from "@/lib/care-stats";
+import { averageNote, bottlesUsed, feedingMix, last24, longestSleep, perLoggedDay, spokenAverageNote, type CareStats } from "@/lib/care-stats";
 import { bottleTotal, duration, timeAgo } from "@/lib/care-format";
 import type { BabyRecord } from "@/lib/models";
 import { clockIn, dayTitle, recordDay } from "@/lib/tracker";
@@ -49,7 +49,7 @@ export function lastAt(rows: readonly BabyRecord[], childId: string | null, now:
  * of days. How much was in the bottles has its own row, as the number asked for most. Then how feeds split between
  * nursing, breast-milk bottles and formula, by count.
  */
-export function StatsGlance({ stats, averages, title = "At a glance", single = false, isToday = false, rows, childId, now, open }: {
+export function StatsGlance({ stats, averages, title = "At a glance", single = false, isToday = false, timeZone, rows, childId, now, open }: {
   stats: CareStats;
   /** Finished days to average over. Without them, totals stand in. */
   averages: boolean;
@@ -57,7 +57,8 @@ export function StatsGlance({ stats, averages, title = "At a glance", single = f
   title?: string;
   single?: boolean;
   isToday?: boolean;
-  /** Recent logs on this phone, for "last 2 h ago". */
+  timeZone?: string | null;
+  /** Recent logs on this phone, for "last 2 h ago" and whole midnight-crossing sleep lengths. */
   rows: readonly BabyRecord[];
   childId: string | null;
   now: Date;
@@ -65,6 +66,7 @@ export function StatsGlance({ stats, averages, title = "At a glance", single = f
 }) {
   const c = useColors(), series = useSeriesColors(), { feeding, diapers, sleep, days } = stats,
     mix = feedingMix(feeding), mixColors = [series[2], series[1], series[0], c.muted],
+    hasPartial = days.some((day) => day.partial),
     // The spoken label already says "per day".
     perDay = (value: number | null, show: (n: number) => string = String) => (value === null ? plain("–") : { text: `${show(value)} a day`, spoken: show(value) }),
     wetPerDay = perLoggedDay(days, (day) => day.diapers.count > 0, (day) => day.diapers.pee),
@@ -73,7 +75,18 @@ export function StatsGlance({ stats, averages, title = "At a glance", single = f
       ? bottleDays.length ? bottleTotal({ ml: bottleDays.reduce((sum, day) => sum + day.feeding.bottle_ml, 0) / bottleDays.length, oz: bottleDays.reduce((sum, day) => sum + day.feeding.bottle_oz, 0) / bottleDays.length }) : null
       : bottleTotal({ ml: feeding.bottle_ml, oz: feeding.bottle_oz }),
     inAll = bottleTotal({ ml: feeding.bottle_ml, oz: feeding.bottle_oz }),
-    logged = (n: number, total: number) => plain(averageNote(n, total)),
+    logged = (n: number, total: number) => { const text = averageNote(n, total, hasPartial); return { text, spoken: spokenAverageNote(text) }; },
+    bottleCount = bottlesUsed(feeding),
+    bottleWord = `${bottleCount} ${bottleCount === 1 ? "bottle" : "bottles"}`,
+    // When today is in the range, totals include today while daily averages leave it out; say each briefly.
+    bottlesNote = averages && hasPartial
+      ? joined(
+        inAll ? { text: `${bottleWord}, ${inAll.text} with today`, spoken: `${bottleWord}, ${inAll.spoken} in all with today` }
+          : { text: `${bottleWord} with today`, spoken: `${bottleWord} in all with today` },
+        !bottleDays.length ? plain("starts after a full day is logged")
+          : (bottles || inAll) && { text: "avg without today", spoken: "average without today" })
+      : joined(plain(`${bottleWord}${averages ? " in all" : ""}`), averages && inAll),
+    longest = longestSleep(stats, single, timeZone, rows),
     sleeping = sleep.open.length > 0;
   // Its rows are a baby's care. Before the birth, or with only contractions, kicks or her own logs, there's nothing here.
   if (!feeding.count && !diapers.count && !sleep.total_minutes && !sleeping) return null;
@@ -81,10 +94,11 @@ export function StatsGlance({ stats, averages, title = "At a glance", single = f
     <Copy kind="heading">{title}</Copy>
     {feeding.count > 0 && <Row label="Feeds" spoken={averages ? "Feeds per day" : "Feeds"} onPress={() => open("feeding")}
       value={averages ? perDay(feeding.average_per_day) : plain(String(feeding.count))}
-      note={averages ? joined(plain(`${feeding.count} in all`), logged(feeding.days_logged, feeding.days_total)) : isToday ? joined(lastAt(rows, childId, now, (row) => row.kind === "feeding", "feed")) : undefined} />}
+      note={averages ? joined(hasPartial ? { text: `${feeding.count} with today`, spoken: `${feeding.count} in all with today` } : plain(`${feeding.count} in all`), logged(feeding.days_logged, feeding.days_total))
+        : isToday ? joined(lastAt(rows, childId, now, (row) => row.kind === "feeding", "feed")) : undefined} />}
     {feeding.bottle_count > 0 && <Row label="Bottles" spoken={averages ? "Bottles per day" : "Bottles"} onPress={() => open("feeding", "Bottle")}
       value={bottles ? averages ? { text: `${bottles.text} a day`, spoken: bottles.spoken } : bottles : plain(averages ? "–" : "No amounts")}
-      note={joined(plain(`${bottlesUsed(feeding)} ${bottlesUsed(feeding) === 1 ? "bottle" : "bottles"}${averages ? " in all" : ""}`), averages && inAll)} />}
+      note={bottlesNote} />}
     {single && feeding.timed_breast_feeds > 0 && <Row label="Nursing" spoken="Nursing" onPress={() => open("feeding", "Breast")} value={plain(duration(feeding.breast_minutes))}
       note={plain(`${feeding.timed_breast_feeds} timed ${feeding.timed_breast_feeds === 1 ? "feed" : "feeds"}`)} />}
     {diapers.count > 0 && single && <Row label="Diapers" spoken="Diapers" onPress={() => open("diaper")} value={plain(String(diapers.count))}
@@ -97,7 +111,7 @@ export function StatsGlance({ stats, averages, title = "At a glance", single = f
         logged(diapers.days_logged, diapers.days_total)) : plain(`${diapers.count} ${diapers.count === 1 ? "diaper" : "diapers"} in all`)} />}
     {sleep.total_minutes + sleep.open.length > 0 && <Row label="Sleep" spoken={averages ? "Sleep per day" : "Sleep"} onPress={() => open("sleep")}
       value={averages ? perDay(sleep.average_minutes_per_day, duration) : plain(duration(sleep.total_minutes))}
-      note={joined(averages && logged(sleep.days_logged, sleep.days_total), sleep.longest_minutes > 0 && plain(`longest ${duration(sleep.longest_minutes)}`), sleeping && plain("sleeping now"))} />}
+      note={joined(averages && logged(sleep.days_logged, sleep.days_total), longest.minutes > 0 && plain(`${longest.clipped ? (isToday ? "longest today" : "longest this day") : "longest"} ${duration(longest.minutes)}`), sleeping && plain("sleeping now"))} />}
     {!!mix && <View style={{ gap: 6, paddingTop: 4 }}>
       <Copy kind="label">Feeding mix</Copy>
       <SplitBar colors={mixColors} values={mix.values} label={mix.spoken} />

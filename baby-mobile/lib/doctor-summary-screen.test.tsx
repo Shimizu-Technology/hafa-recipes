@@ -785,7 +785,7 @@ describe("when the full page can't be right", () => {
     await mount();
     const lines = totals()!.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children);
     expect(lines).toEqual(expect.arrayContaining([
-      "Diapers: 4 pee · 6 poo · 2 dry", "Longest gap between feeds: 1 h 35 min", "Poo colors: Green 2, Yellow 3", "Poo textures: Seedy 1, Other 3",
+      "Diapers: 4 pee · 6 poo · 2 dry", "Longest gap between feeds: 1\u00A0h 35\u00A0min", "Poo colors: Green 2, Yellow 3", "Poo textures: Seedy 1, Other 3",
     ]));
     const latest = answer([first, { ...second, feeding: { ...second.feeding, count: 12 } }]);
     latest.feeding.longest_gap_minutes = 80;
@@ -793,7 +793,7 @@ describe("when the full page can't be right", () => {
     await share();
     expect(mock.baby.api.careStats).toHaveBeenCalledWith({ range: "custom", from: expect.any(String), to: expect.any(String) }, "baby");
     expect(mock.shared[0]).toContain("12 feeds");
-    expect(mock.shared[0]).toContain("<b>Longest gap between feeds:</b> 1 h 20 min");
+    expect(mock.shared[0]).toContain("<b>Longest gap between feeds:</b> 1\u00A0h 20\u00A0min");
     expect(mock.shared[0]).toContain("<b>Poo colors:</b> Green 2, Yellow 3");
     expect(mock.shared[0]).toContain("<b>Poo textures:</b> Seedy 1, Other 3");
   });

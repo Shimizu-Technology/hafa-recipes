@@ -5,6 +5,9 @@ import { addDays, clockIn, keyDate, recordDay } from "./tracker";
 import { spitUpLine } from "./spit-up";
 
 export const ozToMl = 30;
+/** Keeps a number and its unit on one line ("3\u00A0oz", "1\u00A0h 20\u00A0min") without changing saved data. */
+export const nbsp = "\u00A0";
+export const bottleAmountText = (value: number, unit?: "ml" | "oz" | null) => `${value}${nbsp}${unit === "oz" ? "oz" : "mL"}`;
 
 export type BottleUnit = "mL" | "oz";
 export interface BottleAmount { ml: number; oz: number }
@@ -18,12 +21,12 @@ const grouped = (value: number) => String(value).replace(/\B(?=(\d{3})+(?!\d))/g
 function amount(value: number, unit: BottleUnit, exact: boolean) {
   const step = exact || (unit === "oz" && value < 10) ? 0.1 : 1, near = step === 1 ? Math.round(value) : Math.round(value * 10) / 10,
     shown = grouped(value > 0 ? Math.max(step, near) : near), one = shown === "1";
-  return { text: `${shown} ${unit}`, spoken: `${shown} ${unit === "mL" ? (one ? "milliliter" : "milliliters") : (one ? "ounce" : "ounces")}` };
+  return { text: `${shown}${nbsp}${unit}`, spoken: `${shown} ${unit === "mL" ? (one ? "milliliter" : "milliliters") : (one ? "ounce" : "ounces")}` };
 }
 /** A total as one number in `unit`, anything in the other unit converted, for a bar and its cap. A converted one rounds as `bottleTotal` does. */
 export function bottleIn(total: BottleAmount, unit: BottleUnit) {
   const value = unit === "mL" ? total.ml + total.oz * ozToMl : total.oz + total.ml / ozToMl, converted = unit === "mL" ? total.oz > 0 : total.ml > 0;
-  return { value, text: amount(value, unit, !converted && (unit === "oz" || value < 10)).text.replace(` ${unit}`, "") };
+  return { value, text: amount(value, unit, !converted && (unit === "oz" || value < 10)).text.replace(`${nbsp}${unit}`, "") };
 }
 /**
  * One bottle total in one unit: "450 mL" as logged, or "about 3,180 mL (106 oz)" when some were in the other unit.
@@ -39,7 +42,7 @@ export function bottleTotal(total: BottleAmount, unit = bottleUnit(total)) {
   return { text: `about ${main.text} (${side.text})`, spoken: `about ${main.spoken}, or ${side.spoken}`, converted: true };
 }
 /** Said once, under totals that added oz to mL. */
-export const bottleNote = `Some bottles were in oz and some in mL, so totals count 1 oz as about ${ozToMl} mL.`;
+export const bottleNote = `Some bottles were in oz and some in mL, so totals count 1${nbsp}oz as about ${ozToMl}${nbsp}mL.`;
 const minute = 60_000;
 
 export type PoopColor = NonNullable<RecordData["color"]>;
@@ -51,15 +54,15 @@ export const diaperColorSwatches: readonly { label: string; value: PoopColor; fi
 /** "7.5h" or "40m", short enough for a bar's cap. Under a minute reads "<1m", as the spoken "under 1 min", never "0m". */
 export const shortHours = (minutes: number) => (minutes > 0 && minutes < 1 ? "<1m" : minutes < 60 ? `${Math.round(minutes)}m` : `${(minutes / 60).toFixed(1).replace(/\.0$/, "")}h`);
 
-/** "45 min", "1 h", "1 h 20 min"; never negative. */
+/** "45 min", "1 h", "1 h 20 min"; never negative. Each number stays with its unit on one line. */
 export function duration(minutes: number) {
   if (!Number.isFinite(minutes)) return "";
-  if (minutes > 0 && minutes < 1) return "under 1 min";
+  if (minutes > 0 && minutes < 1) return `under 1${nbsp}min`;
   const total = Math.max(0, Math.round(minutes)),
     hours = Math.floor(total / 60),
     rest = total % 60;
-  if (!hours) return `${rest} min`;
-  return rest ? `${hours} h ${rest} min` : `${hours} h`;
+  if (!hours) return `${rest}${nbsp}min`;
+  return rest ? `${hours}${nbsp}h ${rest}${nbsp}min` : `${hours}${nbsp}h`;
 }
 
 /** "6:02 PM", "Yesterday 11:40 PM", "Oct 18, 9:15 AM", or with the year when it differs. On the family's clock when given one. */
@@ -89,7 +92,7 @@ export function timeAgo(iso: string, now = new Date()) {
   if (!Number.isFinite(minutes)) return "";
   if (minutes < 1) return "just now";
   if (minutes < 48 * 60) return `${duration(minutes)} ago`;
-  return `${Math.floor(minutes / (24 * 60))} days ago`;
+  return `${Math.floor(minutes / (24 * 60))}${nbsp}days ago`;
 }
 
 /** A calendar date stored as YYYY-MM-DD, shown without timezone drift. */
@@ -200,7 +203,7 @@ export function careSummary(kind: Kind, data: RecordData, occurredAt: string, no
     const parts = [data.method === "breast" ? "Breastfeeding" : data.method === "bottle" ? "Bottle" : "Feeding"];
     if (data.method === "breast" && data.side && sides[data.side]) parts.push(sides[data.side]);
     if (data.method === "bottle" && data.contents && contentWords[data.contents]) parts.push(contentWords[data.contents]);
-    if (finite(data.amount)) parts.push(`${data.amount} ${data.unit === "oz" ? "oz" : "mL"}`);
+    if (finite(data.amount)) parts.push(bottleAmountText(data.amount, data.unit));
     if (finite(data.duration_minutes)) parts.push(duration(data.duration_minutes));
     // The rest of an earlier bottle: another feed, not another bottle, as Stats counts it.
     if (data.method === "bottle" && data.contents === "formula" && data.from_bottle) parts.push("same bottle");
@@ -231,7 +234,7 @@ export function careSummary(kind: Kind, data: RecordData, occurredAt: string, no
     return parts.join(" · ");
   }
   const d = data as Record<string, any>;
-  if (kind === "pumping") return [kindName.pumping, sides[d.side as "left"], finite(d.amount) && `${d.amount} ${d.unit === "oz" ? "oz" : "mL"}`, finite(d.duration_minutes) && duration(d.duration_minutes)].filter(Boolean).join(" · ");
+  if (kind === "pumping") return [kindName.pumping, sides[d.side as "left"], finite(d.amount) && bottleAmountText(d.amount, d.unit), finite(d.duration_minutes) && duration(d.duration_minutes)].filter(Boolean).join(" · ");
   if (kind === "medicine") return [kindName.medicine, d.name, d.dose].filter(Boolean).join(" · ");
   if (kind === "temperature") return [kindName.temperature, finite(d.value) && `${d.value} °${d.unit === "c" ? "C" : "F"}`, methodWords[d.method as "armpit"]].filter(Boolean).join(" · ");
   if (kind === "growth") return [kindName.growth, growthWords(d, units)].filter(Boolean).join(" · ");
