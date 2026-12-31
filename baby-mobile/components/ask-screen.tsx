@@ -40,7 +40,7 @@ export function focusLabel(kind: string | undefined, day: boolean) {
   return day ? "This day" : kind === "collection" ? "This category" : kind === "source" ? "This post" : "This entry";
 }
 
-/** How far the notices above the question box grow, so at the largest text sizes the page's title stays clear of them. */
+/** How far the notices above the question box, and the lines over the questions to try, grow, so at the largest text the page's title and a whole question stay in sight. */
 export const noticeTextLimit = 2;
 /**
  * Why Ask can't answer most questions yet, as one compact line above the question box. The box itself always works:
@@ -363,7 +363,7 @@ function AskChat({ back }: { back: boolean }) {
       )}
       {/* Off its entry: say so plainly, beside the switch's way back. */}
       {!!home && !focused && !showHistory && <Copy kind="small" tone="muted">{`Asking about everything. Tap “${homeLabel}” below to go back to it.`}</Copy>}
-      <Copy kind="small" tone="muted">
+      <Copy kind="small" tone="muted" limit={noticeTextLimit}>
         {[chat.context.child_id ? "For " + (askedAbout ? babyLabel(askedAbout, b.state.bootstrap) : "the conversation’s child profile") : "",
           // A conversation keeps searching where it began, so it says so next to the child.
           focusedDay || focusedCategory ? "" : focused ? (chat.context.child_id ? "" : "General / personal entry") : scopeLine[chat.context.scope]].filter(Boolean).join(" · ")}
@@ -377,7 +377,7 @@ function AskChat({ back }: { back: boolean }) {
         <View style={{ gap: 12 }}>
           {/* Capped, so the largest text doesn't break a word in two on a phone's width. */}
           {(!!focused || !large) && <Copy kind="heading" limit={sectionHeadingLimit}>{focused ? `Ask about ${focusName}.` : "Start with something on your mind."}</Copy>}
-          <Copy tone="muted">
+          <Copy tone="muted" limit={noticeTextLimit}>
             {focusedDay
               ? "Ask for a summary or find a detail. You will review any proposed changes."
               : focused
