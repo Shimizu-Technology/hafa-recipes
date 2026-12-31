@@ -568,7 +568,7 @@ async def add_plan_to_grocery(request: AddToGroceryRequest, db: AsyncSession = D
         try:
             bound = [user.id, str(request.list_id), str(request.start_date), str(request.end_date), request.preview_token, reviewed]
             # Only when used, so an addition sent before this field existed can still be replayed.
-            if request.skip:
+            if request.skip is not None:
                 bound.append(sorted(set(request.skip)))
             serialized = json.dumps(bound, sort_keys=True, allow_nan=False)
         except (ValueError, TypeError):
@@ -581,7 +581,7 @@ async def add_plan_to_grocery(request: AddToGroceryRequest, db: AsyncSession = D
             if receipt.actor_user_id != user.id or receipt.operation != "add" or receipt.request_hash != request_hash:
                 raise HTTPException(status_code=409, detail="This grocery addition has different ingredients. Review again.")
             return {**_reviewed_addition(reviewed, request.skip)[1], "replayed": True}
-    elif request.skip:
+    elif request.skip is not None:
         raise HTTPException(status_code=400, detail="Review this grocery addition before confirming it.")
     preview = await plan_grocery_preview(request, db, user, grocery_list)
     if request.preview_token and request.preview_token != preview["preview_token"] or modern and reviewed != preview:

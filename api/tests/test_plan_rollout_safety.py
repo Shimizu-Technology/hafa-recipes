@@ -280,6 +280,10 @@ async def test_each_app_version_adds_what_its_own_review_shows(isolated_plan_db)
             result = await call("POST", "meal-plans/to-grocery", body)
             replay = await call("POST", "meal-plans/to-grocery", body)
             assert replay == {**result, "replayed": True}
+            # The same addition can't come back as the other kind of review.
+            other = {k: v for k, v in body.items() if k != "skip"} if extra else {**body, "skip": []}
+            conflict = await client.post("/api/meal-plans/to-grocery", json=other)
+            assert conflict.status_code == 409
             return review, result
 
         review, result = await add()

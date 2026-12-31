@@ -7,7 +7,13 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.models.grocery import GroceryItem
-from app.plan_grocery_lines import SHARED_TITLE, list_rows, shopping_key, shopping_lines
+from app.plan_grocery_lines import (
+    SHARED_TITLE,
+    lines_on_list,
+    list_rows,
+    shopping_key,
+    shopping_lines,
+)
 from app.routers import meal_plans
 
 
@@ -366,10 +372,11 @@ async def test_an_addition_needs_something_left_and_real_positions(monkeypatch, 
 
 
 @pytest.mark.asyncio
-async def test_unticking_needs_a_reviewed_addition(monkeypatch):
+@pytest.mark.parametrize("skip", [[0], []])
+async def test_unticking_needs_a_reviewed_addition(monkeypatch, skip):
     session, user, _ = _planned(monkeypatch, [(RECIPE_A, "Kelaguen", KELAGUEN)])
     request = meal_plans.AddToGroceryRequest(
-        start_date=date(2027, 1, 1), end_date=date(2027, 1, 3), skip=[0]
+        start_date=date(2027, 1, 1), end_date=date(2027, 1, 3), skip=skip
     )
     with pytest.raises(meal_plans.HTTPException) as error:
         await meal_plans.add_plan_to_grocery(request, session, user)
@@ -489,7 +496,7 @@ async def test_joined_rows_keep_what_could_not_be_added(monkeypatch):
     meals = [(RECIPE_A, "Stew", salt + broth), (RECIPE_B, "Soup", broth)]
     rows, _ = await _added(monkeypatch, meals)
     assert [(r.quantity, r.notes) for r in rows] == [
-        ("1", "plus 2-3 tbsp · plus some with no amount given · sea salt"),
+        ("1", "plus 2-3 tbsp · plus some with no amount given\nsea salt"),
         ("2 11/12", "1.46 cup for Stew · 1.46 cup for Soup"),
     ]
     assert (await _added(monkeypatch, meals, rows))[0] == []
@@ -499,6 +506,93 @@ async def test_joined_rows_keep_what_could_not_be_added(monkeypatch):
     rows, _ = await _added(monkeypatch, meals)
     assert [(r.quantity, r.notes) for r in rows] == [(None, "some for Stew · some for Soup")]
     assert (await _added(monkeypatch, meals, rows))[0] == []
+
+
+def _item(quantity, title="Rice", recipe=None, unit=None, notes=None):
+    return {
+        "name": "onion",
+        "quantity": quantity,
+        "unit": unit,
+        "notes": notes,
+        "recipe_id": recipe or title,
+        "recipe_title": title,
+        "unscaled": False,
+    }
+
+
+def _again(added, items, **edits):
+    """Whether what a review shows is taken as already there, once `added` went on the list and was edited."""
+    (row,) = list_rows(added)
+    listed = SimpleNamespace(**{**row, **edits})
+    lines = shopping_lines([{**item, "meal": 0} for item in items])
+    (entry,) = lines_on_list(lines, items, [listed])
+    return entry["same_recipes"]
+
+
+@pytest.mark.parametrize("amount", ["2-3", "1/16", "1/12", "1/7", "1/32", "1/250", "35/24", "1.5"])
+@pytest.mark.parametrize("recipes", [("A", "A", "A"), ("A", "B", "C"), ("A", "A", "B")])
+def test_the_same_addition_is_known_whatever_its_amounts(amount, recipes):
+    items = [_item(amount, title, unit="14 oz can") for title in recipes]
+    assert _again(items, items)
+    assert not _again(items, [*items, _item(amount, recipes[-1], unit="14 oz can")])
+    (row,) = list_rows(items)
+    if amount == "2-3":  # Every range is still there.
+        assert row["notes"].count("2-3") == (2 if len(set(recipes)) == 1 else 3)
+
+
+def test_a_shorter_stretch_of_the_same_days_is_known():
+    items = [_item("1", "Kelaguen"), _item("4", "Rice"), _item("1/12", "Stew")]
+    for part in (items[:1], items[1:], items[2:]):
+        assert _again(items, part)
+    assert not _again(items, [_item("1", "Soup")])
+
+
+@pytest.mark.parametrize(
+    ("needed", "covered"), [("500", True), ("501", False), ("500.004", False), ("510", False)]
+)
+def test_a_little_more_is_still_needed(needed, covered):
+    assert _again([_item("500", unit="g")], [_item(needed, unit="g")]) is covered
+
+
+@pytest.mark.parametrize(
+    ("edits", "known"),
+    [
+        ({"quantity": "1"}, False),
+        ({"quantity": None}, False),
+        ({"quantity": "about 5"}, False),
+        ({"notes": None}, False),
+        ({"notes": "1 for Kelaguen"}, False),
+        ({"unit": "cup"}, False),
+        ({"quantity": "8"}, True),
+        ({"unit": "lbs"}, True),
+    ],
+)
+def test_an_edited_shared_row_counts_only_while_it_still_holds_every_share(edits, known):
+    items = [_item("1", "Kelaguen", unit="lb"), _item("4", "Rice", unit="lb")]
+    more = [{**items[1], "unit": edits.get("unit", "lb")}]
+    assert _again(items, more, **edits) is known
+
+
+def test_what_a_recipe_says_about_an_ingredient_is_never_an_amount():
+    said = [_item("1", "Kelaguen", notes="2 for Rice"), _item("1", "Rice", notes="some for Stew")]
+    assert not _again(said, [_item("3", "Rice")])
+    assert not _again(said, [_item(None, "Stew")])
+    oil = [_item("1", "Fry", unit="tbsp", notes="plus 2 tbsp")]
+    assert not _again(oil, oil * 2)
+
+
+def test_recipes_are_told_apart_by_what_they_are_not_by_name():
+    monday, renamed = _item("1", "Old", "r1"), _item("1", "New", "r1")
+    assert not _again([monday], [monday, renamed])
+    assert _again([monday, renamed], [monday, renamed])
+    # Two recipes both called Pasta.
+    assert not _again(
+        [_item("2", "Pasta", "r1")], [_item("1", "Pasta", "r1"), _item("1", "Pasta", "r3")]
+    )
+    # The marks between shares, inside a name.
+    dotted = [_item("1", "Pork · Rice"), _item("1", "Beans for\nSoup")]
+    assert _again(dotted, dotted[:1]) and _again(dotted, dotted[1:])
+    assert not _again(dotted, [_item("1", "Pork")])
 
 
 def test_a_long_note_fits_its_column():
