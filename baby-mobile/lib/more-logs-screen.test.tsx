@@ -5,11 +5,12 @@ vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 import { emptyState, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
 
-const scope = vi.hoisted(() => ({ effects: new Set<() => (() => void) | void>(), focus: (() => () => undefined) as () => unknown, account: null as any, toast: vi.fn(), push: vi.fn(), rows: [] as unknown[], care: {} as Record<string, unknown>, options: [] as any[] }));
+const scope = vi.hoisted(() => ({ asked: [] as string[], answer: "Log another dose", effects: new Set<() => (() => void) | void>(), focus: (() => () => undefined) as () => unknown, account: null as any, toast: vi.fn(), push: vi.fn(), rows: [] as unknown[], care: {} as Record<string, unknown>, options: [] as any[] }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 20, bottom: 0, left: 0, right: 0 }) }));
 vi.mock("react-native", () => ({
   View: "View", Text: "Text", Pressable: "Pressable", TextInput: "TextInput", ScrollView: "ScrollView", useWindowDimensions: () => ({ fontScale: 1 }),
-  AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) }, Alert: { alert() {} },
+  AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) }, Platform: { OS: "ios" },
+  Alert: { alert: (title: string, question: string, buttons: { text: string; onPress: () => void }[]) => { scope.asked.push(`${title} ${question}`); buttons.find((one) => one.text === scope.answer)?.onPress(); } },
   AccessibilityInfo: { isScreenReaderEnabled: async () => false, announceForAccessibility() {} },
   Animated: { View: "AnimatedView", Value: class { setValue() {} stopAnimation() {} }, timing: () => ({ start(done?: (result: { finished: boolean }) => void) { done?.({ finished: true }); } }) },
 }));
@@ -91,7 +92,7 @@ const type = async (label: string, text: string) => { await act(async () => rend
 const save = async (label: string) => { await act(async () => { renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.accessibilityLabel === label)!.props.onPress(); }); };
 const saved = () => scope.account.state.outbox.filter((m: Mutation) => m.type === "save").map((m: any) => m.record as BabyRecord);
 
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); scope.toast.mockReset(); scope.push.mockReset(); scope.rows = []; scope.care = {}; scope.options = []; scope.effects.clear(); });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); scope.toast.mockReset(); scope.push.mockReset(); scope.rows = []; scope.care = {}; scope.options = []; scope.effects.clear(); scope.asked = []; scope.answer = "Log another dose"; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 describe("the saved row beside tiles that don't move", () => {
@@ -221,9 +222,10 @@ it("logs what she says about herself with no baby on it, and adds nothing to her
   expect(saved()[3]).toMatchObject({ kind: "custom", child_id: null, title: "Prenatal", data: { label: "Vitamins and medicine" } });
   await press("My vitamins & medicine");
   await press("Prenatal");
-  // It can hold a medicine, so the chip only fills the form.
+  // It can hold a medicine, so the chip only fills the form, and a second one so soon asks first.
   expect(saved()).toHaveLength(4);
   await save("Save my vitamins & medicine");
+  expect(scope.asked.at(-1)).toBe("Logged just now. Log another dose of Prenatal?");
   expect(saved()[4]).toMatchObject({ title: "Prenatal", child_id: null });
 });
 
@@ -262,6 +264,14 @@ it("fills the form from a medicine she has given before, and only Save records t
   expect(field("Dose (optional)").value).toBe("");
   const words = JSON.stringify(renderer!.toJSON());
   expect(words).toContain("1 mL · Last");
+  // As Today's card asks: a second dose this soon is likelier a second parent than a plan.
+  scope.asked = []; scope.answer = "Don’t log";
+  await save("Save medicine");
+  expect(scope.asked).toEqual(["Logged just now. Log another dose of Vitamin D?"]);
+  expect(saved()).toHaveLength(1);
+  // What she filled in is still there.
+  expect(field("Name").value).toBe("Vitamin D");
+  scope.answer = "Log another dose";
   await save("Save medicine");
   expect(saved()).toHaveLength(2);
   expect(saved()[1]).toMatchObject({ kind: "medicine", title: "Vitamin D", data: { name: "Vitamin D" } });

@@ -1,10 +1,15 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const scope = vi.hoisted(() => ({ b: undefined as unknown, toasts: [] as string[], alerts: [] as string[], pushed: [] as { params: Record<string, string> }[], asked: 0, drawn: new Set<() => void>() }));
+const scope = vi.hoisted(() => ({ b: undefined as unknown, toasts: [] as string[], alerts: [] as string[], questions: [] as string[], answer: "" as string | ((tell: (text: string) => void) => string), pushed: [] as { params: Record<string, string> }[], asked: 0, drawn: new Set<() => void>() }));
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
-vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: 1, width: 402 }), Alert: { alert: (title: string) => { scope.alerts.push(title); } },
+vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: 1, width: 402 }), Platform: { OS: "ios" },
+  Alert: { alert: (title: string, words: string, buttons: { text: string; onPress?: () => void }[]) => {
+    scope.alerts.push(title); scope.questions.push(words);
+    const tell = (text: string) => buttons.find((one) => one.text === text)?.onPress?.();
+    tell(typeof scope.answer === "string" ? scope.answer : scope.answer(tell));
+  } },
   AccessibilityInfo: { isScreenReaderEnabled: async () => false } }));
 vi.mock("expo-router", () => ({ router: { push: (to: never) => { scope.pushed.push(to); } } }));
 // As the provider does: every write draws the card again.
@@ -36,7 +41,7 @@ const press = async (name: string) => { await act(async () => { renderer!.root.f
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date("2026-11-04T10:00:00.000Z") });
   vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  Object.assign(scope, { toasts: [], alerts: [], pushed: [], asked: 0 });
+  Object.assign(scope, { toasts: [], alerts: [], questions: [], pushed: [], asked: 0, answer: "" });
   state = { ...emptyState(), records: [wet], bootstrap: { generation: 3, children: [{ id: "juniper", name: "Juniper", birth_date: "2026-10-20" }], profile: { timezone: "UTC" } } } as unknown as DeviceState;
   const commit = async (next: (state: DeviceState) => DeviceState) => { state = next(state); scope.drawn.forEach((draw) => draw()); };
   scope.b = { latest: () => state, commit, sync: async () => undefined, api: {}, saveDraft: async (key: string, draft: never) => { await commit((s) => ({ ...s, drafts: { ...s.drafts, [key]: draft } })); } };
@@ -175,4 +180,68 @@ it("shows the call lines after a worrying entry", async () => {
   await show([change({ id: "c9", record_id: "n9", kind: "spit_up", entry: { body: "", data: { type: "spit_up", size: "small", blood: true } as never } })]);
   await press("Save");
   expect(scope.alerts).toEqual(["Call your pediatrician now"]);
+});
+
+it("asks before a second dose this soon, and saves nothing in the card until she says so", async () => {
+  const given = { ...wet, id: "m", kind: "medicine", title: "Tylenol", occurred_at: "2026-11-04T09:50:00.000Z", data: { name: "Tylenol" } } as unknown as BabyRecord,
+    dose = change({ id: "c9", record_id: "n9", kind: "medicine", title: "Tylenol", occurred_at: "2026-11-04T10:00:00.000Z", lines: [{ label: "Medicine", before: null, after: "Tylenol" }], entry: { body: "", data: { name: "Tylenol" } as never } });
+  state = { ...state, records: [wet, given] };
+  scope.answer = "Don’t log";
+  await show([dose]);
+  await press("Save");
+  expect(scope.alerts).toEqual(["Logged 10 min ago."]);
+  expect(state.outbox).toEqual([]);
+  scope.answer = "Log another dose";
+  await press("Save");
+  expect(state.outbox).toMatchObject([{ record: { kind: "medicine", title: "Tylenol" } }]);
+});
+
+describe("a second dose from Ask", () => {
+  const dose = (id: string, name: string, at = "2026-11-04T10:00:00.000Z") => change({ id: `c-${id}`, record_id: `n-${id}`, kind: "medicine", title: name, occurred_at: at, lines: [{ label: "Medicine", before: null, after: name }], entry: { body: "", data: { name } as never } });
+  const given = (id: string, name: string, at = "2026-11-04T09:50:00.000Z") => ({ ...wet, id, kind: "medicine", title: name, occurred_at: at, data: { name } }) as unknown as BabyRecord;
+  const names = () => state.outbox.map((m) => (m as { record: BabyRecord }).record.title);
+  it("asks once about every dose in the card, and holds back the rest of it until she answers", async () => {
+    state = { ...state, records: [wet, given("m1", "Tylenol"), given("m2", "Vitamin D")] };
+    scope.answer = "Don’t log";
+    const card = [change({}), dose("a", "Tylenol"), dose("b", "vitamin  d")];
+    await show(card);
+    await press("Save all 3");
+    expect(scope.alerts).toEqual(["Is this another dose?"]);
+    expect(scope.questions).toEqual(["Tylenol: logged 10 min ago\nvitamin  d: logged 10 min ago"]);
+    expect(state.outbox).toEqual([]);
+    scope.answer = "Log anyway";
+    await press("Save all 3");
+    expect(state.outbox).toHaveLength(3);
+  });
+  it("asks when the card itself has the same dose twice", async () => {
+    scope.answer = "Don’t log";
+    await show([dose("a", "Children’s Tylenol"), dose("b", "Children's Tylenol", "2026-11-04T09:45:00.000Z")]);
+    await press("Save all 2");
+    expect(scope.questions).toEqual(["Children's Tylenol: more than once here"]);
+    expect(state.outbox).toEqual([]);
+  });
+  it("doesn't ask about a dose the card takes away", async () => {
+    state = { ...state, records: [given("m1", "Tylenol")] };
+    await show([change({ id: "c-x", action: "delete", record_id: "m1", kind: "medicine", title: "Tylenol", revision: 2, entry: undefined, lines: [{ label: "Medicine", before: "Tylenol", after: null }] }), dose("a", "Tylenol")]);
+    await press("Save 1 and delete 1");
+    expect(scope.alerts).toEqual([]);
+    expect(state.outbox).toHaveLength(2);
+  });
+  it("asks again about one the other phone logged while she was answering, and saves nothing once the card is over", async () => {
+    state = { ...state, records: [given("m1", "Tylenol")] };
+    const card = [dose("a", "Tylenol"), dose("b", "Vitamin D")];
+    await show(card);
+    scope.answer = () => { if (scope.alerts.length === 1) state = { ...state, records: [...state.records, given("m2", "Vitamin D", "2026-11-04T09:59:00.000Z")] }; return "Log another dose"; };
+    await press("Save all 2");
+    expect(scope.questions).toEqual(["Log another dose of Tylenol?", "Log another dose of Vitamin D?"]);
+    expect(names()).toEqual(["Tylenol", "Vitamin D"]);
+    state = { ...state, outbox: [], askChanges: {} };
+    await show(card);
+    let answer = () => {};
+    scope.answer = (tell: (text: string) => void) => { answer = () => tell("Log another dose"); return ""; };
+    await press("Save all 2");
+    await show(card, false);
+    await act(async () => { answer(); await vi.advanceTimersByTimeAsync(1); });
+    expect(state.outbox).toEqual([]);
+  });
 });
