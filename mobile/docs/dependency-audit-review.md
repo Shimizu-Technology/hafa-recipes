@@ -439,6 +439,6 @@ Reviewed mobile lock SHA-256: `fb851fed0cfb391c2dca06f76372799dd710cf9819ae95f12
 
 Advisories published on December 31 cover ws before 7.5.16 and 8.23.4 (four, high), js-yaml 4 before 4.3.3 (high) and glob before 15.0.14 (three moderate, one low). js-yaml and glob run on the build machine. ws serves the Expo CLI, Metro and React Native's developer tools, and sits in Clerk's unused wallet path; the app uses the phone's own WebSocket.
 
-ws and js-yaml move within their parents' ranges. Two overrides cover the rest: `viem` pins ws 8.21.0 exactly, and Expo asks for glob 14. No new exception is added, and the ws exception is no longer needed. The native fingerprint is unchanged, so over-the-air updates still reach the current build. The remaining exceptions expire on January 15, 2027.
+ws and js-yaml move within their parents' ranges. Two overrides cover the rest: `viem` pins ws 8.21.0 exactly, and Expo asks for glob 14. glob 15 removes `globStream`. Only `anyMatchAsync` in `@expo/cli` 57.0.35 mentions it, and nothing calls that function. Check again when Expo's packages change, and drop the override once they ask for glob 15 themselves. No new exception is added, and the ws exception is no longer needed. The native fingerprint is unchanged, so over-the-air updates still reach the current build. The remaining exceptions expire on January 15, 2027.
 
 Reviewed mobile lock SHA-256: `87a5ab3bffb22dad148aea3dd60adc303c8c8a04fd33d3dbdab541741394fcbe`. Fresh audit: 0 unexpected.

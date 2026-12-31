@@ -29,7 +29,7 @@ describe("exact-lock dependency review", () => {
     fixture.lock = Buffer.from(JSON.stringify(changed)); await expect(audit()).rejects.toThrow("review changed or expired");
   });
   it("rejects unknown advisory IDs", async () => { clock(); fixture.sources = [9999999]; await expect(audit()).rejects.toThrow("Unexpected dependency advisories"); });
-  it.each([["deepmerge", 1243505], ["zod", 1243066], ["braces", 1240992], ["minimatch", 1244012], ["glob", 1244013]])("no longer accepts %s %i, which is fixed or withdrawn", async (name, source) => {
+  it.each([["deepmerge", 1243505], ["zod", 1243066], ["braces", 1240992], ["minimatch", 1244012], ["glob", 1244013], ["glob", 1250742], ["glob", 1250818], ["glob", 1251594]])("no longer accepts %s %i, which is fixed or withdrawn", async (name, source) => {
     clock(); fixture.sources = [source]; fixture.packageNames = [name]; await expect(audit()).rejects.toThrow("Unexpected dependency advisories");
   });
   it("removes the obsolete Forge exception", async () => { clock(); fixture.sources = [1240912]; fixture.packageNames = ["node-forge"]; await expect(audit()).rejects.toThrow("Unexpected dependency advisories"); });
