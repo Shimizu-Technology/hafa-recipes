@@ -108,7 +108,7 @@ export default function LogSheet() {
   }, [id, childId, day]);
   return <View collapsable={false} style={{ flex: 1, backgroundColor: c.background }}>
     {/* Clear of the grabber at every text size. */}
-    <View style={{ paddingTop: space.md }}><TopBar back={false} close onClose={() => (typed && !closing.current ? confirmDiscard(() => leave()) : leave())} /></View>
+    <View style={{ paddingTop: space.md }}><TopBar back={false} close onClose={() => (typed && !closing.current && !removed.current ? confirmDiscard(() => leave()) : leave())} /></View>
     <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
       contentContainerStyle={{ paddingHorizontal: space.gutter, paddingTop: space.header, paddingBottom: space.section + insets.bottom, gap: space.md, width: "100%", maxWidth: 720, alignSelf: "center" }}>
       {!child || !form ? <Notice>{childId && !child ? "That baby’s profile isn’t on this account now, so nothing can be logged for them here. Nothing has changed." : "This can’t be logged here. Nothing has changed."}</Notice>

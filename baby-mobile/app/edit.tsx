@@ -1016,7 +1016,7 @@ export default function Edit() {
       // A new dose asks here as it does from Today, Add and Ask, which can all end in this editor.
       if (!d.existing) {
         const near = doseNear(pendingRecords(b.latest?.() ?? b.state), about);
-        if (near && (!(await anotherDose([{ name: d.title.trim() || String(d.data.name ?? "").trim(), last: near }], timezone)) || !latest.current || !b.current())) return;
+        if (near && (!(await anotherDose([{ name: String(d.data.name ?? "").trim() || d.title.trim(), last: near }], timezone)) || gone.current || !latest.current || !b.current())) return;
       }
       // A first is one milestone, so it holds one entry's worth. Without First, a big Photo is saved as several entries.
       const batched = batching && !d.existing && !firstHeld(b.state.bootstrap, d);
