@@ -308,13 +308,15 @@ function CookModeScreenContent({ generation }: { generation: string }) {
   // Room for a running timer from the start, so starting or stopping one moves nothing below it:
   // the card and one line under it, or two rows and two lines once large text wraps them.
   const textScale = fontScale * appTextScale;
-  const timerHeight = spacing.md + 4 + (textScale < 1.3 ? 60 + 20 * textScale : 68 + 28 * textScale + 40 * textScale);
+  const timerHeight = spacing.md + 4 + (textScale < 1.15 ? 60 + 20 * textScale : 68 + 28 * textScale + 40 * textScale);
   const isLastStep = currentStepIndex === steps.length - 1;
 
   // Get all ingredients
   const allIngredients = recipe?.extracted?.components?.flatMap(
     (c: RecipeComponent) => c.ingredients
   ) || [];
+  const allTotals = forThisStep.every(({ isTotal }) => isTotal);
+  const totalOf = currentStep?.componentName && currentStep.ingredients.length < allIngredients.length ? `all of ${currentStep.componentName}` : 'the whole recipe';
 
   const putTimer = (stepIndex: number, state: CookTimerState) => {
     if (!id) return;
@@ -868,8 +870,8 @@ function CookModeScreenContent({ generation }: { generation: string }) {
 
           {forThisStep.length > 0 && <RecipeIngredientGroup title="For this step" ingredients={forThisStep.map(({ ingredient }) => ingredient)}
             scaleFactor={scaleFactor} isScaled={isScaled} scaleFontSize={scaleFontSize}
-            remark={(index) => (!forThisStep[index].isTotal ? undefined
-              : currentStep.componentName && currentStep.ingredients.length < allIngredients.length ? `For all of ${currentStep.componentName}` : 'For the whole recipe')} />}
+            caption={allTotals ? `${forThisStep.length > 1 ? 'Amounts are' : 'Amount is'} for ${totalOf}` : undefined}
+            remark={(index) => (allTotals || !forThisStep[index].isTotal ? undefined : `For ${totalOf}`)} />}
         </ScrollView>
       </Animated.View>
 

@@ -11,6 +11,8 @@ import type { Ingredient } from '@/types/recipe';
 
 type Props = {
   title?: string;
+  /** A line under the title about every amount in the group. */
+  caption?: string;
   ingredients: Ingredient[];
   scaleFactor: number;
   isScaled: boolean;
@@ -24,14 +26,15 @@ type Props = {
 };
 
 /** Detail and Cook share the same amount, notes and uncertainty hierarchy. */
-export function RecipeIngredientGroup({ title, ingredients, scaleFactor, isScaled, scaleFontSize, checked, onToggle, showCosts = false, selectable = false, remark }: Props) {
+export function RecipeIngredientGroup({ title, caption, ingredients, scaleFactor, isScaled, scaleFontSize, checked, onToggle, showCosts = false, selectable = false, remark }: Props) {
   const colors = useColors();
   const { fontScale } = useWindowDimensions();
   const lineHeight = scaleFontSize(24);
   const textScale = useContext(TextScaleContext);
   if (ingredients.length === 0) return null;
   return <View style={styles.group}>
-    {title ? <Text selectable={selectable} accessibilityRole="header" style={[styles.title, { color: colors.textSecondary, fontSize: scaleFontSize(17), lineHeight: scaleFontSize(24) }]}>{title}</Text> : null}
+    {title ? <Text selectable={selectable} accessibilityRole="header" style={[styles.title, caption ? { marginBottom: 2 } : null, { color: colors.textSecondary, fontSize: scaleFontSize(17), lineHeight: scaleFontSize(24) }]}>{title}</Text> : null}
+    {caption ? <Text style={[styles.caption, { color: colors.textSecondary, fontSize: scaleFontSize(15), lineHeight: scaleFontSize(21) }]}>{caption}</Text> : null}
     <Card noPadding style={styles.card}>
       {ingredients.map((ingredient, index) => {
         const amount = getIngredientAmount(ingredient);
@@ -76,6 +79,7 @@ export function RecipeIngredientGroup({ title, ingredients, scaleFactor, isScale
 const styles = StyleSheet.create({
   group: { marginBottom: 16 },
   title: { fontSize: 17, lineHeight: 24, fontWeight: '600', marginBottom: 8 },
+  caption: { marginBottom: 8 },
   card: { borderRadius: 12, overflow: 'hidden' },
   row: { minHeight: 48, paddingHorizontal: 16, paddingVertical: 12, flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
   checkRow: { paddingLeft: 60 },

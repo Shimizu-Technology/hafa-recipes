@@ -360,7 +360,7 @@ describe('CookModeScreen', () => {
       steps: ['Rinse the rice.', 'Add the onion, rice and salt. Sear 2 minutes per side.', 'Serve.'],
     }] } };
     const r = await renderScreen();
-    expect(textOf(r.root)).toContain('For this step6 cups medium-grain riceFor the whole recipe');
+    expect(textOf(r.root)).toContain('For this stepAmount is for the whole recipe6 cups medium-grain rice');
     expect(textOf(r.root)).not.toContain('onion, finely chopped');
     await act(async () => buttonByLabel(r, 'Next step').props.onPress());
     expect(textOf(r.root)).toContain('1 onion, finely chopped');
@@ -373,6 +373,21 @@ describe('CookModeScreen', () => {
     await act(async () => buttonByLabel(r, 'Stop timer').props.onPress());
     await act(async () => buttonByLabel(r, 'Next step').props.onPress());
     expect(textOf(r.root)).not.toContain('For this step');
+    await act(async () => r.unmount());
+  });
+
+  it('names the part an amount covers, and marks only that amount when the others are for this step', async () => {
+    const need = (name: string) => ({ quantity: '2', unit: 'tbsp', name });
+    mocks.recipeQuery.data = { ...RECIPE, extracted: { ...RECIPE.extracted, components: [
+      { name: 'Fish', ingredients: [need('capers')], steps: ['Add the capers.'] },
+      { name: 'Sauce', ingredients: [need('honey'), need('mustard')], steps: ['Whisk the honey and mustard.', 'Brush with honey.'] },
+    ] } };
+    const r = await renderScreen();
+    expect(textOf(r.root)).toContain('For this step2 tbsp capers');
+    await act(async () => buttonByLabel(r, 'Next step').props.onPress());
+    expect(textOf(r.root)).toContain('For this step2 tbsp honeyFor all of Sauce2 tbsp mustard');
+    await act(async () => buttonByLabel(r, 'Next step').props.onPress());
+    expect(textOf(r.root)).toContain('For this stepAmount is for all of Sauce2 tbsp honey');
     await act(async () => r.unmount());
   });
 

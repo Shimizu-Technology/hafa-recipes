@@ -45,9 +45,9 @@ describe('ingredientsByStep', () => {
     expect(shown(['olive oil'], ['Heat half the oil.'])).toEqual([['olive oil*']]);
     expect(shown(['butter'], ['Add 2 tablespoons of butter.'])).toEqual([['butter*']]);
     expect(shown([item('sugar', '1', 'divided')], ['Add the sugar.'])).toEqual([['sugar*']]);
-    expect(shown(['rice', 'salt'], ['Add the rice and a pinch of salt.'])).toEqual([['rice', 'salt*']]);
+    expect(shown(['rice', 'salt'], ['Add the rice and a pinch of salt.'])).toEqual([['rice*', 'salt*']]);
     expect(shown(['rice', 'bananas'], ['Blend everything.', 'Serve with sliced banana.'])).toEqual([[], ['bananas*']]);
-    expect(shown(['tomatoes', 'basil'], ['Roast the tomatoes.', 'Toss everything.', 'Finish with basil.'])).toEqual([['tomatoes'], [], ['basil']]);
+    expect(shown(['tomatoes', 'basil'], ['Roast the tomatoes.', 'Toss everything.', 'Finish with basil.'])).toEqual([['tomatoes*'], [], ['basil*']]);
   });
 
   it('reads plurals, accents and long names', () => {
@@ -111,9 +111,8 @@ describe('ingredientsByStep', () => {
       expect(shown(['olive oil'], [step])).toEqual([['olive oil*']]);
     }
     expect(shown(['ground cinnamon'], ['Preheat the oven.', 'Whisk all ingredients together.', 'Dust the top with cinnamon.'])).toEqual([[], [], ['ground cinnamon*']]);
-    // Only what the part word is about.
-    expect(shown(['salmon', 'oil', 'dill'], ['Lay the salmon on top, brush with the rest of the oil, and season with dill.'])).toEqual([['salmon', 'oil*', 'dill']]);
-    expect(shown(['spaghetti'], ['Cook the spaghetti and save a cup of pasta water.'])).toEqual([['spaghetti']]);
+    expect(shown(['salmon', 'oil', 'dill'], ['Lay the salmon on top, brush with the rest of the oil, and season with dill.'])).toEqual([['salmon*', 'oil*', 'dill*']]);
+    expect(shown(['spaghetti'], ['Cook the spaghetti and save a cup of pasta water.'])).toEqual([['spaghetti*']]);
     // Resting dough and halving something else don't make it a part.
     expect(shown(['bread flour'], ['Knead in the flour and let it rest.'])).toEqual([['bread flour']]);
   });
@@ -122,5 +121,58 @@ describe('ingredientsByStep', () => {
     const list = [item('lemon juice', '1/2')];
     const result = ingredientsByStep(['Pour in the lemon juice.', 'Taste, adjust the lemon, and serve.'].map((step) => ({ step, ingredients: [...list] })), () => true);
     expect(result[0]).toEqual([{ ingredient: list[0], isTotal: true }]);
+  });
+
+  it('does not show a thing for the same word used as a verb, wherever it stands', () => {
+    const none: [string[], string][] = [
+      [['frozen french fries'], 'Heat the pan and fry the chicken until golden and crisp.'],
+      [['chuck roast'], 'Toss the carrots and roast the carrots for 25 minutes.'],
+      [['crusty bread'], 'Beat the eggs and bread the cutlets in the panko.'],
+      [['bread'], 'Beat the eggs and bread the cutlets in the panko.'],
+      [['hash browns'], 'Brown the chicken in a skillet, 3 minutes per side.'],
+      [['dried orange peel', 'apple slices'], 'Peel the carrots and slice the onion thinly.'],
+      [['hazelnut spread'], 'Spread the batter evenly into the pan.'],
+      [['crushed ice', 'ice', 'rainbow sprinkles'], 'Once cool, ice the cake and sprinkle the cocoa on top.'],
+      [['ice'], 'Once cool ice the cake.'],
+      [['ranch dip', 'dinner rolls', 'flour wraps'], 'Dip the chicken, roll the dough and wrap the foil around the tray.'],
+      [['veal chops', 'artichoke quarters'], 'Chop the onion and quarter the tomatoes.'],
+      [['unsalted butter', 'flour'], 'Before baking, butter and flour the pan.'],
+      [['unsalted butter', 'flour'], 'Preheat the oven and butter and flour a 9-inch pan.'],
+      [['kosher salt', 'black pepper'], 'Taste, and salt to taste.'],
+      [['kosher salt', 'black pepper'], 'If needed, salt and pepper before serving.'],
+      [['vegetable oil'], 'Heat the skillet and oil and season before adding the fish.'],
+    ];
+    for (const [names, step] of none) expect([step, shown(names, [step])]).toEqual([step, [[]]]);
+  });
+
+  it('still shows those words when they are plainly the ingredient', () => {
+    expect(shown(['chicken', 'olive oil', 'kosher salt', 'black pepper'], ['Rub the chicken with the oil, salt and black pepper.'])).toEqual([['chicken', 'olive oil', 'kosher salt', 'black pepper']]);
+    expect(shown(['unsalted butter', 'flour'], ['Melt the butter, then whisk in the flour.'])).toEqual([['unsalted butter', 'flour']]);
+    expect(shown(['heavy cream', 'crusty bread'], ['Stir in the cream and serve with bread.'])).toEqual([['heavy cream', 'crusty bread']]);
+    expect(shown(['sugar', 'milk'], ['Whisk sugar and milk until smooth.'])).toEqual([['sugar', 'milk']]);
+  });
+
+  it('does not take a special butter, oil or water for the plain one', () => {
+    expect(shown(['creamy peanut butter', 'toasted sesame oil', 'almond milk'], ['Grease the dish with butter, coat the skillet with oil and pour in the milk.'])).toEqual([[]]);
+    expect(shown(['thick cut bacon', 'thin cut carrots'], ['Simmer until thick and glossy.', 'Roll the pastry until thin.', 'Fry the bacon and the carrots.'])).toEqual([[], [], ['thick cut bacon', 'thin cut carrots']]);
+    for (const step of ['Bring a saucepan of water to a boil and blanch the broccoli.', 'Bring 4 quarts of water to a boil.', 'Steam the dumplings over a wok of water.', 'Dip your fingers in the water to seal the edges.']) {
+      expect(shown(['water'], [step])).toEqual([[]]);
+    }
+  });
+
+  it('shows each thing named in full, even when they share a word', () => {
+    expect(shown(['white sugar', 'brown sugar'], ['Mix the white sugar with the brown sugar.'])).toEqual([['white sugar', 'brown sugar']]);
+    expect(shown(['olive oil', 'sesame oil'], ['Heat the olive oil, then drizzle with sesame oil.'])).toEqual([['olive oil', 'sesame oil']]);
+  });
+
+  it('marks every amount in a step that takes part of anything', () => {
+    const names = ['butter', 'garlic', 'rosemary'];
+    for (const start of ['Mix 1/2 of the', 'Whisk a quarter of the', 'Melt the reserved', 'Combine half of the melted']) {
+      expect([start, shown(names, [`${start} butter, minced garlic, and rosemary.`])]).toEqual([start, [['butter*', 'garlic*', 'rosemary*']]]);
+    }
+    for (const step of ['Toss with the olive oil, reserving 2 tablespoons of oil.', 'Add the olive oil. Reserve half for the end.', 'Finish with a glug of olive oil.']) {
+      expect([step, shown(['olive oil'], [step])]).toEqual([step, [['olive oil*']]]);
+    }
+    expect(shown(['cinnamon', 'flour'], ['Whisk all the dry ingredients.', 'Dust with cinnamon.'])).toEqual([[], ['cinnamon*']]);
   });
 });
