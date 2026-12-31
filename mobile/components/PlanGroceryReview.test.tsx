@@ -7,11 +7,11 @@ import { expect, it, vi } from 'vitest';
 
 vi.mock('react-native', () => ({
   ActivityIndicator: 'ActivityIndicator', Modal: 'Modal', ScrollView: 'ScrollView', TouchableOpacity: 'TouchableOpacity', View: 'View',
-  StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
+  StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 }, useWindowDimensions: () => ({ fontScale: 1 }),
 }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: 'Ionicons' }));
-vi.mock('@/components/Themed', () => ({ Button: 'Button', Text: 'Text', View: 'View', useColors: () => ({}) }));
+vi.mock('@/components/Themed', async () => ({ TextScaleContext: (await import('react')).createContext(1), Button: 'Button', Text: 'Text', View: 'View', useColors: () => ({}) }));
 
 import { PlanGroceryReview } from './PlanGroceryReview';
 import type { PlanGroceryReview as Review } from '@/types/recipe';
@@ -91,4 +91,15 @@ it('says when nothing is planned', async () => {
   const sheet = await open({ review: { ...REVIEW, items: [], lines: [], recipes_processed: 0 } });
   expect(sheet.words()).toContain('Nothing is planned for Fri to Sun.');
   expect(sheet.rows()).toHaveLength(0);
+});
+
+it('scrolls the heading with the items and keeps both buttons on one line, so large text leaves room for the list', async () => {
+  const root = createRoot();
+  try {
+    await act(async () => root.render(<PlanGroceryReview visible days="Fri to Sun" review={REVIEW} pendingSkip={null} isError={false} canConfirm isAdding={false} onRetry={vi.fn()} onConfirm={vi.fn()} onClose={vi.fn()} />));
+    const list = root.container.queryAll(node => node.type === 'ScrollView')[0];
+    expect(list.queryAll(node => node.props.accessibilityRole === 'header')).toHaveLength(1);
+    expect(root.container.queryAll(node => node.props.accessibilityRole === 'header')).toHaveLength(1);
+    expect(root.container.queryAll(node => node.type === 'Button').map(node => node.props.pinned)).toEqual([true, true]);
+  } finally { await act(async () => root.unmount()); }
 });

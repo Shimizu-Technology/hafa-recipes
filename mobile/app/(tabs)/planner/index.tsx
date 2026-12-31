@@ -33,7 +33,7 @@ import Ionicons from '@/components/Icon';
 import { useAuth } from '@clerk/expo';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 
-import { IconButton, View, Text, TextScaleContext, Button, useColors } from '@/components/Themed';
+import { IconButton, View, Text, TextScaleContext, Button, PINNED_TEXT_SCALE, useColors } from '@/components/Themed';
 import { SignInBanner } from '@/components/SignInBanner';
 import { AnimatedListItem, ScalePressable } from '@/components/Animated';
 import RecipePickerModal from '@/components/RecipePickerModal';
@@ -935,7 +935,7 @@ function PlannerScreenContent() {
           ) : (
             <>
               <Ionicons name="cart-outline" size={20} color={canShop ? colors.onTint : colors.textSecondary} />
-              <Text style={[styles.groceryButtonText, { color: canShop ? colors.onTint : colors.textSecondary }]}>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.groceryButtonText, { flexShrink: 1, color: canShop ? colors.onTint : colors.textSecondary }]}>
                 {dockLabel}
               </Text>
             </>
