@@ -34,7 +34,7 @@ vi.mock("@/lib/use-ask-session", () => ({ useAskSession: () => scope.chat, askDr
 vi.mock("./use-dictation", () => ({ useDictation: (args: typeof scope.hook) => { scope.hook = args; return scope.dictation; } }));
 vi.mock("../components/dictation-bar", () => ({ DictationBar: "DictationBar", MicButton: "MicButton" }));
 vi.mock("../components/tab-stack", () => ({ HeaderIconButton: "HeaderIconButton", HeaderPill: "HeaderPill", HelpButton: "HelpButton", TabActions: ({ action }: { action: React.ReactNode }) => action, headerActions: (node: React.ReactNode) => ({ node }) }));
-vi.mock("@/components/ui", () => ({
+vi.mock("@/components/ui", () => ({ sectionHeadingLimit: 2.2,
   Button: "Button", Card: "Card", FilterChips: "FilterChips", Copy: "Copy", Grouped: "Grouped",
   Icon: "Icon", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Section: "Section",
   Screen: ({ children, footer, ...props }: { children?: React.ReactNode; footer?: React.ReactNode; [key: string]: unknown }) => React.createElement("Screen", props, children, footer),

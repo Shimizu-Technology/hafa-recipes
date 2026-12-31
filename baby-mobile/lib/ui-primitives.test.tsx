@@ -1006,6 +1006,21 @@ it.each([15, 2457, 4320])("keeps the ago suffix inside the elapsed-time line (%d
   expect(line.findAllByType("Text" as React.ElementType).find(t => t.props.children === "ago")).toBeDefined();
 });
 
+it.each([[1, false], [3.1, true]])("says the next side right after the time in large text, before the rest of the feed (%s)", async (fontScale, sideFirst) => {
+  mock.fontScale = fontScale;
+  const now = new Date("2026-10-31T06:00:00Z");
+  const feed = optimisticRecord({ id: "f", kind: "feeding", child_id: "baby", title: "Feed", body: "", occurred_at: new Date(now.getTime() - 66 * 60000).toISOString(), data: { method: "breast", side: "right", duration_minutes: 23, end_at: new Date(now.getTime() - 43 * 60000).toISOString() } });
+  await mount(<CareGlance child={{ id: "baby", name: "Juniper", revision: 1 }} rows={[feed]} now={now} />);
+  const words = renderer!.root.findAllByType("Text" as React.ElementType).map(t => String(t.props.children)),
+    side = words.indexOf("Next side"), about = words.findIndex(text => text.startsWith("Right · "));
+  expect(side).toBeGreaterThan(-1); expect(about).toBeGreaterThan(-1);
+  expect(words.filter(text => text.startsWith("Right · "))).toHaveLength(1);
+  // On one row the side is beside the time, and the rest goes under both.
+  expect(side < about).toBe(true);
+  const card = renderer!.root.findAllByType("View" as React.ElementType).find(v => v.props.style?.flexDirection === (sideFirst ? "column" : "row") && v.props.style?.gap === 12)!;
+  expect(card.findAllByType("Text" as React.ElementType).some(t => String(t.props.children).startsWith("Right · "))).toBe(sideFirst);
+});
+
 it("offers a useful feed glance when there is no feed or its time is unavailable", async () => {
   const child = { id: "baby", name: "Isla", revision: 1 }, now = new Date();
   await mount(<CareGlance child={child} rows={[]} now={now} />);

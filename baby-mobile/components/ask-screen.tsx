@@ -22,7 +22,7 @@ import { askStarters } from "../lib/ask-starters";
 import { profileToday, timingChild } from "../lib/timing";
 import { kindName, messageFor, type Citation, type Proposal } from "@/lib/models";
 import { babyLabel, canChangeBaby, isCaregiver } from "../lib/spaces";
-import { Button, Card, Copy, FilterChips, Grouped, Icon, Loading, Notice, PressTarget, Row, Screen, Section, fonts, radii, useColors, useToast } from "@/components/ui";
+import { Button, Card, Copy, FilterChips, Grouped, Icon, Loading, Notice, PressTarget, Row, Screen, Section, fonts, radii, sectionHeadingLimit, useColors, useToast } from "@/components/ui";
 import { HeaderIconButton, HeaderPill, HelpButton, TabActions, headerActions } from "./tab-stack";
 /** Where an older conversation from History searches; new chats always search everything. */
 const scopeLine = { all: "All your entries", library: "Saved only", journal: "Journal only", care: "Care logs only" } as const;
@@ -265,6 +265,9 @@ function AskChat({ back }: { back: boolean }) {
     locked = chat.resolving || busy || dictating,
     large = fontScale >= 1.5,
     // An answer that only couldn't tell has its own quiet Open Help, so it isn't pinned a second time.
+    // It's about her privacy, so on an empty chat it's in sight as the page opens, over the question box.
+    ageOffer = available && !needsHelp && !showHistory && !messages.length && !turn && needsSearchAgeChoice(b.state.bootstrap)
+      && <AskUpdateNotice age onReview={reviewAge} />,
     pinsHelp = needsHelp && large && (failed || !latestAnswer || !onlyCantTell(latestAnswer)),
     historyTitle = showHistory ? "Done" : "History",
     // History can't open over a held recording, but Done always closes it: a kept one can be offered while it's open.
@@ -293,8 +296,9 @@ function AskChat({ back }: { back: boolean }) {
       back={back}
       title={focused ? "Ask about this" : "Ask"}
       subtitle={focusedDay ? friendlyDate(focusedDay) : focused ? chat.focusedTitle ?? "Your selected saved entry"
-        // What Ask is for is said until she has asked something; then the chat starts at the top.
-        : showHistory || messages.length || turn ? undefined : "Ask anything. It can read what you’ve logged."}
+        // What Ask is for is said until she has asked something; then the chat starts at the top. In large text it would
+        // fill the screen, and the questions to try say it.
+        : showHistory || messages.length || turn || large ? undefined : "Ask anything. It can read what you’ve logged."}
       followEnd={!showHistory && (messages.length > 0 || !!turn || (busy && !chat.resolving)) && !held}
       footer={<View style={{ gap: 10 }}>
         {pinsHelp && <>
@@ -303,6 +307,7 @@ function AskChat({ back }: { back: boolean }) {
         </>}
         {!available && !urgentReply && !pinsHelp && <AiNotice service={b.state.bootstrap!.ai_available} consent={b.state.bootstrap!.profile.ai_consent} />}
         {available && !urgentReply && !pinsHelp && needsAskAcknowledgment(b.state.bootstrap) && <AskUpdateNotice onReview={() => void acknowledgeAsk(b).catch(() => undefined)} />}
+        {!large && ageOffer}
         {/* Capped at 1.5× so, at the largest text sizes, the switch stays one short row above the question box. */}
         {!!home && !showHistory && <View style={{ opacity: dictating ? 0.5 : 1 }}><FilterChips wrap disabled={dictating} maxFontSizeMultiplier={1.5} label="What Ask looks at" value={chat.onFocus ? "entry" : chat.context.record_id || focusedDay ? "" : "all"}
           onChange={(value) => chat.switchFocus(value === "entry" ? "entry" : "all")}
@@ -370,7 +375,8 @@ function AskChat({ back }: { back: boolean }) {
         onRename={chat.renameConversation} onDelete={chat.deleteConversation} />}
       {!showHistory && !messages.length && !turn && (
         <View style={{ gap: 12 }}>
-          <Copy kind="heading">{focused ? `Ask about ${focusName}.` : "Start with something on your mind."}</Copy>
+          {/* Capped, so the largest text doesn't break a word in two on a phone's width. */}
+          {(!!focused || !large) && <Copy kind="heading" limit={sectionHeadingLimit}>{focused ? `Ask about ${focusName}.` : "Start with something on your mind."}</Copy>}
           <Copy tone="muted">
             {focusedDay
               ? "Ask for a summary or find a detail. You will review any proposed changes."
@@ -430,8 +436,8 @@ function AskChat({ back }: { back: boolean }) {
         </Copy>
       )}
       {!urgentReply && <HealthNote />}
-      {/* Last on an empty chat's page, never pinned over it: nothing is under it to move once she's chosen. */}
-      {available && !needsHelp && !showHistory && !messages.length && !turn && needsSearchAgeChoice(b.state.bootstrap) && <AskUpdateNotice age onReview={reviewAge} />}
+      {/* In large text it's last on the page: pinned, it covered half of it. */}
+      {large && ageOffer}
     </Screen>
   );
 }

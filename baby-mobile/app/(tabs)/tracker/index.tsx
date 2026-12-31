@@ -19,7 +19,7 @@ import { Button, Copy, Empty, Grouped, Icon, Notice, PressTarget, QuietRow, Scre
 import { ComingUp, EventRow, UpcomingChildVisit } from "@/components/event-row";
 import { CareActions, HeaderIconButton, HeaderPill, TabActions, headerActions } from "@/components/tab-stack";
 import { ChildFilter } from "@/components/child-filter";
-import { SyncStatus } from "@/components/sync-status";
+import { SyncMark, SyncStatus } from "@/components/sync-status";
 import { DeleteQuestions } from "../../../components/record-menu";
 import { TrackerLogRow } from "../../../components/row-menu";
 import { useMinuteClock } from "@/components/care-glance";
@@ -171,8 +171,8 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
       {children.length > 1 && <ChildFilter only={scope ?? undefined} onChoose={pushed ? (child) => router.setParams({ child }) : undefined} />}
       {/* An Undo from Tracker's quick log the other phone changed first asks here, as it does on Today. */}
       <DeleteQuestions />
-      {/* The sync line's room is kept, tight over the views, so a log's "syncing" never moves the day below. */}
-      <SyncStatus reserve snug={{ above: "air", below: 22 }} />
+      {/* What needs her. The quiet sync line sits beside the day's logs, or last on the other views, so no empty line is kept here. */}
+      <SyncStatus only="alerts" />
       <Segmented label="Tracker view" value={view} onChange={setView} options={[{ label: "Day", value: "day" }, { label: "Calendar", value: "month" }, { label: "Stats", value: "stats" }]} />
       {view === "month" ? <>
         <TrackerMonth today={today} day={day} childId={scope} birthDate={child?.birth_date} onPick={pick} onOpen={(key) => { pick(key); setView("day"); }}>
@@ -180,7 +180,10 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
         </TrackerMonth>
         <ComingUp childId={scope} today={today} except={dayEvents} />
         <View>{reports}</View>
-      </> : view === "stats" ? <TrackerStats answer={stats} lately={lately} view={statsView} today={today} childId={scope} on={onNow.map((tracker) => tracker.id)} now={now} growth={logging} growthCare={growthCare} rows={recent.all} busiestRefresh={busiestRefresh} onDay={statsDay} /> : <>
+        <SyncStatus only="line" />
+      </> : view === "stats" ? <> <TrackerStats answer={stats} lately={lately} view={statsView} today={today} childId={scope} on={onNow.map((tracker) => tracker.id)} now={now} growth={logging} growthCare={growthCare} rows={recent.all} busiestRefresh={busiestRefresh} onDay={statsDay} />
+        <SyncStatus only="line" />
+      </> : <>
       <WeekStrip day={day} today={today} marked={marked} onPick={pick} />
       <View style={{ gap: 4 }}>
         {/* At the largest text its controls go under the day, rather than breaking the day mid-word beside them. */}
@@ -204,18 +207,22 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
       {!dockQuickLog && quickLog}
       {/* Before the birth these are the page's log buttons, so they come first. */}
       {!logging && more}
-      {timeline.length ? <View style={{ gap: 4 }}>
+      <View style={{ gap: 4 }}>
         {/* Wraps as a whole at the largest text, rather than breaking mid-word beside the toggle. One day's logs, so it isn't
           read as Care logs, the page of every day below (#909). */}
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
           <Copy kind="small" tone="muted">Logs for this day</Copy>
-          <OrderToggle newest={newest} onFlip={() => setNewest(!newest)} />
+          {/* A log's "syncing" shows here, in room that's always kept, so it never moves the day (UI-07). */}
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 12, minHeight: 44 }}>
+            <SyncMark />
+            {timeline.length > 0 && <OrderToggle newest={newest} onFlip={() => setNewest(!newest)} />}
+          </View>
         </View>
-        <Grouped separatorInset={0}>{timeline.map((entry) => "event_id" in entry
+        {timeline.length ? <Grouped separatorInset={0}>{timeline.map((entry) => "event_id" in entry
           ? <EventRow key={`${entry.event_id}:${entry.original_start}`} item={entry} day={day} />
           : logRow(entry)
-        )}</Grouped>
-      </View> : <Empty icon="calendar-outline" {...blank} />}
+        )}</Grouped> : <Empty icon="calendar-outline" {...blank} />}
+      </View>
       {/* The day's logs lead, so the newest is in sight above the docked buttons (#1164). These each open a form of their own,
         so the page never moves under a tap, and Today and Add have them at hand. */}
       {logging && more}

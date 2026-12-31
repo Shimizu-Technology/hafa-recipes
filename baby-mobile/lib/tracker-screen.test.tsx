@@ -48,7 +48,7 @@ const tabStack = vi.hoisted(() => ({ HeaderPill: "HeaderPill", HeaderIconButton:
 vi.mock("@/components/tab-stack", () => tabStack);
 vi.mock("../components/tab-stack", () => tabStack);
 vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter", everyBaby: "all" }));
-vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
+vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus", SyncMark: "SyncMark" }));
 vi.mock("../components/record-menu", () => ({ DeleteQuestions: "DeleteQuestions" }));
 vi.mock("@/components/care-glance", () => ({ useMinuteClock: () => now }));
 vi.mock("@/components/more-logs", () => ({ MoreLogs: (props: any) => { mock.more.push(props); return "more-logs"; } }));
@@ -107,14 +107,20 @@ describe("one baby at a time", () => {
     mock.baby.state.bootstrap.children = [{ id: "baby", name: "Mia", revision: 1, birth_date: "2026-10-25" }, { id: "sister", name: "Noa", revision: 1, birth_date: "2026-10-25" }];
     mock.baby.commit = vi.fn(async () => undefined);
   };
-  it("keeps the sync line's room above the day, so a log's \"syncing\" never moves it (UI-07)", async () => {
+  it("keeps no empty line over the day: the sync mark sits beside its logs, logged or not, and last on the other views (UI-07)", async () => {
     await mount();
-    const status = renderer!.root.findAll((n) => String(n.type) === "SyncStatus");
-    expect(status.map((n) => n.props.reserve)).toEqual([true]);
-    // Tight over the views, not a page gap away, and beside them on the page, where the whole line can be tapped.
-    expect(status[0].props.snug).toEqual({ above: "air", below: 22 });
-    const page = status[0].parent!.children.filter((n) => typeof n !== "string");
-    expect(String(page[page.indexOf(status[0]) + 1].type)).toBe("Segmented");
+    const named = (name: string) => renderer!.root.findAll((n) => String(n.type) === name);
+    // Only what needs her comes above the views.
+    expect(named("SyncStatus").map((n) => n.props)).toEqual([{ only: "alerts" }]);
+    expect(named("SyncMark")).toHaveLength(1);
+    for (const view of ["month", "stats"]) {
+      await act(async () => named("Segmented")[0].props.onChange(view));
+      expect(named("SyncMark")).toHaveLength(0);
+      const line = named("SyncStatus").find((n) => n.props.only === "line")!;
+      // Nothing is under it to move as it comes and goes.
+      const page = line.parent!.children;
+      expect(page[page.length - 1]).toBe(line);
+    }
   });
   it("uses the same baby for the timeline, totals, dots and logging when nothing is selected", async () => {
     two();
