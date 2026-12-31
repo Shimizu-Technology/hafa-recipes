@@ -596,13 +596,18 @@ async def add_plan_to_grocery(request: AddToGroceryRequest, db: AsyncSession = D
             actor_user_id=user.id, operation="add", request_hash=request_hash))
     from_plan = {"added_from_plan": True} if await supports_grocery_measure(db) else {}
     if request.skip is not None:
-        # The list groups by recipe id, so another copy of a recipe joins the group that's there.
-        groups = {recipe_name(title): recipe_id for title, recipe_id in (await db.execute(
-            select(GroceryItem.recipe_title, GroceryItem.recipe_id).where(GroceryItem.list_id == grocery_list.id, GroceryItem.archived.is_(False),
-                GroceryItem.recipe_id.is_not(None)).order_by(GroceryItem.created_at.desc(), GroceryItem.id))).all()}
+        # The list groups by recipe id, so another copy of a recipe joins the group still to buy. Never one this
+        # person can't open: a household list can hold someone else's private recipe.
+        waiting = [(recipe_name(title), str(recipe_id)) for title, recipe_id in (await db.execute(
+            select(GroceryItem.recipe_title, GroceryItem.recipe_id).join(Recipe, Recipe.id == GroceryItem.recipe_id).where(
+                GroceryItem.list_id == grocery_list.id, GroceryItem.archived.is_(False), GroceryItem.checked.is_(False),
+                *accessible_recipe_conditions(user.id)).order_by(GroceryItem.created_at, GroceryItem.id))).all()]
+        listed, groups = {recipe_id for _, recipe_id in waiting}, {}
+        for name, recipe_id in waiting:
+            groups.setdefault(name, recipe_id)
         for item in rows:
-            if item["recipe_id"]:
-                item["recipe_id"] = str(groups.setdefault(recipe_name(item["recipe_title"]), item["recipe_id"]))
+            if item["recipe_id"] and str(item["recipe_id"]) not in listed:
+                item["recipe_id"] = groups.setdefault(recipe_name(item["recipe_title"]), str(item["recipe_id"]))
     for item in rows:
         db.add(GroceryItem(user_id=user.id, list_id=grocery_list.id, checked=False, added_by_name=user.display_name,
             **from_plan, **{key: UUID(value) if key == "recipe_id" and value else value for key, value in item.items() if key != "unscaled"}))

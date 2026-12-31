@@ -343,6 +343,44 @@ async def test_each_app_version_adds_what_its_own_review_shows(isolated_plan_db)
         assert (await listed("rice"))[0] == [] and len((await listed("eggs"))[0]) == 1
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("owner", "public", "ticked", "joins"),
+    [
+        ("cook", False, False, True),
+        ("housemate", True, False, True),
+        # A household list can hold someone else's private recipe, which this person can't open.
+        ("housemate", False, False, False),
+        # Nothing joins a group that's already in the cart.
+        ("cook", False, True, False),
+    ],
+)
+async def test_a_copy_joins_only_a_group_this_person_can_open_and_still_has_to_buy(
+    isolated_plan_db, owner, public, ticked, joins
+):
+    _, sessions = isolated_plan_db
+    recipe, list_id, _ = await seed(sessions)
+    async with sessions() as db:
+        listed = Recipe(
+            user_id=owner,
+            source_url="manual:copy",
+            source_type="manual",
+            is_public=public,
+            extracted={"title": "Rice", "servings": 4},
+        )
+        db.add(listed)
+        await db.flush()
+        eggs = dict(name="Eggs", recipe_id=listed.id, recipe_title="Rice", user_id=owner)
+        db.add(GroceryItem(**eggs, list_id=list_id, checked=ticked))
+        await db.commit()
+        await add_entry(db, recipe)
+        request = await review_request(db, user())
+        request.skip = []
+        await plans.add_plan_to_grocery(request, db, user())
+        added = (await db.scalars(select(GroceryItem).where(GroceryItem.name == "Rice"))).one()
+        assert added.recipe_id == (listed.id if joins else recipe)
+
+
 async def add_entry(db, recipe, actor="cook"):
     return await plans.add_meal(
         plans.MealPlanEntryCreate(

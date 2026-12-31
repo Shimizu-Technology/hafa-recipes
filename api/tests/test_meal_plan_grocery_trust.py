@@ -610,6 +610,11 @@ def test_one_recipe_with_two_names_or_two_copies_counts_once():
     assert _again([mine, original], [original])
     (row,) = list_rows([mine, original])
     assert (row["recipe_title"], row["quantity"], row["notes"]) == ("Red Rice", "2", None)
+    # Added before their copy was renamed: this one row has their id and the original's name.
+    renamed = _item("1", "Garlic Rice", "r1")
+    assert not _again([mine], [renamed, original])
+    assert _again([mine], [renamed]) and _again([mine], [original])
+    assert _again([mine, original], [renamed, original])
     # The marks between shares, inside a name.
     dotted = [_item("1", "Pork · Rice"), _item("1", "Beans for\nSoup")]
     assert _again(dotted, dotted[:1]) and _again(dotted, dotted[1:])

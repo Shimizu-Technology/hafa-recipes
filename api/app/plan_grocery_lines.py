@@ -252,11 +252,19 @@ def recipe_name(title):
     return _title(title).casefold()
 
 
-def _recipes(line, items):
-    """The recipes a line is for: (ids, names, amounts). One recipe can have two copies or two names."""
+def _recipes(line, items, waiting=()):
+    """The recipes a line is for: (ids, names, amounts). One recipe can have two copies or two names.
+
+    Rows waiting on the list link copies too: a row added before a recipe was renamed has its id and another's
+    name, and it must be counted once.
+    """
     recipes = []
-    for item in (items[i] for i in line["items"]):
-        found = ({str(item["recipe_id"])}, {recipe_name(item["recipe_title"])}, [item["quantity"]])
+    asked = [
+        (item["recipe_id"], item["recipe_title"], [item["quantity"]])
+        for item in (items[i] for i in line["items"])
+    ]
+    for recipe_id, title, amounts in [*asked, *((row.recipe_id, row.recipe_title, []) for row in waiting)]:
+        found = ({str(recipe_id)}, {recipe_name(title)}, amounts)
         apart = []
         for recipe in recipes:
             if recipe[0] & found[0] or recipe[1] & found[1]:
@@ -414,7 +422,8 @@ def lines_on_list(lines, items, grocery_items):
                         ],
                         [amount for title in titles for amount in shared.get((*key, title), [])],
                     )
-                    for ids, titles, amounts in _recipes(line, items)
+                    for ids, titles, amounts in _recipes(line, items, own.get(key, []))
+                    if amounts
                 ),
             }
         )
