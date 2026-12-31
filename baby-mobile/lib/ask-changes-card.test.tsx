@@ -189,7 +189,7 @@ it("asks before a second dose this soon, and saves nothing in the card until she
   scope.answer = "Don’t log";
   await show([dose]);
   await press("Save");
-  expect(scope.alerts).toEqual(["Logged 10 min ago."]);
+  expect(scope.alerts).toEqual(["Logged 10\u00A0min ago."]);
   expect(state.outbox).toEqual([]);
   scope.answer = "Log another dose";
   await press("Save");

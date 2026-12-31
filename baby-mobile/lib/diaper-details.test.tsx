@@ -543,7 +543,7 @@ it("asks before a second dose from the editor too, where Ask's Edit and a medici
   await open({ draft: "ask:1", kind: "medicine" });
   const save = () => act(async () => { await footer().props.onPress(); await scope.account.drain(); });
   await save();
-  expect(scope.alert.mock.calls[0].slice(0, 2)).toEqual(["Logged 20 min ago.", "Log another dose of Tylenol?"]);
+  expect(scope.alert.mock.calls[0].slice(0, 2)).toEqual(["Logged 20\u00A0min ago.", "Log another dose of Tylenol?"]);
   expect(saves()).toHaveLength(0);
   expect(scope.back).not.toHaveBeenCalled();
   answer = "Log another dose";
