@@ -41,6 +41,7 @@ import AddToCollectionModal from '@/components/AddToCollectionModal';
 import { RecipeOrganizer } from '@/components/RecipeOrganizer';
 import { RecipeHero } from '@/components/RecipeHero';
 import { RecipeDetailFrame, RecipeDetailScroll } from '@/components/RecipeDetailChrome';
+import { RecipeCookBar } from '@/components/RecipeCookBar';
 import { AskHafaPill } from '@/components/AssistantFloatingButton';
 import { ASK_PILL_HEIGHT, OVERLAY_GAP } from '@/lib/bottomOverlay';
 import { RecipeDetailPreview } from '@/components/RecipeDetailPreview';
@@ -205,7 +206,7 @@ function RecipeDetailScreenContent() {
   const isAdmin = (user?.publicMetadata as any)?.role === 'admin';
   
   // Save/bookmark functionality
-  const { data: savedStatus } = useIsRecipeSaved(id, isLoaded && !!userId);
+  const { data: savedStatus, isLoading: isSavedStatusLoading } = useIsRecipeSaved(id, isLoaded && !!userId);
   const saveMutation = useSaveRecipe();
   const unsaveMutation = useUnsaveRecipe();
   const isSaved = savedStatus?.is_saved ?? false;
@@ -653,10 +654,14 @@ function RecipeDetailScreenContent() {
             { icon: 'ellipsis-horizontal', accessibilityLabel: 'More recipe options', onPress: handleMoreOptions },
           ]}
           // Room below the last section so the Ask pill never covers it.
-          contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + spacing.lg + (ASK_PILL_HEIGHT + OVERLAY_GAP) }]}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: spacing.lg + (ASK_PILL_HEIGHT + OVERLAY_GAP) }]}
           floating={(collapsed) => <AskHafaPill label="Ask about this" collapsed={collapsed}
             accessibilityHint="Opens chat about this recipe, or about all your recipes"
             onPress={() => requireRecipeAccount('chat', () => setShowChatModal(true))} />}
+          dock={<RecipeCookBar
+            primary={canShowRecipePrimaryAction(isOwner, cookPresentation.canCook)
+              ? { title: cookPresentation.canCook ? 'Start cooking' : 'Add instructions', onPress: handleCook } : undefined}
+            save={isOwner ? undefined : { saved: isSaved, busy: isSavePending || isSavedStatusLoading, onPress: handleSaveToggle }} />}
           hero={<RecipeHero
             key={recipe.id}
             photoOnly
@@ -714,8 +719,6 @@ function RecipeDetailScreenContent() {
                 </RNView>
               ))}
             </RNView>}
-            {canShowRecipePrimaryAction(isOwner, cookPresentation.canCook) && <Button title={cookPresentation.canCook ? 'Start cooking' : 'Add instructions'}
-              style={styles.startCooking} onPress={handleCook} />}
             <RNView style={styles.recipeActions}>
               <RecipeDetailAction icon="calendar-outline" title="Plan" onPress={() => requireRecipeAccount('plan', () => router.push(appRoutes.plannerRecipe(id, hasKnownServings ? currentServings : undefined)))} />
               <RecipeDetailAction icon="cart-outline" title="Groceries" onPress={handleAddToGrocery} />
@@ -1028,9 +1031,6 @@ function RecipeDetailScreenContent() {
                 accessory={<Ionicons name="open-outline" size={18} color={colors.textMuted} />} />
             )}
 
-            {!isOwner && <RecipeDetailRow icon={isSaved ? 'bookmark' : 'bookmark-outline'} title={isSaved ? 'Saved' : 'Save'}
-              onPress={handleSaveToggle} accessibilityLabel={isSaved ? 'Remove recipe from saved' : 'Save recipe'}
-              accessibilityState={{ selected: isSaved, disabled: isSavePending }} disabled={isSavePending} />}
             {!userId && <>
               <RecipeDetailRow icon="calendar-outline" title="Plan" accessibilityLabel="Plan recipe"
                 onPress={() => requireRecipeAccount('plan', () => router.push(appRoutes.plannerRecipe(id, hasKnownServings ? currentServings : undefined)))} />
@@ -1261,7 +1261,6 @@ const styles = StyleSheet.create({
   fact: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10, borderWidth: 1 },
   factText: { fontSize: 14, lineHeight: 19 },
   factValue: { fontWeight: '600' },
-  startCooking: { minHeight: 52, alignSelf: 'stretch', marginBottom: 8 },
   recipeActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   servingsStepper: { flexDirection: 'row', alignItems: 'center', borderRadius: 12, paddingHorizontal: 4, marginTop: 8 },
   servingsLabel: { flex: 1, textAlign: 'center', fontSize: 17, lineHeight: 22, fontWeight: '600' },

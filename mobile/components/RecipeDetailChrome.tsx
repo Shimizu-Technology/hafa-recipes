@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StatusBar, StyleSheet, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useIsFocused } from 'expo-router/react-navigation';
@@ -19,12 +19,16 @@ import Animated, {
 import { Text, useColors } from '@/components/Themed';
 import { layout, type ThemeColors } from '@/constants/Colors';
 import { useKeyboardVisible } from '@/components/chrome/HafaTabBar';
+import { ASK_PILL_HEIGHT, reportScreenDock } from '@/lib/bottomOverlay';
 
 export type RecipeHeaderAction = {
   icon: keyof typeof Ionicons.glyphMap;
   accessibilityLabel: string;
   onPress: () => void;
 };
+
+/** Between the Ask pill and what is under it. */
+const PILL_GAP = 16;
 
 /** Bar height below the status bar; 36pt circles sit centred with room to breathe. */
 export const RECIPE_HEADER_BAR = 52;
@@ -136,7 +140,7 @@ export function RecipeDetailFrame({ children }: { children: ReactNode }) {
  * Scroll container for recipe detail. With a hero the photo runs full-bleed under the bar;
  * without one (missing or failed photo) content starts below an opaque bar.
  */
-export function RecipeDetailScroll({ title, hero, expectHero, actions, children, contentContainerStyle, floating }: {
+export function RecipeDetailScroll({ title, hero, expectHero, actions, children, contentContainerStyle, floating, dock }: {
   title: string;
   hero: ReactNode;
   /** Whether a photo is expected, so the first frame doesn't flash an opaque bar. */
@@ -146,12 +150,25 @@ export function RecipeDetailScroll({ title, hero, expectHero, actions, children,
   contentContainerStyle?: StyleProp<ViewStyle>;
   /** Bottom-right floating action (the Ask pill); folds while scrolling down, hidden with the keyboard. */
   floating?: (collapsed: boolean) => ReactNode;
+  /** A bar pinned under the scroll; it leaves while the keyboard is up. */
+  dock?: ReactNode;
 }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const keyboardVisible = useKeyboardVisible();
   const [collapsed, setCollapsed] = useState(false);
+  // Unknown until the bar is measured, so the pill never starts out on top of it.
+  const [dockHeight, setDockHeight] = useState<number | null>(dock ? null : 0);
+  const pillBottom = (dockHeight || insets.bottom) + PILL_GAP;
+  const focused = useIsFocused();
+  const [owner] = useState(() => ({}));
+  const screenBottom = floating ? pillBottom + ASK_PILL_HEIGHT : dockHeight ?? 0;
+  useEffect(() => {
+    if (!focused) return undefined;
+    reportScreenDock(owner, screenBottom, 'window');
+    return () => reportScreenDock(owner, 0);
+  }, [focused, owner, screenBottom]);
   const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState(0);
   const headerHeight = Math.max(insets.top + RECIPE_HEADER_BAR, measuredHeaderHeight);
   const [heroHeight, setHeroHeight] = useState(expectHero ? Math.round(width * 0.75) : 0);
@@ -181,6 +198,7 @@ export function RecipeDetailScroll({ title, hero, expectHero, actions, children,
       {/* First in reading order so VoiceOver reaches Back before the recipe; zIndex keeps it above the scroll. */}
       <RecipeDetailHeader title={title} actions={actions} solid={solid} titleShown={titleShown} onHeightChange={setMeasuredHeaderHeight} />
       <Animated.ScrollView
+        style={styles.scroll}
         onScroll={onScroll}
         scrollEventThrottle={16}
         showsVerticalScrollIndicator={false}
@@ -194,15 +212,17 @@ export function RecipeDetailScroll({ title, hero, expectHero, actions, children,
         </Animated.View>
         {children}
       </Animated.ScrollView>
-      {floating && !keyboardVisible && <View pointerEvents="box-none" style={[styles.floating, { bottom: insets.bottom + 16 }]}>
+      {floating && !keyboardVisible && dockHeight !== null && <View pointerEvents="box-none" style={[styles.floating, { bottom: pillBottom }]}>
         {floating(collapsed)}
       </View>}
+      {!keyboardVisible && <View onLayout={(event) => setDockHeight(Math.round(event.nativeEvent.layout.height))}>{dock}</View>}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  scroll: { flex: 1 },
   header: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 1, elevation: 3 },
   floating: { position: 'absolute', right: layout.margin, zIndex: 1 },
   hairline: { position: 'absolute', left: 0, right: 0, bottom: 0, height: StyleSheet.hairlineWidth },
