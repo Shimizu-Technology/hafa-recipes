@@ -7,7 +7,7 @@ vi.mock('@/components/RecipeBrowseHeader', () => ({ RecipeBrowseHeader: ({ actio
 import React from 'react';
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Collection, RecipeListItem } from '@/types/recipe';
 
@@ -34,7 +34,7 @@ vi.mock('react-native', () => ({
 vi.mock('expo-linear-gradient', () => ({ LinearGradient: 'LinearGradient' }));
 vi.mock('expo-router', () => ({
   useFocusEffect: vi.fn(),
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push: library.push }),
   Stack: { Screen: (props: any) => React.createElement('StackScreen', props, props.options?.headerRight?.()) },
 }));
 vi.mock('react-native-safe-area-context', () => ({
@@ -67,6 +67,7 @@ vi.mock('@/components/Animated', () => ({
 }));
 const library = vi.hoisted(() => ({
   offline: { ids: new Set<string>(), failed: false, disconnected: false },
+  error: null as unknown, push: vi.fn(),
   filters: {} as Record<string, unknown>,
   search: [] as RecipeListItem[],
   cached: [] as RecipeListItem[],
@@ -89,7 +90,7 @@ const library = vi.hoisted(() => ({
   refetchRecipes: vi.fn(), refetchSaved: vi.fn(),
 }));
 vi.mock('@/hooks/useRecipes', () => ({
-  useRecipes: (sourceType?: string) => ({ recipes: library.own, total: sourceType ? 10 : library.ownTotal, fetchNextPage: library.moreOwn, hasNextPage: library.hasMoreOwn, isFetchingNextPage: library.fetchingOwn, refetch: library.refetchRecipes, isLoading: library.loading }),
+  useRecipes: (sourceType?: string) => ({ error: library.error, isError: Boolean(library.error), recipes: library.own, total: sourceType ? 10 : library.ownTotal, fetchNextPage: library.moreOwn, hasNextPage: library.hasMoreOwn, isFetchingNextPage: library.fetchingOwn, refetch: library.refetchRecipes, isLoading: library.loading }),
   useSavedRecipes: () => ({ recipes: library.cached, total: library.savedTotal ?? library.cached.length, fetchNextPage: library.moreSaved, hasNextPage: library.hasMoreSaved, isFetchingNextPage: library.fetchingSaved, refetch: library.refetchSaved }),
   useSearchRecipes: (filters: Record<string, unknown>) => {
     library.filters = filters;
@@ -230,38 +231,85 @@ describe.each([
 });
 
 describe('Library without a connection', () => {
-  const card = async (item: RecipeListItem) => {
-    const screen = createRoot({ textComponentTypes: ['Text'] });
-    const row = createRoot({ textComponentTypes: ['Text'] });
-    await act(async () => screen.render(React.createElement(HistoryScreen)));
-    const list = screen.container.queryAll(instance => instance.type === 'FlatList')[0];
-    await act(async () => row.render(list.props.renderItem({ item, index: 0 })));
-    return { label: row.container.queryAll(instance => instance.type === 'ScalePressable')[0].props.accessibilityLabel as string,
-      words: JSON.stringify(row.container.toJSON()),
-      menu: screen.container.queryAll(instance => instance.type === 'button').map(instance => instance.props.accessibilityLabel) };
+  const kept = { ...recipe('ready'), id: 'kept', total_time: '35 min' };
+  const other = { ...recipe('ready'), id: 'other', total_time: '35 min' };
+  const open = async (check: (screen: ReturnType<typeof createRoot>, card: (item: RecipeListItem) => Promise<{ label: string; footer: string }>) => Promise<void>) => {
+    const roots = [createRoot({ textComponentTypes: ['Text'] })];
+    try {
+      await act(async () => roots[0].render(React.createElement(HistoryScreen)));
+      await check(roots[0], async (item) => {
+        const row = createRoot({ textComponentTypes: ['Text'] });
+        roots.push(row);
+        const list = roots[0].container.queryAll(node => node.type === 'FlatList')[0];
+        await act(async () => row.render(list.props.renderItem({ item, index: 0 })));
+        // What is drawn on the card, apart from what VoiceOver says.
+        const texts = row.container.queryAll(node => node.type === 'Text').map(node => [node.props.children].flat().join(''));
+        return { label: row.container.queryAll(node => node.type === 'ScalePressable')[0].props.accessibilityLabel, footer: texts.filter(text => text !== item.title).join('|') };
+      });
+    } finally { for (const root of roots) await act(async () => root.unmount()); }
   };
-  it('marks the recipes that still open, and only while it matters', async () => {
-    const kept = { ...recipe('ready'), id: 'kept', total_time: '35 min' };
-    const other = { ...recipe('ready'), id: 'other', total_time: '35 min' };
-    library.cached = [kept, other];
-    library.offline = { ids: new Set(['kept']), failed: false, disconnected: false };
-    const online = await card(kept);
-    expect(online.words).toContain('35 min');
-    // Where it came from is spoken and on the recipe page, not under every card.
-    expect(online.words).not.toContain('Website"');
-    expect(online.label).not.toContain('Opens offline');
-    expect(online.menu).toContain('Offline recipes · 1');
+  const menu = (screen: ReturnType<typeof createRoot>) => screen.container.queryAll(node => node.type === 'button');
+  const status = (screen: ReturnType<typeof createRoot>) => screen.container.queryAll(node => node.type === 'LibraryStatus')[0].props.offline;
+  beforeEach(() => { library.cached = [kept, other]; library.offline = { ids: new Set(['kept']), failed: false, disconnected: false }; library.error = null; library.push.mockReset(); });
+  afterEach(() => { library.error = null; library.offline = { ids: new Set(), failed: false, disconnected: false }; });
 
+  it('marks the recipes that still open, and only while it matters', async () => {
+    await open(async (screen, card) => {
+      // Where it came from is spoken and on the recipe page, not under every card.
+      expect(await card(kept)).toMatchObject({ footer: '35 min' });
+      expect((await card(kept)).label).not.toContain('Opens offline');
+      const item = menu(screen).find(node => node.props.accessibilityLabel === 'Offline recipes · 1')!;
+      await act(async () => item.props.onPress());
+      expect(library.push).toHaveBeenCalledWith('/offline-recipes');
+    });
     library.offline.disconnected = true;
-    expect((await card(kept)).words).toContain('Opens offline');
-    expect((await card(kept)).label).toMatch(/Opens offline$/);
-    expect((await card(other)).words).not.toContain('Opens offline');
+    await open(async (_, card) => {
+      expect(await card(kept)).toMatchObject({ footer: 'Opens offline', label: expect.stringMatching(/Opens offline$/) });
+      expect(await card(other)).toMatchObject({ footer: '35 min' });
+    });
   });
-  it('offers to look for recipes to check while pages are still on the server', async () => {
-    library.cached = [recipe('ready')];
-    expect((await card(library.cached[0])).menu).toContain('Find recipes that need a check');
-    library.hasMoreOwn = false; library.hasMoreSaved = false;
-    expect((await card(library.cached[0])).menu).not.toContain('Find recipes that need a check');
+
+  it('counts a server it cannot reach as no connection, but never a refused sign-in', async () => {
+    library.error = { response: { status: 503 } };
+    await open(async (screen, card) => {
+      expect(status(screen).disconnected).toBe(true);
+      expect((await card(kept)).footer).toBe('Opens offline');
+      const empty = createRoot({ textComponentTypes: ['Text'] });
+      const list = screen.container.queryAll(node => node.type === 'FlatList')[0];
+      await act(async () => empty.render(React.createElement(list.props.ListEmptyComponent)));
+      const button = empty.container.queryAll(node => node.type === 'TouchableOpacity').at(-1)!;
+      await act(async () => button.props.onPress());
+      expect(library.push).toHaveBeenCalledWith('/offline-recipes');
+      await act(async () => empty.unmount());
+    });
+    for (const code of [401, 403]) {
+      library.error = { response: { status: code } };
+      await open(async (screen, card) => {
+        expect(status(screen).disconnected).toBe(false);
+        expect((await card(kept)).footer).toBe('35 min');
+      });
+    }
+  });
+
+  it('offers to look for recipes to check only while pages are on a server it can reach', async () => {
+    const find = (screen: ReturnType<typeof createRoot>) => menu(screen).find(node => node.props.accessibilityLabel === 'Find recipes that need a check');
+    await open(async (screen) => {
+      await act(async () => find(screen)!.props.onPress());
+      expect(screen.container.queryAll(node => node.type === 'LibraryStatus')[0].props.checking).toBe(true);
+    });
+    library.offline.disconnected = true;
+    await open(async (screen) => expect(find(screen)).toBeUndefined());
+    library.offline.disconnected = false; library.error = { response: { status: 503 } };
+    await open(async (screen) => expect(find(screen)).toBeUndefined());
+    library.error = null; library.hasMoreOwn = false; library.hasMoreSaved = false;
+    await open(async (screen) => expect(find(screen)).toBeUndefined());
+  });
+
+  it('opens the ingredient search from the row above the search field', async () => {
+    await open(async (screen) => {
+      await act(async () => screen.container.queryAll(node => node.type === 'StatusChip' && node.props.label === 'What can I make?')[0].props.onPress());
+      expect(library.push).toHaveBeenCalledWith('/ingredient-search');
+    });
   });
 });
 
