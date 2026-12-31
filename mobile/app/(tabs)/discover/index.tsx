@@ -103,7 +103,7 @@ export function SaveButton({
       disabled={isPending}
       hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
       accessibilityRole="button"
-      accessibilityLabel={isSaved ? `Remove ${title} from saved` : `Save ${title}`}
+      accessibilityLabel={isSaved ? `Remove ${title.trim() || 'untitled recipe'} from saved` : `Save ${title.trim() || 'untitled recipe'}`}
       accessibilityState={{ selected: isSaved, disabled: isPending }}
     >
       <RNView>

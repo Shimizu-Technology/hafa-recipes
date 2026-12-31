@@ -306,7 +306,7 @@ export default function RecipePickerModal({
           <RNView style={styles.tabRow} accessibilityRole="radiogroup">
             {([['all', 'All library'], ['mine', 'Mine'], ['saved', 'Saved'], ['discover', 'Discover']] as const).map(([scope, label]) => (
               <Chip key={scope} label={label} selected={activeTab === scope}
-                accessibilityRole="radio" accessibilityLabel={scope === 'mine' ? 'My recipes' : `${label} recipes`}
+                accessibilityRole="radio" accessibilityLabel={scope === 'mine' ? 'Mine, my recipes' : `${label} recipes`}
                 onPress={() => setActiveTab(scope)} />
             ))}
           </RNView>

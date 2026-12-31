@@ -605,7 +605,7 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
 
       <RecipeBrowseHeader library actions={[
         { title: isGrid ? 'Switch to list view' : 'Switch to grid view', onPress: toggleViewMode },
-        { title: 'Select recipes', onPress: () => enterSelectionMode() },
+        ...(isSignedIn ? [{ title: 'Select recipes', onPress: () => enterSelectionMode() }] : []),
         ...(isSignedIn && canLookForChecks ? [{ title: 'Find recipes that need a check', onPress: () => { setSegment('recipes'); setNeedsCheckOnly(true); setDisplayCount(ITEMS_PER_PAGE); } }] : []),
         ...(isSignedIn && offline.ids.size > 0 ? [{ title: `Offline recipes · ${offline.ids.size}`, onPress: () => router.push('/offline-recipes') }] : []),
       ]} />

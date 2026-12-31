@@ -609,6 +609,7 @@ describe('Library collection recovery', () => {
       // What the app does, and nothing to search or filter until there are recipes of theirs.
       expect(list.queryAll(n => n.type === 'SignInBanner')[0].props.detail).toContain('turns cooking videos');
       expect(library_.container.queryAll(n => n.type === 'SearchRow')).toHaveLength(0);
+      expect(library_.container.queryAll(n => n.props.accessibilityLabel === 'Select recipes')).toHaveLength(0);
       const scroll = collections.container.queryAll(n => n.type === 'ScrollView')[0];
       expect(scroll.props.contentInsetAdjustmentBehavior).toBe('automatic');
       expect(scroll.queryAll(n => n.type === 'SignInBanner')).toHaveLength(1);
