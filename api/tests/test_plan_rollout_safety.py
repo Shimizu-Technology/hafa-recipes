@@ -236,12 +236,10 @@ async def test_each_app_version_adds_what_its_own_review_shows(isolated_plan_db)
         old = dict(name="Eggs", quantity="2", list_id=list_id, user_id="cook", recipe_id=rice)
         db.add_all([GroceryItem(**old, checked=True), GroceryItem(**old, checked=False)])
         await db.commit()
-        for recipe, title in ((rice, "Rice"), (rice, "Rice"), (soup.id, "Soup")):
-            db.add(
-                MealPlanEntry(
-                    user_id="cook", date=DAY, meal_type="dinner", recipe_id=recipe, recipe_title=title
-                )
-            )
+        # A day's meals are read by id.
+        for n, (recipe, title) in enumerate(((rice, "Rice"), (rice, "Rice"), (soup.id, "Soup"))):
+            meal = dict(date=DAY, meal_type="dinner", recipe_id=recipe, recipe_title=title)
+            db.add(MealPlanEntry(id=UUID(int=n + 1), user_id="cook", **meal))
         await db.commit()
         soup = soup.id
     app = FastAPI()
