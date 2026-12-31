@@ -1,4 +1,4 @@
-import { View } from "react-native";
+import { useWindowDimensions, View } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { noticeTitle, waitingToSend, recoverySummary, heldUpgradeNotice } from "../lib/outbox";
@@ -9,12 +9,15 @@ const lineHeight = 44;
  * `reserve` keeps the quiet line's room while there's nothing to say, for a screen whose controls sit under it: the tap
  * that queues a change, and the sync that sends it, never move them.
  * `snug` takes that much of the page's own space off above and below the line, which has air of its own, so its kept
- * room isn't a blank band. What needs her keeps the page's full spacing.
+ * room isn't a blank band. What needs her keeps the page's full spacing. Give it to a direct child of the page: outside
+ * a smaller wrapper's edge, taps don't land. "air", for a line right under the header, takes off only the room its words
+ * leave, so they keep the header's own gap at every text size (UI-08).
  * `only` splits it in two for a screen whose quiet line goes under its controls: "alerts" is what needs her (sign-in,
  * a failed change, a notice, unfinished drafts), kept where she'll see it; "line" is the quiet line on its own.
  */
-export function SyncStatus({ reserve = false, snug, only }: { reserve?: boolean; snug?: { above?: number; below?: number }; only?: "alerts" | "line" }) {
-  const b = useBaby(), c = useColors(), slot = { minHeight: lineHeight, justifyContent: "center", marginTop: -(snug?.above ?? 0), marginBottom: -(snug?.below ?? 0) } as const;
+export function SyncStatus({ reserve = false, snug, only }: { reserve?: boolean; snug?: { above?: number | "air"; below?: number }; only?: "alerts" | "line" }) {
+  const b = useBaby(), c = useColors(), { fontScale } = useWindowDimensions(), above = snug?.above === "air" ? Math.max(0, (lineHeight - 19 * fontScale) / 2) : snug?.above ?? 0,
+    slot = { minHeight: lineHeight, justifyContent: "center", marginTop: -above, marginBottom: -(snug?.below ?? 0) } as const;
   const alert = only === "line" ? null : syncAlert(b, c.muted);
   if (alert) return alert;
   // An alert is up, said elsewhere on the page: the line has nothing to add.

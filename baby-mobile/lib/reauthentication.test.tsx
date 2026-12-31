@@ -37,6 +37,7 @@ vi.mock("./config", () => ({
 vi.mock("expo-image", () => ({ Image: {} }));
 vi.mock("./photo-cache", () => ({ clearPhotoCaches: mobile.clearPhotos, revokePhotoAccess: mobile.revokePhotos }));
 vi.mock("react-native", () => ({
+  useWindowDimensions: () => ({ fontScale: 1 }),
   Platform: { OS: "ios" }, AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
   Alert: {}, ScrollView: "ScrollView", View: "View",
 }));

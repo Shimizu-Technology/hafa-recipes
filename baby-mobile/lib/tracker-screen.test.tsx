@@ -111,9 +111,10 @@ describe("one baby at a time", () => {
     await mount();
     const status = renderer!.root.findAll((n) => String(n.type) === "SyncStatus");
     expect(status.map((n) => n.props.reserve)).toEqual([true]);
-    // Tight over the views, not a page gap away.
-    expect(status[0].parent!.props.style).toEqual({ gap: 4 });
-    expect(status[0].parent!.findAll((n) => String(n.type) === "Segmented")).toHaveLength(1);
+    // Tight over the views, not a page gap away, and beside them on the page, where the whole line can be tapped.
+    expect(status[0].props.snug).toEqual({ above: "air", below: 22 });
+    const page = status[0].parent!.children.filter((n) => typeof n !== "string");
+    expect(String(page[page.indexOf(status[0]) + 1].type)).toBe("Segmented");
   });
   it("uses the same baby for the timeline, totals, dots and logging when nothing is selected", async () => {
     two();
