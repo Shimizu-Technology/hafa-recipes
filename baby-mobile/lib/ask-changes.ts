@@ -3,7 +3,6 @@ import type { useBaby } from "./context";
 import { reduceFeed, retimedActions, runningFeed } from "./feed-reducer";
 import { prepareFeed } from "./feed-timing";
 import { doctorLine } from "./doctor-line";
-import { feverCall } from "./fever-call";
 import { repeatsBody } from "./journal-title";
 import { kindName, type AskChange, type AskChangeFields, type AskChangeKept, type BabyRecord, type DeviceState, type EditorDraft, type Mutation, type RecordData, type RecordWrite } from "./models";
 import { mutationRecordIds } from "./mutation-chain";
@@ -350,8 +349,7 @@ export function callFor(state: DeviceState, changes: readonly AskChange[]) {
   return {
     spitUp: saved.some(({ row, change }) => row.kind === "spit_up" && spitUpCall(row, rows) &&
       !(change.was && spitUpCall({ ...row, ...change.was, data: { ...row.data, ...change.was.data } }, rows) && !change.now?.data.blood && !change.now?.data.bile)),
-    fever: saved.find(({ row }) => row.kind === "temperature" && feverCall(row.data, state.bootstrap?.children.find((child) => child.id === row.child_id)?.birth_date,
-      new Date(row.occurred_at), state.bootstrap?.profile.timezone))?.row.child_id ?? null,
+    fever: saved.find(({ row }) => doctorLine(row, state.bootstrap) === "fever")?.row.child_id ?? null,
     // Each baby it was saved for, by child id. One saved with no baby on it (null) still has the line, with Help in place of a doctor.
     stool: [...new Set(saved.flatMap(({ row }) => doctorLine(row, state.bootstrap) === "stool" ? [row.child_id ?? null] : []))],
   };

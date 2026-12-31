@@ -87,8 +87,9 @@ export default function Today() {
     todayWindow = dayRange(todayKey, timezone),
     spitUpCare = useTodayCare({ kinds: ["spit_up"], child: child?.id ?? null, skip: !showCare,
       occurred_from: todayWindow.from, occurred_to: todayWindow.to }),
-    doctor = useDoctorLines(todayKey, !showCare),
-    careError = latestCare.error || medicineCare.error || (showCare && (spitUpCare.error || doctor.care.error)),
+    // Whichever baby it's about, or none, so a page with nothing logged of its own shows it too.
+    doctor = useDoctorLines(todayKey, expecting),
+    careError = latestCare.error || medicineCare.error || (showCare && spitUpCare.error) || doctor.care.error,
     summary = useCareSummary(child?.id ?? null, todayKey, todayKey, { poll: true });
   const sleepEntry = glance.openSleep ?? glance.lastSleep,
     sleepTitle = glance.openSleeps.length > 1 ? `${glance.openSleeps.length} sleeps running` : glance.openSleep ? "Sleeping now" : glance.lastSleep ? "Awake" : "Sleep",
@@ -221,10 +222,13 @@ export default function Today() {
   // A diaper or reading that needs the doctor leads the page too, for both parents: there it never moves what she's
   // reading or tapping, and says so if she's further down. With the log on the page itself, it goes right under the log.
   const doctorCard = doctor.entries.length > 0 && <TodayDoctorLines entries={doctor.entries} now={now} />;
+  // One wrapper whether or not there's a card, so one coming or going never redraws what just saved from scratch: her
+  // half-typed note, an open time picker and Undo stay as they are.
+  const leading = (status: ReactNode) => (status || doctorCard) && <View style={{ gap: 12 }}>{status}{doctorCard}</View>;
   const screen = (footer?: ReactNode, quickStatus?: ReactNode, quickContent?: ReactNode, arrivals?: number) => (
     <Screen title={titleText} subtitle={child && showCare ? ageLine(child, today) : undefined} numericSubtitle={showCare}
       onRefresh={older ? () => setCalendarRefresh((key) => key + 1) : undefined}
-      footer={footer} lead={footer && doctorCard ? <View style={{ gap: 12 }}>{quickStatus}{doctorCard}</View> : quickStatus} leadKey={footer ? (arrivals ?? 0) + doctor.arrivals : arrivals}>
+      footer={footer} lead={footer ? leading(quickStatus) : quickStatus} leadKey={footer ? (arrivals ?? 0) + doctor.arrivals : arrivals}>
       <Stack.Screen options={{ title: titleText }} />
       <View style={{ gap: 4 }}>
         {dateLine}
@@ -286,8 +290,8 @@ export default function Today() {
       {older && nextOnCalendar}
       {!!child && !!careError && <View style={{ gap: 8 }}>
         <Notice error>{careError} Showing care already on this device.</Notice>
-        <Button secondary title="Try loading care again" busy={latestCare.loading || medicineCare.loading || (showCare && (spitUpCare.loading || doctor.care.loading))}
-          onPress={() => void Promise.all([latestCare.refresh({ keepError: true }), medicineCare.refresh({ keepError: true }), ...(showCare ? [spitUpCare.refresh({ keepError: true }), doctor.care.refresh({ keepError: true })] : [])])} />
+        <Button secondary title="Try loading care again" busy={latestCare.loading || medicineCare.loading || doctor.care.loading || (showCare && spitUpCare.loading)}
+          onPress={() => void Promise.all([latestCare.refresh({ keepError: true }), medicineCare.refresh({ keepError: true }), doctor.care.refresh({ keepError: true }), ...(showCare ? [spitUpCare.refresh({ keepError: true })] : [])])} />
       </View>}
     </Screen>
   );

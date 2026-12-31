@@ -943,6 +943,32 @@ it("leads the page with the doctor line, held above what she's reading, and unde
   expect(find("Copy", (p) => String(p.children).startsWith("Blood in poop"))).toHaveLength(1);
 });
 
+it("keeps what just saved as it is when the doctor line comes or goes in large text", async () => {
+  const account = setup(), now = new Date();
+  account.state.bootstrap!.children = [{ id: "baby", name: "Juniper", revision: 1, birth_date: "2026-10-01" }] as never;
+  scope.care = [optimisticRecord({ id: "sleep", kind: "sleep", child_id: "baby", title: "Sleep", body: "", occurred_at: now.toISOString(), data: {} } as never)];
+  scope.fontScale = 2;
+  await render();
+  // The lead as React draws it: the same place in the tree is the same row, with its note, its open picker and its Undo.
+  const lead = () => find("Screen", () => true)[0].props.lead as React.ReactElement<{ children: React.ReactNode[] }>;
+  const status = () => lead().props.children[0] as React.ReactElement, before = { lead: lead().type, status: status().type };
+  expect(status()).toBeTruthy();
+  expect(lead().props.children[1]).toBeFalsy();
+  scope.doctor = [optimisticRecord({ id: "w", kind: "diaper", title: "Diaper", body: "", child_id: "baby", occurred_at: now.toISOString(), data: { type: "dirty", color: "white" } })];
+  await render();
+  expect(lead().props.children[1]).toBeTruthy();
+  expect({ lead: lead().type, status: status().type }).toEqual(before);
+  scope.fontScale = 1;
+});
+
+it("shows the doctor line on a page with no care of its own, for a sibling or a diaper with no baby on it", async () => {
+  const account = setup(), now = new Date();
+  account.state.bootstrap!.children = [{ id: "baby", name: "Juniper", revision: 1 }] as never;
+  scope.doctor = [optimisticRecord({ id: "w", kind: "diaper", title: "Diaper", body: "", child_id: null, occurred_at: now.toISOString(), data: { type: "dirty", color: "white" } })];
+  await render();
+  expect(find("Copy", (p) => String(p.children).startsWith("Blood in poop"))).toHaveLength(1);
+});
+
 it("with two babies and none picked, the care reads follow the baby Today shows", async () => {
   const account = setup();
   account.state.bootstrap!.children = [{ id: "baby", name: "Mia", revision: 1, birth_date: "2026-10-01" }, { id: "twin", name: "Lea", revision: 1, birth_date: "2026-10-01" }] as never;

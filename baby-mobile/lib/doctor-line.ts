@@ -20,8 +20,7 @@ type Entry = Pick<BabyRecord, "kind" | "data" | "child_id" | "occurred_at">;
  */
 export function doctorLine(record: Entry, bootstrap: Pick<Bootstrap, "children" | "profile"> | null | undefined): "fever" | "stool" | null {
   if (record.kind === "diaper") return stoolCall(record.data) ? "stool" : null;
-  // A time that can't be read is no time to work out an age from.
-  if (record.kind !== "temperature" || !Number.isFinite(Date.parse(record.occurred_at))) return null;
+  if (record.kind !== "temperature") return null;
   const child = bootstrap?.children.find((one) => one.id === record.child_id);
   return feverCall(record.data, child?.birth_date, new Date(record.occurred_at), bootstrap?.profile.timezone) ? "fever" : null;
 }

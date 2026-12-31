@@ -33,4 +33,7 @@ describe("the fever line for a baby under 12 weeks", () => {
     expect(feverCall({ value: 101, unit: "f" }, "", on("2026-11-01T00:00:00Z"), guam)).toBe(false);
     expect(feverCall({ value: 101, unit: "f" }, birth, on("2026-09-08T13:00:00Z"), guam)).toBe(false);
   });
+  it("says nothing for a time that can't be read, rather than failing", () => {
+    expect(feverCall({ value: 101, unit: "f" }, birth, on("not a time"), guam)).toBe(false);
+  });
 });

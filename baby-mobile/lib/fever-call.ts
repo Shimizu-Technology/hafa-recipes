@@ -13,6 +13,8 @@ const isDay = (value: string | null | undefined): value is string => !!value && 
  * Family-only. A clinician review is required before any public release (docs/hafa-baby/DELIBERATE-EXCLUSIONS.md).
  */
 export function feverCall(data: { value?: unknown; unit?: unknown }, birthDate: string | null | undefined, at: Date, timeZone?: string | null) {
+  // A time that can't be read is no time to work out an age from.
+  if (!Number.isFinite(at.getTime())) return false;
   const cutoff = data.unit === "c" ? babyFeverCutoff.c : data.unit === "f" ? babyFeverCutoff.f : null, readOn = recordDay(at.toISOString(), timeZone);
   if (cutoff === null || typeof data.value !== "number" || !(data.value >= cutoff) || !isDay(birthDate) || !isDay(readOn)) return false;
   // Rounded, since a day across a daylight-saving change isn't 24 hours.
