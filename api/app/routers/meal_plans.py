@@ -101,7 +101,8 @@ class AddToGroceryRequest(BaseModel):
     list_id: Optional[UUID] = None
     review: Optional[dict] = None
     # Positions in the reviewed items the cook unticked. The review itself stays whole, so it can be checked.
-    skip: List[int] = Field(default_factory=list, max_length=5000)
+    # Only an app that reviews joined lines sends it, even when it's empty.
+    skip: Optional[List[int]] = Field(default=None, max_length=5000)
 
 
 # ============================================================
@@ -526,6 +527,8 @@ async def plan_grocery_preview(request, db, user, grocery_list=None):
 
 def _reviewed_addition(preview, skip):
     """The review with the unticked items left out, the rows that puts on the list, and its counts to match."""
+    if skip is None:  # 3.2.2 and earlier review every ingredient on its own, and count them that way.
+        return preview["items"], preview
     left_out = set(skip)
     if not left_out <= set(range(len(preview["items"]))):
         raise HTTPException(status_code=400, detail="Invalid grocery review")

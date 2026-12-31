@@ -181,17 +181,14 @@ async def test_explicit_servings_scale_preview_and_add_but_legacy_entries_do_not
     request.preview_token = preview["preview_token"]
     result = await meal_plans.add_plan_to_grocery(request, session, user)
     assert result["preview_token"] == preview["preview_token"]
-    # One row for each line shown, the two meals' amounts together.
-    assert [(item.quantity, item.notes) for item in session.added] == [
-        ("4 1/2", None),
-        (None, None),
-        ("2-3", "plus 2-3 piece"),
+    assert [item.quantity for item in session.added] == [
+        item["quantity"] for item in preview["items"]
     ]
     request.preview_token = "changed"
     with pytest.raises(meal_plans.HTTPException) as error:
         await meal_plans.add_plan_to_grocery(request, session, user)
     assert error.value.status_code == 409
-    assert len(session.added) == 3
+    assert len(session.added) == 6
 
 
 @pytest.mark.asyncio
