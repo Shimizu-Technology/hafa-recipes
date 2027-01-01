@@ -28,8 +28,7 @@ from app.plan_grocery_lines import (
 )
 
 # How a shared row writes one recipe's part: "1 1/2 cup for Rice", "2 + 2-3 cup + some for Stew", "some for Soup".
-AMOUNT = r"\d[\d ./–-]*?"
-SHARE = rf"({NO_AMOUNT}|{AMOUNT}(?: \+ {AMOUNT})*)(?: ({{unit}}))?( \+ {NO_AMOUNT})? for (.+)"
+AMOUNT = r"\d(?:[\d./–-]| (?=[\d–-])| to (?=\d))*"
 
 
 @dataclass
@@ -53,6 +52,17 @@ def _amount(text):
     return ("range", Fraction(0), text) if apart else ("number", max(number, Fraction(0)), text)
 
 
+def _share(part, unit):
+    """One recipe's part of a shared row: the amounts, the unit, "+ some" and the recipe."""
+    # The row's own unit first, then the same one spelled another way: "1 1/2 cup", or "1" and then "14 oz can".
+    found = []
+    for amount, unit_words in ((AMOUNT, re.escape(unit or "")), (AMOUNT, ".+?"), (f"{AMOUNT}?", ".+?")):
+        amounts = rf"{NO_AMOUNT}|{amount}(?: \+ {amount})*"
+        match = re.fullmatch(rf"({amounts})(?: ({unit_words}))?( \+ {NO_AMOUNT})? for (.+)", part)
+        found += [match] if match else []
+    return next((match for match in found if _unit_key(match[2]) == _unit_key(unit)), found[0] if found else None)
+
+
 def _shared_parts(row):
     """[(recipe name, amounts)] of a shared row, or None when it doesn't say who it's for.
 
@@ -63,10 +73,7 @@ def _shared_parts(row):
         return None
     parts = []
     for part in line.split(" · "):
-        # The row's own unit first ("1 14 oz can"), then the same one spelled another way.
-        match = re.fullmatch(SHARE.format(unit=re.escape(row.unit or "")), part) or re.fullmatch(
-            SHARE.format(unit=".+?"), part
-        )
+        match = _share(part, row.unit)
         if match:
             amounts = [_amount(amount) for amount in match[1].split(" + ")]
             stated = match[1] != NO_AMOUNT
@@ -237,7 +244,8 @@ def _cannot_compare(need):
             for p in need.portions
             if p.kind in ("odd", "range") or (p.kind == "some" and not need.wants_some) or (p.left and not need.total)
         ]
-    return need.portions  # Only some with no amount: whatever is there for this recipe may do.
+    # Only some with no amount: whatever is there for this recipe may do, if its earlier meals left any.
+    return [p for p in need.portions if p.kind != "number" or p.left]
 
 
 def _amounts(need):
@@ -301,8 +309,8 @@ def _entry(line, items, rows, key, earlier, later):
         shares = _shared_parts(row) if row.recipe_title == SHARED_TITLE and not row.recipe_id else []
         ours = False
         for need in needs:
-            if shares is None:  # Nobody can say who it's for.
-                mine = [None]
+            if shares is None:  # Nobody can say who it's for. Once it's checked off, it's likely not this recipe.
+                mine = [] if row.checked else [None]
             elif shares:
                 mine = [amounts for title, amounts in shares if title in need.titles]
             else:

@@ -992,12 +992,21 @@ def _stew(quantity, unit=None, **how):
         ([_pika("3"), _rice("1")], ["1"], ["1"], {"same_recipes": True}),
         # A range that waits next to a sum isn't bought again when another recipe joins.
         ([_listed("onion", RECIPE_A, "1", None, "Red Rice", "plus 2-3")], ["1", "2-3"], ["1"], ("1", None, None, None)),
+        # So does one written in words.
+        ([_listed("onion", RECIPE_A, "1", None, "Red Rice", "plus 2 to 3")], ["1", "2 to 3"], [], {"same_recipes": True}),
+        ([_shared("1", "1 for Red Rice · 2 to 3 for Kadun Pika")], ["1"], ["2 to 3"], {"same_recipes": True}),
+        # A shared row nobody can read back counts for this recipe only while it's on the list.
+        ([_shared("5", "1 for Soup · 1 for Salad…")], ["2"], [], {"unsure": True}),
+        ([_shared("5", "1 for Soup · 1 for Salad…", checked=True)], ["2"], [], None),
+        ([_shared("5", "get yellow ones", checked=True)], ["2"], [], None),
     ],
 )
 async def test_a_second_look_at_what_counts(monkeypatch, rows, rice, pika, expected):
     meals = [(RECIPE_A, "Red Rice", _need(*rice)), (PIKA, "Kadun Pika", _need(*pika))]
-    (entry,) = (await _review(monkeypatch, meals, rows))[3]["on_list"]
-    if isinstance(expected, str):
+    (entry,) = (await _review(monkeypatch, meals, rows))[3]["on_list"] or [None]
+    if expected is None:
+        assert entry is None
+    elif isinstance(expected, str):
         assert entry["still"]["quantity"] == expected
     elif isinstance(expected, tuple):
         assert (entry["still"]["quantity"], entry["have"], entry["have_checked"], entry.get("checked")) == expected
@@ -1021,6 +1030,23 @@ async def test_an_earlier_meal_only_uses_what_was_there_by_then(monkeypatch):
     monday, thursday = (datetime(2026, 12, day, 1, tzinfo=timezone.utc) for day in (28, 31))
     rows = [_rice("1", checked=True, added=monday), _rice("1", added=thursday)]
     assert (await _review(monkeypatch, meals, rows))[3]["on_list"] == [{"line": 0, "same_recipes": True}]
+    # Monday's onion went into Tuesday's dinner. None of it is left for "some onion" on Saturday.
+    meals = [(RECIPE_A, "Red Rice", _need(None)), (*rice, date(2026, 12, 29))]
+    assert (await _review(monkeypatch, meals, rows[:1]))[3]["on_list"] == []
+
+
+@pytest.mark.parametrize(
+    ("unit", "written", "quantity", "notes"),
+    [
+        ("cup", "cups", "2 1/2", "1 1/2 cup for Rice · 1 cup for Stew"),
+        ("14 oz can", "14 oz cans", "2", "1 14 oz can for Rice · 1 14 oz can for Stew"),
+        ("14 oz can", "14 oz can", "2 1/2", "1 1/2 14 oz can for Rice · 1 14 oz can for Stew"),
+    ],
+)
+def test_a_shared_amount_ends_where_its_unit_starts(unit, written, quantity, notes):
+    first = notes.split(f" {unit}")[0]
+    items = [_item(first, unit=unit), _item("1", "Stew", unit=unit)]
+    assert _again(items, items, unit=written, quantity=quantity, notes=notes)
 
 
 @pytest.mark.asyncio
@@ -1093,7 +1119,8 @@ async def test_a_changed_list_is_reviewed_again(monkeypatch):
         await meal_plans.add_plan_to_grocery(request, session, user)
     assert error.value.status_code == 400
     request.skip = []
-    for broken in ([{"line": 9, "still": {}}], [{"still": {}}], 5, [{"line": 9, "same_recipes": False}], [{"same_recipes": False}], ["x"], [{"line": 0, "still": {}}]):
+    for broken in ([{"line": 9, "still": {}}], [{"still": {}}], 5, [{"line": 9, "same_recipes": False}], [{"same_recipes": False}], ["x"], [{"line": 0, "still": {}}],
+                   [{"line": 0, "same_recipes": False}] * 2):
         request.review, request.mutation_id = {**preview, "on_list": broken}, uuid4()
         session.added = []
         with pytest.raises(meal_plans.HTTPException) as error:

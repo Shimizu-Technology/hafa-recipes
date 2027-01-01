@@ -606,7 +606,7 @@ def _check_on_list(preview, on_list):
         isinstance(entry, dict) and type(entry.get("line")) is int and 0 <= entry["line"] < len(lines)
         and ("still" not in entry or isinstance(entry["still"], dict) and isinstance(entry["still"].get("items"), list))
         for entry in on_list
-    ):
+    ) or len({entry["line"] for entry in on_list}) < len(on_list):
         raise HTTPException(status_code=400, detail="Invalid grocery review")
 
 
