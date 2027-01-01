@@ -8,5 +8,10 @@ const LETTERS = 14, LETTER = 0.56;
  * so neighbours match. Never under twice the size. `inside` is any further room a button or tile takes.
  */
 export function wordsLimit(size: number, windowWidth: number, inside = 0): number {
+  if (!Number.isFinite(windowWidth)) return 2;
   return Math.max(2, Math.floor(((windowWidth - AROUND - inside) / (size * LETTERS * LETTER)) * 100) / 100);
+}
+/** How much bigger words designed at `size` are drawn now, for room that's worked out from them. */
+export function wordsScale(size: number, fontScale: number, windowWidth: number, inside = 0): number {
+  return Math.min(fontScale, wordsLimit(size, windowWidth, inside));
 }

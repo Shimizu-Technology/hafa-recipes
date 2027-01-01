@@ -109,21 +109,31 @@ export const twoAcrossTextLimit = 1.6;
 const QuickWritePending = createContext(false);
 
 /**
+ * Whether names she typed are too long to sit side by side on a small phone: in a third of a row "Cholecalciferol" would
+ * split, and a long name would make a tall, thin button. A letter is about 10pt wide, and three lines are enough.
+ */
+export function longNames(names: readonly string[]) {
+  const letters = Math.floor(((319 - 8 * (names.length - 1)) / names.length - 12) / 10.4);
+  return names.length > 1 && names.some((name) => name.trim().length > 3 * letters || name.trim().split(/\s+/).some((word) => word.length > letters));
+}
+/**
  * One big choice inside a panel or running card. The dark fill (`strong`) says one thing: chosen, or the one button that
  * saves. `suggested` is only a tint: what's likely next, not chosen yet.
  */
-export function Option({ label, detail, spoken, hint, strong, suggested, capped, height = 76, wraps, twoColumns, singleLine, disabled: unavailable, pending, onPress }: { label: string; detail?: string;
+export function Option({ label, detail, spoken, hint, strong, suggested, capped, height = 76, wraps, wide, twoColumns, singleLine, disabled: unavailable, pending, onPress }: { label: string; detail?: string;
   /** What VoiceOver reads, when label and detail together don't read as one phrase. */
   spoken?: string; hint?: string; strong?: boolean; suggested?: boolean; height?: number;
   /** Its words stop growing where two across do, so a long label stays whole in the large-text dock. */
   capped?: boolean;
   /** One of too many for a row, so it wraps rather than splitting a word. */
-  wraps?: boolean; twoColumns?: boolean; singleLine?: boolean; disabled?: boolean; pending?: string; onPress: () => void }) {
+  wraps?: boolean;
+  /** A whole row each, for names she typed that are too long for a third of one (`longNames`). */
+  wide?: boolean; twoColumns?: boolean; singleLine?: boolean; disabled?: boolean; pending?: string; onPress: () => void }) {
   const disabled = useContext(QuickWritePending) || !!unavailable,
-    c = useColors(), { fontScale } = useWindowDimensions(), limit = twoColumns || capped ? twoAcrossTextLimit : 0,
+    c = useColors(), { fontScale, width } = useWindowDimensions(), limit = twoColumns || capped ? twoAcrossTextLimit : wordsLimit(18, width, 24),
     ink = strong ? c.onAction : suggested ? c.accentText : c.text;
   return <PressTarget accessibilityRole="button" accessibilityState={{ busy: !!pending, disabled: !!disabled }} accessibilityLabel={pending ?? spoken ?? (detail ? `${label}, ${detail}` : label)} accessibilityHint={hint} disabled={disabled} onPress={onPress}
-    style={{ flexGrow: 1, flexBasis: twoColumns ? "45%" : fontScale >= 1.5 ? "100%" : wraps ? "30%" : 0, minWidth: 0, minHeight: Math.max(quickTarget, height), borderRadius: 20, paddingVertical: 8, paddingHorizontal: 6,
+    style={{ flexGrow: 1, flexBasis: twoColumns ? "45%" : wide || fontScale >= 1.5 ? "100%" : wraps ? "30%" : 0, minWidth: 0, minHeight: Math.max(quickTarget, height), borderRadius: 20, paddingVertical: 8, paddingHorizontal: 6,
       alignItems: "center", justifyContent: "center", backgroundColor: strong ? c.action : suggested ? c.accentTint : c.tile }}>
     <Text key={fontScale} maxFontSizeMultiplier={limit} style={{ fontFamily: fonts.semibold, fontSize: 18, lineHeight: 23, textAlign: "center", color: ink }} numberOfLines={pending || singleLine ? 1 : undefined} adjustsFontSizeToFit={!!pending || singleLine}>{pending ?? label}</Text>
     {!!detail && <Text key={`d:${fontScale}`} accessibilityElementsHidden={!!pending} maxFontSizeMultiplier={limit} style={{ opacity: pending ? 0 : 1, fontFamily: fonts.semibold, fontSize: 12, lineHeight: 15, textAlign: "center", color: strong || suggested ? ink : c.muted }}>{detail}</Text>}

@@ -85,7 +85,7 @@ it("uses short native press feedback and honours a live Reduce Motion change", a
   await act(async () => control.props.onPressIn({}));
   expect(mock.timings.map(t => t.toValue)).toEqual([1, 0.88]);
 });
-it("remeasures visible text after a live scale change without clipping line heights and grows words well past twice the size", async () => {
+it("remeasures visible text after a live scale change without clipping line heights, and stops a page's title before its words break", async () => {
   await mount(<Copy kind="title">A longer entry heading</Copy>);
   const original = renderer!.root.findByType("Text" as React.ElementType);
   expect(original.props.style).toMatchObject({ lineHeight: 37.99, fontFamily: "Newsreader_500Medium" });
@@ -101,7 +101,7 @@ it("keeps a long word whole in a row's title at the largest text size, rather th
   await mount(<Row title="Contraction timer" detail="Start, stop, and the last hour" icon="pulse-outline" onPress={() => {}} />);
   const texts = renderer!.root.findAll((n) => String(n.type) === "Text");
   expect(texts.find((n) => [n.props.children].flat().includes("Contraction timer"))!.props.maxFontSizeMultiplier).toBe(wordsLimit(17, 375));
-  // What's under it can still wrap, so it grows as far as she's set it.
+  // What's under it is smaller, so it can grow more.
   expect(texts.find((n) => [n.props.children].flat().includes("Start, stop, and the last hour"))!.props.maxFontSizeMultiplier).toBe(wordsLimit(14, 375));
   await act(async () => renderer!.unmount());
   mock.fontScale = 1.4;
@@ -348,6 +348,18 @@ it.each([false, true])("keeps long choices wrapping or horizontally intrinsic (s
   expect(renderer!.root.findByType("View" as React.ElementType).props.style.flexWrap).toBe(scroll ? "nowrap" : "wrap");
   expect(scrollers).toHaveLength(scroll ? 1 : 0);
   if (scroll) expect(scrollers[0].props.horizontal).toBe(true);
+});
+it("takes a page's own button out of the bar when it has none any more, and leaves the bar alone on a page that never had one", async () => {
+  const options = () => renderer!.root.findAll((n) => n.props.options?.headerShown === true)[0].props.options,
+    shown = () => options().unstable_headerRightItems?.();
+  const page = (action?: React.ReactNode) => <NativeHeaderContext.Provider value><Screen title="Lists" back action={action}><Copy>Words</Copy></Screen></NativeHeaderContext.Provider>;
+  await mount(page());
+  expect(options()).not.toHaveProperty("unstable_headerRightItems");
+  await act(async () => renderer!.update(page(<Copy>Create</Copy>)));
+  expect(shown()).toMatchObject([{ type: "custom", hidesSharedBackground: true }]);
+  // Options are merged into the ones before, so leaving it out would keep the old button.
+  await act(async () => renderer!.update(page(undefined)));
+  expect(shown()).toEqual([]);
 });
 it("opens a sideways chip row with the chosen chip in view, and glides only to one chosen later", async () => {
   const scrollTo = vi.fn(), layout = (x: number, width: number) => ({ nativeEvent: { layout: { x, y: 0, width, height: 44 } } });
@@ -893,7 +905,7 @@ it("centres a checkbox on its label's first line at the largest text (QA build 7
   await mount(<Choice label="Auntie QA" selected onPress={() => {}} />);
   const box = () => renderer!.root.findAll(n => String(n.type) === "View" && n.findAll(x => String(x.type) === "Icon").length > 0).at(-1)!;
   // As tall as the name's first line at this size, with the box centred in it.
-  expect(box().props.style).toMatchObject({ height: 24 * 3.12, justifyContent: "center" });
+  expect(box().props.style).toMatchObject({ height: 24 * wordsLimit(17, 375), justifyContent: "center" });
   mock.fontScale = 1;
   await act(async () => renderer!.update(<Choice label="Auntie QA" selected onPress={() => {}} />));
   expect(box().props.style.height).toBe(24);

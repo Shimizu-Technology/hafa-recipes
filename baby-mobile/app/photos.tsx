@@ -57,6 +57,8 @@ function Album({ childId }: { childId?: string }) {
     flipped = useRef(0), open = useRef(viewing), hands = useRef<Hands>(null!),
     // For slide to select: the page, where it's scrolled to while she's choosing, and the footer docked over its bottom.
     scroller = useRef<ScrollView>(null), scrolled = useRef(0), dock = useRef<View>(null), [holding, setHolding] = useState(false);
+  // Side by side the two selection buttons would lose the ends of their words.
+  const stacked = useWindowDimensions().fontScale >= 1.3;
   open.current = viewing;
   const sources = (Object.keys(sourceWords) as GallerySource[]).filter((one) => items.some((item) => item.source === one)),
     // A place that's gone (its last item deleted or taken back) shows everything again rather than an empty choice.
@@ -111,8 +113,6 @@ function Album({ childId }: { childId?: string }) {
   // original selection in control until every change has a confirmed reply.
   const session = selectionSession.current;
   const retrySelection = picking && retryToday?.session === session ? retryToday : undefined;
-  // Side by side the two buttons would lose the ends of their words.
-  const stacked = useWindowDimensions().fontScale >= 1.3;
   const largeSelection = !!retrySelection || (picking?.length ?? 0) > todayChangeSize;
   const interrupted = "Some changes may already be on Today. Check Photos for Today before trying again.";
   function finishLarge(words: string) {

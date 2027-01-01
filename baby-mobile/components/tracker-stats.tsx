@@ -23,7 +23,7 @@ import { growthChange, measuredOn } from "../lib/growth-chart";
 import { useVisitInfo } from "../lib/visit-titles";
 import type { useGrowthCare } from "../lib/growth-care";
 import { useOpenOnce } from "./more-logs";
-import { wordsLimit } from "../lib/text-limit";
+import { wordsLimit, wordsScale } from "../lib/text-limit";
 
 const words = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 const nothing = "–", barHint = "Shows this day's totals";
@@ -70,7 +70,9 @@ function GrowthStats({ child, care, today, now, open }: { child: Child; care: Gr
     timeZone = b.state.bootstrap!.profile.timezone,
     records = care.all.filter(row => row.child_id === child.id && Date.parse(row.occurred_at) <= now.getTime()),
     visitInfo = useVisitInfo(b, records.map(row => row.data.event_id as string | undefined), care.answer?.seq),
-    textWidth = (Math.min(width, 720) - 2 * (space.gutter + space.card)) / fontScale,
+    // The label's lines and the smaller ones under it stop growing at their own sizes.
+    labelScale = wordsScale(typeScale.headline.fontSize, fontScale, width), noteScale = wordsScale(typeScale.footnote.fontSize, fontScale, width),
+    across = Math.min(width, 720) - 2 * (space.gutter + space.card), textWidth = across / labelScale, noteWidth = across / noteScale,
     stacked = textWidth < 280,
     partial = care.incomplete || care.stale || !!care.error,
     loading = !care.read && !partial,
@@ -91,10 +93,10 @@ function GrowthStats({ child, care, today, now, open }: { child: Child; care: Gr
     hasReadings = readings.some(({ latest }) => latest),
     // Reserve room for wrapped labels, values, and cross-year comparisons even during loading (UI-07).
     labelLines = !stacked ? 1 : textWidth >= 175 ? 2 : textWidth >= 110 ? 3 : 5,
-    noteLines = textWidth >= 220 ? 2 : textWidth >= 155 ? 3 : textWidth >= 110 ? 4 : 6,
-    rowHeight = Math.max(44, Math.ceil(fontScale * (typeScale.headline.lineHeight * labelLines + typeScale.footnote.lineHeight * noteLines)) + 8),
-    statusLines = textWidth >= 250 ? 1 : textWidth >= 145 ? 2 : textWidth >= 100 ? 3 : 4,
-    statusHeight = Math.ceil(typeScale.footnote.lineHeight * fontScale * statusLines) + 4;
+    noteLines = noteWidth >= 220 ? 2 : noteWidth >= 155 ? 3 : noteWidth >= 110 ? 4 : 6,
+    rowHeight = Math.max(44, Math.ceil(labelScale * typeScale.headline.lineHeight * labelLines + noteScale * typeScale.footnote.lineHeight * noteLines) + 8),
+    statusLines = noteWidth >= 250 ? 1 : noteWidth >= 145 ? 2 : noteWidth >= 100 ? 3 : 4,
+    statusHeight = Math.ceil(typeScale.footnote.lineHeight * noteScale * statusLines) + 4;
   return <StatSection title="Growth" open={open}>
     <Card>
       <View testID="growth-readings" style={{ height: readings.length * rowHeight + statusHeight }}>

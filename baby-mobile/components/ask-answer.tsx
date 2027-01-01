@@ -3,6 +3,7 @@ import { answerMarkdown, answerRuns } from "../lib/answer-markdown";
 import { answerParts, openableSources } from "@/lib/ask-sources";
 import type { WebSource } from "@/lib/models";
 import { Copy, Grouped, Icon, Row, fonts, useColors, useToast, type IconName } from "./ui";
+import { wordsScale } from "../lib/text-limit";
 
 function useOpenLink() {
   const toast = useToast();
@@ -103,7 +104,7 @@ function dayRuns(lines: string[]) {
 
 /** The answer's words. Web references inside them open their page. */
 export function AnswerText({ text, richText, markdown, sources }: { text: string; richText?: string; markdown?: string; sources?: WebSource[] }) {
-  const c = useColors(), open = useOpenLink(), { fontScale } = useWindowDimensions();
+  const c = useColors(), open = useOpenLink(), { fontScale, width } = useWindowDimensions();
   const links = (line: string, allowBareLinks = true) => answerParts(line, sources, { allowBareLinks }).map((part, index) => part.url
     ? <Text key={index} accessibilityRole="link" onPress={() => open(part.url!)} style={{ color: c.accentText, fontFamily: fonts.semibold }}>{part.text}</Text>
     : part.text);
@@ -123,7 +124,7 @@ export function AnswerText({ text, richText, markdown, sources }: { text: string
           : <View key={index} style={{ gap: 8 }}>
             {block.items.map(({ marker, text: item, inset }, row) => <View key={row} style={{ flexDirection: "row", gap: 10, paddingStart: inset ? 32 : 4 }}>
               {/* A step's number is read out; a dot isn't. */}
-              {marker === "•" ? <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden><Copy>{marker}</Copy></View> : <View style={{ minWidth: 18 * fontScale }}><Copy numeric>{marker}</Copy></View>}
+              {marker === "•" ? <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden><Copy>{marker}</Copy></View> : <View style={{ minWidth: 18 * wordsScale(17, fontScale, width) }}><Copy numeric>{marker}</Copy></View>}
               <View style={{ flex: 1 }}><Copy>{words(item)}</Copy></View>
             </View>)}
           </View>)}

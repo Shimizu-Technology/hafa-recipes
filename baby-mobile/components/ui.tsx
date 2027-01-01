@@ -1,6 +1,6 @@
 import { Children, forwardRef, createContext, useContext, useEffect, useMemo, useRef, useState, type Context, type PropsWithChildren, type RefObject } from "react";
 import { onHeldReleased } from "../lib/held-release";
-import { wordsLimit } from "../lib/text-limit";
+import { wordsLimit, wordsScale } from "../lib/text-limit";
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -448,6 +448,8 @@ export function Screen({
 }) {
   /** When Close or Back was last tapped. */
   const left = useRef(0);
+  /** Whether the bar has had this page's own button. A page that sets the bar itself never has, and is left alone. */
+  const hadAction = useRef(false);
   const inheritedNativeHeader = useContext(NativeHeaderContext),
     nativeHeader = nativeHeaderOverride ?? inheritedNativeHeader, safeArea = useSafeAreaInsets(),
     // Under offline mode's banner, which has taken the top inset. A modal (nativeHeader={false}) still covers it.
@@ -535,15 +537,17 @@ export function Screen({
       <GroupedPageContext.Provider value={grouped}>{children}</GroupedPageContext.Provider>
     </View>
   );
+  if (grouped && action) hadAction.current = true;
   return (
     <SafeAreaView collapsable={false} edges={nativeHeader || underBanner ? ["left", "right"] : ["top", "left", "right"]} style={{ flex: 1, backgroundColor: grouped ? c.groupedBackground : c.background }}>
       {nativeHeader && <Stack.Screen options={{ title: titleKind === "heading" ? "Entry" : title, headerShown: true,
         // An empty title is a bare bar (a page whose content leads with its own heading).
         headerLargeTitle: titleKind !== "heading" && !wrapTitle && !compactTitle && !!title,
         // As in tab-stack's `headerActions`: on iOS 26 our own pill, without the bar's glass capsule around it.
-        ...(grouped && action ? Platform.OS === "ios"
-          ? { unstable_headerRightItems: () => [{ type: "custom" as const, element: <>{action}</>, hidesSharedBackground: true }] }
-          : { headerRight: () => action } : {}),
+        // Once it's had one it says so when it's gone: options are merged, so a missing one leaves the last button there.
+        ...(hadAction.current ? Platform.OS === "ios"
+          ? { unstable_headerRightItems: () => grouped && action ? [{ type: "custom" as const, element: <>{action}</>, hidesSharedBackground: true }] : [] }
+          : { headerRight: () => grouped && action ? action : null } : {}),
         headerLeft: close || (back && !router.canGoBack())
           ? () => <HeaderAction title={close ? "Close" : "Back"}
             onPress={() => {
@@ -978,7 +982,7 @@ export function Choice({
 }) {
   // The box sits centred on the label's first line, as tall as that line at her text size, so at the largest sizes it stays
   // beside the name rather than above its middle.
-  const c = useColors(), { fontScale } = useWindowDimensions();
+  const c = useColors(), { fontScale, width } = useWindowDimensions();
   return (
     <PressTarget
       accessibilityRole={radio ? "radio" : "checkbox"}
@@ -998,7 +1002,7 @@ export function Choice({
         opacity: on ? 0.6 : disabled ? 0.5 : 1,
       })}
     >
-      <View style={{ height: Math.max(22, typeScale.body.lineHeight * fontScale), justifyContent: "center" }}>
+      <View style={{ height: Math.max(22, typeScale.body.lineHeight * wordsScale(typeScale.body.fontSize, fontScale, width)), justifyContent: "center" }}>
         <Icon name={radio ? (selected ? "radio-button-on" : "radio-button-off") : selected ? "checkbox" : "square-outline"} color={selected ? c.action : c.muted} />
       </View>
       <View style={{ flex: 1, gap: 3 }}>
@@ -1317,8 +1321,8 @@ export function Row({
   numericDetail?: boolean;
   expanded?: boolean;
 }) {
-  const c = useColors(), { fontScale } = useWindowDimensions();
-  const firstLineHeight = typeScale.headline.lineHeight * fontScale;
+  const c = useColors(), { fontScale, width } = useWindowDimensions();
+  const firstLineHeight = typeScale.headline.lineHeight * wordsScale(typeScale.headline.fontSize, fontScale, width);
   // At the largest sizes the words take the whole width, under the icon, or "calendar" is cut mid-word.
   const stacked = fontScale >= 2,
     firstLineTop = !stacked && (icon || leading) ? Math.max(0, (44 - firstLineHeight) / 2) : 0,
