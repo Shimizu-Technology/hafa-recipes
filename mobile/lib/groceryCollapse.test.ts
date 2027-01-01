@@ -89,7 +89,7 @@ describe('grocery collapse state', () => {
   it('turns old title folds into section keys and drops groups no longer on the list', () => {
     const sameTitle = { key: 'recipe:adobo-2', title: 'Adobo' };
     const other = { key: 'other-items', title: 'Other items' };
-    expect(canonicalCollapsedKeys(['Adobo', lasagna.key, 'Other items'], [lasagna, adobo, sameTitle, other]))
+    expect(canonicalCollapsedKeys(['Adobo', lasagna.key, 'Other Items'], [lasagna, adobo, sameTitle, other]))
       .toEqual([adobo.key, sameTitle.key, lasagna.key, other.key]);
     // Lasagna's items were cleared: its fold goes with it.
     expect(canonicalCollapsedKeys([lasagna.key, adobo.key], [adobo])).toEqual([adobo.key]);

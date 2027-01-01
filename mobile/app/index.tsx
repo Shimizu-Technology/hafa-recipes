@@ -760,7 +760,7 @@ function ExtractScreenContent() {
               <Ionicons name="arrow-back" size={24} color={colors.text} />
             </TouchableOpacity>
             <Text style={[styles.galleryTitle, { color: colors.text }]}>
-              {selectedImages.length} {selectedImages.length === 1 ? 'image' : 'images'} Selected
+              {selectedImages.length} {selectedImages.length === 1 ? 'image' : 'images'} selected
             </Text>
             <RNView style={{ width: 40 }} />
           </RNView>
