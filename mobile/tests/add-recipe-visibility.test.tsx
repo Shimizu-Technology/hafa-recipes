@@ -1,4 +1,5 @@
 vi.mock('@/contexts/PublishingConfirmation', () => ({ PublishingConfirmationProvider: ({ children }: { children: React.ReactNode }) => children }));
+vi.mock('@/hooks/useKeepEdits', () => ({ useKeepEdits: vi.fn() }));
 vi.mock('@/hooks/useOfflineLease', () => ({ useRecipeOwnerGeneration: () => JSON.stringify(['subject', mocks.ownerId, 'fixture', 0]) }));
 vi.mock('@/hooks/useRecipeQuery', async () => {
   const query = await import('@tanstack/react-query');

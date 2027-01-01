@@ -4,7 +4,7 @@ import { useRecipeLists } from '@/hooks/useRecipeLists';
 import { api, type NutritionEstimateValues } from '@/lib/api';
 import { hasNutritionValues } from '@/lib/nutritionPresentation';
 import { equipmentFromText } from '@/lib/recipeEquipment';
-import { componentsToSave, firstMissing, isBlankIngredient, listsFromDraft, nutritionInputs, nutritionInputsFromDraft, type RecipeLists } from '@/lib/recipeEditor';
+import { componentsToSave, firstMissing, isBlankIngredient, listsFromDraft, nutritionInputs, nutritionInputsFromDraft, showsParts, type RecipeLists } from '@/lib/recipeEditor';
 import type { Nutrition } from '@/types/recipe';
 
 const WORDS = ['title', 'servings', 'prepTime', 'cookTime', 'totalTime', 'notes', 'equipment', 'tags'] as const;
@@ -120,7 +120,7 @@ export function useRecipeForm(initial: () => { words: RecipeWords; lists: Recipe
     isNutritionStale: nutrition.inputs !== inputs,
     hasIngredients: named.length > 0, hasSteps,
     /** Whether there's anything at all to lose. */
-    hasAnything: hasSteps || Object.values(words).some(text => text.trim()) || editor.ingredients.some(item => !isBlankIngredient(item)) || editor.parts.length > 1 || !!editor.parts[0].notes.trim(),
+    hasAnything: hasSteps || Object.values(words).some(text => text.trim()) || editor.ingredients.some(item => !isBlankIngredient(item)) || showsParts(editor.lists),
     isSuggesting: !!busy.tags, isEstimating: !!busy.nutrition,
   };
 }

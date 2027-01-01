@@ -4,7 +4,7 @@ import {
   emptyLists, inPart, moveItem, moveToPart, newIngredient, newPart, newStep, partContents, removePart, restoreItem, setIngredientField,
   withoutBlankLines, type EditorIngredient, type EditorStep, type IngredientField, type RecipeLists,
 } from '@/lib/recipeEditor';
-import { showToast } from '@/lib/toast';
+import { hideToast, showToast } from '@/lib/toast';
 
 export type ListKind = 'ingredients' | 'steps';
 /** A field by name: `name:<id>`, `quantity:<id>`, `unit:<id>`, `step:<id>`, `part:<id>`. */
@@ -21,6 +21,10 @@ export function useRecipeLists(initial: () => RecipeLists = emptyLists) {
   const latest = useRef(lists), openNow = useRef(openId);
   latest.current = lists; openNow.current = openId;
   const fields = useRef(new Map<FieldKey, NativeTextInput>());
+  /** The Undo on offer. It's for these lists, so it goes with them: with VoiceOver on, a toast stays until it's answered. */
+  const undo = useRef<number | null>(null);
+  const dropUndo = () => { if (undo.current !== null) hideToast(undo.current); undo.current = null; };
+  useEffect(() => dropUndo, []);
   // After the row it's in has opened.
   useEffect(() => { if (focus) fields.current.get(focus.key)?.focus(); }, [focus]);
 
@@ -81,13 +85,17 @@ export function useRecipeLists(initial: () => RecipeLists = emptyLists) {
       movePart: (id: string, by: -1 | 1) => setLists(current => ({ ...current, parts: moveItem(current.parts, id, by) })),
       toPart: (kind: ListKind, id: string, partId: string) => setLists(current => ({ ...current, [kind]: moveToPart<EditorIngredient | EditorStep>(current[kind], id, partId) })),
       remove(kind: ListKind, id: string) {
-        const before = latest.current, at = before[kind].findIndex(item => item.id === id), item = before[kind][at];
+        const before = latest.current[kind], item = before.find(one => one.id === id);
         if (!item) return;
-        setLists(current => withoutBlankLines({ ...current, [kind]: current[kind].filter(one => one.id !== id) }));
+        const order = inPart<EditorIngredient | EditorStep>(before, item.componentId).map(one => one.id), stillOpen = openNow.current === id ? null : openNow.current;
+        setLists(current => withoutBlankLines({ ...current, [kind]: current[kind].filter(one => one.id !== id) }, stillOpen));
         setOpenId(current => current === id ? null : current);
-        showToast({
+        undo.current = showToast({
           message: kind === 'steps' ? 'Step removed' : 'Ingredient removed', actionLabel: 'Undo',
-          onAction: () => setLists(current => withoutBlankLines({ ...current, [kind]: restoreItem<EditorIngredient | EditorStep>(current[kind], item, at, current.parts) })),
+          onAction: () => {
+            const openId = openNow.current;
+            setLists(current => withoutBlankLines({ ...current, [kind]: restoreItem<EditorIngredient | EditorStep>(current[kind], item, order, current.parts) }, openId));
+          },
         });
       },
       /** What's in a part, to ask about before it goes. */
@@ -100,7 +108,7 @@ export function useRecipeLists(initial: () => RecipeLists = emptyLists) {
     return api;
   }, [open]);
 
-  const reset = useCallback((next: RecipeLists) => { setOpenId(null); setLists(next); }, []);
+  const reset = useCallback((next: RecipeLists) => { dropUndo(); setOpenId(null); setLists(next); }, []);
   return { ...lists, lists, reset, openId, actions };
 }
 export type RecipeListActions = ReturnType<typeof useRecipeLists>['actions'];

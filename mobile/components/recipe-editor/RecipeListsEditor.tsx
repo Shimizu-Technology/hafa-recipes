@@ -30,7 +30,8 @@ export function RecipeListsEditor({ editor, place, canConfirmBlank = false, amou
   const { parts, ingredients, steps, openId, actions, lists } = editor;
   const { hold, register } = place;
   const [unitFor, setUnitFor] = useState<string | null>(null);
-  const hasParts = showsParts(lists), several = parts.length > 1 ? parts : undefined;
+  // A part being renamed keeps its card while its name is empty.
+  const hasParts = showsParts(lists) || parts.some(part => part.id === openId), several = parts.length > 1 ? parts : undefined;
 
   const onToggle = useCallback((id: string, isOpen: boolean) => {
     hold(id);
