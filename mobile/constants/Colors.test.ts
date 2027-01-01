@@ -132,3 +132,12 @@ describe('layout', () => {
     expect(layout.underHeader).toBe(spacing.md);
   });
 });
+
+describe('iOS search field', () => {
+  const parts = (hex: string) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
+  it('ends up as the filter buttons’ brown in the dark, under the gray iOS lays over it', () => {
+    const gray = [118, 118, 128];
+    const shown = parts(Colors.dark.searchFieldUnderGray).map((part, at) => part * 0.76 + gray[at] * 0.24);
+    parts(Colors.dark.surface2).forEach((part, at) => expect(Math.abs(shown[at] - part)).toBeLessThan(1));
+  });
+});

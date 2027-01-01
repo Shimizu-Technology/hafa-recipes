@@ -5,6 +5,7 @@ import { Text, TextScaleContext, useColors } from '@/components/Themed';
 import { layout } from '@/constants/Colors';
 import { useReduceMotion } from '@/hooks/useReduceMotion';
 import { sectionProgressLabel } from '@/lib/groceryCollapse';
+import { iconSize } from '@/lib/largeText';
 import type { GrocerySection } from '@/lib/grocerySections';
 
 type MenuAction = { text: string; onPress?: () => void; style?: 'cancel' | 'destructive' };
@@ -35,6 +36,9 @@ export function GrocerySectionHeader({ section, isCollapsed, isCollapsible = tru
   const textScale = useContext(TextScaleContext);
   // At accessibility sizes the count moves under the title instead of squeezing it.
   const stacked = fontScale * textScale >= 1.35;
+  const glyph = iconSize(20, fontScale * textScale);
+  // Tall accessibility-size headers keep their controls beside the middle of the title's first line, which long words hold to about 2.6x.
+  const pinTop = { alignSelf: 'flex-start' as const, minHeight: Math.max(44, 22 * Math.min(fontScale * textScale, 2.6)) };
   const { title } = section;
   const progress = sectionProgressLabel(section);
   const folded = isCollapsible && isCollapsed;
@@ -83,21 +87,21 @@ export function GrocerySectionHeader({ section, isCollapsed, isCollapsible = tru
         accessibilityLabel={`${title}, ${progress}`}
         accessibilityHint={folded ? 'Shows these items' : 'Hides these items'}
         style={({ pressed }) => [styles.toggle, pressed && { backgroundColor: colors.surface2 }]}>
-        <View style={[styles.chevron, stacked && styles.pinTop]}>
+        <View style={[styles.chevron, stacked && pinTop]}>
           <Animated.View style={{ transform: [{ rotate }] }}>
-            <Ionicons name="chevron-down" size={20} color={colors.textSecondary} />
+            <Ionicons name="chevron-down" size={glyph} color={colors.textSecondary} />
           </Animated.View>
         </View>
         {label}
       </Pressable>
       : <View accessible accessibilityRole="header" accessibilityLabel={`${title}, ${progress}`} style={styles.toggle}>
-        <View style={[styles.chevron, stacked && styles.pinTop]} />
+        <View style={[styles.chevron, stacked && pinTop]} />
         {label}
       </View>}
     {/* Every header keeps this column so the counts line up. */}
     {hasMenu
-      ? <TouchableOpacity onPress={openMenu} accessibilityRole="button" accessibilityLabel={`More actions for ${title}`} style={[styles.menu, stacked && styles.pinTop]}>
-        <Ionicons name="ellipsis-horizontal" size={20} color={colors.textSecondary} />
+      ? <TouchableOpacity onPress={openMenu} accessibilityRole="button" accessibilityLabel={`More actions for ${title}`} style={[styles.menu, stacked && pinTop]}>
+        <Ionicons name="ellipsis-horizontal" size={glyph} color={colors.textSecondary} />
       </TouchableOpacity>
       : <View style={styles.menu} />}
   </View>;
@@ -117,7 +121,5 @@ const styles = StyleSheet.create({
   countInline: { marginLeft: 'auto', paddingLeft: 8, flexShrink: 0 },
   countOver: { position: 'absolute', right: 0 },
   held: { opacity: 0 },
-  // Tall accessibility-size headers keep their controls beside the first line.
-  pinTop: { alignSelf: 'flex-start', minHeight: 44 },
   menu: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
 });

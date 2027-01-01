@@ -142,6 +142,10 @@ describe('GrocerySectionHeader', () => {
     try {
       const labelRow = find('View').find(node => Array.isArray(node.props.style) && node.props.style[1]?.flexDirection === 'column');
       expect(labelRow).toBeDefined();
+      // The arrow grows with the title and sits beside the middle of its first line.
+      expect(find('Ionicons').find(node => node.props.name === 'chevron-down')!.props.size).toBe(32);
+      const arrow = find('View').find(node => Array.isArray(node.props.style) && node.props.style[1]?.alignSelf === 'flex-start');
+      expect(arrow!.props.style[1].minHeight).toBe(44);
     } finally { menu.fontScale = 1; await act(async () => renderer.unmount()); }
   });
 });
