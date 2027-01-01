@@ -236,11 +236,12 @@ export function componentsToSave({ parts, ingredients, steps }: RecipeLists) {
 
 /**
  * Puts back an item that was just removed: beside the ones it was between (`order` is its part's, with it in), whatever has
- * moved since. If its part has gone, it ends the first one.
+ * moved since. If its part has gone, it ends the first one, without the amount found for it in the part it was in.
  */
 export function restoreItem<T extends Item>(items: T[], item: T, order: string[], parts: EditorPart[]): T[] {
   if (items.some(one => one.id === item.id)) return items;
-  const home = parts.some(part => part.id === item.componentId) ? item : { ...item, componentId: parts[0].id };
+  const home = parts.some(part => part.id === item.componentId) ? item
+    : { ...item, componentId: parts[0].id, ...('siteSuggestion' in item ? { siteSuggestion: null, beforeSiteSuggestion: null } : {}) };
   const was = order.indexOf(item.id), find = (ids: string[]) => ids.map(id => items.findIndex(one => one.id === id && one.componentId === home.componentId)).find(at => at >= 0);
   const next = find(order.slice(was + 1)), previous = find(order.slice(0, was).reverse());
   const at = next ?? (previous === undefined ? items.length : previous + 1);

@@ -69,6 +69,20 @@ describe('private draft recovery and dismissal', () => {
       expect(saved).toEqual({ title: 'Red rice' });
     } finally { mocks.write.mockImplementation(async () => undefined); await act(async () => renderer.unmount()); vi.useRealTimers(); }
   });
+  it('still knows its own draft when clearing it away fails, so Discard takes that one', async () => {
+    const renderer = createRoot();
+    try {
+      await act(async () => renderer.render(<Harness title="Rice" />));
+      await act(async () => vi.advanceTimersByTime(300));
+      expect(mocks.write).toHaveBeenCalledWith(expect.anything(), 'manual', { title: 'Rice' });
+      mocks.remove.mockRejectedValueOnce(new Error('Storage is busy.'));
+      await act(async () => renderer.render(<Harness title="" />));
+      expect(current.error).toBe('Storage is busy.');
+      await act(async () => current.discard());
+      expect(mocks.remove).toHaveBeenLastCalledWith(expect.anything(), 'manual', { title: 'Rice' });
+      expect(current.error).toBeNull();
+    } finally { await act(async () => renderer.unmount()); vi.useRealTimers(); }
+  });
   it('keeps the same offer when another draft is saved, so a page with two never saves in a circle', async () => {
     // Every read makes the draft anew, as storage does.
     mocks.read.mockImplementation(async () => ({ title: 'Family recipe' }));
