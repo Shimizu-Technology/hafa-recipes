@@ -56,6 +56,7 @@ import {
   useSaveRecipe,
   useUnsaveRecipe,
   useRecipeNote,
+  useDeleteRecipeNote,
   useUpdateRecipeNote,
   useSimilarRecipes,
 } from '@/hooks/useRecipes';
@@ -97,6 +98,7 @@ import type { ReportCategory, SafetyTargetType } from '@/types/communitySafety';
 import { RecipeThumbnail } from '@/components/RecipeThumbnail';
 import { openRecipeSource } from '@/lib/openRecipeSource';
 import { showToast } from '@/lib/toast';
+import { CaptureAccountChangedError } from '@/lib/captureAccount';
 import { haptics } from '@/utils/haptics';
 
 type TabType = 'ingredients' | 'steps' | 'nutrition' | 'cost';
@@ -171,7 +173,7 @@ function RecipeDetailScreenContent() {
   const { data: recipe, isLoading, isFetching, isOffline, error, refetch, thumbnailPending, preview } = useRecipe(id);
   const handleDelete = useRecipeDeletion(id, () => router.back());
   const toggleSharingMutation = useToggleRecipeSharing();
-  const addToGroceryMutation = useAddFromRecipe();
+  const addToGroceryMutation = useAddFromRecipe(), addingToGrocery = useRef(false);
   const extraction = useAsyncExtraction();
   const [showIngredientPicker, setShowIngredientPicker] = useState(false);
   const [showDetailsReview, setShowDetailsReview] = useState(false);
@@ -215,6 +217,7 @@ function RecipeDetailScreenContent() {
   // Personal notes
   const { data: personalNote, isLoading: isNoteLoading } = useRecipeNote(id, !!userId);
   const updateNoteMutation = useUpdateRecipeNote();
+  const deleteNoteMutation = useDeleteRecipeNote();
 
   // Reverse links for the current user's private collection relationships.
   const {
@@ -264,6 +267,17 @@ function RecipeDetailScreenContent() {
       await updateNoteMutation.mutateAsync({ recipeId: id, noteText });
     } catch (error) {
       Alert.alert('Couldn’t save note', 'Your note wasn’t saved. Check your connection and try again.');
+      throw error;
+    }
+  };
+
+  const handleDeleteNote = async () => {
+    try {
+      await deleteNoteMutation.mutateAsync(id);
+      showToast({ message: 'Note deleted', tone: 'success' });
+    } catch (error) {
+      if (error instanceof CaptureAccountChangedError) return;
+      Alert.alert('Couldn’t delete note', 'Your note is still here. Check your connection and try again.');
       throw error;
     }
   };
@@ -330,6 +344,9 @@ function RecipeDetailScreenContent() {
       return;
     }
 
+    // A second tap can land before the first has disabled the button.
+    if (addingToGrocery.current) return;
+    addingToGrocery.current = true;
     addToGroceryMutation.mutate(
       {
         recipeId: recipe.id,
@@ -337,6 +354,7 @@ function RecipeDetailScreenContent() {
         ingredients: selectedIngredients,
       },
       {
+        onSettled: () => { addingToGrocery.current = false; },
         onSuccess: () => {
           setShowIngredientPicker(false);
           haptics.success();
@@ -855,8 +873,8 @@ function RecipeDetailScreenContent() {
                 onRetryPlan={() => { void refetchRecipePlan(); }}
                 savedNote={personalNote?.note_text}
                 isNoteLoading={isNoteLoading}
-                isNoteSaving={updateNoteMutation.isPending}
-                onSaveNote={handleSaveNote}
+                isNoteSaving={updateNoteMutation.isPending || deleteNoteMutation.isPending}
+                onSaveNote={handleSaveNote} onDeleteNote={handleDeleteNote}
               />
             )}
 

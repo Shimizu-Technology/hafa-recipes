@@ -2,6 +2,7 @@ import { TextInput } from '@/components/Themed';
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -17,6 +18,7 @@ import Ionicons from '@/components/Icon';
 import { Text, View, useColors } from '@/components/Themed';
 import { fontFamily, fontSize, fontWeight, radius, spacing } from '@/constants/Colors';
 import type { Collection, MealPlanEntry } from '@/types/recipe';
+import { ToastHost } from './Toast';
 import { RecipeDetailRow } from './RecipeDetailRow';
 import { StableLabel } from './StableLabel';
 import { RecipeCollectionsCard } from './RecipeCollectionsCard';
@@ -42,6 +44,8 @@ type RecipeOrganizerProps = {
   isNoteLoading: boolean;
   isNoteSaving: boolean;
   onSaveNote: (note: string) => Promise<void>;
+  /** Rejects if it couldn't, after saying so. */
+  onDeleteNote?: () => Promise<void>;
   compact?: boolean;
   panels?: OrganizerPanel[];
 };
@@ -71,6 +75,7 @@ export function RecipeOrganizer({
   isNoteLoading,
   isNoteSaving,
   onSaveNote,
+  onDeleteNote,
   compact = false,
   panels,
 }: RecipeOrganizerProps) {
@@ -204,6 +209,8 @@ export function RecipeOrganizer({
                     {!isEditingNote && !isNoteLoading && (
                       <TouchableOpacity
                         onPress={() => setIsEditingNote(true)}
+                        disabled={isNoteSaveInFlight}
+                        accessibilityState={{ disabled: isNoteSaveInFlight }}
                         style={[styles.editButton, { backgroundColor: colors.tint + '15' }]}
                         accessibilityRole="button"
                         accessibilityLabel={savedNote ? 'Edit private recipe note' : 'Add private recipe note'}
@@ -292,6 +299,13 @@ export function RecipeOrganizer({
                       {savedNote || 'Add a private reminder, substitution, or idea for next time.'}
                     </Text>
                   )}
+                  {Boolean(savedNote) && !isEditingNote && !isNoteLoading && onDeleteNote && <TouchableOpacity accessibilityRole="button" accessibilityLabel="Delete private recipe note"
+                    disabled={isNoteSaveInFlight} style={styles.deleteNote} onPress={() => Alert.alert('Delete this note?', 'Only your note is deleted. The recipe stays as it is.', [
+                      { text: 'Keep note', style: 'cancel' },
+                      { text: 'Delete note', style: 'destructive', onPress: () => { void onDeleteNote().catch(() => undefined); } },
+                    ])}>
+                    <Text style={[styles.editButtonText, { color: colors.error }]}>Delete note</Text>
+                  </TouchableOpacity>}
                 </RNView>
               </ScrollView>
             </KeyboardAvoidingView>
@@ -322,6 +336,8 @@ export function RecipeOrganizer({
             </ScrollView>
           )}
         </View>
+        {/* iOS draws this sheet over the screen's own toasts; that one still announces them. */}
+        <ToastHost announce={false} />
       </Modal>
     </>
   );
@@ -432,6 +448,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  deleteNote: { minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center' },
   editButtonText: {
     fontSize: fontSize.sm,
     fontWeight: fontWeight.semibold,

@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
 
+const screen = vi.hoisted(() => ({ width: 390, fontScale: 1 }));
 vi.mock('react-native', () => ({
   Platform: { OS: 'ios' },
   Modal: 'Modal',
@@ -13,12 +14,14 @@ vi.mock('react-native', () => ({
   StyleSheet: { create: (styles: unknown) => styles },
   TouchableOpacity: 'TouchableOpacity',
   View: 'View',
+  useWindowDimensions: () => screen,
 }));
 vi.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
 }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: 'Ionicons' }));
-vi.mock('./Themed', () => ({
+vi.mock('./Themed', async () => ({
+  TextScaleContext: (await import('react')).createContext(1),
   Text: 'Text',
   View: 'View',
   useColors: () => ({
@@ -168,4 +171,33 @@ it('tells VoiceOver which ingredients are ticked', async () => {
     await act(async () => rows()[0].props.onPress());
     expect(add().accessibilityState).toEqual({ disabled: true, busy: false });
   } finally { await act(async () => renderer.unmount()); }
+});
+
+it('opens with only the named ingredients ticked, however the API wrote them', async () => {
+  const renderer = createRoot({ textComponentTypes: ['Text'] });
+  try {
+    await act(async () => {
+      renderer.render(React.createElement(AddIngredientsModal, {
+        visible: true, onClose: vi.fn(), onConfirm: vi.fn(), recipeTitle: 'Kelaguen', ticked: ['all purpose flour', 'jalapeño', 'weissbier'],
+        ingredients: ['All-Purpose Flour', 'Lemon', 'Jalapeño ', 'Weißbier'].map(name => ({ name, quantity: '1', unit: null })),
+      }));
+    });
+    expect(renderer.container.queryAll((node) => node.props.accessibilityRole === 'checkbox').map((row) => row.props.accessibilityState.checked)).toEqual([true, false, true, true]);
+  } finally { await act(async () => renderer.unmount()); }
+});
+
+it('puts the title above the buttons on a narrow phone or with large text, and never offers to deselect nothing', async () => {
+  const renderer = createRoot({ textComponentTypes: ['Text'] });
+  const draw = () => act(async () => renderer.render(<AddIngredientsModal visible onClose={vi.fn()} onConfirm={vi.fn()} recipeTitle="Red Rice" ingredients={[]} />));
+  const words = () => renderer.container.queryAll(node => node.type === 'Text').map(node => node.props.children);
+  try {
+    await draw();
+    expect(words().slice(0, 2)).toEqual(['Cancel', 'Add Ingredients']);
+    expect(words()).toContain('Select all');
+    for (const size of [{ width: 320, fontScale: 1 }, { width: 390, fontScale: 1.35 }]) {
+      Object.assign(screen, size);
+      await draw();
+      expect(words()[0]).toBe('Add Ingredients');
+    }
+  } finally { Object.assign(screen, { width: 390, fontScale: 1 }); await act(async () => renderer.unmount()); }
 });

@@ -107,6 +107,7 @@ import PlannerScreen, { MealSlot } from '../app/(tabs)/planner';
 import * as planHooks from '@/hooks/useMealPlan';
 import { useRecipe } from '@/hooks/useRecipes';
 import { scrollTabToTop } from '@/lib/tabScrollToTop';
+import { getToast, hideToast } from '@/lib/toast';
 
 function groceryReview(): any {
   return { list_id: 'household-a', preview_token: 'review-token', items_added: 2, items_missing_amount: 1, items_unscaled: 0, recipes_processed: 1,
@@ -154,7 +155,7 @@ async function renderMeal(reviewState: 'needs_review' | 'source_incomplete' | 'r
       entries: [entry(reviewState)],
       colors,
       onAdd: vi.fn(),
-      onRemove: vi.fn(),
+      onChange: vi.fn(),
       onViewRecipe: vi.fn(),
       isAdding: false,
       isAddDisabled: false,
@@ -227,12 +228,12 @@ describe('planner loading recovery', () => {
     alert.mockClear();
     try {
       await act(async () => root.render(<PlannerScreen />));
-      await act(async () => root.container.queryAll(node => node.props.accessibilityLabel === 'Remove Chicken Kelaguen from Dinner')[0].props.onPress());
-      await act(async () => alert.mock.calls[0][2]!.find(one => one.text === 'Remove')!.onPress!());
-      expect(alert.mock.calls[1][0]).toBe('Couldn’t remove this meal');
-      await act(async () => alert.mock.calls[1][2]!.find(one => one.text === 'Try again')!.onPress!());
+      await act(async () => root.container.queryAll(node => node.props.accessibilityLabel === 'Change or remove Chicken Kelaguen, Dinner')[0].props.onPress());
+      await act(async () => root.container.queryAll(node => node.props.accessibilityLabel === 'Remove Chicken Kelaguen from your plan')[0].props.onPress());
+      expect(alert.mock.calls[0][0]).toBe('Couldn’t remove this meal');
+      await act(async () => alert.mock.calls[0][2]!.find(one => one.text === 'Try again')!.onPress!());
       expect(mutateAsync.mock.calls).toEqual([['entry-1'], ['entry-1']]);
-      expect(alert).toHaveBeenCalledTimes(2);
+      expect(alert).toHaveBeenCalledOnce();
     } finally { await act(async () => root.unmount()); }
   });
 
@@ -410,9 +411,54 @@ describe('planner loading recovery', () => {
       await act(async () => renderer.container.queryAll(node => node.props.accessibilityLabel?.endsWith('Edit servings for Chicken Kelaguen'))[0].props.onPress());
       await act(async () => renderer.container.queryAll(node => node.props.accessibilityLabel === 'Planned servings')[0].props.onChangeText('6'));
       expect(reviewMocks.update).not.toHaveBeenCalled();
-      await act(async () => renderer.container.queryAll(node => node.props.title === 'Save servings')[0].props.onPress());
+      await act(async () => renderer.container.queryAll(node => node.props.title === 'Save changes')[0].props.onPress());
       expect(reviewMocks.update).toHaveBeenCalledWith({ entryId: meal.id, update: { planned_servings: 6 } });
     } finally { await act(async () => renderer.unmount()); }
+  });
+
+  async function openMeal() {
+    const meal = entry('ready');
+    vi.mocked(planHooks.useMealPlanWeek).mockReturnValue({ data: { days: [{ date: localDate(new Date()), dinner: [meal] }] }, refetch } as any);
+    vi.mocked(planHooks.formatFullDayLabel).mockReturnValue('Sunday, Nov 1');
+    reviewMocks.update.mockClear(); vi.mocked(Alert.alert).mockClear(); hideToast();
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    await act(async () => renderer.render(<PlannerScreen />));
+    const sheet = () => renderer.container.queryAll(node => node.type === 'Modal' && node.props.presentationStyle === 'pageSheet' && node.queryAll(one => one.props.title === 'Save changes').length > 0);
+    await act(async () => renderer.container.queryAll(node => node.props.accessibilityLabel?.endsWith('Edit servings for Chicken Kelaguen'))[0].props.onPress());
+    const press = (find: (props: any) => boolean) => act(async () => renderer.container.queryAll(node => find(node.props))[0].props.onPress());
+    return { meal, renderer, sheet, press };
+  }
+
+  it('moves a meal once however often Save is tapped, then says where it went', async () => {
+    const { meal, renderer, sheet, press } = await openMeal();
+    let finish = (_value: object) => {};
+    reviewMocks.update.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    try {
+      await press(props => props.accessibilityRole === 'radio' && props.accessibilityLabel === 'Lunch');
+      const save = renderer.container.queryAll(node => node.props.title === 'Save changes')[0];
+      await act(async () => { save.props.onPress(); save.props.onPress(); });
+      expect(reviewMocks.update).toHaveBeenCalledOnce();
+      expect(reviewMocks.update).toHaveBeenCalledWith({ entryId: meal.id, update: { meal_type: 'lunch' } });
+      expect(sheet()).toHaveLength(1);
+      await act(async () => finish({}));
+      expect(sheet()).toHaveLength(0);
+      expect(getToast()?.message).toBe('Moved to Sunday, Nov 1, lunch');
+    } finally { await act(async () => renderer.unmount()); hideToast(); }
+  });
+
+  it('keeps the meal open with what was chosen when a move fails, and can be tried again', async () => {
+    const { renderer, sheet, press } = await openMeal();
+    reviewMocks.update.mockRejectedValueOnce(new Error('offline'));
+    try {
+      await press(props => props.accessibilityRole === 'radio' && props.accessibilityLabel === 'Lunch');
+      await press(props => props.title === 'Save changes');
+      expect(Alert.alert).toHaveBeenCalledWith('Couldn’t change this meal', expect.stringContaining('wasn’t changed'));
+      expect(sheet()).toHaveLength(1);
+      expect(getToast()).toBeNull();
+      await press(props => props.title === 'Save changes');
+      expect(reviewMocks.update).toHaveBeenCalledTimes(2);
+      expect(sheet()).toHaveLength(0);
+    } finally { await act(async () => renderer.unmount()); hideToast(); }
   });
 
   it('reviews week totals and missing amounts before sending a replay-safe addition', async () => {
@@ -563,8 +609,8 @@ it('makes planned servings editable on an entry', async () => {
   const onEdit = vi.fn();
   try {
     await act(async () => renderer.render(<MealSlot mealType={{ type: 'dinner', label: 'Dinner', icon: 'restaurant-outline' }}
-      entries={[selected]} colors={colors} onAdd={vi.fn()} onRemove={vi.fn()} onViewRecipe={vi.fn()}
-      onEditServings={onEdit} isAdding={false} isAddDisabled={false} />));
+      entries={[selected]} colors={colors} onAdd={vi.fn()} onChange={onEdit} onViewRecipe={vi.fn()}
+      isAdding={false} isAddDisabled={false} />));
     await act(async () => renderer.container.queryAll(node => node.props.accessibilityLabel?.endsWith('Edit servings for Chicken Kelaguen'))[0].props.onPress());
     expect(onEdit).toHaveBeenCalledWith(selected);
     expect(renderer.container.queryAll(node => node.props.children === 'Serves 8')).toHaveLength(1);
@@ -579,8 +625,8 @@ it.each([
   const root = createRoot();
   try {
     await act(async () => root.render(<MealSlot mealType={{ type: 'dinner', label: 'Dinner', icon: 'restaurant-outline' }}
-      entries={[{ ...entry('ready'), planned_servings: null, servings }]} colors={colors} onAdd={vi.fn()} onRemove={vi.fn()} onViewRecipe={vi.fn()}
-      onEditServings={vi.fn()} isAdding={false} isAddDisabled={false} />));
+      entries={[{ ...entry('ready'), planned_servings: null, servings }]} colors={colors} onAdd={vi.fn()} onChange={vi.fn()} onViewRecipe={vi.fn()}
+      isAdding={false} isAddDisabled={false} />));
     const title = root.container.queryAll(node => node.props.accessibilityLabel === 'Open Chicken Kelaguen, Dinner')[0];
     expect(title.parent!.props.style?.flexDirection).toBe(beside ? 'row' : undefined);
     // At the largest sizes the title takes the photo's width too.
@@ -589,23 +635,22 @@ it.each([
   } finally { await act(async () => root.unmount()); Object.assign(screen, { width: 402, fontScale: 1 }); }
 });
 
-it('gives the recipe title its own 44pt target, separate from servings and removal', async () => {
+it('gives the recipe title its own 44pt target, separate from changing it', async () => {
   const root = createRoot();
-  const onView = vi.fn(), onEdit = vi.fn(), onRemove = vi.fn();
+  const onView = vi.fn(), onChange = vi.fn();
   const meal = entry('ready');
   try {
     await act(async () => root.render(<MealSlot mealType={{ type: 'dinner', label: 'Dinner', icon: 'restaurant-outline' }}
-      entries={[meal]} colors={colors} onAdd={vi.fn()} onRemove={onRemove} onViewRecipe={onView}
-      onEditServings={onEdit} isAdding={false} isAddDisabled={false} />));
+      entries={[meal]} colors={colors} onAdd={vi.fn()} onChange={onChange} onViewRecipe={onView}
+      isAdding={false} isAddDisabled={false} />));
     const title = root.container.queryAll(node => node.props.accessibilityLabel === 'Open Chicken Kelaguen, Dinner')[0];
     expect(title.props.style[0].minHeight).toBeGreaterThanOrEqual(44);
     await act(async () => title.props.onPress());
     expect(onView).toHaveBeenCalledWith('recipe-1');
-    expect(onEdit).not.toHaveBeenCalled(); expect(onRemove).not.toHaveBeenCalled();
+    expect(onChange).not.toHaveBeenCalled();
     await act(async () => root.container.queryAll(node => node.props.accessibilityLabel?.endsWith('Edit servings for Chicken Kelaguen'))[0].props.onPress());
-    expect(onEdit).toHaveBeenCalledWith(meal);
-    await act(async () => root.container.queryAll(node => node.props.accessibilityLabel === 'Remove Chicken Kelaguen from Dinner')[0].props.onPress());
-    expect(onRemove).toHaveBeenCalledWith('entry-1');
+    await act(async () => root.container.queryAll(node => node.props.accessibilityLabel === 'Change or remove Chicken Kelaguen, Dinner')[0].props.onPress());
+    expect(onChange.mock.calls).toEqual([[meal], [meal]]);
     expect(onView).toHaveBeenCalledOnce();
   } finally { await act(async () => root.unmount()); }
 });

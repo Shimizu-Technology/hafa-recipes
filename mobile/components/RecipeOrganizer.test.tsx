@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('react-native', () => ({
   useWindowDimensions: () => ({ fontScale: 1 }),
   ActivityIndicator: 'ActivityIndicator',
+  Alert: { alert: vi.fn() },
   KeyboardAvoidingView: 'KeyboardAvoidingView',
   Modal: 'Modal',
   Platform: { OS: 'ios' },
@@ -43,12 +44,14 @@ vi.mock('@/constants/Colors', () => ({
   radius: { md: 12, lg: 16, full: 999 },
   spacing: { xs: 4, sm: 8, md: 16, lg: 24, xl: 32 },
 }));
+vi.mock('./Toast', () => ({ ToastHost: 'ToastHost' }));
 vi.mock('./RecipeCollectionsCard', () => ({ RecipeCollectionsCard: 'RecipeCollectionsCard' }));
 vi.mock('./RecipeMealPlanCard', () => ({
   RecipeMealPlanCard: 'RecipeMealPlanCard',
   formatMealPlanDate: () => 'Sat, Aug 29',
 }));
 
+import { Alert } from 'react-native';
 import { RecipeOrganizer } from './RecipeOrganizer';
 
 /** Build isolated organizer props with spies that each test can inspect. */
@@ -212,6 +215,35 @@ describe('RecipeOrganizer', () => {
     } finally {
       await act(async () => renderer.unmount());
     }
+  });
+
+  it('deletes a saved note only after asking, and offers it only when there is one', async () => {
+    const onDeleteNote = vi.fn().mockResolvedValue(undefined), alert = vi.mocked(Alert.alert);
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    const remove = () => renderer.container.queryAll(node => node.props.accessibilityLabel === 'Delete private recipe note');
+    const draw = (savedNote: string) => act(async () => renderer.render(<RecipeOrganizer {...organizerProps()} savedNote={savedNote} onDeleteNote={onDeleteNote} compact />));
+    try {
+      await draw('Add more lemon next time.');
+      await act(async () => renderer.container.queryAll(node => String(node.props.accessibilityLabel).startsWith('Open Notes.'))[0].props.onPress());
+      await act(async () => remove()[0].props.onPress());
+      expect(onDeleteNote).not.toHaveBeenCalled();
+      await act(async () => alert.mock.calls[0][2]!.find(one => one.text === 'Delete note')!.onPress!());
+      expect(onDeleteNote).toHaveBeenCalledOnce();
+      await draw('');
+      expect(remove()).toHaveLength(0);
+    } finally { await act(async () => renderer.unmount()); }
+  });
+
+  it('shows its messages above the sheet, and locks Edit while a delete is running', async () => {
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      await act(async () => renderer.render(<RecipeOrganizer {...organizerProps()} savedNote="More lemon." isNoteSaving onDeleteNote={vi.fn()} compact />));
+      await act(async () => renderer.container.queryAll(node => String(node.props.accessibilityLabel).startsWith('Open Notes.'))[0].props.onPress());
+      // The screen's own host still announces them, so this one stays quiet.
+      expect(renderer.container.queryAll(node => node.type === 'ToastHost').map(node => node.props.announce)).toEqual([false]);
+      for (const label of ['Edit private recipe note', 'Delete private recipe note'])
+        expect(renderer.container.queryAll(node => node.props.accessibilityLabel === label)[0].props.disabled).toBe(true);
+    } finally { await act(async () => renderer.unmount()); }
   });
 
   it('keeps an unsaved draft open when saving fails', async () => {
