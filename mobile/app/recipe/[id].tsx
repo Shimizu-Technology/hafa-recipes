@@ -42,8 +42,9 @@ import { RecipeOrganizer } from '@/components/RecipeOrganizer';
 import { RecipeHero } from '@/components/RecipeHero';
 import { RecipeDetailFrame, RecipeDetailScroll } from '@/components/RecipeDetailChrome';
 import { RecipeCookBar } from '@/components/RecipeCookBar';
-import { AskHafaPill } from '@/components/AssistantFloatingButton';
-import { ASK_PILL_HEIGHT, OVERLAY_GAP } from '@/lib/bottomOverlay';
+import { RecipeEquipmentList, usableEquipment } from '@/components/RecipeEquipment';
+import { RecipeMacros } from '@/components/RecipeMacros';
+import { macrosAtAGlance } from '@/lib/nutritionPresentation';
 import { RecipeDetailPreview } from '@/components/RecipeDetailPreview';
 import VersionHistoryModal from '@/components/VersionHistoryModal';
 import { SafetyActionModal } from '@/components/SafetyActionModal';
@@ -598,6 +599,7 @@ function RecipeDetailScreenContent() {
 
   const { extracted } = recipe;
   const cookingNotes = getCookingNotes(extracted.notes);
+  const equipment = usableEquipment(extracted.equipment);
   const ingredientsCopyText = formatIngredientsCopyText(extracted.components, scaleFactor);
   const stepsCopyText = formatStepsCopyText(extracted.components);
   const estimateCount = extracted.components.flatMap(component => component.ingredients).filter(ing => getIngredientAmount(ing).isEstimate).length;
@@ -671,12 +673,9 @@ function RecipeDetailScreenContent() {
             { icon: 'share-outline', accessibilityLabel: 'Share recipe', onPress: () => setShowShareSheet(true) },
             { icon: 'ellipsis-horizontal', accessibilityLabel: 'More recipe options', onPress: handleMoreOptions },
           ]}
-          // Room below the last section so the Ask pill never covers it.
-          contentContainerStyle={[styles.scrollContent, { paddingBottom: spacing.lg + (ASK_PILL_HEIGHT + OVERLAY_GAP) }]}
-          floating={(collapsed) => <AskHafaPill label="Ask about this" collapsed={collapsed}
-            accessibilityHint="Opens chat about this recipe, or about all your recipes"
-            onPress={() => requireRecipeAccount('chat', () => setShowChatModal(true))} />}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: spacing.lg }]}
           dock={<RecipeCookBar
+            onAsk={() => requireRecipeAccount('chat', () => setShowChatModal(true))}
             primary={canShowRecipePrimaryAction(isOwner, cookPresentation.canCook)
               ? { title: cookPresentation.canCook ? 'Start cooking' : 'Add instructions', onPress: handleCook } : undefined}
             save={isOwner ? undefined : { saved: isSaved, busy: isSavePending || isSavedStatusLoading, onPress: handleSaveToggle }} />}
@@ -737,6 +736,16 @@ function RecipeDetailScreenContent() {
                 </RNView>
               ))}
             </RNView>}
+            <RecipeMacros macros={macrosAtAGlance(extracted.nutrition, extracted.derivedData?.nutrition, scaleFactor, nutritionBasis, extracted.servings ?? null)}
+              expanded={activeTab === 'nutrition'} onToggle={() => selectTab(activeTab === 'nutrition' ? 'ingredients' : 'nutrition')}
+              onEstimate={isOwner && allIngredients.length > 0 ? refreshNutrition : undefined} busy={isRefreshingNutrition} error={nutritionError}>
+              {/* Mount only while open: updating a display:none Fabric subtree crashes native layout. Basis selection stays above the disclosure. */}
+              {activeTab === 'nutrition' && <NutritionPanel macrosAbove key={`nutrition-${id}`} nutrition={extracted.nutrition} metadata={extracted.derivedData?.nutrition}
+                recipeServings={extracted.servings ?? null}
+                scaleFactor={scaleFactor}
+                selectedBasisId={nutritionBasis} onBasisChange={setNutritionBasis}
+                isLoading={isRefreshingNutrition} error={nutritionError} onRefresh={isOwner ? refreshNutrition : undefined} />}
+            </RecipeMacros>
             <RNView style={styles.recipeActions}>
               <RecipeDetailAction icon="calendar-outline" title="Plan" onPress={() => requireRecipeAccount('plan', () => router.push(appRoutes.plannerRecipe(id, hasKnownServings ? currentServings : undefined)))} />
               <RecipeDetailAction icon="cart-outline" title="Groceries" onPress={handleAddToGrocery} />
@@ -786,12 +795,6 @@ function RecipeDetailScreenContent() {
                       copiedMessage="Ingredients copied"
                     />
                   </RNView>
-                  {extracted.equipment && extracted.equipment.length > 0 && <RNView style={[styles.preparation, { borderColor: colors.hairline }]}>
-                    <Text accessibilityRole="header" style={[styles.notesTitle, { color: colors.text }]}>Equipment</Text>
-                    <Text selectable style={[styles.notesText, { color: colors.textSecondary, fontSize: scaleFontSize(fontSize.md), lineHeight: scaleFontSize(23) }]}>
-                      {extracted.equipment.join(' · ')}
-                    </Text>
-                  </RNView>}
                   {extracted.components.map((component, compIndex) => (
                     <RecipeIngredientGroup key={compIndex}
                       title={extracted.components.length > 1 ? component.name : undefined}
@@ -807,7 +810,10 @@ function RecipeDetailScreenContent() {
                       }} />
                   ))}
                   <AllTickedNote total={allIngredients.length} ticked={checkedIngredients.size} />
-                  
+                  {equipment.length > 0 && <>
+                    <Text accessibilityRole="header" style={styles.sectionTitle}>Equipment</Text>
+                    <RecipeEquipmentList equipment={equipment} selectable />
+                  </>}
                 </>
               )}
 
@@ -877,20 +883,6 @@ function RecipeDetailScreenContent() {
                 onSaveNote={handleSaveNote} onDeleteNote={handleDeleteNote}
               />
             )}
-
-              <RecipeDetailRow icon="nutrition-outline" title="Nutrition"
-                accessibilityState={{ expanded: activeTab === 'nutrition' }}
-                onPress={() => selectTab(activeTab === 'nutrition' ? 'ingredients' : 'nutrition')}
-                accessory={<Ionicons name={activeTab === 'nutrition' ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />} />
-              {/* Mount only while open: updating a display:none Fabric subtree crashes native layout. Basis selection stays above the disclosure. */}
-                {activeTab === 'nutrition' && <RNView key={`nutrition-${id}`}>
-                  <NutritionPanel nutrition={extracted.nutrition} metadata={extracted.derivedData?.nutrition}
-                    recipeServings={extracted.servings ?? null}
-                    scaleFactor={scaleFactor}
-                    selectedBasisId={nutritionBasis} onBasisChange={setNutritionBasis}
-                    isLoading={isRefreshingNutrition} error={nutritionError} onRefresh={isOwner ? refreshNutrition : undefined} />
-
-                </RNView>}
 
               {costSummary && <RecipeDetailRow icon="pricetag-outline" title="Estimated cost"
                 value={`$${costSummary.total.toFixed(2)}`}
