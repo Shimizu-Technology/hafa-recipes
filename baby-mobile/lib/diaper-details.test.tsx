@@ -26,6 +26,7 @@ vi.mock("react-native", () => ({
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView", useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }) }));
 vi.mock("@react-native-community/datetimepicker", () => ({ default: "DateTimePicker" }));
 vi.mock("expo-image", () => ({ Image: "ExpoImage" }));
+vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", headerActions: () => ({}) }));
 vi.mock("expo-router", () => ({ useNavigation: () => ({ addListener: () => () => {}, isFocused: () => true }), useLocalSearchParams: () => scope.params, Stack: { Screen: () => null },
   router: { push: scope.push, dismissTo: scope.dismiss, back: scope.back, canGoBack: () => true, setParams: (next: Record<string, string | undefined>) => scope.setParams(next) } }));
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `fixture-${++id}` }; });

@@ -17,6 +17,7 @@ import { careChild, profileToday, todayStage, trackerStage } from "@/lib/timing"
 import { messageFor, type Child } from "@/lib/models";
 import { inAdd, keepItems, listedFor, otherStage, trackerById, trackerOnForChild, trackerRoute, type Tracker } from "../lib/trackers";
 import { babyLabel } from "../lib/spaces";
+import { useCoversToasts } from "../lib/bottom-overlay";
 
 const tileRow = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
 
@@ -147,6 +148,7 @@ export default function Add() {
     today = profileToday(now, b.state.bootstrap!.profile.timezone),
     // Add is where care is logged: with nobody chosen, the one baby who's born, even while Today shows a pregnancy (#970).
     child = careChild(b.state, today);
+  useCoversToasts();
   // Visit's "Who is it for?" names the other parent from its first draw: what the bootstrap read, freshened before it's tapped.
   useEffect(() => {
     const family = familySpaces(b.state.bootstrap).find((space) => space.role === "parent");

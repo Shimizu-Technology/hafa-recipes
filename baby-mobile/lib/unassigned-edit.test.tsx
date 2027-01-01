@@ -9,7 +9,7 @@ const mock = vi.hoisted(() => ({ baby: null as any, params: {} as Record<string,
 vi.mock("expo-image", () => ({ Image: "Image" }));
 vi.mock("react-native", () => ({ View: "View", TextInput: "TextInput", Image: "Image", Text: "Text", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1 }), Alert: { alert: vi.fn() }, AppState: { addEventListener: () => ({ remove() {} }) }, Platform: { OS: "ios" }, Modal: "Modal", useColorScheme: () => "light", AccessibilityInfo: { isScreenReaderEnabled: async () => false } }));
 vi.mock("@react-native-community/datetimepicker", () => ({ default: "DateTimePicker" }));
-vi.mock("expo-router", () => ({ useNavigation: () => ({ addListener: (_: string, arrive: () => void) => { queueMicrotask(arrive); return () => {}; } }), useNavigationContainerRef: () => ({ getRootState: () => undefined }), useLocalSearchParams: () => mock.params, router: { push: vi.fn(), back: mock.back, dismissTo: mock.dismissTo, canGoBack: () => true } }));
+vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, useNavigation: () => ({ addListener: (_: string, arrive: () => void) => { queueMicrotask(arrive); return () => {}; } }), useNavigationContainerRef: () => ({ getRootState: () => undefined }), useLocalSearchParams: () => mock.params, router: { push: vi.fn(), back: mock.back, dismissTo: mock.dismissTo, canGoBack: () => true } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mock.ids}` }));
 vi.mock("expo-document-picker", () => ({}));
 vi.mock("../components/photo-viewer", () => ({ PhotoViewer: "PhotoViewer" }));
@@ -36,6 +36,7 @@ vi.mock("@/components/date-field", () => import("../components/date-field"));
 const ui = vi.hoisted(() => ({ fonts: {}, KeyboardDone: "KeyboardDone", typeScale: {}, radii: {}, tap: () => undefined, Icon: "Icon", PressTarget: "PressTarget", Button: "Button", Card: "Card", Chips: "Chips", FilterChips: "FilterChips", Choice: "Choice", Copy: "Copy", Field: "Field", Loading: "Loading", Notice: "Notice", Section: "Section",
   Screen: ({ children, footer }: { children: unknown; footer?: unknown }) => [children, footer], useToast: () => mock.toast, useColors: () => ({}) }));
 vi.mock("@/components/ui", () => ui);
+vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", headerActions: () => ({}) }));
 vi.mock("../components/ui", () => ui);
 vi.mock("../components/delete-entry", () => ({ useDeleteEntry: () => null, screensToLeave: () => 1 }));
 import Edit from "../app/edit";

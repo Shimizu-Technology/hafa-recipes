@@ -10,7 +10,8 @@ const mock = vi.hoisted(() => ({ baby: null as any, params: {} as Record<string,
 vi.mock("expo-image", () => ({ Image: "Image" }));
 vi.mock("react-native", () => ({ View: "View", Image: "Image", Text: "Text", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1 }), Alert: { alert: vi.fn() }, AppState: { addEventListener: () => ({ remove() {} }) }, Platform: { OS: "ios" }, Modal: "Modal", useColorScheme: () => "light", AccessibilityInfo: { isScreenReaderEnabled: async () => mock.reader } }));
 vi.mock("@react-native-community/datetimepicker", () => ({ default: "DateTimePicker" }));
-vi.mock("expo-router", () => ({ useNavigation: () => ({ addListener: (_: string, arrive: () => void) => { queueMicrotask(arrive); return () => {}; } }), useNavigationContainerRef: () => ({ getRootState: () => undefined }), useLocalSearchParams: () => mock.params, router: { push: vi.fn(), back: vi.fn(), dismissTo: mock.dismissTo } }));
+vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", headerActions: () => ({}) }));
+vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, useNavigation: () => ({ addListener: (_: string, arrive: () => void) => { queueMicrotask(arrive); return () => {}; } }), useNavigationContainerRef: () => ({ getRootState: () => undefined }), useLocalSearchParams: () => mock.params, router: { push: vi.fn(), back: vi.fn(), dismissTo: mock.dismissTo } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mock.ids}` }));
 vi.mock("expo-document-picker", () => ({}));
 vi.mock("../components/photo-viewer", () => ({ PhotoViewer: "PhotoViewer" }));

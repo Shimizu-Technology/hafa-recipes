@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => ({
   platform: "ios", back: vi.fn(), replace: vi.fn(), canGoBack: false,
   options: [] as any[],
-  fontScale: 1, reduced: false, keyboard: false, scheme: "light", listener: null as null | ((value: boolean) => void),
+  fontScale: 1, width: 375, reduced: false, keyboard: false, scheme: "light", listener: null as null | ((value: boolean) => void),
   timings: [] as { toValue: number; duration: number; useNativeDriver: boolean }[],
   /** How many times an animated value was told to stop. */
   stops: 0,
@@ -24,7 +24,7 @@ vi.mock("react-native", () => ({
   // The responder's own handlers stand in for its touch props, so a test can drive a swipe.
   PanResponder: { create: (config: any) => ({ panHandlers: { panConfig: config } }) },
   Platform: { get OS() { return mock.platform; } }, Keyboard: { dismiss: vi.fn(), isVisible: () => mock.keyboard },
-  useColorScheme: () => mock.scheme, useWindowDimensions: () => ({ fontScale: mock.fontScale, width: 375 }),
+  useColorScheme: () => mock.scheme, useWindowDimensions: () => ({ fontScale: mock.fontScale, width: mock.width }),
   AccessibilityInfo: { isReduceMotionEnabled: async () => mock.reduced, isScreenReaderEnabled: async () => false,
     addEventListener: (_: string, callback: (value: boolean) => void) => { mock.listener = callback; return { remove() {} }; } },
   AppState: { currentState: "active", addEventListener: (_: string, callback: (state: string) => void) => { mock.appState.push(callback); return { remove() { mock.appState = mock.appState.filter((one) => one !== callback); } }; } },
@@ -52,6 +52,7 @@ vi.mock("@/components/ui", () => import("../components/ui"));
 import { View } from "react-native";
 import { HeaderAction } from "../components/ui";
 import { CareGlance, useMinuteClock } from "../components/care-glance";
+import { useCoversToasts } from "./bottom-overlay";
 import { optimisticRecord } from "./models";
 import { HeaderSearch } from "../components/header-search";
 import { MedicalSource } from "../components/medical-source";
@@ -68,7 +69,7 @@ async function mount(element: React.ReactElement) {
 beforeEach(() => {
   vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   mock.push.mockClear(); mock.back.mockClear(); mock.replace.mockClear(); mock.canGoBack = false; mock.options = []; mock.scrollToTop = [];
-  mock.fontScale = 1; mock.reduced = false; mock.keyboard = false; mock.scheme = "light"; mock.timings = [];
+  mock.fontScale = 1; mock.width = 375; mock.reduced = false; mock.keyboard = false; mock.scheme = "light"; mock.timings = [];
   mock.baby = { online: true, unreachable: false, syncing: false, error: "", state: { outbox: [], feedNotices: undefined } };
 });
 afterEach(async () => { if (renderer) await act(async () => renderer!.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
@@ -840,8 +841,7 @@ it("says who logged the last feed when it's given a name, and nothing when it is
   expect(detail()).not.toContain("Leon");
 });
 
-it.each([1, 3.1])("keeps the feed number on one line at scale %s while preserving readable facts and body scaling", async fontScale => {
-  mock.fontScale = fontScale;
+it("keeps the feed number on one line while preserving readable facts and body scaling", async () => {
   const now = new Date("2026-10-31T06:00:00Z"),
     feed = optimisticRecord({ id: "feed", kind: "feeding", child_id: "baby", title: "Feed", body: "", occurred_at: "2026-10-31T00:50:00Z", data: { method: "breast", side: "left", duration_minutes: 15 } });
   await mount(<CareGlance child={{ id: "baby", name: "Isla", revision: 1 }} rows={[feed]} now={now} />);
@@ -854,6 +854,27 @@ it.each([1, 3.1])("keeps the feed number on one line at scale %s while preservin
   expect(detail.props.maxFontSizeMultiplier).toBe(wordsLimit(14, 375));
   await act(async () => renderer!.root.findByType("AnimatedPressable" as React.ElementType).props.onPress());
   expect(mock.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: "feed" } });
+});
+
+it.each([[1.5, 375], [3.1, 375], [3.1, 402], [3.1, 320]])("sizes the stacked time itself, larger than its label on a line of its own (text %s, %s wide)", async (fontScale, width) => {
+  mock.fontScale = fontScale; mock.width = width;
+  const now = new Date("2026-10-31T06:00:00Z"), child = { id: "baby", name: "Juniper", revision: 1 };
+  const time = async (minutesAgo: number) => {
+    const feed = optimisticRecord({ id: "feed", kind: "feeding", child_id: "baby", title: "Feed", body: "", occurred_at: new Date(now.getTime() - minutesAgo * 60_000).toISOString(), data: { method: "bottle", amount: 3, unit: "oz" } });
+    await mount(<CareGlance child={child} rows={[feed]} now={now} />);
+    const texts = renderer!.root.findAllByType("Text" as React.ElementType), label = texts.find(t => t.props.children === "Last fed")!;
+    return { ...texts.find(t => t.props.style?.fontVariant && t.props.style.lineHeight === 70)!.props as Record<string, any>, label: 14 * Math.min(fontScale, label.props.maxFontSizeMultiplier) };
+  };
+  const sizes = [];
+  for (const minutes of [0, 45, 125, 1439, 4320]) {
+    const { allowFontScaling, adjustsFontSizeToFit, numberOfLines, style, label } = await time(minutes) as Record<string, any>;
+    // iOS's fitting drew "Just now" at 16pt under a 40pt label. The line's height is the same at every size (UI-07).
+    expect([allowFontScaling, adjustsFontSizeToFit, numberOfLines]).toEqual([false, undefined, undefined]);
+    expect(style.fontSize).toBeGreaterThan(label);
+    sizes.push(style.fontSize);
+  }
+  expect(Math.max(...sizes)).toBeLessThanOrEqual(44 * 1.4);
+  if (width > 320) expect(sizes[0]).toBeCloseTo(44 * 1.4);
 });
 
 it("formats time since last feed in the same exact-to-the-minute duration format", async () => {
@@ -1255,6 +1276,44 @@ it("takes away an Undo for a held change once leaving the app has sent it, and l
   await act(async () => { heldReleased(); });
   expect(offered()).toHaveLength(0);
   vi.useRealTimers();
+});
+describe("A toast asked for under a sheet (Save growth on the keyboard's bar)", () => {
+  let show: ReturnType<typeof useToast>;
+  const Host = () => { show = useToast(); return null; }, Sheet = () => { useCoversToasts(); return null; };
+  const page = (sheet: boolean) => <ToastProvider><Host />{sheet && <Sheet />}</ToastProvider>;
+  const said = () => renderer!.root.findAllByType("Text" as React.ElementType).map(n => String(n.props.children));
+  const undos = () => renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).filter(n => n.props.accessibilityLabel === "Undo");
+  const go = async (work: () => unknown) => { await act(async () => { work(); await Promise.resolve(); await Promise.resolve(); }); };
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+  it("shows once the sheet has gone, for its whole time, with Undo", async () => {
+    await mount(page(true));
+    await go(() => show("Saved: Growth", { label: "Undo", onPress: vi.fn() }));
+    // However long the keyboard and the sheet take to go.
+    await go(() => vi.advanceTimersByTime(20_000));
+    expect(said()).not.toContain("Saved: Growth");
+    await go(() => renderer!.update(page(false)));
+    expect(said()).toContain("Saved: Growth");
+    await go(() => vi.advanceTimersByTime(7_000));
+    expect(undos()).toHaveLength(1);
+  });
+  it("shows only the last one asked for, and none taken back while it waited", async () => {
+    await mount(page(true));
+    await go(() => { show("First"); show("Second"); });
+    await go(() => renderer!.update(page(false)));
+    expect(said()).toContain("Second"); expect(said()).not.toContain("First");
+    await go(() => renderer!.update(page(true)));
+    await go(() => { show("Third")?.(); });
+    await go(() => renderer!.update(page(false)));
+    expect(said()).not.toContain("Third");
+  });
+  it("offers no Undo for a change that was sent while it waited", async () => {
+    await mount(page(true));
+    await go(() => show("Diaper deleted.", { label: "Undo", held: true, onPress: vi.fn() }));
+    await go(() => heldReleased());
+    await go(() => renderer!.update(page(false)));
+    expect(said()).toContain("Diaper deleted."); expect(undos()).toHaveLength(0);
+  });
 });
 describe("A toast with two actions (Photo's Undo and Open album, Dec 10)", () => {
   let show: ReturnType<typeof useToast>;

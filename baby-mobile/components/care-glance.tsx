@@ -9,7 +9,7 @@ import { bottleLeftover, expiredShowsFor, leftoverLine, leftoverRoom, leftoverSp
 import { Card, Copy, PressTarget, fonts, typeScale, useColors } from "./ui";
 import { HeldLine } from "./held-line";
 import { activeInterval, activeTimeoutAt } from "../lib/active-timers";
-import { wordsLimit, wordsScale } from "../lib/text-limit";
+import { longestRun, wordsLimit, wordsScale } from "../lib/text-limit";
 
 /**
  * Keep elapsed care times current while Today is open, and the moment the app comes back. It rests while the app isn't in
@@ -84,6 +84,16 @@ export function CareGlance({ child, rows, now, running, timeZone, sides = true, 
       whoLogged?.(feed),
     ].filter(Boolean).join(" · ") : "Log a feed below.",
     stacked = fontScale >= 1.5,
+    // Stacked, the time has the card's whole width, and its size is worked out here: iOS's own fitting shrinks words that
+    // had room, to less than half the label above them. On the same line height at any size, so a longer time moves nothing.
+    wide = (text: string) => longestRun(text.replace(/\s/g, nbsp)) * 1.07, agoShare = stacked ? 0.45 : typeScale.footnote.fontSize / typeScale.number.fontSize,
+    main = (text: string, ago = false) => {
+      const { fontSize } = typeScale.number, size = stacked ? Math.min(1.4 * fontSize, (width - 76) / (wide(text) + (ago ? wide(" ago") * agoShare : 0))) : fontSize;
+      return <Text key={`main:${fontScale}`} {...(stacked ? { allowFontScaling: false } : { numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.6, maxFontSizeMultiplier: 1.4 })}
+        style={{ ...typeScale.number, ...(stacked ? { fontSize: size, lineHeight: typeScale.number.lineHeight * 1.4 } : {}), color: c.text }}>
+        {ago ? <>{text} <Text style={{ fontSize: agoShare * size, color: c.muted }}>ago</Text></> : text}
+      </Text>;
+    },
     eyebrow = (text: string) => <Text key={`${text}:${fontScale}`} maxFontSizeMultiplier={wordsLimit(14, width)} style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: c.accentText }}>{text}</Text>;
   // Starting or ending a feed never moves the page (UI-07). The side to suggest comes and goes, so the top of the card is
   // always as tall as it, and the words about the feed go under both, on the same width with a side or without. They're one
@@ -101,10 +111,8 @@ export function CareGlance({ child, rows, now, running, timeZone, sides = true, 
     <View style={{ gap: 12, flexDirection: stacked ? "column" : "row", alignItems: stacked ? "stretch" : "center", ...top }}>
       <View style={{ flex: stacked ? undefined : 1, gap: 2, minWidth: 0 }}>
         {eyebrow(side ? status : "Last fed")}
-        {side ? <Text key={`now:${fontScale}`} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} maxFontSizeMultiplier={1.4} style={{ ...typeScale.number, color: c.text }}>{sideWord[side]}</Text>
-          : feed ? <Text key={`value:${fontScale}`} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} maxFontSizeMultiplier={1.4} style={{ ...typeScale.number, color: c.text }}>
-            {!Number.isFinite(elapsed) ? "Time not recorded" : elapsed < 1 ? "Just now" : <>{value} <Text style={{ fontSize: typeScale.footnote.fontSize, color: c.muted }}>ago</Text></>}
-          </Text> : <Copy kind="heading">No recent feed</Copy>}
+        {side ? main(sideWord[side]) : !feed ? <Copy kind="heading">No recent feed</Copy>
+          : !Number.isFinite(elapsed) ? main("Time not recorded") : elapsed < 1 ? main("Just now") : main(value, true)}
       </View>
       {/* A block of its own on either side of the side, so starting or ending a feed keeps the card's height (UI-07). */}
       {stacked && !aside && <View style={{ gap: 2 }}>{facts}</View>}

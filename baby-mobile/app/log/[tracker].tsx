@@ -17,6 +17,7 @@ import { dayKey, realPastDay } from "@/lib/tracker";
 import { trackerById } from "../../lib/trackers";
 import { offeredTrackers } from "../../lib/spaces";
 import { readingFever } from "../../lib/fever-call";
+import { useCoversToasts } from "../../lib/bottom-overlay";
 
 const one = (value?: string | string[]) => (Array.isArray(value) ? value[0] : value);
 
@@ -87,6 +88,7 @@ export default function LogSheet() {
     sheetFlow = { ...flow, leaving: () => closing.current, save: (...args: Parameters<typeof flow.save>) => (closing.current ? Promise.resolve() : flow.save(...args)) },
     sheet = { arrived, typed: useCallback((some: boolean) => setTyped(some), []) };
   latest.current = b;
+  useCoversToasts();
   // A swipe down or Close with something typed asks first. Its own close goes through; another back while that's on its way waits for it.
   usePreventRemove(typed || holding, ({ data }) => {
     if (owned.current) return navigation.dispatch(data.action);

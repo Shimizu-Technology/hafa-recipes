@@ -37,7 +37,7 @@ import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { Stack, router, useScrollToTop, useSegments } from "expo-router";
 import { NavigationContext } from "expo-router/react-navigation";
-import { OVERLAY_GAP, isTabRoute, overlayBottom, reportDockedFooter, reportLowOverlay, useDockedFooterHeight, useLowOverlay, useTabBarHeight } from "../lib/bottom-overlay";
+import { OVERLAY_GAP, isTabRoute, overlayBottom, reportDockedFooter, isUnderSheet, reportLowOverlay, useDockedFooterHeight, useLowOverlay, useTabBarHeight, useUnderSheet } from "../lib/bottom-overlay";
 import { inputTraits, type InputPurpose } from "@/lib/input-purpose";
 import { bodyLimit, overBy, tooLongWords } from "../lib/text-limits";
 import { BrandMark } from "./brand-mark";
@@ -1438,13 +1438,20 @@ export function ToastProvider({ children }: PropsWithChildren) {
       if (open.current === key) open.current = null;
       setToast((current) => (current?.key === key ? null : current));
     },
-    show = useRef<ShowToast>((message, action, second) => {
-      const key = ++shown.current;
+    /** Asked for under a sheet. It shows, and its time starts, once she can see it. */
+    waiting = useRef<{ message: string; actions: ToastAction[]; key: number } | null>(null),
+    present = (next: { message: string; actions: ToastAction[]; key: number }) => {
       appeared.current = Date.now();
-      open.current = message ? key : null;
-      setToast(message ? { message, actions: [action, second].filter((one): one is ToastAction => !!one), key } : null);
-      return () => close(key);
+      open.current = next.message ? next.key : null;
+      setToast(next.message ? next : null);
+    },
+    show = useRef<ShowToast>((message, action, second) => {
+      const key = ++shown.current, next = { message, actions: [action, second].filter((one): one is ToastAction => !!one), key };
+      waiting.current = null;
+      if (message && isUnderSheet()) waiting.current = next; else present(next);
+      return () => { if (waiting.current?.key === key) waiting.current = null; close(key); };
     }),
+    underSheet = useUnderSheet(),
     spend = (key: number, at: number) => setSpent((now) => [...now.filter((one) => one.startsWith(`${key}:`)), `${key}:${at}`]),
     live = (toast?.actions ?? []).map((one, at) => !spent.includes(`${toast!.key}:${at}`) && !(one.until && one.until <= Date.now()) ? one : undefined),
     two = (toast?.actions.length ?? 0) > 1;
@@ -1497,6 +1504,17 @@ export function ToastProvider({ children }: PropsWithChildren) {
     });
   }, []);
   useEffect(() => () => [enter, dragX, dragY].forEach((value) => value.stopAnimation()), []);
+  useEffect(() => {
+    const next = waiting.current;
+    if (underSheet || !next) return;
+    waiting.current = null;
+    present(next);
+  }, [underSheet]);
+  useEffect(() => onHeldReleased(() => {
+    // One still waiting can't take back what has been sent either.
+    const next = waiting.current;
+    if (next) next.actions = next.actions.filter((one) => !one.held);
+  }), []);
   useEffect(() => onHeldReleased(() => { showing.current?.actions.forEach((one, at) => { if (one.held) spend(showing.current!.key, at); }); }), []);
   useEffect(() => {
     if (!toast) return;

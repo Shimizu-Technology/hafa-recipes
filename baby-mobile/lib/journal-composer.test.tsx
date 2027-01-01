@@ -58,6 +58,7 @@ const ui = vi.hoisted(() => ({
   useToast: () => scope.toast,
 }));
 vi.mock("@/components/ui", () => ui);
+vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", headerActions: () => ({}) }));
 vi.mock("../components/ui", () => ui);
 vi.mock("./ui", () => ui);
 // Delete in the editor has its own tests (record-menu, event-screen).

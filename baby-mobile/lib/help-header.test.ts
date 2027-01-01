@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
-// Q3 of the 3am pass (#913): Help in the header of each pushed care page, once, and never on a form whose header is
-// Cancel and Save. The header controls themselves are rendered in ui-primitives.test.tsx; this checks where they're used.
+// Q3 of the 3am pass (#913): Help in the header of each pushed care page, once, and never on a setup form or
+// one whose header is Cancel and Save. The header controls themselves are rendered in ui-primitives.test.tsx; this checks where they're used.
 const source = (file: string) => readFileSync(join(__dirname, "..", file), "utf8");
 const count = (text: string, tag: string) => text.split(`<${tag}`).length - 1;
 const helps = (text: string) => count(text, "CareActions") + count(text, "HelpButton") + count(text, "TabActions");
@@ -23,6 +23,8 @@ it.each([
   ["the kick counter", "app/kicks.tsx"],
   ["the Baby page", "components/baby-overview.tsx"],
   ["Settings", "app/settings.tsx"],
+  // Its header is Back and its title. A feed is corrected here at 3am, like it's logged in the sheet, which has Help.
+  ["an entry's editor", "app/edit.tsx"],
 ] as [string, string, number?][])("puts Help in %s's header", (_, file, branches = 1) => {
   // A page that returns early draws one header per branch, never two at once.
   const text = source(file);
@@ -35,7 +37,7 @@ it("gives Tracker its one Help on a pushed Day and the tab header's Help on the 
   expect(tracker).toContain("...headerActions(pushed ? <CareActions action={searchButton} /> : <TabActions action={searchButton} />)");
   expect(count(tracker, "CareActions") + count(tracker, "TabActions") + count(tracker, "HelpButton")).toBe(2);
 });
-it.each(["app/edit.tsx", "app/add.tsx", "app/child.tsx", "app/birth.tsx", "app/profile.tsx", "app/people.tsx"])("leaves Help off the form %s", (file) => {
+it.each(["app/add.tsx", "app/child.tsx", "app/birth.tsx", "app/profile.tsx", "app/people.tsx"])("leaves Help off the form %s", (file) => {
   expect(helps(source(file))).toBe(0);
 });
 it("gives the pushed Ask its own Help and the Ask tab only the tab header's, as the word like everywhere else", () => {

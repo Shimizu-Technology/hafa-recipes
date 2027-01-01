@@ -13,7 +13,7 @@ import { useSaveBeforeReload } from "../lib/offline-account";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, Alert, AppState, Platform, View } from "react-native";
 import { Image } from "expo-image";
-import { router, useLocalSearchParams, useNavigation } from "expo-router";
+import { router, Stack, useLocalSearchParams, useNavigation } from "expo-router";
 import * as Crypto from "expo-crypto";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
@@ -25,6 +25,7 @@ import { dropTemporary, fileDigest, freeBytes, preserveFile, removeLocal, sendab
 import { rememberPickedAsset, uploadAsset, uploadDigest } from "../lib/upload-digests";
 import { requestReminders } from "@/lib/reminders";
 import { Button, Card, Chips, Choice, Copy, FilterChips, Field, Loading, Notice, Screen, Section, useToast } from "@/components/ui";
+import { CareActions, headerActions } from "@/components/tab-stack";
 import { ContractionNotes } from "../components/contraction-notes";
 import { DateField } from "@/components/date-field";
 import { EventFields } from "@/components/event-fields";
@@ -1706,6 +1707,7 @@ export default function Edit() {
       // Said once there's a change to keep: a saved entry only opened has none.
       subtitle={spitUp ? undefined : saved && (!draft.existing || hasEdits || !!logFormProblem.current) ? "Draft saved privately on this device." : "Your draft stays here while you write."}
     >
+      <Stack.Screen options={headerActions(<CareActions />)} />
       {/* For a question, a post or a category it's an optional detail, so it opens under the toggle that shows it. */}
       {dateFirst && whenFields}
       {!detailsOnly && whoShown}
