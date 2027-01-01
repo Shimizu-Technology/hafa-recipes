@@ -17,7 +17,11 @@ export function headerActions(actions: React.ReactElement): NativeStackNavigatio
 
 const liquidGlass = Platform.OS === "ios" && parseInt(String(Platform.Version), 10) >= 26;
 
-export function TabStack({ title }: { title: string }) {
+/**
+ * `action` is the first page's own, from the start: a header that gets it a moment later keeps the width it first had on
+ * iOS 18, and the account circle ends up past the edge of the phone.
+ */
+export function TabStack({ title, action }: { title: string; action?: ViewProps["children"] }) {
   const c = useColors();
   return <NativeHeaderContext.Provider value={true}><TabScreenContext.Provider value={true}>
     <Stack screenOptions={{
@@ -31,7 +35,7 @@ export function TabStack({ title }: { title: string }) {
       headerTitleStyle: { color: c.text, fontFamily: fonts.semibold },
       headerLargeTitleStyle: { color: c.text, fontFamily: fonts.display, fontSize: 36 },
       contentStyle: { backgroundColor: c.background },
-      ...headerActions(<TabActions />),
+      ...headerActions(<TabActions action={action} />),
     }} />
   </TabScreenContext.Provider></NativeHeaderContext.Provider>;
 }

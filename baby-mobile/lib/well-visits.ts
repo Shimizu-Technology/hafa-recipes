@@ -60,9 +60,11 @@ export function babyVisits(rows: readonly BabyRecord[], childId: string | null, 
     },
     items = rows.filter((row) => row.kind === "event" && !!childId && row.child_id === childId && hasAppointments(row))
       .flatMap((row) => eventOccurrences(row, birthDate, until(row), row.data.completed_test ? row.data.timezone ?? timeZone : timeZone, true)),
-    starts = (item: EventOccurrence) => appointmentDay(item, timeZone);
+    starts = (item: EventOccurrence) => appointmentDay(item, timeZone),
+    // By the day shown, then the clock: an all-day visit saved on Guam starts the afternoon before on the clock in LA.
+    bySoonest = (a: EventOccurrence, b: EventOccurrence) => starts(a).localeCompare(starts(b)) || a.occurrence_start.localeCompare(b.occurrence_start);
   return {
-    booked: items.filter((item) => !item.completed_test && starts(item) >= todayKey).sort((a, b) => a.occurrence_start.localeCompare(b.occurrence_start)),
+    booked: items.filter((item) => !item.completed_test && starts(item) >= todayKey).sort(bySoonest),
     done: items.filter((item) => starts(item) >= birthDate && (item.completed_test || starts(item) < todayKey)).sort((a, b) => b.occurrence_start.localeCompare(a.occurrence_start)),
   };
 }

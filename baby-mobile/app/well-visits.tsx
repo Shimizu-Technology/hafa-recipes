@@ -161,7 +161,9 @@ function VisitHistory() {
       <Grouped>
         {booked.length ? booked.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrap wrapDetail title={item.title}
           detail={eventWhen(item, todayKey, timeZone)} icon="calendar-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)
-          : <Row icon="calendar-outline" wrap title={looked ? (calendar ? `Visits you book for ${child?.name ?? "your baby"} show up here.` : "No visits booked") : "Looking for booked visits…"} />}
+          // As tall as a booked visit's row, so the list below stays where it is when one comes in.
+          : <Row icon="calendar-outline" wrap wrapDetail title={looked ? "No visits booked" : "Looking for booked visits…"}
+            detail={looked ? calendar ? `Visits you book for ${child?.name ?? "your baby"} show up here.` : "Visits you book show up here." : "\u00a0"} />}
       </Grouped>
     </Section>}
     {!notBorn && <>

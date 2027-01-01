@@ -4,10 +4,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { expectNothingAboveMoves } from "./expect-ui07";
 import type { Child, EventOccurrence } from "./models";
 
-const m = vi.hoisted(() => ({ push: vi.fn(), items: [] as EventOccurrence[], role: "parent", fontScale: 1, failed: false, ask: false }));
+const m = vi.hoisted(() => ({ push: vi.fn(), items: [] as EventOccurrence[], role: "parent", fontScale: 1, failed: false, ask: false, record: null as unknown }));
 vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: m.fontScale }) }));
 vi.mock("expo-router", () => ({ router: { push: m.push } }));
-vi.mock("@/lib/context", () => ({ useBaby: () => ({ current: () => true, state: { bootstrap: { profile: { timezone: "Pacific/Guam" },
+vi.mock("@/lib/context", () => ({ useBaby: () => ({ current: () => true, owner: "mom", records: [], api: { record: async () => m.record }, state: { bootstrap: { children: [{ id: "juniper" }, { id: "newborn" }], profile: { timezone: "Pacific/Guam" },
   spaces: [{ id: "family", kind: "family", role: m.role }] } } }) }));
 vi.mock("@/lib/use-events", () => ({ useUpcomingEvents: () => ({ items: m.items, failed: m.failed }) }));
 vi.mock("@/lib/events", () => import("./events"));
@@ -120,21 +120,38 @@ it("shows the checkup in Next up behind something sooner, once each, with its qu
   expect(groups).toEqual([["Doctor summary", "Questions for the doctor"], ["Grandparents"]]);
 });
 
-it.each(["parent", "caregiver"])("adds the summary in the same render as the appointment for a %s", async (role) => {
+const summary = () => view!.root.findAllByType("Row" as never).find(node => node.props.title === "Doctor summary");
+it.each(["parent", "caregiver"])("keeps the older child's summary row in place as a visit comes in for a %s (UI-07)", async (role) => {
   m.role = role;
-  await act(async () => { view = create(visitSection("Today")); });
-  const summary = () => view!.root.findAllByType("Row" as never).find(node => node.props.title === "Doctor summary" && node.props.onPress);
-  expect(summary()).toBeUndefined();
-  const visit = appointment("checkup", child.id, "2026-12-28", "Juniper’s checkup");
-  m.items = [visit];
-  await act(async () => view!.update(visitSection("Today")));
-  expect(row()!.props.detail).toContain(visit.title);
-  if (role === "caregiver") {
-    expect(summary()).toBeUndefined();
-  } else {
+  const tree = () => <>{visitSection("Today")}{React.createElement("Button", { title: "Care logs" })}</>;
+  await act(async () => { view = create(tree()); });
+  if (role === "caregiver") expect(summary()).toBeUndefined();
+  else {
     await act(async () => summary()!.props.onPress());
-    expect(m.push).toHaveBeenCalledWith({ pathname: "/doctor-summary", params: expect.objectContaining({
-      child: child.id, visit: visit.event_id, at: visit.occurrence_start, visitAt: visit.original_start,
-    }) });
+    expect(m.push).toHaveBeenLastCalledWith({ pathname: "/doctor-summary", params: { child: child.id } });
+  }
+  const visit = appointment("checkup", child.id, "2026-12-28", "Juniper’s checkup");
+  await expectNothingAboveMoves(view!, (root) => root.findByProps({ title: "Care logs" }), () => { m.items = [visit]; view!.update(tree()); });
+  expect(row()!.props.detail).toContain(visit.title);
+  if (role === "caregiver") return expect(summary()).toBeUndefined();
+  await act(async () => summary()!.props.onPress());
+  expect(m.push).toHaveBeenLastCalledWith({ pathname: "/doctor-summary", params: expect.objectContaining({
+    child: child.id, visit: visit.event_id, at: visit.occurrence_start, visitAt: visit.original_start,
+  }) });
+});
+
+it("opens a visit that lost its child, so its page can ask whose totals to include", async () => {
+  const visit = { ...appointment("lost", "", "2026-12-23", "Checkup"), child_id: null };
+  m.items = [visit];
+  await act(async () => { view = create(<NextEvent childId={child.id} today={today} now={now} quiet />); });
+  m.record = { id: "lost", child_id: null, created_by: "mom", data: { category: "appointment" } };
+  await act(async () => summary()!.props.onPress());
+  expect(m.push).toHaveBeenLastCalledWith({ pathname: "/event/[id]", params: { id: "lost", at: visit.original_start } });
+  // Her own visit, named for her, goes straight to the summary; her partner's brings only its questions and notes.
+  for (const member of ["mom", "dad"]) {
+    m.record = { id: "lost", child_id: null, created_by: "mom", data: { category: "appointment", for_member: member } };
+    await act(async () => summary()!.props.onPress());
+    const { pathname, params } = m.push.mock.lastCall![0];
+    expect([pathname, params.visit, params.visitOnly]).toEqual(["/doctor-summary", "lost", member === "dad" ? "1" : undefined]);
   }
 });

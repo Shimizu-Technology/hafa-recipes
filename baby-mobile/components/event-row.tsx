@@ -5,7 +5,7 @@ import { useBaby } from "@/lib/context";
 import { comingUpEvents, eventClock, eventKindName, eventWhen, nextEvent } from "@/lib/events";
 import { messageFor, type Child, type EventCategory, type EventOccurrence } from "../lib/models";
 import { useUpcomingEvents } from "@/lib/use-events";
-import { nextAppointment, visitMember } from "../lib/visits";
+import { nextAppointment, visitMember, visitSummary } from "../lib/visits";
 import { canChangeBaby, isCaregiver } from "../lib/spaces";
 import { dots } from "../lib/care-format";
 import { useVisitAsk } from "./visit-sections";
@@ -92,26 +92,23 @@ export function NextEvent({ childId, today, now, quiet, visitChild, refreshKey }
     if (opening.current) return;
     opening.current = true;
     try {
-      // Only an unlinked visit needs its record to tell whose appointment it is.
-      const event = item.child_id ? null : b.records.find(row => row.id === item.event_id) ?? await b.api.record(item.event_id);
+      const child = (b.state.bootstrap?.children ?? []).find(one => one.id === item.child_id);
+      // Only a visit for no child needs its record, to tell whose appointment it is.
+      const event = child ? null : b.records.find(row => row.id === item.event_id) ?? await b.api.record(item.event_id);
       if (!b.current() || isCaregiver((b.latest?.() ?? b.state).bootstrap)) return;
-      router.push({ pathname: "/doctor-summary", params: {
-        child: item.child_id ?? undefined, visit: item.event_id, visitTitle: item.title,
-        at: item.occurrence_start, visitAt: item.original_start, eventZone: item.timezone,
-        series: item.repeats ? "1" : undefined, allDay: item.all_day ? "1" : undefined,
-        completedTest: item.completed_test ? "1" : undefined,
-        visitOnly: event && visitMember(event, b.owner) !== b.owner ? "1" : undefined,
-      } });
+      // One that lost its child: the visit's own page asks whose totals to include.
+      if (event && (event.child_id || !event.data.for_member)) return openEvent(item);
+      router.push(visitSummary({ id: item.event_id, title: item.title, at: item.occurrence_start, returnAt: item.original_start, zone: item.timezone,
+        repeats: item.repeats, allDay: item.all_day, completedTest: item.completed_test },
+      { child: child?.id, visitOnly: !!event && visitMember(event, b.owner) !== b.owner }));
     } catch (e) { if (b.current()) toast(messageFor(e)); }
     finally { opening.current = false; }
   }
-  // The same occurrence drives both rows, even before questions have loaded.
   const canSeeSummary = !isCaregiver(b.state.bootstrap);
-  const summary = <Row title="Doctor summary" wrap icon="document-text-outline"
-    onPress={appointment ? () => void openSummary(appointment) : undefined}
-    trailing={appointment ? undefined : <View style={{ width: 17, height: 17 }} />} />;
-  // Match the rendered row's height even when the older child's visit slot is empty.
-  const reserveSummary = !!visitChild && canSeeSummary && !appointment;
+  // An older child's row is always there, for the visit that's booked or as it is now: one that came with a booking
+  // would push the page down, and its empty room would be a hole on most days.
+  const summary = (item?: EventOccurrence) => <Row title="Doctor summary" wrap icon="document-text-outline"
+    onPress={item ? () => void openSummary(item) : () => router.push({ pathname: "/doctor-summary", params: { child: visitChild?.id } })} />;
   if (!next && !visitChild) {
     if (quiet) return null;
     return <Row title="Add to the calendar" detail="A visit, a birthday, anything with a date" icon="calendar-outline"
@@ -119,15 +116,14 @@ export function NextEvent({ childId, today, now, quiet, visitChild, refreshKey }
   }
   return <View style={{ gap: 8 }}>
     {visitChild && <ChildVisitRow child={visitChild} visit={visit} today={today} failed={failed} />}
-    {(reserveSummary || (ownVisit && (canSeeSummary || !!questions.row))) &&
-      <View accessibilityElementsHidden={reserveSummary} importantForAccessibility={reserveSummary ? "no-hide-descendants" : "auto"}
-        pointerEvents={reserveSummary ? "none" : "auto"} style={reserveSummary ? { opacity: 0 } : undefined}>
-        <Grouped>{canSeeSummary && summary}{ownVisit && questions.row}</Grouped>
-      </View>}
+    {((!!visitChild && canSeeSummary) || (ownVisit && !!questions.row)) && <Grouped>
+      {!!visitChild && canSeeSummary && summary(visit)}
+      {ownVisit && questions.row}
+    </Grouped>}
     {coming.length > 0 && <Copy kind="label" tone="muted">Next up</Copy>}
     {(coming.length > 0 || (!ownVisit && !!questions.row)) && <Grouped>
       {coming.map((item) => <EventListRow key={`${item.event_id}:${item.original_start}`} item={item} today={today} timeZone={timeZone} />)}
-      {!ownVisit && appointment && canSeeSummary && summary}
+      {!visitChild && appointment && canSeeSummary && summary(appointment)}
       {!ownVisit && questions.row}
     </Grouped>}
     {questions.retry}

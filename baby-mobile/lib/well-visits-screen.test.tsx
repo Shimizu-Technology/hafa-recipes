@@ -320,7 +320,7 @@ describe("the visits on this baby's calendar (#909 Q4)", () => {
     await act(async () => renderer!.update(<WellVisits />));
     expect(rows("Booked visits").map(([title]) => title)).toEqual(["Looking for booked visits…"]);
     await act(async () => { done(); await m.keep; });
-    expect(rows("Booked visits").map(([title]) => title)).toEqual(["Visits you book for Isla show up here."]);
+    expect(rows("Booked visits").map(([title]) => title)).toEqual(["No visits booked"]);
   });
 
   it("says No measurements yet only once a whole read finds none", async () => {
