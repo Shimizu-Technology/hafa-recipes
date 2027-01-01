@@ -49,8 +49,8 @@ function equalValues(left: NutritionBasis['values'], right: NutritionBasis['valu
 /** One serving is the same size however much of the recipe is made, so a scaled recipe says so. */
 function perServingDetail(servingsUsed: number | null | undefined, scaleFactor: number) {
   if (!servingsUsed) return undefined;
-  const size = servingsUsed === 1 ? 'The recipe as written is 1 serving.' : `One of the ${servingsUsed} servings in the recipe as written.`;
-  return scaleFactor === 1 ? size : `${size} Scaling doesn’t change it.`;
+  const size = servingsUsed === 1 ? 'The recipe as written is 1 serving' : `One of the ${servingsUsed} servings in the recipe as written`;
+  return scaleFactor === 1 ? size : `${size}, however much you make`;
 }
 
 /** 14,208 rather than 14208. */
@@ -145,7 +145,7 @@ export function formatNutritionAsText(nutrition?: Nutrition | null, metadata?: P
   const assumptions = nutritionAssumptions(nutrition, metadata);
   return [
     `NUTRITION — ${basis.label}${basis.detail ? ` (${basis.detail})` : ''}`,
-    basis.values.map((item) => `${item.label}: ${item.value} ${item.unit}`).join(' | '),
+    basis.values.map((item) => `${item.label}: ${nutrientNumber(item.value)} ${item.unit}`).join(' | '),
     nutritionProvenance(metadata),
     ...(status ? [status] : []),
     ...(assumptions.length ? ['Estimate assumptions:', ...assumptions.map((item) => `• ${item}`)] : []),

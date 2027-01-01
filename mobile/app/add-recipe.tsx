@@ -842,7 +842,7 @@ function ManualRecipeForm() {
             {/* Tags */}
             <RNView style={styles.section}>
               <RNView style={styles.labelRow}>
-                <Text style={[styles.label, { color: colors.text }]}>Tags</Text>
+                <Text style={[styles.sectionTitle, { color: colors.text }]}>Tags</Text>
                 <AiPill label="Suggest" busy={isGeneratingTags} onPress={handleSuggestTags}
                   disabled={isGeneratingTags || ingredients.filter(i => i.name.trim()).length === 0} />
               </RNView>
@@ -855,12 +855,12 @@ function ManualRecipeForm() {
               />
             </RNView>
 
-            <EquipmentField value={equipment} onChangeText={setEquipment} styles={{ section: styles.section, label: styles.label,
+            <EquipmentField value={equipment} onChangeText={setEquipment} styles={{ section: styles.section, label: [styles.sectionTitle, styles.sectionTitleAlone],
               input: [styles.input, styles.textArea, { color: colors.text, borderColor: colors.border }] }} />
 
             {/* Notes */}
             <RNView style={styles.section}>
-              <Text style={[styles.label, { color: colors.text }]}>Notes</Text>
+              <Text style={[styles.sectionTitle, styles.sectionTitleAlone, { color: colors.text }]}>Notes</Text>
               <TextInput
                 style={[styles.input, styles.textArea, { color: colors.text, borderColor: colors.border }]}
                 placeholder="Any additional notes or tips..."
@@ -874,7 +874,7 @@ function ManualRecipeForm() {
             {/* Nutrition Estimate */}
             <RNView style={styles.section}>
               <RNView style={styles.labelRow}>
-                <Text style={[styles.label, { color: colors.text }]}>Nutrition</Text>
+                <Text style={[styles.sectionTitle, { color: colors.text }]}>Nutrition</Text>
                 <AiPill label="Estimate" busy={isEstimatingNutrition} onPress={handleEstimateNutrition}
                   disabled={isEstimatingNutrition || ingredients.filter(i => i.name.trim()).length === 0} />
               </RNView>
@@ -983,6 +983,7 @@ const styles = StyleSheet.create({
     fontSize: fontSize.lg,
     fontWeight: fontWeight.semibold,
   },
+  sectionTitleAlone: { marginBottom: spacing.sm },
   label: {
     fontSize: fontSize.sm,
     fontWeight: fontWeight.medium,

@@ -89,7 +89,7 @@ export function NutritionPanel({ nutrition, metadata, scaleFactor = 1, isLoading
           <Text style={[textStyles.body, { color: colors.text, fontFamily: fontFamily.semibold, fontWeight: '600' }]}>{nutrientNumber(item.value)} {item.unit}</Text>
         </View>)}
     </>}
-    <Text style={[textStyles.body, { color: colors.textSecondary }]}>{provenance}</Text>
+    {basis && <Text style={[textStyles.body, { color: colors.textSecondary }]}>{provenance}</Text>}
     {assumptions.length > 0 && <View style={[styles.details, { borderTopColor: colors.border }]}>
       <TouchableOpacity onPress={() => setDetailsExpanded(!detailsExpanded)} style={styles.detailsToggle}
         accessibilityRole="button" accessibilityLabel={`Calculation details. ${assumptions.length} ${assumptions.length === 1 ? 'assumption' : 'assumptions'}`}

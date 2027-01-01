@@ -137,7 +137,16 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
   const { fontScale, width } = useWindowDimensions();
   const stack = fontScale * useContext(TextScaleContext) >= 1.6;
   const pillWords = width - spacing.md * 2 - 236;
-  const scrollRef = useRef<ScrollView>(null), goToEquipment = useRef(focus === 'equipment');
+  const scrollRef = useRef<ScrollView>(null), equipmentTop = useRef<number | null>(null);
+  // Once the keyboard is up, so the whole field stays above it and not just the line being typed.
+  useEffect(() => {
+    if (focus !== 'equipment') return;
+    const shown = Keyboard.addListener('keyboardDidShow', () => {
+      shown.remove();
+      if (equipmentTop.current !== null) scrollRef.current?.scrollTo({ y: Math.max(0, equipmentTop.current - spacing.md), animated: false });
+    });
+    return () => shown.remove();
+  }, [focus]);
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const pillRoom = useTimerPillRoom();
@@ -1413,7 +1422,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
                 </RNView>
               )}
               
-              {(estimatedNutrition || estimatedNutritionTotal) ? (
+              {(hasNutritionValues(estimatedNutrition) || hasNutritionValues(estimatedNutritionTotal)) ? (
                 <NutritionPanel nutrition={{
                   ...(!nutritionRecalculated ? recipe?.extracted.nutrition : {}),
                   perServing: normalizeNutritionValues(estimatedNutrition),
@@ -1424,15 +1433,15 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
             </RNView>
 
             <EquipmentField autoFocus={focus === 'equipment'} onLayout={(event) => {
-              if (!goToEquipment.current) return;
-              goToEquipment.current = false;
-              scrollRef.current?.scrollTo({ y: Math.max(0, event.nativeEvent.layout.y - spacing.md), animated: false });
-            }} value={equipment} onChangeText={setEquipment} styles={{ section: styles.section, label: styles.label,
+              const first = equipmentTop.current === null;
+              equipmentTop.current = event.nativeEvent.layout.y;
+              if (first && focus === 'equipment') scrollRef.current?.scrollTo({ y: Math.max(0, equipmentTop.current - spacing.md), animated: false });
+            }} value={equipment} onChangeText={setEquipment} styles={{ section: styles.section, label: [styles.sectionTitle, styles.sectionTitleAlone],
               input: [styles.input, styles.notesInput, { backgroundColor: colors.backgroundSecondary, color: colors.text, borderColor: colors.border }] }} />
 
             {/* Notes */}
             <RNView style={styles.section}>
-              <Text style={[styles.label, { color: colors.text }]}>Notes</Text>
+              <Text style={[styles.sectionTitle, styles.sectionTitleAlone, { color: colors.text }]}>Notes</Text>
               <TextInput
                 style={[styles.input, styles.notesInput, { backgroundColor: colors.backgroundSecondary, color: colors.text, borderColor: colors.border }]}
                 value={notes}
@@ -1568,6 +1577,7 @@ const styles = StyleSheet.create({
     fontSize: fontSize.lg,
     fontWeight: fontWeight.semibold,
   },
+  sectionTitleAlone: { marginBottom: spacing.sm },
   sectionHeadingCopy: {
     flex: 1,
     paddingRight: spacing.sm,
