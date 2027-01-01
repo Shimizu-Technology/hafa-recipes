@@ -15,24 +15,32 @@ vi.mock('react-native', () => ({
   KeyboardAvoidingView: 'KeyboardAvoidingView',
   Modal: 'Modal',
   Platform: { OS: 'ios' },
+  Pressable: 'Pressable',
   ScrollView: 'ScrollView',
-  StyleSheet: { create: (styles: unknown) => styles },
+  StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 0.5 },
   TextInput: 'TextInput',
   TouchableOpacity: 'TouchableOpacity',
+  useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
   View: 'View',
 }));
+vi.mock('expo-linear-gradient', () => ({ LinearGradient: 'LinearGradient' }));
+vi.mock('@/components/chrome/motion', () => ({ PressScale: 'PressScale' }));
 vi.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
 }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: 'Ionicons' }));
-vi.mock('@/components/Themed', async () => ({ TextInput: 'TextInput', TextScaleContext: (await import('react')).createContext(1),
+vi.mock('@/components/Themed', async () => ({ TextInput: 'TextInput', LIST_HEADER_TEXT_SCALE: 2, TextScaleContext: (await import('react')).createContext(1),
   Button: 'Button',
   Chip: 'Chip',
   Text: 'Text',
   View: 'View',
   useColors: () => ({
-    background: '#fff', border: '#ddd', card: '#fff', cardBorder: '#ddd',
-    text: '#111', textMuted: '#666', warning: '#8a5a00',
+    background: '#fff', backgroundElevated: '#fff', border: '#ddd', card: '#fff', cardBorder: '#ddd',
+    text: '#111', textSecondary: '#444', textMuted: '#666', warning: '#8a5a00',
+    accentTint: mocks.theme === 'dark' ? '#1B3832' : '#E0F2EE',
+    actionText: mocks.theme === 'dark' ? '#5DD3B6' : '#1E7F6E',
+    ink: mocks.theme === 'dark' ? '#5DD3B6' : '#1E7F6E',
+    onInk: mocks.theme === 'dark' ? '#00261F' : '#FFFFFF',
     tint: mocks.theme === 'dark' ? '#5DD3B6' : '#1E7F6E',
     onTint: mocks.theme === 'dark' ? '#00261F' : '#FFFFFF',
   }),
@@ -155,7 +163,7 @@ describe('planner scoped recipe search', () => {
     try {
       await act(async () => renderer.render(<RecipePickerModal visible onClose={vi.fn()} onSelect={vi.fn()} />));
       expect(mocks.search).toHaveBeenLastCalledWith('all', expect.objectContaining({ query: '' }), true);
-      const saved = renderer.container.queryAll(node => node.type === 'Chip' && node.props.label === 'Saved')[0];
+      const saved = renderer.container.queryAll(node => node.type === 'PressScale' && node.props.accessibilityRole === 'radio' && node.props.accessibilityLabel === 'Saved recipes')[0];
       await act(async () => saved.props.onPress());
       await act(async () => renderer.container.queryAll(node => node.type === 'TextInput')[0].props.onChangeText('Kelaguen'));
       await act(async () => vi.advanceTimersByTime(250));
@@ -173,7 +181,7 @@ describe('planner scoped recipe search', () => {
     const renderer = createRoot({ textComponentTypes: ['Text'] });
     try {
       await act(async () => renderer.render(<RecipePickerModal visible onClose={vi.fn()} onSelect={vi.fn()} />));
-      const mine = renderer.container.queryAll(node => node.type === 'Chip' && node.props.label === 'Mine')[0];
+      const mine = renderer.container.queryAll(node => node.type === 'PressScale' && node.props.accessibilityRole === 'radio' && node.props.accessibilityLabel === 'Mine, my recipes')[0];
       expect(mine.props.accessibilityLabel).toBe('Mine, my recipes'); // Voice Control needs the word on the chip.
       await act(async () => mine.props.onPress());
       expect(renderer.container.queryAll(node => node.type === 'Text' && [node.props.children].flat().join('').startsWith('Couldn’t load your recipes.'))).toHaveLength(1);
@@ -188,23 +196,27 @@ describe('planner scoped recipe search', () => {
 
 it.each(['light', 'dark'] as const)('pairs selected picker foregrounds and fills in %s mode', async theme => {
   mocks.theme = theme;
-  const tint = theme === 'dark' ? '#5DD3B6' : '#1E7F6E';
-  const onTint = theme === 'dark' ? '#00261F' : '#FFFFFF';
+  const ink = theme === 'dark' ? '#5DD3B6' : '#1E7F6E';
+  const onInk = theme === 'dark' ? '#00261F' : '#FFFFFF';
+  const accentTint = theme === 'dark' ? '#1B3832' : '#E0F2EE';
   const renderer = createRoot();
   const flatten = (style: any) => Object.assign({}, ...(Array.isArray(style) ? style : [style]));
-  const control = (label: string) => renderer.container.queryAll(node => node.type === 'TouchableOpacity' &&
-    (node.props.children as React.ReactElement<any>)?.props?.children === label)[0];
-  const filter = () => renderer.container.queryAll(node => node.type === 'TouchableOpacity' &&
-    (node.props.children as React.ReactElement<any>)?.props?.name === 'options-outline')[0];
+  const chip = (label: string) => renderer.container.queryAll(node => node.type === 'PressScale' && node.props.accessibilityLabel === label)[0];
+  const filter = () => renderer.container.queryAll(node => node.props.testID === 'filter-button')[0];
   try {
     await act(async () => renderer.render(<RecipePickerModal visible onClose={vi.fn()} onSelect={vi.fn()} />));
     await act(async () => filter().props.onPress());
     for (const label of ['Under 30 min', 'Baking', 'CHamoru']) {
-      await act(async () => control(label).props.onPress());
-      expect(flatten(control(label).props.style).backgroundColor).toBe(tint);
-      expect(flatten((control(label).props.children as React.ReactElement<any>).props.style).color).toBe(onTint);
+      await act(async () => chip(label).props.onPress());
+      const surface = chip(label).queryAll(node => node.type === 'View')[0];
+      const text = chip(label).queryAll(node => node.type === 'Text')[0];
+      expect(flatten(surface.props.style).backgroundColor).toBe(ink);
+      expect(flatten(text.props.style).color).toBe(onInk);
     }
-    expect(flatten(filter().props.style).backgroundColor).toBe(tint);
-    expect((filter().props.children as React.ReactElement<any>).props.color).toBe(onTint);
+    const filterViews = filter().queryAll(node => node.type === 'View');
+    expect(flatten(filterViews[0].props.style).backgroundColor).toBe(accentTint);
+    expect(filter().queryAll(node => node.type === 'Ionicons')[0].props.color).toBe(ink);
+    expect(flatten(filterViews[1].props.style).backgroundColor).toBe(ink);
+    expect(flatten(filter().queryAll(node => node.type === 'Text')[0].props.style).color).toBe(onInk);
   } finally { await act(async () => renderer.unmount()); mocks.theme = 'light'; }
 });
