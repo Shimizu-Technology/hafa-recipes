@@ -591,7 +591,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
   const handleRestoreOriginal = () => {
     Alert.alert(
       'Restore Original',
-      'This will put back the recipe as it was first imported. The version you have now stays in Version history.',
+      `This will put back the recipe as it was first imported. The last saved version stays in Version history.${loadedForm !== form ? ' The changes you haven’t saved are lost.' : ''}`,
       [
         { text: 'Cancel', style: 'cancel' },
         { 

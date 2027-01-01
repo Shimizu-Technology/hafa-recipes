@@ -1,3 +1,4 @@
+import { useFailedLoad } from '@/hooks/useFailedLoad';
 import { useContext } from 'react';
 import { TextScaleContext } from '@/components/Themed';
 import { TextInput } from '@/components/Themed';
@@ -30,7 +31,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import Ionicons from '@/components/Icon';
-import { countedName, formatIngredientAmount, spokenQuantity } from '@/lib/quantityPresentation';
+import { countedName, formatIngredientAmount, formatQuantity, spokenQuantity } from '@/lib/quantityPresentation';
 import { useAuth } from '@clerk/expo';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { usePantrySnapshot, useTransferGroceriesToPantry } from '@/hooks/usePantry';
@@ -120,7 +121,7 @@ function GroceryItemRow({
   const normalizedUnit = normalizeIngredientUnit(item.unit);
   const displayedAmount = formatIngredientAmount(item.quantity, normalizedUnit);
   const hasNotes = Boolean(item.notes && item.notes !== 'null');
-  const name = hasAmount ? countedName(item.name, item.quantity, normalizedUnit) : item.name;
+  const name = hasAmount ? countedName(item.name, formatQuantity(item.quantity, normalizedUnit), normalizedUnit) : item.name;
   const itemName = [hasAmount && displayedAmount, name]
     .filter(Boolean)
     .join(' ');
@@ -241,13 +242,16 @@ function GroceryScreenContent() {
   const {
     data: groceryItems,
     isLoading,
-    isError,
+    isPending,
+    isFetching,
+    isError: listError,
     isRefetchError,
     serverConfirmedAt,
     freshness,
     refetch,
     isRefetching,
   } = useGroceryList(showChecked, isAuthenticated);
+  const isError = useFailedLoad(listError, isPending);
   const { data: countData } = useGroceryCount(isAuthenticated);
   const { data: allGroceryItems } = useGroceryList(true, isAuthenticated);
   const pantry = usePantrySnapshot('active', isAuthenticated);
@@ -547,7 +551,7 @@ function GroceryScreenContent() {
       const qtyUnit = amount ? `${amount} ` : '';
       const notes = item.notes && item.notes !== 'null' ? ` (${item.notes})` : '';
       const amountWarning = item.recipe_id && !hasAmount ? ` — ${MISSING_AMOUNT_LABEL}` : '';
-      return `${marker} ${qtyUnit}${hasAmount ? countedName(item.name, item.quantity, normalizeIngredientUnit(item.unit)) : item.name}${notes}${amountWarning}`;
+      return `${marker} ${qtyUnit}${hasAmount ? countedName(item.name, formatQuantity(item.quantity, normalizeIngredientUnit(item.unit)), normalizeIngredientUnit(item.unit)) : item.name}${notes}${amountWarning}`;
     };
 
     sections.forEach((section, index) => {
@@ -677,7 +681,7 @@ function GroceryScreenContent() {
     }
 
     // Show loading indicator if data is being fetched
-    if (isLoading) {
+    if (isLoading && !isError) {
       return (
         <RNView style={styles.emptyContainer}>
           <ActivityIndicator size="large" color={colors.actionText} />
@@ -695,9 +699,9 @@ function GroceryScreenContent() {
           <Text style={[styles.emptyTitle, { color: colors.text }]}>Couldn’t load your list</Text>
           <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>Check your connection and try again.</Text>
           <Button
-            title={isRefetching ? 'Trying again…' : 'Try again'}
+            title={isFetching ? 'Trying again…' : 'Try again'}
             onPress={() => refetch()}
-            disabled={isRefetching}
+            disabled={isFetching}
             style={styles.emptyPrimaryAction}
           />
         </RNView>

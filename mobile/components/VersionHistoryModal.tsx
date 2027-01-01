@@ -1,3 +1,4 @@
+import { useFailedLoad } from '@/hooks/useFailedLoad';
 import React, { useState } from 'react';
 import {
   Modal,
@@ -32,7 +33,8 @@ export default function VersionHistoryModal({
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const sheetTop = useSheetTop();
-  const { data: versions, isLoading, isFetching, error, refetch } = useRecipeVersions(recipeId, visible);
+  const { data: versions, isLoading, isPending, isFetching, isError, refetch } = useRecipeVersions(recipeId, visible);
+  const failed = useFailedLoad(isError, isPending);
   const restoreMutation = useRestoreRecipeVersion();
   const [restoringId, setRestoringId] = useState<string | null>(null);
 
@@ -124,14 +126,14 @@ export default function VersionHistoryModal({
         </RNView>
 
         {/* Content */}
-        {isLoading ? (
+        {isLoading && !failed ? (
           <RNView style={styles.loadingContainer}>
             <ActivityIndicator size="large" color={colors.actionText} />
             <Text style={[styles.loadingText, { color: colors.textMuted }]}>
               Loading versions...
             </Text>
           </RNView>
-        ) : error ? (
+        ) : failed ? (
           <ScrollView contentContainerStyle={styles.emptyContainer}>
             <Ionicons name="alert-circle-outline" size={48} color={colors.error} />
             <Text style={[styles.emptyText, { color: colors.textMuted }]}>

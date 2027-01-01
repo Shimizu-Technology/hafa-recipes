@@ -1291,7 +1291,15 @@ describe('RecipeChatModal conversation isolation', () => {
 
       mocks.getItem.mockResolvedValue(null);
       const retry = renderer.container.queryAll(instance => instance.type === 'Button' && instance.props.title === 'Try again')[0];
+      let answer: (value: null) => void = () => {};
+      mocks.getItem.mockReturnValue(new Promise<null>(resolve => { answer = resolve; }));
       await act(async () => retry.props.onPress());
+      // The button doesn't leave from under the finger while it's trying.
+      const trying = renderer.container.queryAll(instance => instance.type === 'Button' && instance.props.title === 'Trying again…');
+      expect(trying).toHaveLength(1);
+      expect(trying[0].props.disabled).toBe(true);
+      mocks.getItem.mockResolvedValue(null);
+      await act(async () => answer(null));
       expect(renderer.container.queryAll(instance => instance.type === 'TextInput')[0].props.editable).toBe(true);
       expect(renderer.container.queryAll(instance => instance.props.title === 'Try again')).toHaveLength(0);
     } finally {

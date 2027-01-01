@@ -174,6 +174,9 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
   const [isLoadingHistory, setIsLoadingHistory] = useState(true);
   /** Try again loads the conversation afresh, as opening the chat does. */
   const [loadAttempt, setLoadAttempt] = useState(0);
+  // While it's tried again, the message and its button stay where they are.
+  const retryRequested = useRef(false);
+  const [isRetryingHistory, setIsRetryingHistory] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [loadedStorageKey, setLoadedStorageKey] = useState<string | null>(null);
   const [isDelivering, setIsDelivering] = useState(false);
@@ -387,8 +390,11 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
     setStorageKey(null);
     if (!isVisible) return;
 
+    const isRetry = retryRequested.current;
+    retryRequested.current = false;
     setIsLoadingHistory(true);
-    setHistoryError(null);
+    setIsRetryingHistory(isRetry);
+    if (!isRetry) setHistoryError(null);
     updateLoadedStorageKey(null);
     updateMessages([]);
     updateInputText('');
@@ -431,6 +437,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
         updateMessages(normalizeStoredChatMessages(history));
         updateInputText((storedDraft ?? '').slice(0, CHAT_MESSAGE_MAX_CHARS));
         updateLoadedStorageKey(conversationKey);
+        setHistoryError(null);
         void recoverChatImageCleanup(conversationKey, stored !== null)
           .then(() => { assertRecipeScope(authority); return processChatImageCleanup(
             conversationKey,
@@ -452,6 +459,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
             setHistoryError('Couldn’t check your account. Check your connection and try again.');
           }
           setIsLoadingHistory(false);
+          setIsRetryingHistory(false);
         }
       }
     })();
@@ -1113,7 +1121,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
           keyboardShouldPersistTaps="handled"
         >
           {/* Loading history */}
-          {isLoadingHistory && (
+          {isLoadingHistory && !isRetryingHistory && (
             <RNView style={styles.welcomeContainer}>
               <ActivityIndicator size="large" color={colors.actionText} />
               <Text style={[styles.loadingHistoryText, { color: colors.textSecondary }]}>
@@ -1122,13 +1130,14 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
             </RNView>
           )}
 
-          {!isLoadingHistory && historyError && (
+          {(!isLoadingHistory || isRetryingHistory) && historyError && (
             <RNView style={[styles.historyError, { backgroundColor: colors.backgroundSecondary }]}>
               <Ionicons name="cloud-offline-outline" size={22} color={colors.error} />
               <Text style={[styles.historyErrorText, { color: colors.textSecondary }]}>
                 {historyError}
               </Text>
-              {clerkUserId && <Button title="Try again" variant="secondary" onPress={() => setLoadAttempt(value => value + 1)} />}
+              {clerkUserId && <Button title={isRetryingHistory ? 'Trying again…' : 'Try again'} variant="secondary" disabled={isRetryingHistory}
+                onPress={() => { retryRequested.current = true; setLoadAttempt(value => value + 1); }} />}
             </RNView>
           )}
 

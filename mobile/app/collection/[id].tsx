@@ -1,3 +1,4 @@
+import { useFailedLoad } from '@/hooks/useFailedLoad';
 import { fontFamily } from '@/constants/Colors';
 /**
  * Collection detail screen - shows all recipes in a collection.
@@ -142,10 +143,13 @@ export default function CollectionDetailScreen() {
   const {
     data: recipes,
     isLoading,
-    isError,
+    isPending,
+    isFetching,
+    isError: recipesError,
     refetch,
-    isRefetching
   } = useCollectionRecipes(id, !!collection);
+  const isError = useFailedLoad(recipesError, isPending);
+  const collectionFailed = useFailedLoad(collectionsQuery.isError, collectionsQuery.isPending);
   const { isPullRefreshing, onPullRefresh } = usePullToRefresh(
     () => Promise.all([collectionsQuery.refetch(), refetch()]),
   );
@@ -215,15 +219,15 @@ export default function CollectionDetailScreen() {
       <View style={styles.container}>
         <Stack.Screen options={{ headerLargeTitleEnabled: true, headerLargeTitleStyle: { fontFamily: fontFamily.display, color: colors.text, fontSize: 34 }, headerTitle: 'Collection' }} />
         <RNView style={styles.loadingContainer}>
-          {id && collectionsQuery.isLoading ? <ActivityIndicator size="large" color={colors.actionText} /> : (
+          {id && collectionsQuery.isLoading && !collectionFailed ? <ActivityIndicator size="large" color={colors.actionText} /> : (
             <>
               <Text style={[styles.emptyTitle, { color: colors.text }]} accessibilityRole="alert">
-                {id && collectionsQuery.isError ? 'Couldn’t load this collection' : 'Collection unavailable'}
+                {id && collectionFailed ? 'Couldn’t load this collection' : 'Collection unavailable'}
               </Text>
               <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
-                {id && collectionsQuery.isError ? 'Check your connection and try again.' : 'It may have been deleted or belong to another account.'}
+                {id && collectionFailed ? 'Check your connection and try again.' : 'It may have been deleted or belong to another account.'}
               </Text>
-              {id && collectionsQuery.isError && <Button title={collectionsQuery.isFetching ? 'Trying again…' : 'Try again'}
+              {id && collectionFailed && <Button title={collectionsQuery.isFetching ? 'Trying again…' : 'Try again'}
                 disabled={collectionsQuery.isFetching} onPress={() => { void collectionsQuery.refetch(); }} />}
               <Button title="Back to library" onPress={leaveCollection} variant="outline" />
             </>
@@ -264,17 +268,17 @@ export default function CollectionDetailScreen() {
           <Text style={[styles.countText, { color: colors.textSecondary }]}>
             {recipes !== undefined ? `${recipes.length} recipe${recipes.length !== 1 ? 's' : ''}` : 'Recipes'}
           </Text>
-          {(collectionsQuery.isError || isError) && (
+          {(collectionFailed || isError) && (
             <RNView accessibilityRole="alert">
               <Text style={{ color: colors.textSecondary }}>
                 {isError && !recipes ? 'Couldn’t load these recipes.' : 'Couldn’t refresh this collection. Your last loaded data is still shown.'}
               </Text>
-              <Button title={isRefetching || collectionsQuery.isFetching ? 'Trying again…' : 'Try again'}
-                disabled={isRefetching || collectionsQuery.isFetching}
+              <Button title={isFetching || collectionsQuery.isFetching ? 'Trying again…' : 'Try again'}
+                disabled={isFetching || collectionsQuery.isFetching}
                 onPress={() => { void collectionsQuery.refetch(); void refetch(); }} />
             </RNView>
           )}
-          {isLoading && !recipes && <ActivityIndicator size="large" color={colors.actionText} />}
+          {isLoading && !recipes && !isError && <ActivityIndicator size="large" color={colors.actionText} />}
         </RNView>
         </>}
         ListEmptyComponent={!isLoading && !isError ? ListEmpty : null}

@@ -284,14 +284,14 @@ function OCRReviewContent({ originalOwner }: { originalOwner: string | null }) {
         <RNView style={[styles.successBanner, { backgroundColor: colors.warning + '18' }]}>
           <Ionicons name="alert-circle-outline" size={24} color={colors.warning} />
           <Text style={[styles.successText, { color: colors.text }]}>
-            {failure ? 'Recipe imported. It still needs saving.' : 'Your recipe is ready to save'}
+            {failure?.kind === 'pages' ? 'Your recipe is saved. Its original pages aren’t.' : failure ? 'Recipe imported. It still needs saving.' : 'Your recipe is ready to save'}
           </Text>
         </RNView>
 
         <RNView style={[styles.reviewNotice, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}>
           <Ionicons name="eye-outline" size={20} color={colors.actionText} />
           <RNView style={styles.reviewNoticeText}>
-            <Text style={[styles.reviewNoticeTitle, { color: colors.text }]}>{failure?.kind === 'invalid' ? 'Edit recipe details' : failure ? 'Saving your recipe' : 'Ready when you are'}</Text>
+            <Text style={[styles.reviewNoticeTitle, { color: colors.text }]}>{failure?.kind === 'invalid' ? 'Edit recipe details' : failure?.kind === 'pages' ? 'Original pages' : failure ? 'Saving your recipe' : 'Ready when you are'}</Text>
             <Text style={[styles.reviewNoticeBody, { color: colors.textMuted }]}>
               {failure
                 ? failure.message

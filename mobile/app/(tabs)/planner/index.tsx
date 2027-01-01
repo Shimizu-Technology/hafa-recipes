@@ -1,3 +1,4 @@
+import { useFailedLoad } from '@/hooks/useFailedLoad';
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
 import { api } from '@/lib/api';
 import * as Crypto from 'expo-crypto';
@@ -436,9 +437,10 @@ function PlannerScreenContent() {
 
   // Fetch week data
   const weekOfStr = formatDateForApi(currentWeekStart);
-  const { data: weekPlan, isLoading, isError, isFetching, refetch } = useMealPlanWeek(
+  const { data: weekPlan, isLoading, isPending, isError: weekError, isFetching, refetch } = useMealPlanWeek(
     weekOfStr, isLoaded && isSignedIn === true,
   );
+  const isError = useFailedLoad(weekError, isPending);
   const { isPullRefreshing, onPullRefresh } = usePullToRefresh(refetch);
 
   // Native-stack reports the expanded header after the first content layout.
@@ -888,7 +890,7 @@ function PlannerScreenContent() {
               disabled={isFetching} onPress={() => { void refetch(); }} />
           </RNView>
         )}
-        {(isLoading || !isLoaded) && !weekPlan ? (
+        {(isLoading || !isLoaded) && !weekPlan && !isError ? (
           <RNView style={styles.loadingContainer}>
             <ActivityIndicator size="large" color={colors.actionText} />
             <Text style={[styles.loadingText, { color: colors.textMuted }]}>

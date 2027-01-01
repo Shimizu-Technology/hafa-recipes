@@ -1,3 +1,4 @@
+import { useFailedLoad } from '@/hooks/useFailedLoad';
 import { recipeScope, assertRecipeScope } from '@/lib/recipeQueryScope';
 import { useRecipeQuery as useQuery } from '@/hooks/useRecipeQuery';
 import { useRef, useState } from 'react';
@@ -31,6 +32,7 @@ export default function RecipeSourcePagesScreen() {
   const pages = useQuery({ queryKey: ['recipe-source-pages', owner, id],
     queryFn: () => api.getRecipeSourcePages(id), enabled: Boolean(owner && id) && !removed,
     staleTime: 0, gcTime: 0 });
+  const failed = useFailedLoad(pages.isError, pages.isPending);
   const values = pages.data?.pages || [];
   const index = Math.min(page, Math.max(0, values.length - 1));
   const panelWidth = width > 700 ? (width - 48) / 2 : Math.max(280, width - 48);
@@ -60,8 +62,8 @@ export default function RecipeSourcePagesScreen() {
     <Stack.Screen options={{ title: 'Original pages' }} />
     <ScrollView contentContainerStyle={{ padding: 16, gap: 8, paddingBottom: 16 + insets.bottom + pillRoom }}>
       <Text>Private · Only you can open these pages. They are never published.</Text>
-      {pages.isError && <><Text>Couldn’t load the original pages. Check your connection and try again.</Text><Button title={pages.isFetching ? 'Trying again…' : 'Try again'} disabled={pages.isFetching} onPress={() => { void pages.refetch(); }} /></>}
-      {pages.isLoading && <Text>Loading original pages…</Text>}
+      {failed && <><Text>Couldn’t load the original pages. Check your connection and try again.</Text><Button title={pages.isFetching ? 'Trying again…' : 'Try again'} disabled={pages.isFetching} onPress={() => { void pages.refetch(); }} /></>}
+      {pages.isLoading && !failed && <Text>Loading original pages…</Text>}
       {(removed || pages.isSuccess && !values.length) && <Text>No original pages are saved with this recipe.</Text>}
       {values.length > 0 && !removed && !pages.isError && <>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
