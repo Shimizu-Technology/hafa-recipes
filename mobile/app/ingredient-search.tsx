@@ -284,9 +284,10 @@ function IngredientSearchScreenContent() {
       {showEditor && <>
       <View style={[styles.searchCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
         <RNView style={styles.searchHeading}>
-          <RNView style={[styles.searchIcon, { backgroundColor: colors.tint + '16' }]}>
+          {/* At large text the words need this room more than the picture does. */}
+          {!largeText && <RNView style={[styles.searchIcon, { backgroundColor: colors.tint + '16' }]}>
             <Ionicons name="nutrition-outline" size={22} color={colors.actionText} />
-          </RNView>
+          </RNView>}
           <RNView style={styles.searchHeadingText}>
             <Text style={[styles.searchTitle, { color: colors.text }]}>Cook with what you have</Text>
             <Text style={[styles.searchHint, { color: colors.textMuted }]}>Paste a list or add ingredients a few at a time.</Text>
