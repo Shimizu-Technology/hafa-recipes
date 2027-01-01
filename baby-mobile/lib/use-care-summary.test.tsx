@@ -9,7 +9,7 @@ vi.mock("expo-router", async () => {
   return { useFocusEffect: (fn: () => void) => useEffect(fn, [fn]) };
 });
 vi.mock("./context", () => ({ useBaby: () => mock.baby }));
-import { useCareSummary, useDeleted, summaryPollMs } from "./use-care-summary";
+import { useCareSummary, useDeleted, useSettling, summaryPollMs } from "./use-care-summary";
 
 const day = (feeds: number) => ({ days: [{ date: "2026-11-05", feeding: { count: feeds }, diapers: { count: 0, pee: 0, poo: 0, dry: 0 }, sleep: { total_minutes: 0 }, dots: [] }] });
 function Probe() { mock.days = useCareSummary("baby", "2026-11-05", "2026-11-05", { poll: true }); return null; }
@@ -51,6 +51,21 @@ it("reads when changes arrive instead of on a timer, once the app fetches change
   mock.baby = { ...mock.baby, changeTick: 1 };
   await act(async () => { renderer!.update(<Probe />); });
   expect(careSummary).toHaveBeenCalledTimes(2);
+});
+
+it("holds what just left the queue until the next answer, so a sent log never drops out of the day's count", async () => {
+  let settling!: ReturnType<typeof useSettling>;
+  function Settling({ days }: { days?: any }) { settling = useSettling(days); return null; }
+  const was = { id: "diaper", data: { type: "wet" } }, now = { id: "diaper", data: { type: "dirty" } }, feed = { id: "feed" },
+    save = (record: { id: string }) => ({ id: `s-${record.id}`, type: "save", record }), first = {}, next = {};
+  mock.baby = { state: { records: [was], outbox: [save(now), save(feed)] } };
+  await act(async () => { renderer = create(<Settling days={first} />); });
+  expect(settling).toEqual([]);
+  mock.baby = { state: { records: [now, feed], outbox: [] } };
+  await act(async () => { renderer!.update(<Settling days={first} />); });
+  expect(settling.map(({ id, before }) => [id, before])).toEqual([["diaper", was], ["feed", undefined]]);
+  await act(async () => { renderer!.update(<Settling days={next} />); });
+  expect(settling).toEqual([]);
 });
 
 it("forgets a delete taken back with Undo, but remembers one that synced", async () => {

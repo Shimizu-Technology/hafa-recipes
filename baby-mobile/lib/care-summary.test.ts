@@ -24,6 +24,27 @@ describe("the API's day with this phone's changes on top", () => {
     const held = row("d", "diaper", "2026-11-04T01:00:00Z", { type: "wet" });
     expect(dayOverlay(state([held], [save({ ...held, data: { type: "dirty" } })]), "baby", guam, now)(api(), key).diapers).toEqual({ count: 1, pee: 0, poo: 1, dry: 0 });
   });
+  it("counts a new log once when the API already has it and its reply was lost (cold open)", () => {
+    const earlier = row("z", "feeding", "2026-11-02T00:00:00Z"), first = row("a", "feeding", "2026-11-04T00:00:00Z"), lost = row("b", "feeding", "2026-11-04T01:00:00Z"),
+      held = state([earlier, first], [save(lost)]);
+    const shows = (feeds: number) => dayOverlay(held, "baby", guam, now)(api({ feeding: { count: feeds } }), key).feeding.count;
+    expect([shows(1), shows(2)]).toEqual([2, 2]);
+    // The same for an edit it already has: nothing moves twice.
+    const wet = row("d", "diaper", "2026-11-04T01:00:00Z", { type: "wet" });
+    expect(dayOverlay(state([earlier, wet], [save({ ...wet, data: { type: "dirty" } })]), "baby", guam, now)(api({ diapers: { count: 1, pee: 0, poo: 1, dry: 0 } }), key).diapers)
+      .toEqual({ count: 1, pee: 0, poo: 1, dry: 0 });
+  });
+  it("adds a queued log to the API's count on an older day this phone only holds part of", () => {
+    expect(dayOverlay(state([], [save(row("b", "feeding", "2026-11-04T01:00:00Z"))]), "baby", guam, now)(api({ feeding: { count: 9 } }), key).feeding.count).toBe(10);
+    expect(dayOverlay(state([], [save(row("b", "feeding", "2026-11-04T01:00:00Z"))]), "baby", guam, now)(api({ feeding: { count: 1 } }), key).feeding.count).toBe(2);
+  });
+  it("keeps counting a log that was just sent, until the API is asked again", () => {
+    const first = row("a", "feeding", "2026-11-04T00:00:00Z"), sent = row("b", "feeding", "2026-11-04T01:00:00Z"), base = api({ feeding: { count: 1 } });
+    expect(dayOverlay(state([first, sent]), "baby", guam, now, [{ id: "b" }])(base, key).feeding.count).toBe(2);
+    // A delete that just went stays gone, and one undone before it was sent never counted.
+    expect(dayOverlay(state([]), "baby", guam, now, [{ id: "a", before: first }])(base, key).feeding.count).toBe(0);
+    expect(dayOverlay(state([first]), "baby", guam, now, [{ id: "b" }])(base, key).feeding.count).toBe(1);
+  });
   it("takes a queued delete away, and its dot with the last of its kind", () => {
     const held = row("d", "diaper", "2026-11-04T01:00:00Z", { type: "wet" }), gone: Mutation = { id: "x", generation: 1, type: "delete", record: held };
     const day = dayOverlay(state([held], [gone]), "baby", guam, now)(api(), key);

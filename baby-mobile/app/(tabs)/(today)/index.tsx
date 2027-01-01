@@ -11,7 +11,7 @@ import { activeTimer } from "@/lib/feed-timer";
 import { runningFeed } from "@/lib/feed-reducer";
 import { dayKey, dayRange, recordDay, summaryLine } from "@/lib/tracker";
 import { dayOverlay } from "@/lib/care-summary";
-import { useCareSummary } from "@/lib/use-care-summary";
+import { useCareSummary, useSettling } from "@/lib/use-care-summary";
 import { Button, Card, Copy, Grouped, PressTarget, Icon, Notice, Row, Screen, radii, tap, typeScale, useColors, type IconName } from "@/components/ui";
 import { kindIcon, RecordRow } from "@/components/record-row";
 import { ChildFilter } from "@/components/child-filter";
@@ -87,7 +87,7 @@ export default function Today() {
     // Whichever baby it's about, or none, so a page with nothing logged of its own shows it too.
     doctor = useDoctorLines(todayKey, expecting),
     careError = latestCare.error || medicineCare.error || (showCare && spitUpCare.error) || doctor.care.error,
-    summary = useCareSummary(child?.id ?? null, todayKey, todayKey, { poll: true });
+    summary = useCareSummary(child?.id ?? null, todayKey, todayKey, { poll: true }), settling = useSettling(summary);
   const sleepEntry = glance.openSleep ?? glance.lastSleep,
     sleepTitle = glance.openSleeps.length > 1 ? `${glance.openSleeps.length} sleeps running` : glance.openSleep ? "Sleeping now" : "Sleep",
     sleepDetail = sleepGlanceDetail(glance, now, timezone),
@@ -212,7 +212,7 @@ export default function Today() {
       && <CareGlance child={child} rows={older ? recentFeeds : latestCare.all} now={now} running={running} timeZone={timezone} sides={showing("breast")}
         whoLogged={(row) => loggedWord(row, b.state.bootstrap, b.owner)} />,
     spitUpsToday = spitUpCare.all.filter(row => row.kind === "spit_up" && row.child_id === child?.id && recordDay(row.occurred_at, timezone) === todayKey),
-    todayWords = summaryLine(dayOverlay(b.state, child?.id ?? null, timezone, now)(summary?.[todayKey], todayKey), { feeds: feedsShow, diapers: showing("diaper"), sleep: showing("sleep") }),
+    todayWords = summaryLine(dayOverlay(b.state, child?.id ?? null, timezone, now, settling)(summary?.[todayKey], todayKey), { feeds: feedsShow, diapers: showing("diaper"), sleep: showing("sleep") }),
     todayLine = `Today: ${todayWords}`;
   const nextOnCalendar = <NextEvent childId={child?.id ?? null} today={todayKey} now={now} quiet={showCare}
     visitChild={older ? child ?? undefined : undefined} refreshKey={calendarRefresh} />;

@@ -5,7 +5,9 @@ import { useFocusEffect } from "expo-router";
 import { useBaby } from "./context";
 import { otherDays } from "./care-days";
 import { spacesLive } from "./spaces";
-import { askingAgain } from "./outbox";
+import type { SettlingChange } from "./care-summary";
+import { askingAgain, mutationRecordId } from "./outbox";
+import type { DeviceState } from "./models";
 import type { CareDay } from "./tracker";
 
 export const summaryPollMs = 15_000;
@@ -37,6 +39,28 @@ export function useCareSummary(childId: string | null, from: string, to: string,
     return () => { active = false; stop?.(); };
   }, [key, waiting, timed, tick]));
   return answer?.key === key ? answer.days : undefined;
+}
+
+/**
+ * Changes that left the queue since `days` (`useCareSummary`'s answer) was asked for, so its totals may not have them:
+ * `dayOverlay` counts them from this phone until the next answer. Without this a feed dropped out of the day's count
+ * between being sent and being counted.
+ */
+export function useSettling(days: Record<string, CareDay> | undefined): readonly SettlingChange[] {
+  const { state } = useBaby(), last = useRef<Pick<DeviceState, "outbox" | "records">>(state), shown = useRef(days),
+    left = useRef<readonly (SettlingChange & { change: string })[]>([]);
+  // An answer clears what left before it was asked for, which is everything held here unless something left just now.
+  if (shown.current !== days) { shown.current = days; left.current = []; }
+  if (last.current.outbox !== state.outbox) {
+    const waiting = new Set(state.outbox.map((change) => change.id)), { outbox, records } = last.current;
+    const gone = outbox.flatMap((change) => {
+      const id = waiting.has(change.id) ? undefined : mutationRecordId(change);
+      return id ? [{ change: change.id, id, before: records.find((row) => row.id === id) ?? (change.type === "delete" ? change.record : undefined) }] : [];
+    });
+    if (gone.length) left.current = [...left.current, ...gone.filter(({ id }) => !left.current.some((one) => one.id === id))];
+  }
+  last.current = state;
+  return left.current;
 }
 
 /** Which days hold a note, question, contraction or kick session, by record, read again as `useCareSummary` is. */
