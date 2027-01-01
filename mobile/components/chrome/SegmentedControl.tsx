@@ -6,7 +6,7 @@ import { MIN_TOUCH, touchInset } from '@/components/chrome/touch';
 
 const TRACK_HEIGHT = 36;
 export const SEGMENT_HEIGHT = 32;
-/** Options share one row, so they stop growing together instead of each shrinking to its own size. */
+/** Options share one row, so they stop growing together. One that still doesn't fit shrinks, but never below its everyday size. */
 const MAX_TEXT_SCALE = 1.6;
 const OVERHANG = touchInset(TRACK_HEIGHT);
 
@@ -36,7 +36,7 @@ export function SegmentedControl<T extends string>({ options, value, onChange, a
         accessibilityRole="tab" accessibilityState={{ selected }} accessibilityLabel={option.label} testID={`segment-${option.value}`}
         style={styles.target}>
         <View style={styles.segment}>
-          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} maxFontSizeMultiplier={MAX_TEXT_SCALE} style={[styles.label, { color: selected ? colors.onChromeSegment : colors.textSecondary }]}>{option.label}</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={1 / MAX_TEXT_SCALE} maxFontSizeMultiplier={MAX_TEXT_SCALE} style={[styles.label, { color: selected ? colors.onChromeSegment : colors.textSecondary }]}>{option.label}</Text>
         </View>
       </Pressable>;
     })}

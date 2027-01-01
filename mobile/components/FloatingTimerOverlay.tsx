@@ -202,6 +202,5 @@ const styles = StyleSheet.create({
     fontWeight: fontWeight.medium,
     // The pill sizes to its content, so `flex: 1` collapsed the title to zero width.
     flexShrink: 1,
-    maxWidth: 150,
   },
 });

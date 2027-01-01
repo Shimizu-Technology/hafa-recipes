@@ -151,7 +151,7 @@ function GridRecipeCard({
       })}
       imagePriority={imagePriority}
       imageAdornment={showSaveButton ? <RNView style={styles.gridSaveButtonContainer}><SaveButton active={active} recipeId={recipe.id} title={recipe.title} initialIsSaved={recipe.is_saved} colors={colors} isOwner={isOwner} /></RNView> : null}
-      footer={<Text style={{ fontSize: 13, lineHeight: 18, color: colors.textSecondary }} numberOfLines={1}>{[recipe.extractor_display_name || getRecipeSourcePresentation(recipe.source_type).label, recipe.total_time].filter(Boolean).join(' · ')}</Text>}
+      footer={<Text style={{ fontSize: 13, lineHeight: 18, color: colors.textSecondary }} numberOfLines={1}>{/* The time first: a long name after it is cut, never the time. */}{[recipe.total_time, recipe.extractor_display_name || getRecipeSourcePresentation(recipe.source_type).label].filter(Boolean).join(' · ')}</Text>}
     />
   );
 }

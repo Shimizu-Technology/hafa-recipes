@@ -10,7 +10,7 @@ import { guestRecipeIntent, type GuestRecipeAction } from '@/lib/guestRecipeInte
 import { getIngredientAmount, getCookingNotes } from '@/lib/recipeTrust';
 import { NutritionPanel } from '@/components/NutritionPanel';
 import { useNutritionRefresh } from '@/hooks/useNutritionRefresh';
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useContext, useState, useMemo, useEffect, useRef } from 'react';
 import { recipeCost, recipeLoadError, recipeDetailView, recipeFacts, recipeTagLabels } from '@/lib/recipeDetailPresentation';
 import { type NutritionBasisId } from '@/lib/nutritionPresentation';
 import {
@@ -32,7 +32,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@/components/Icon';
 import { cookAmount, countedName, spokenQuantity } from '@/lib/quantityPresentation';
 
-import { Button, Text, View, Card, Divider, useColors } from '@/components/Themed';
+import { Button, Text, TextScaleContext, View, Card, Divider, useColors } from '@/components/Themed';
 import { TapOutside } from '@/components/TapOutside';
 import { RecipeDetailsReview } from '@/components/RecipeDetailsReview';
 import AddIngredientsModal from '@/components/AddIngredientsModal';
@@ -123,12 +123,14 @@ function SimilarRecipeCard({
   onPress: () => void;
   colors: ReturnType<typeof useColors>;
 }) {
+  // Wider with larger text, so a long title keeps about the same words on its three lines.
+  const width = 176 * Math.min(1.6, useWindowDimensions().fontScale * useContext(TextScaleContext));
   const metaLabel = item.total_time || getRecipeSourcePresentation(item.source_type).label;
 
   return (
     <TouchableOpacity
       accessibilityRole="button"
-      style={[styles.similarCard, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}
+      style={[styles.similarCard, { width, backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}
       onPress={onPress}
       activeOpacity={0.7}
     >
@@ -140,7 +142,7 @@ function SimilarRecipeCard({
       <RNView style={styles.similarCardContent}>
         <Text 
           style={[styles.similarCardTitle, { color: colors.text }]} 
-          numberOfLines={2}
+          numberOfLines={3}
         >
           {item.title}
         </Text>
@@ -710,7 +712,7 @@ function RecipeDetailScreenContent() {
                     You can still use this recipe while the moderation hold is active.
                   </Text>
                 </RNView>
-                <TouchableOpacity onPress={() => setShowRecipeAppeal(true)} accessibilityRole="button">
+                <TouchableOpacity onPress={() => setShowRecipeAppeal(true)} accessibilityRole="button" style={styles.moderationAppeal}>
                   <Text style={[styles.moderationAppealText, { color: colors.actionText }]}>Appeal</Text>
                 </TouchableOpacity>
               </RNView>
@@ -1318,6 +1320,7 @@ const styles = StyleSheet.create({
   moderationNoticeCopy: { flex: 1, gap: 2 },
   moderationNoticeTitle: { fontSize: fontSize.sm, fontWeight: fontWeight.semibold },
   moderationNoticeText: { fontSize: fontSize.xs, lineHeight: 17 },
+  moderationAppeal: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' },
   moderationAppealText: { fontSize: fontSize.sm, fontWeight: fontWeight.semibold },
   optionsBackdrop: {
     flex: 1,
@@ -1933,7 +1936,6 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   similarCard: {
-    width: 160,
     borderRadius: 14,
     borderWidth: 0,
     overflow: 'hidden',

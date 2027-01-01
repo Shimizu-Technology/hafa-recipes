@@ -31,6 +31,8 @@ function host(name: string) {
     React.createElement(name, props, props.children as React.ReactNode);
 }
 
+vi.mock('@/components/RecipeChatModal', () => ({ default: 'RecipeChatModal' }));
+vi.mock('@/components/chrome/HeaderButton', () => ({ HeaderAskButton: 'HeaderAskButton', headerRightOptions: (render: () => unknown) => ({ headerRight: render }) }));
 vi.mock('@/components/EmptyState', () => ({ EmptyState: 'EmptyState' }));
 vi.mock('react-native', () => ({
   ActivityIndicator: host('ActivityIndicator'),

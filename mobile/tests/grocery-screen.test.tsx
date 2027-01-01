@@ -1,4 +1,4 @@
-vi.mock('@/components/chrome/HeaderButton', () => ({ HeaderIconButton: 'TouchableOpacity', headerRightOptions: (render: () => unknown) => ({ headerRight: render }) }));
+vi.mock('@/components/chrome/HeaderButton', () => ({ HeaderIconButton: 'TouchableOpacity', HeaderAskButton: 'HeaderAskButton', headerRightOptions: (render: () => unknown) => ({ headerRight: render }) }));
 vi.mock('@/components/chrome/SegmentedControl', () => ({ SegmentedControl: 'SegmentedControl' }));
 vi.mock('@/components/chrome/Chips', () => ({ Chip: 'Chip' }));
 vi.mock('@/components/TabChrome', () => ({ AccountHeaderButton: 'AccountHeaderButton' }));
@@ -151,7 +151,7 @@ vi.mock('@react-native-async-storage/async-storage', () => ({
   },
 }));
 vi.mock('@/components/Themed', async () => ({
-  LIST_HEADER_TEXT_SCALE: 2,
+  LIST_HEADER_TEXT_SCALE: 2, PINNED_TEXT_SCALE: 1.6,
   // A ref with the focus methods the screen calls on its quick-entry field.
   TextInput: React.forwardRef((props: Record<string, unknown>, ref) => {
     React.useImperativeHandle(ref, () => ({ focus: vi.fn(), blur: mocks.blurInput }));

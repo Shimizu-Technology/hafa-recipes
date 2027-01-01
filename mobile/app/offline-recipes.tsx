@@ -38,8 +38,8 @@ export default function OfflineRecipesScreen() {
     {rows.map(row => <View key={row.recipe.id} style={{ backgroundColor: colors.backgroundElevated, padding: 16, borderRadius: 12 }}><TouchableOpacity accessibilityRole="button"
       accessibilityLabel={`Open ${row.recipe.extracted.title} offline`}
       onPress={() => router.push(`/recipe/${row.recipe.id}`)} style={{ minHeight: 44 }}>
-      <Text>{row.recipe.extracted.title}{row.pinned ? ' · Available offline' : ''}</Text>
-      <Text>{updatedOn(row.savedAt)}</Text>
+      <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '600' }}>{row.recipe.extracted.title}</Text>
+      <Text style={{ color: colors.textSecondary, fontSize: 15, lineHeight: 20, marginTop: 4 }}>{row.pinned ? 'Kept on this phone · ' : ''}{updatedOn(row.savedAt)}</Text>
     </TouchableOpacity><Button variant="ghost" title="Remove offline copy" accessibilityLabel={`Remove offline copy of ${row.recipe.extracted.title}`} onPress={() => {
       if (!lease) return;
       void offlineRecipes.remove(lease, row.recipe.id).then(() => offlineRecipes.list(lease)).then(setRows)
