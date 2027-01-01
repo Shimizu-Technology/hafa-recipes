@@ -9,7 +9,8 @@ import { kickDetail, openSessions, ownSessions, sessionLimit, sessionSeconds } f
 const scope = vi.hoisted(() => ({ careError: "", account: null as any, toast: vi.fn(), open: vi.fn(async () => undefined), push: vi.fn() }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1 }), Linking: { openURL: scope.open },
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
-vi.mock("expo-router", () => ({ router: { push: scope.push }, useFocusEffect: () => undefined }));
+vi.mock("expo-router", () => ({ Stack: { Screen: "StackScreen" }, router: { push: scope.push }, useFocusEffect: () => undefined }));
+vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", headerActions: (element: unknown) => ({ headerRight: () => element }) }));
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("@/lib/models", () => import("./models"));

@@ -17,7 +17,7 @@ const howTo = [
   { title: "Take back what you just saved", steps: "Tap Undo in the message at the bottom of the screen, while it shows." },
   { title: "Change or delete something", steps: "Open it, then tap Edit at the top right. Delete is at the bottom, or in Details for a journal entry." },
   { title: "Time contractions", steps: "Tap Add, then Contraction timer. Tap Start when one begins and Stop when it ends. Tap any row in the list to fix its times. Your first person to call is right under it. From 37 weeks it’s on Today too." },
-  { title: "Call someone", steps: "Tap Help at the top of any tab or most pages (not on forms like Edit or Add). 911 and your people to call are first. Edit beside People to call changes who’s there." },
+  { title: "Call someone", steps: "Tap Help at the top of any tab, any log and most pages (not on forms like Edit or Add). 911 and your people to call are first. Edit beside People to call changes who’s there." },
   { title: "Get ready for a checkup", steps: "Open Tracker, then Doctor summary: one page with your questions, notes and daily totals." },
   { title: "Share with your family", steps: "On Today, tap the circle at the top right, then Family, to invite a partner or a caregiver." },
   { title: "Make the words bigger", steps: "Håfa Baby uses your phone’s text size. On iPhone: Settings, then Display & Brightness, then Text Size." },
@@ -26,7 +26,7 @@ const howTo = [
   { title: "Add a photo", steps: "Tap Add, then Photo. Choose your photos, add a few words if you like, then tap Save." },
   { title: "Find a photo or a paper", steps: "On Today, tap Photos & papers. Every photo and paper is there, newest first." },
   { title: "Write down a checkup", steps: "Open the visit from Next up on Today, or from Calendar in Tracker. Tap Measurements for weight and length, Shots, or What they said." },
-  { title: "Find anything", steps: "Tap the magnifying glass at the top of Tracker and type a word, like photos, weight or doctor." },
+  { title: "Find anything", steps: "Tap the magnifying glass at the top of Today or Tracker and type a word, like photos, weight or doctor." },
 ];
 
 /** At the largest text a name or a long word in a button broke in two on an SE. Twice the size keeps it whole (#909). */
@@ -34,12 +34,17 @@ export const helpTextLimit = 2;
 
 /** Fixed help works offline. The people to call come straight after 911, with Edit there, then the other urgent numbers. */
 export default function Help() {
+  return <HelpPage />;
+}
+
+/** Over a log form (`over`) it closes back to the form, and People to call is changed from its own page instead. */
+export function HelpPage({ over = false }: { over?: boolean }) {
   const toast = useToast(),
     open = (url: string, label: string) => void Linking.openURL(url).catch(() => toast(`This device couldn’t do that. ${label.replace(/^(Call|Text) /, "The number is ")}.`)),
     bootstrap = useBabyIfSignedIn()?.state.bootstrap,
     today = profileToday(new Date(), bootstrap?.profile.timezone),
     prompt = nextContactPrompt(bootstrap, today, (child) => canChangeBaby(bootstrap, child)),
-    calls = callLines(bootstrap, today), editable = peopleEditable(bootstrap),
+    calls = callLines(bootstrap, today), editable = !over && peopleEditable(bootstrap),
     [first, ...others] = helpLines,
     line = (one: typeof first) => <View key={one.name} style={{ gap: 8 }}>
       {one.name !== "911" && <Copy kind="label" limit={helpTextLimit}>{one.name}</Copy>}
@@ -48,7 +53,7 @@ export default function Help() {
       {!!one.note && <Copy kind="small" tone="muted">{one.note}</Copy>}
       {!!one.source && <MedicalSource source={one.source.name} url={one.source.url} />}
     </View>;
-  return <Screen title="Help" back>
+  return <Screen title="Help" back={!over} close={over}>
     <View style={{ gap: 18 }}>
       {line(first)}
       {/* Where she goes for a number at 3am: right under 911, and changed from here. */}
@@ -58,7 +63,7 @@ export default function Help() {
           {editable && <Button variant="ghost" title="Edit" accessibilityLabel="Edit people to call" maxFontSizeMultiplier={helpTextLimit} onPress={() => router.push("/people")} />}
         </View>
         {calls.map((call) => <CallContact key={call.key} line={call} limit={helpTextLimit} />)}
-        {!!prompt && <QuietRow title={prompt.title} onPress={() => router.push(prompt.child ? { pathname: "/people", params: { doctor: prompt.child } } : "/people")} />}
+        {!!prompt && !over && <QuietRow title={prompt.title} onPress={() => router.push(prompt.child ? { pathname: "/people", params: { doctor: prompt.child } } : "/people")} />}
       </View>}
       {others.map(line)}
     </View>

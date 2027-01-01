@@ -44,7 +44,7 @@ const ui = vi.hoisted(() => ({ undoSettle: 0,
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 vi.mock("../components/record-row", () => ({ kindIcon: {}, recordIcon: () => "ellipse" }));
-const tabStack = vi.hoisted(() => ({ HeaderPill: "HeaderPill", HeaderIconButton: "HeaderIconButton", CareActions: "CareActions", TabActions: "TabActions", headerActions: (element: unknown) => ({ headerRight: () => element }) }));
+const tabStack = vi.hoisted(() => ({ HeaderPill: "HeaderPill", HeaderIconButton: "HeaderIconButton", CareActions: "CareActions", SearchButton: "SearchButton", TabActions: "TabActions", headerActions: (element: unknown) => ({ headerRight: () => element }) }));
 vi.mock("@/components/tab-stack", () => tabStack);
 vi.mock("../components/tab-stack", () => tabStack);
 vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter", everyBaby: "all" }));
@@ -190,16 +190,14 @@ describe("one search (D6)", () => {
     const actions = renderer!.root.findAll((n) => String(n.type) === "TabActions");
     expect(actions).toHaveLength(1);
     const search = actions[0].props.action;
-    expect(search.props).toMatchObject({ icon: "search", label: "Search everything" });
-    search.props.onPress();
     // On the baby this Tracker shows, so Search's places open on them (#1206).
-    expect(mock.push).toHaveBeenCalledWith({ pathname: "/search", params: { child: "baby" } });
+    expect(search).toMatchObject({ type: "SearchButton", props: { child: "baby" } });
   });
   it("keeps it on a Tracker pushed for one day, after Help", async () => {
     mock.params = { day: "2026-11-03" };
     await act(async () => { renderer = create(<TrackerContent pushed />); });
     const care = renderer!.root.findAll((n) => String(n.type) === "CareActions");
-    expect(care.map((n) => n.props.action.props.label)).toEqual(["Search everything"]);
+    expect(care.map((n) => n.props.action.type)).toEqual(["SearchButton"]);
   });
 });
 

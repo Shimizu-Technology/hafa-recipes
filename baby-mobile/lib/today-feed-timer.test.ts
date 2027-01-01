@@ -69,6 +69,7 @@ const ui = await vi.hoisted(async () => {
     Screen: ({ children, footer, ...props }: Record<string, unknown>) => createElement("Screen", { ...props, docked: !!footer }, children as never, createElement("Footer", null, footer as never)),
   };
 });
+vi.mock("@/components/tab-stack", () => ({ SearchButton: "SearchButton", TabActions: "TabActions", headerActions: () => ({}) }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 vi.mock("@/components/record-row", () => ({ RecordRow: "RecordRow", kindIcon: { feeding: "f", sleep: "s", diaper: "d" } }));

@@ -62,7 +62,7 @@ function useRoom() {
 }
 
 /** Sheets and modals over Today in the root stack (`app/_layout.tsx`): Today still shows round them. */
-export const sheetsOverToday = new Set(["add", "log/[tracker]", "visit/[part]"]);
+export const sheetsOverToday = new Set(["add", "help-sheet", "log/[tracker]", "visit/[part]"]);
 
 /**
  * Whether Today has been out of sight since it was last in front: a tab switch, or a page pushed over Today or over the

@@ -17,6 +17,10 @@ it.each([
   ["Journal", "app/journal.tsx", 2],
   ["Milestones", "app/milestones.tsx", 2],
   ["Well visits", "app/well-visits.tsx", 2],
+  ["Birth day", "app/birth-day.tsx", 3],
+  ["Growth", "app/growth.tsx", 2],
+  ["Contractions", "app/contractions.tsx"],
+  ["the kick counter", "app/kicks.tsx"],
   ["the Baby page", "components/baby-overview.tsx"],
   ["Settings", "app/settings.tsx"],
 ] as [string, string, number?][])("puts Help in %s's header", (_, file, branches = 1) => {

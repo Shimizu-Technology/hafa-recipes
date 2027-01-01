@@ -41,6 +41,7 @@ vi.mock("expo-router", () => ({
   useFocusEffect: (callback: () => void) => useEffect(callback, [callback]),
   router: {
     push: (route: any) => { mock.stack.push(route); mock.params = route.params ?? {}; },
+    navigate: (route: any) => { if (mock.stack.at(-1) !== route) mock.stack.push(route); },
     canGoBack: () => mock.stack.length > 1,
     back: () => { mock.stack.pop(); mock.params = mock.stack.at(-1)?.params ?? {}; },
     replace: (route: any) => { mock.stack[mock.stack.length - 1] = route; },

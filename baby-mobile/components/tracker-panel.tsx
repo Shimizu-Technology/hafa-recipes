@@ -1,8 +1,8 @@
 import { maternalWeightWords } from "../lib/hospital-visit";
-import { router } from "expo-router";
 import { babyFeverLine, babyFeverUrl, babyTemperatureNote, babyIllnessUrl, cdcWarningSignsUrl, postpartumBloodPressureLine, postpartumBloodPressureRoute, postpartumBloodPressureUrl } from "../lib/medical-wording";
 import { MedicalSource } from "./medical-source";
 import { FeverCall } from "./fever-call";
+import { OverPage, useOpenHelp } from "./over-page";
 import { readingFever } from "../lib/fever-call";
 import { bodyLimit, overBy } from "../lib/text-limits";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
@@ -62,8 +62,10 @@ const notAhead = (iso: string | null) => (iso && new Date(iso).getTime() > Date.
 /** What just saved, with Undo, wherever the panel was opened from. */
 export function SavedLog({ flow, now, day, timeZone }: { flow: Flow; now: Date; day?: PastDay; timeZone?: string | null }) {
   const { saved, setSaved, notice, setNotice, panel, amend, undo } = flow, b = useBaby();
-  // Leaving ends the fever line, so a row that fades while she's away can't bring it back when she returns.
-  usePlaceBackOnLeaving(setSaved, () => setNotice(null));
+  // Leaving ends the fever line, so a row that fades while she's away can't bring it back when she returns. In a sheet
+  // she only leaves it for Help on top, and the call line is still there when she's back.
+  const over = useContext(OverPage);
+  usePlaceBackOnLeaving((change) => { if (!over) setSaved(change); }, () => { if (!over) setNotice(null); });
   const fever = !!notice && readingFever(notice, b.state);
   return <>
     {saved && <SavedRow key={saved.key} saved={saved} compact={!!panel} now={now} day={day} timeZone={timeZone} onUndo={() => void undo()}
@@ -164,7 +166,7 @@ export function TrackerPanel(props: TrackerPanelProps) {
 }
 
 function PanelFor({ tracker, child, now, pastDay, flow }: TrackerPanelProps) {
-  const b = useBaby(), timeZone = b.state.bootstrap!.profile.timezone, id = tracker.id, { link } = useContext(InSheet),
+  const b = useBaby(), timeZone = b.state.bootstrap!.profile.timezone, id = tracker.id, { link } = useContext(InSheet), openHelp = useOpenHelp(),
     // What she logs about herself has no baby on it, and stays with her.
     childId = tracker.about === "her" ? null : child?.id ?? null,
     // Only this kind, so another kind's logs can't push a dose out of reach, and it keeps looking while the panel is open.
@@ -215,7 +217,7 @@ function PanelFor({ tracker, child, now, pastDay, flow }: TrackerPanelProps) {
       <Copy kind="small">{babyTemperatureNote}</Copy>
       <MedicalSource source="AAP, fever in a young baby" url={babyIllnessUrl} />
       <MedicalSource source="AAP, fever and your baby" url={babyFeverUrl} />
-      <Button secondary title="Open Help" onPress={() => router.push("/help")} />
+      <Button secondary title="Open Help" onPress={openHelp} />
     </>}
     {id === "blood_pressure" && <>
       <Copy kind="small">This saves a reading without assessing it. During pregnancy, ask your care team what readings need a call and keep their plan.</Copy>
@@ -224,7 +226,7 @@ function PanelFor({ tracker, child, now, pastDay, flow }: TrackerPanelProps) {
       <Copy kind="small">{postpartumBloodPressureRoute}</Copy>
       <MedicalSource source="ACOG, after childbirth" url={postpartumBloodPressureUrl} />
       <MedicalSource source="CDC, urgent maternal warning signs" url={cdcWarningSignsUrl} />
-      <Button secondary title="Open Help" onPress={() => router.push("/help")} />
+      <Button secondary title="Open Help" onPress={openHelp} />
     </>}
     {(id === "medicine" || id === "vitamins") && <Copy kind="small" tone="muted">Past entries are records, not instructions. Check the current medicine and dose with your doctor or pharmacist.</Copy>}
     {id === "pumping" ? <PumpPanel start={pumpStart(rows, childId, lastAmountUnit(pendingRecords(b.state)) ?? volumeUnit(b.units))} detail={who} panelProps={panelProps} onSave={(side, amount) =>

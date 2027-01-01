@@ -8,6 +8,8 @@ import { Button, Notice, QuietRow, TopBar, space, useColors, useToast } from "@/
 import { useMinuteClock } from "@/components/care-glance";
 import { useLogFlow, type Saved } from "@/components/quick-log";
 import { InSheet, SavedLog, TrackerPanel } from "@/components/tracker-panel";
+import { OverPage, onceOnTop } from "../../components/over-page";
+import { HelpButton } from "@/components/tab-stack";
 import { useBaby } from "@/lib/context";
 import { messageFor } from "@/lib/models";
 import { profileToday, timingChild, trackerStage } from "@/lib/timing";
@@ -66,11 +68,11 @@ export default function LogSheet() {
       closing.current = true;
       setHolding(true);
       const form = opened.current;
-      void keyboardGone().then(() => {
+      void keyboardGone().then(() => onceOnTop(navigation as never, () => {
         if (removed.current || form !== opened.current) return;
         owned.current = removed.current = true;
         go();
-      });
+      }));
     },
     afterSave = (saved: Saved, current: boolean) => {
       // Decided when the save finishes, from the baby as they are then, the same way the saved row decides it.
@@ -106,9 +108,9 @@ export default function LogSheet() {
     flow.setSaved(null);
     flow.setNotice(null);
   }, [id, childId, day]);
-  return <View collapsable={false} style={{ flex: 1, backgroundColor: c.background }}>
+  return <OverPage.Provider value><View collapsable={false} style={{ flex: 1, backgroundColor: c.background }}>
     {/* Clear of the grabber at every text size. */}
-    <View style={{ paddingTop: space.md }}><TopBar back={false} close onClose={() => (typed && !closing.current && !removed.current ? confirmDiscard(() => leave()) : leave())} /></View>
+    <View style={{ paddingTop: space.md }}><TopBar back={false} close help={<HelpButton />} onClose={() => (typed && !closing.current && !removed.current ? confirmDiscard(() => leave()) : leave())} /></View>
     <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
       contentContainerStyle={{ paddingHorizontal: space.gutter, paddingTop: space.header, paddingBottom: space.section + insets.bottom, gap: space.md, width: "100%", maxWidth: 720, alignSelf: "center" }}>
       {!child || !form ? <Notice>{childId && !child ? "That baby’s profile isn’t on this account now, so nothing can be logged for them here. Nothing has changed." : "This can’t be logged here. Nothing has changed."}</Notice>
@@ -127,5 +129,5 @@ export default function LogSheet() {
       }} />}
       {(!offered || badDay) && <Button secondary title="Close" onPress={() => leave()} />}
     </ScrollView>
-  </View>;
+  </View></OverPage.Provider>;
 }

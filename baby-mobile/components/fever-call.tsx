@@ -1,10 +1,10 @@
-import { router } from "expo-router";
 import { Linking, View, useWindowDimensions } from "react-native";
 import { useBaby } from "@/lib/context";
 import { dialUrl, feverCallNumber } from "../lib/contacts";
 import { babyFeverCallLine, babyFeverCallSource, babyFeverCallTitle, babyFeverCallUrl } from "../lib/medical-wording";
 import type { Bootstrap } from "../lib/models";
 import { MedicalSource } from "./medical-source";
+import { useOpenHelp } from "./over-page";
 import { Button, Copy, useToast } from "./ui";
 
 /**
@@ -12,12 +12,12 @@ import { Button, Copy, useToast } from "./ui";
  * saved, and beside the numbers `withHelp`.
  */
 export function DoctorDials({ childId, withHelp }: { childId: string | null; withHelp?: boolean }) {
-  const b = useBaby(), toast = useToast(), { fontScale } = useWindowDimensions(), bootstrap: Bootstrap | null | undefined = b.state.bootstrap,
+  const b = useBaby(), openHelp = useOpenHelp(), toast = useToast(), { fontScale } = useWindowDimensions(), bootstrap: Bootstrap | null | undefined = b.state.bootstrap,
     line = feverCallNumber(bootstrap?.children.find((one) => one.id === childId), bootstrap),
     // At the largest sizes a number in the button breaks mid-digits, so it goes under the button, as Help's do.
     apart = fontScale >= 2,
     // Beside Help the button's own words say whose doctor it is, unless there's another baby or, with the number under it, no name.
-    says = !withHelp || (bootstrap?.children.length ?? 0) > 1 || (apart && !line?.dials.some(({ label }) => label.includes("\n"))), help = <Button secondary title="Open Help" onPress={() => router.push("/help")} />;
+    says = !withHelp || (bootstrap?.children.length ?? 0) > 1 || (apart && !line?.dials.some(({ label }) => label.includes("\n"))), help = <Button secondary title="Open Help" onPress={openHelp} />;
   if (!line) return help;
   const dials = line.dials.map(({ label, phone }) => <View key={label} style={{ gap: 4, ...(withHelp && fontScale < 1.3 ? { flexGrow: 1, flexBasis: "45%" } : {}) }}>
       <Button numeric secondary title={apart ? (label.includes("\n") ? label.split("\n")[0] : "Call") : label} accessibilityLabel={label.replace("\n", ", ")}
