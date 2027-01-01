@@ -13,6 +13,8 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const SCALED_SERVINGS_KEY_PREFIX = 'scaled_servings_';
+/** Cook Mode sits over the recipe page with the same servings, so a change in one shows in the other. */
+const open = new Set<(key: string, servings: number | null) => void>();
 let writes: Promise<unknown> = Promise.resolve();
 function commitServing(key: string, value: string | null, authority: string) {
   const run = async () => {
@@ -29,15 +31,21 @@ function commitServing(key: string, value: string | null, authority: string) {
 
 /**
  * Hook to manage persisted scaled servings for a specific recipe.
+ *
+ * `planned` is what a planned meal was planned for. It wins on the screen it was opened on and is never saved,
+ * so next time the recipe is back at the servings someone last picked. Picking servings here ends it.
  */
-export function useScaledServings(recipeId: string, originalServings: number) {
+export function useScaledServings(recipeId: string, originalServings: number, planned: number | null = null) {
   const authority = useRecipeOwnerGeneration();
   const owner = JSON.parse(authority)[1] as string | null;
   const [selection, setSelection] = useState<{ recipeId: string; authority: string; servings: number | null }>({ recipeId, authority, servings: null });
   const [isLoading, setIsLoading] = useState(true);
+  const [endedPlan, setEndedPlan] = useState<string | null>(null);
+  const plan = planned !== null && Number.isInteger(planned) && planned > 0 ? planned : null;
+  const planKey = `${authority}:${recipeId}:${plan}`, isPlanned = plan !== null && endedPlan !== planKey;
   const editRevision = useRef(0);
   const storageKey = `${SCALED_SERVINGS_KEY_PREFIX}${encodeURIComponent(owner ?? 'guest')}:${recipeId}`;
-  const scaledServings = selection.recipeId === recipeId && selection.authority === authority ? selection.servings : null;
+  const scaledServings = isPlanned ? plan : selection.recipeId === recipeId && selection.authority === authority ? selection.servings : null;
 
   useEffect(() => {
     let cancelled = false;
@@ -55,17 +63,24 @@ export function useScaledServings(recipeId: string, originalServings: number) {
     return () => { cancelled = true; };
   }, [recipeId, storageKey, authority]);
 
+  useEffect(() => {
+    const follow = (key: string, servings: number | null) => {
+      if (key !== storageKey || authority !== recipeScope()) return;
+      editRevision.current += 1;
+      setSelection({ recipeId, authority, servings });
+      setEndedPlan(planKey);
+    };
+    open.add(follow);
+    return () => { open.delete(follow); };
+  }, [recipeId, storageKey, authority, planKey]);
+
   const setScaledServings = useCallback(async (servings: number | null) => {
     if (authority !== recipeScope()) return;
-    editRevision.current += 1;
-    const next = servings !== null && Number.isInteger(servings) && servings > 0 ? servings : null;
-    setSelection({ recipeId, authority, servings: next });
+    // The recipe's own servings are no choice: if it's edited later, they'd look like one.
+    const next = servings !== null && Number.isInteger(servings) && servings > 0 && servings !== originalServings ? servings : null;
+    open.forEach(follow => follow(storageKey, next));
     try {
-      if (next === null || next === originalServings) {
-        await commitServing(storageKey, null, authority);
-      } else {
-        await commitServing(storageKey, next.toString(), authority);
-      }
+      await commitServing(storageKey, next?.toString() ?? null, authority);
     } catch {
       // Non-critical
     }
@@ -73,8 +88,7 @@ export function useScaledServings(recipeId: string, originalServings: number) {
 
   const resetServings = useCallback(async () => {
     if (authority !== recipeScope()) return;
-    editRevision.current += 1;
-    setSelection({ recipeId, authority, servings: null });
+    open.forEach(follow => follow(storageKey, null));
     try {
       await commitServing(storageKey, null, authority);
     } catch {
@@ -94,6 +108,8 @@ export function useScaledServings(recipeId: string, originalServings: number) {
     currentServings,
     scaleFactor,
     isScaled,
+    /** Still at the servings of the planned meal this was opened from. */
+    isPlanned,
     isLoading,
   };
 }

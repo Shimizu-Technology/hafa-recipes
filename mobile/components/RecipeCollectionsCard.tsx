@@ -6,7 +6,7 @@ import {
   View as RNView,
 } from 'react-native';
 
-import { Text, useColors } from '@/components/Themed';
+import { Button, Text, useColors } from '@/components/Themed';
 import { fontSize, fontWeight, radius, spacing } from '@/constants/Colors';
 import type { Collection } from '@/types/recipe';
 
@@ -27,30 +27,7 @@ export function RecipeCollectionsCard({
   const colors = useColors();
 
   return (
-    <RNView style={[
-      styles.container,
-      { backgroundColor: colors.backgroundSecondary, borderColor: colors.border },
-    ]}>
-      <RNView style={styles.header}>
-        <RNView style={styles.titleRow}>
-          <Ionicons name="folder-outline" size={19} color={colors.actionText} />
-          <Text style={[styles.title, { color: colors.text }]}>Collections</Text>
-        </RNView>
-        <TouchableOpacity
-          onPress={onManageCollections}
-          style={[styles.manageButton, { backgroundColor: colors.tint + '15' }]}
-          accessibilityRole="button"
-          accessibilityLabel={collections.length > 0
-            ? 'Manage recipe collections'
-            : 'Add recipe to a collection'}
-        >
-          <Ionicons name="add" size={16} color={colors.actionText} />
-          <Text style={[styles.manageText, { color: colors.actionText }]}>
-            {collections.length > 0 ? 'Manage' : 'Add'}
-          </Text>
-        </TouchableOpacity>
-      </RNView>
-
+    <RNView style={styles.container}>
       {isLoading ? (
         <RNView style={styles.loadingRow}>
           <ActivityIndicator size="small" color={colors.actionText} />
@@ -69,7 +46,7 @@ export function RecipeCollectionsCard({
               accessibilityLabel={`Open ${collection.name} collection`}
             >
               <Text style={styles.collectionEmoji}>{collection.emoji || '📁'}</Text>
-              <Text style={[styles.collectionName, { color: colors.text }]} numberOfLines={1}>
+              <Text style={[styles.collectionName, { color: colors.text }]}>
                 {collection.name}
               </Text>
               <Ionicons name="chevron-forward" size={15} color={colors.textMuted} />
@@ -81,57 +58,26 @@ export function RecipeCollectionsCard({
           Keep related recipes together for quick access.
         </Text>
       )}
+      <Button variant="secondary" onPress={onManageCollections}
+        title={collections.length > 0 ? 'Add to another, or remove' : 'Add to a collection'}
+        accessibilityLabel={collections.length > 0 ? 'Manage recipe collections' : 'Add recipe to a collection'} />
     </RNView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    borderWidth: 0,
-    borderRadius: radius.md,
-    padding: spacing.md,
-    marginBottom: spacing.md,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  title: {
-    fontSize: fontSize.md,
-    fontWeight: fontWeight.semibold,
-  },
-  manageButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-    borderRadius: radius.full,
-  },
-  manageText: {
-    fontSize: fontSize.sm,
-    fontWeight: fontWeight.semibold,
-  },
+  container: { gap: spacing.md },
   loadingRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    marginTop: spacing.md,
   },
   supportingText: {
     fontSize: fontSize.sm,
     lineHeight: 20,
-    marginTop: spacing.sm,
   },
   collectionLinks: {
     gap: spacing.sm,
-    marginTop: spacing.md,
   },
   collectionLink: {
     flexDirection: 'row',

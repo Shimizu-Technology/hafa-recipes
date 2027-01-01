@@ -3,7 +3,7 @@ import { createRoot } from 'test-renderer';
 import { expect, it, vi } from 'vitest';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-const m = vi.hoisted(() => ({ canGoBack: true, back: vi.fn(), replace: vi.fn(), focused: true, keyboard: false, report: vi.fn(), bare: vi.fn(), pillRoom: 0 }));
+const m = vi.hoisted(() => ({ canGoBack: true, back: vi.fn(), replace: vi.fn(), focused: true, keyboard: false, report: vi.fn(), pillRoom: 0 }));
 function host(name: string) { return (props: any) => React.createElement(name, props, props.children); }
 vi.mock('react-native', () => ({
   Pressable: (props: any) => React.createElement('Pressable', props, props.children),
@@ -23,7 +23,7 @@ vi.mock('expo-router/react-navigation', () => ({ useIsFocused: () => m.focused }
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 54, bottom: 34 }) }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: host('Icon') }));
 vi.mock('@/components/chrome/HafaTabBar', () => ({ useKeyboardVisible: () => m.keyboard }));
-vi.mock('@/lib/bottomOverlay', () => ({ ASK_PILL_HEIGHT: 48, reportScreenDock: m.report, reportRecipeWithoutPhoto: m.bare, useTimerPillRoom: () => m.pillRoom }));
+vi.mock('@/lib/bottomOverlay', () => ({ reportScreenDock: m.report, useTimerPillRoom: () => m.pillRoom }));
 vi.mock('@/components/Themed', () => ({ Text: host('Text'), useColors: () => ({ background: '#FFFFFF', text: '#000000' }) }));
 
 import { RecipeDetailFrame, RecipeDetailScroll, recipeHeaderRanges } from '../components/RecipeDetailChrome';
@@ -83,34 +83,28 @@ it('keeps each header glyph above its shadowed fill on Android', async () => {
   } finally { await act(async () => root.unmount()); }
 });
 
-it('floats the Ask pill above the content and hides it with the keyboard', async () => {
+it('pins the cook bar dock under the scroll and hides it with the keyboard', async () => {
   const root = createRoot();
   const page = () => <RecipeDetailScroll title="Kelaguen" expectHero hero={null}
-    floating={(collapsed) => <View testID="pill" collapsed={collapsed} />}><></></RecipeDetailScroll>;
+    dock={<View testID="dock" />}><></></RecipeDetailScroll>;
   try {
     await act(async () => root.render(page()));
-    const pill = root.container.queryAll(node => node.props.testID === 'pill');
-    expect(pill).toHaveLength(1);
-    expect(pill[0].props.collapsed).toBe(false);
+    expect(root.container.queryAll(node => node.props.testID === 'dock')).toHaveLength(1);
     m.keyboard = true;
     await act(async () => root.render(page()));
-    expect(root.container.queryAll(node => node.props.testID === 'pill')).toHaveLength(0);
+    expect(root.container.queryAll(node => node.props.testID === 'dock')).toHaveLength(0);
   } finally { await act(async () => root.unmount()); m.keyboard = false; }
 });
 
-it('keeps the Ask pill above the pinned bar, and hides both with the keyboard', async () => {
+it('reports the pinned bar height while focused, resets on blur, and hides the bar with the keyboard', async () => {
   const root = createRoot();
-  const page = () => <RecipeDetailScroll title="Kelaguen" expectHero hero={null} dock={<View testID="dock" />}
-    floating={() => <View testID="pill" />}><></></RecipeDetailScroll>;
+  const page = () => <RecipeDetailScroll title="Kelaguen" expectHero hero={null} dock={<View testID="dock" />}><></></RecipeDetailScroll>;
   const find = (id: string) => root.container.queryAll(node => node.props.testID === id);
   try {
     await act(async () => root.render(page()));
-    // Not on top of the bar while its height is still unknown.
-    expect(find('pill')).toHaveLength(0);
     await act(async () => find('dock')[0].parent!.props.onLayout({ nativeEvent: { layout: { height: 94 } } }));
-    expect(find('pill')[0].parent!.props.style[1].bottom).toBe(94 + 16);
-    // Toasts are told to sit above the pill, until another screen is in front.
-    expect(m.report.mock.lastCall?.[1]).toBe(94 + 16 + 48);
+    // Toasts are told to sit above the pinned bar, until another screen is in front.
+    expect(m.report.mock.lastCall?.[1]).toBe(94);
     m.focused = false;
     await act(async () => root.render(page()));
     expect(m.report.mock.lastCall?.[1]).toBe(0);
@@ -118,23 +112,22 @@ it('keeps the Ask pill above the pinned bar, and hides both with the keyboard', 
     m.keyboard = true;
     await act(async () => root.render(page()));
     expect(find('dock')).toHaveLength(0);
-    expect(find('pill')).toHaveLength(0);
-  } finally { await act(async () => root.unmount()); m.keyboard = false; }
+  } finally { await act(async () => root.unmount()); m.focused = true; m.keyboard = false; }
 });
 
-it('says when a recipe has no photo, and leaves the timer pill its room only then', async () => {
+it('leaves the timer pill its room and adds header clearance when a recipe has no photo', async () => {
   const root = createRoot();
   const rooms = () => root.container.queryAll(node => node.type === 'View' && node.props.style?.height === 52);
-  m.pillRoom = 52; m.bare.mockClear();
+  const headerSpacer = () => root.container.queryAll(node => node.type === 'View' && node.props.style?.height === 106);
+  m.pillRoom = 52;
   try {
     await act(async () => root.render(<RecipeDetailScroll title="Kelaguen" expectHero hero={null}><></></RecipeDetailScroll>));
-    expect(m.bare).not.toHaveBeenCalled();
-    expect(rooms()).toHaveLength(0);
-    // The photo failed: nothing was laid out for it.
+    expect(rooms()).toHaveLength(1);
+    expect(headerSpacer()).toHaveLength(0);
+    // The photo failed: nothing was laid out for it, so content moves below the opaque header.
     const hero = root.container.queryAll(node => node.type === 'AnimatedView' && Boolean(node.props.onLayout))[0];
     await act(async () => hero.props.onLayout({ nativeEvent: { layout: { height: 0 } } }));
-    expect(m.bare).toHaveBeenLastCalledWith(expect.anything(), true);
+    expect(headerSpacer()).toHaveLength(1);
     expect(rooms()).toHaveLength(1);
   } finally { await act(async () => root.unmount()); m.pillRoom = 0; }
-  expect(m.bare).toHaveBeenLastCalledWith(expect.anything(), false);
 });

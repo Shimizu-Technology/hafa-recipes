@@ -9,9 +9,9 @@ describe('getRecipeVisibilityPresentation', () => {
     expect(presentation).toEqual({
       label: 'Public — under review',
       value: 'Under review',
-      subtitle: 'Hidden from Discover · Tap to review',
+      subtitle: 'Hidden from Discover · Tap to make private',
       accessibilityHint:
-        'A moderation hold is hiding this public recipe. Tap to review or make private.',
+        'A moderation hold is hiding this public recipe. Tap to make private.',
       alertTitle: 'Saved as public — under review',
       alertMessage:
         'This recipe will not appear in Discover while a moderation hold is active.',

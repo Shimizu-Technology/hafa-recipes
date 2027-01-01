@@ -39,4 +39,15 @@ describe('related record routes', () => {
       params: { recipeId: '91e74f66-dba0-4fb0-b879-ae2f8c59626e' },
     });
   });
+
+  it('builds tag-filtered Library and Discover routes without mutating the tag value', () => {
+    expect(appRoutes.recipesTag(' chamoru ')).toEqual({
+      pathname: '/(tabs)/recipes',
+      params: { tag: 'chamoru' },
+    });
+    expect(appRoutes.discoverTag('gluten free option')).toEqual({
+      pathname: '/(tabs)/discover',
+      params: { tag: 'gluten free option' },
+    });
+  });
 });
