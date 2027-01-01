@@ -1210,7 +1210,7 @@ const styles = StyleSheet.create({
   earlierText: { flexShrink: 1, fontSize: 15, lineHeight: 20 },
   day: { marginBottom: spacing.lg },
   dayHeader: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: spacing.sm },
-  dayMeals: { borderRadius: 12, paddingHorizontal: 16 },
+  dayMeals: { borderRadius: 12, paddingHorizontal: 16, paddingVertical: 8 },
   nothingPlanned: { fontSize: 15, lineHeight: 20 },
   dayTitle: {
     flexShrink: 1,
@@ -1263,13 +1263,11 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     fontWeight: fontWeight.medium,
   },
-  mealEntries: {
-    gap: spacing.sm,
-  },
+  mealEntries: {},
   mealCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 4,
+    paddingVertical: 6,
     borderRadius: radius.md,
     borderWidth: 0,
   },

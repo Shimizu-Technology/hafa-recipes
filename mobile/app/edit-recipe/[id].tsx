@@ -897,16 +897,9 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
   const handlePublicToggle = async () => {
     if (isSharedCopy(recipe)) return;
     if (isPublic) {
-      Alert.alert(
-        'Review public recipe',
-        recipe
-          ? `${formatPublishDisclosure(getPublishDisclosure(recipe))}\n\nMaking it private will remove it from Discover when you save.`
-          : 'Making it private will remove it from Discover when you save.',
-        [
-          { text: 'Keep public', style: 'cancel' },
-          { text: 'Make private', style: 'destructive', onPress: () => { approvedPublishingPreview.current = null; setIsPublic(false); } },
-        ],
-      );
+      // Nothing changes until Save, and the line under the switch says what will.
+      approvedPublishingPreview.current = null;
+      setIsPublic(false);
       return;
     }
 
@@ -1451,6 +1444,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
               </RNView>
             ) : (
               <RecipeVisibilitySelector compact value={isPublic ? 'public' : 'private'} disabled={isCheckingDisclosure}
+                note={!capture && recipe?.is_public && !isPublic ? 'When you save, people who saved it and links you’ve sent can’t open it anymore.' : undefined}
                 onChange={value => { if ((value === 'public') !== isPublic) void handlePublicToggle(); }} />
             )}
 

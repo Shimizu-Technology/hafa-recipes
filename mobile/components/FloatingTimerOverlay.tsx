@@ -2,8 +2,8 @@
  * Floating Timer Overlay
  *
  * Shows the running cook timer when the user leaves cook mode; tap to return. When
- * the last one finishes it says Done until it's tapped. It sits at the bottom of the
- * screen, clear of titles, except over a recipe's photo.
+ * the last one finishes it says Done until it's tapped. It has its own strip at the
+ * bottom of the screen, so the page ends above it instead of showing through around it.
  */
 
 import React from 'react';
@@ -28,14 +28,13 @@ import { PINNED_TEXT_SCALE, Text, useColors } from '@/components/Themed';
 import { formatTime, timerAccessibilityLabel, useCookTimerSummary } from '@/components/CookTimerAccessory';
 import { useCookTimerRunning } from '@/contexts/TimerContext';
 import { useReduceMotion } from '@/hooks/useReduceMotion';
-import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
+import { layout, spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 import {
   DOCKED_TIMER_HEIGHT,
   OVERLAY_GAP,
   cookTimerPlacement,
+  cookTimerStrip,
   isTabRoute,
-  overlayBottom,
-  useRecipeWithoutPhoto,
   useScreenDockHeight,
   useTabScreenBottomInset,
 } from '@/lib/bottomOverlay';
@@ -49,8 +48,7 @@ export function FloatingTimerOverlay() {
   const tabInset = useTabScreenBottomInset();
   const dock = useScreenDockHeight(inTabs ? 'tab' : 'window');
   const running = useCookTimerRunning();
-  const withoutPhoto = useRecipeWithoutPhoto();
-  const placement = cookTimerPlacement({ running: running && summary !== null, segments, withoutPhoto });
+  const placement = cookTimerPlacement({ running: running && summary !== null, segments });
 
   // The clock icon pulses when the timer is about to end. Only the icon: a fading pill lets the page show
   // through and its text can't be read.
@@ -88,19 +86,12 @@ export function FloatingTimerOverlay() {
 
   const foreground = isUrgent ? colors.onError : colors.onTint;
 
-  // Above the tab bar or the screen's own bottom bar. Over a recipe's photo it goes 8 pt under the 52 pt header.
-  const position = placement === 'top'
-    ? { top: insets.top + 60 }
-    : { bottom: overlayBottom({ inTabs, tabInset, windowInset: insets.bottom, clearance: inTabs ? 72 : OVERLAY_GAP, dock }) };
+  const strip = cookTimerStrip({ inTabs, tabInset, windowInset: insets.bottom, dock });
 
   return (
     <Animated.View
       entering={FadeIn.duration(200)}
-      pointerEvents="box-none"
-      style={[
-        styles.container,
-        position,
-      ]}
+      style={[styles.container, strip, { backgroundColor: colors.background, borderTopColor: colors.hairline }]}
     >
       <TouchableOpacity
         style={[
@@ -161,24 +152,19 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     zIndex: 1000,
-    alignItems: 'center',
-    paddingHorizontal: spacing.md,
+    paddingHorizontal: layout.margin,
+    paddingTop: OVERLAY_GAP / 2,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   banner: {
     flexDirection: 'row',
     alignItems: 'center',
     minHeight: DOCKED_TIMER_HEIGHT,
-    maxWidth: '100%',
     // Its words fit the height lists leave for it, up to the largest text the pill grows to.
     paddingVertical: 4,
     paddingHorizontal: spacing.md,
-    borderRadius: radius.full,
+    borderRadius: radius.md,
     gap: spacing.xs,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    elevation: 5,
   },
   timerText: {
     fontSize: fontSize.md,
@@ -200,7 +186,6 @@ const styles = StyleSheet.create({
     color: 'rgba(255,255,255,0.9)',
     fontSize: fontSize.sm,
     fontWeight: fontWeight.medium,
-    // The pill sizes to its content, so `flex: 1` collapsed the title to zero width.
-    flexShrink: 1,
+    flex: 1,
   },
 });

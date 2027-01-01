@@ -4,6 +4,7 @@ export const appRoutes = {
     pathname: '/collection/[id]' as const,
     params: { id: collectionId },
   }),
+  library: '/(tabs)/recipes' as const,
   discover: '/(tabs)/discover' as const,
   grocery: '/(tabs)/grocery' as const,
   pantry: '/pantry' as const,

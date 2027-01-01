@@ -28,6 +28,7 @@ import {
   View as RNView,
   Image,
   Linking,
+  useWindowDimensions,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
@@ -37,7 +38,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '@clerk/expo';
 
 import { Button, View, Text, TextScaleContext, useColors } from '@/components/Themed';
-import ChatComposer from './ChatComposer';
+import ChatComposer, { ChatCaution } from './ChatComposer';
 import { ChatRecipeRefs } from './ChatRecipeRefs';
 import { useRouter } from 'expo-router';
 import { parseRecipeRefs } from '@/lib/chatStream';
@@ -160,6 +161,8 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context, cooking, 
   }, [authority]);
   const colors = useColors();
   const textScale = useContext(TextScaleContext);
+  // At the accessibility sizes the heading's second line, the scope and the caution scroll with the page.
+  const hugeText = useWindowDimensions().fontScale >= 1.6;
   const router = useRouter();
   const scrollViewRef = useRef<ScrollView>(null);
   
@@ -1062,6 +1065,27 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context, cooking, 
     clearTTSError();
   }, [clearTTSError, ttsError]);
 
+  const subheading = <>
+    {!isGeneralMode && recipe && (
+      <TouchableOpacity
+        onPress={handleClose}
+        style={styles.recipeBackLink}
+        accessibilityRole="button"
+        accessibilityLabel={place ? `Back to step ${place.step}` : `Back to recipe: ${recipe.extracted.title}`}
+      >
+        <Ionicons name="chevron-back" size={13} color={colors.actionText} />
+        <Text style={[styles.recipeBackText, { color: colors.actionText }]} numberOfLines={hugeText ? undefined : 1}>
+          {place ? `Back to step ${place.step} of ${place.total}` : recipe.extracted.title}
+        </Text>
+      </TouchableOpacity>
+    )}
+    {isGeneralMode && (
+      <Text numberOfLines={hugeText ? undefined : 1} style={[styles.headerSubtitle, { color: colors.textSecondary }]}>
+        Cooking help, whenever you need it
+      </Text>
+    )}
+  </>;
+
   return (
     <Modal
       animationType="slide"
@@ -1082,24 +1106,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context, cooking, 
               <Text style={[styles.headerTitle, { color: colors.text }]}>
                 Ask Håfa
               </Text>
-              {!isGeneralMode && recipe && (
-                <TouchableOpacity
-                  onPress={handleClose}
-                  style={styles.recipeBackLink}
-                  accessibilityRole="button"
-                  accessibilityLabel={place ? `Back to step ${place.step}` : `Back to recipe: ${recipe.extracted.title}`}
-                >
-                  <Ionicons name="chevron-back" size={13} color={colors.actionText} />
-                  <Text style={[styles.recipeBackText, { color: colors.actionText }]} numberOfLines={1}>
-                    {place ? `Back to step ${place.step} of ${place.total}` : recipe.extracted.title}
-                  </Text>
-                </TouchableOpacity>
-              )}
-              {isGeneralMode && (
-                <Text numberOfLines={1} style={[styles.headerSubtitle, { color: colors.textSecondary }]}>
-                  Cooking help, whenever you need it
-                </Text>
-              )}
+              {!hugeText && subheading}
             </RNView>
           </RNView>
           <RNView style={styles.headerButtons}>
@@ -1139,6 +1146,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context, cooking, 
           contentContainerStyle={styles.messagesContent}
           keyboardShouldPersistTaps="handled"
         >
+          {hugeText && <RNView style={styles.pageHeading}>{subheading}{context}</RNView>}
           {/* Loading history */}
           {isLoadingHistory && !isRetryingHistory && (
             <RNView style={styles.welcomeContainer}>
@@ -1294,6 +1302,22 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context, cooking, 
                 <ChatRecipeRefs refs={parseRecipeRefs(msg.recipe_refs)} onOpen={openRecipeRef} />
               )}
 
+              {/* Its own lines under the message, so the whole reason can be read. */}
+              {msg.role === 'user' && (msg.status === 'failed' || msg.status === 'cancelled') && (
+                <RNView style={styles.deliveryError}>
+                  <Ionicons
+                    name={msg.status === 'cancelled' ? 'stop-circle-outline' : 'alert-circle-outline'}
+                    size={16}
+                    color={colors.error}
+                  />
+                  <Text style={[styles.deliveryErrorText, { color: colors.error }]}>
+                    {msg.error_message || (msg.status === 'cancelled'
+                      ? 'Response stopped.'
+                      : 'Your message was not sent.')}
+                  </Text>
+                </RNView>
+              )}
+
               {/* Action Bar - Below Bubble */}
               <RNView 
                 style={[
@@ -1308,29 +1332,17 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context, cooking, 
                   </RNView>
                 )}
                 {msg.role === 'user' && (msg.status === 'failed' || msg.status === 'cancelled') && (
-                  <RNView style={styles.deliveryState}>
-                    <Ionicons
-                      name={msg.status === 'cancelled' ? 'stop-circle-outline' : 'alert-circle-outline'}
-                      size={14}
-                      color={colors.error}
-                    />
-                    <Text style={[styles.deliveryErrorText, { color: colors.error }]}>
-                      {msg.error_message || (msg.status === 'cancelled'
-                        ? 'Response stopped.'
-                        : 'Your message was not sent.')}
-                    </Text>
-                    <TouchableOpacity
-                      onPress={() => handleRetry(msg)}
-                      disabled={isComposerUnavailable}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      style={styles.retryButton}
-                      accessibilityRole="button"
-                      accessibilityLabel="Retry message"
-                      accessibilityState={{ disabled: isComposerUnavailable }}
-                    >
-                      <Text style={[styles.retryText, { color: colors.actionText }]}>Retry</Text>
-                    </TouchableOpacity>
-                  </RNView>
+                  <TouchableOpacity
+                    onPress={() => handleRetry(msg)}
+                    disabled={isComposerUnavailable}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    style={styles.retryButton}
+                    accessibilityRole="button"
+                    accessibilityLabel="Retry message"
+                    accessibilityState={{ disabled: isComposerUnavailable }}
+                  >
+                    <Text style={[styles.retryText, { color: colors.actionText }]}>Retry</Text>
+                  </TouchableOpacity>
                 )}
                 {/* Copy button */}
                 {msg.status !== 'sending' && (
@@ -1386,6 +1398,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context, cooking, 
               </Text>
             </RNView>
           )}
+          {hugeText && <RNView style={styles.pageCaution}><ChatCaution /></RNView>}
         </ScrollView>
 
         <ChatComposer
@@ -1634,10 +1647,13 @@ const styles = StyleSheet.create({
   deliveryStateText: {
     fontSize: fontSize.xs,
   },
+  deliveryError: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.xs, marginTop: spacing.xs },
   deliveryErrorText: {
-    fontSize: fontSize.xs,
+    fontSize: fontSize.sm,
     flexShrink: 1,
   },
+  pageHeading: { gap: spacing.md, marginBottom: spacing.lg },
+  pageCaution: { marginTop: spacing.md },
   retryText: {
     fontSize: fontSize.sm,
     fontWeight: fontWeight.semibold,
