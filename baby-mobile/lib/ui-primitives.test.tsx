@@ -1,4 +1,5 @@
 import React from "react";
+import { OverPage } from "../components/over-page";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => ({
@@ -548,6 +549,12 @@ it("keeps every header control's target at least 44×44 while the circles and pi
     expect(shape.height ?? shape.minHeight).toBeLessThan(44);
   }
 });
+it("opens Help over a sheet as its own sheet, so the form under it stays", async () => {
+  await mount(<OverPage.Provider value><HelpButton /></OverPage.Provider>);
+  await act(async () => renderer!.root.findAllByType("AnimatedPressable" as React.ElementType)[0].props.onPress());
+  expect(mock.push).toHaveBeenLastCalledWith("/help-sheet");
+});
+
 // The word at every size, so a grandparent at the largest text still reads "Help" (#909).
 it.each([[1, "pill"], [1.35, "pill"], [1.5, "pill"], [3.1, "pill"]] as const)("shows Help as a %s-scale %s, labelled and 44pt, opening Help", async (fontScale, shape) => {
   mock.fontScale = fontScale;

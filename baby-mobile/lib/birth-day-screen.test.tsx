@@ -18,7 +18,7 @@ vi.mock("../components/check-photos", () => ({ CheckPhotos: "CheckPhotos" }));
 vi.mock("@/components/category-picker", () => ({ CategoryPicker: "CategoryPicker" }));
 vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", headerActions: () => ({}) }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `id-${++m.n}` }));
-vi.mock("expo-router", () => ({ router: { push: m.push, back: vi.fn() }, useLocalSearchParams: () => m.params }));
+vi.mock("expo-router", () => ({ Stack: { Screen: "StackScreen" }, router: { push: m.push, back: vi.fn() }, useLocalSearchParams: () => m.params }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
 vi.mock("../components/care-glance", () => ({ useMinuteClock: () => new Date(NOW) }));
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));

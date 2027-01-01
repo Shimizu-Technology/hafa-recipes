@@ -13,6 +13,7 @@ vi.mock("expo-router", () => ({ router: { back: m.back, push: m.push }, useLocal
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
 vi.mock("@/lib/events", () => import("./events"));
 vi.mock("@/components/ui", () => ({ Copy: "Copy", Notice: "Notice", TopBar: "TopBar", space: {}, useColors: () => ({}) }));
+vi.mock("@/components/tab-stack", () => ({ HelpButton: "HelpButton" }));
 vi.mock("@/components/visit-measurements", () => ({ VisitMeasurements: "VisitMeasurements" }));
 vi.mock("@/components/visit-shots", () => ({ VisitShots: "VisitShots" }));
 vi.mock("@/components/visit-numbers", () => ({ VisitNumbers: "VisitNumbers" }));

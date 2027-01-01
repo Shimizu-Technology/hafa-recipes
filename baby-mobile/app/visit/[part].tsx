@@ -4,7 +4,7 @@ import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useBaby } from "@/lib/context";
 import { occurrenceAt } from "@/lib/events";
-import { OverPage } from "@/components/over-page";
+import { OverPage } from "../../components/over-page";
 import { HelpButton } from "@/components/tab-stack";
 import { Copy, Notice, TopBar, space, useColors } from "@/components/ui";
 import { keyboardGone, useArrived } from "../../components/form-sheet";

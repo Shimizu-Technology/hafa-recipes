@@ -21,7 +21,7 @@ vi.mock("react-native", () => ({ View: "View", Text: "Text", TextInput: "TextInp
     React.createElement(React.Fragment, { key: `f:${section.key}` }, renderSectionFooter?.({ section }) ?? null)])),
   Share: { share: scope.share },
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
-vi.mock("expo-router", () => ({ router: { push: scope.push }, useFocusEffect: () => undefined, usePathname: () => scope.path }));
+vi.mock("expo-router", () => ({ Stack: { Screen: "StackScreen" }, router: { push: scope.push }, useFocusEffect: () => undefined, usePathname: () => scope.path }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Line: "Line", Path: "Path", Text: "SvgText" }));
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
 vi.mock("expo-clipboard", () => ({ setStringAsync: scope.copy }));
@@ -51,7 +51,7 @@ vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: { occurred_to?: str
 const ui = vi.hoisted(() => ({ Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", Notice: "Notice", PressTarget: "Pressable", QuietRow: "QuietRow", Row: "Row", Screen: "Screen", Section: "Section",
   fonts: {}, radii: {}, space: {}, tap: () => undefined, typeScale: {}, useColors: () => ({ addFill: "clay", onAdd: "white", action: "cocoa" }), useToast: () => scope.toast }));
 vi.mock("@/components/ui", () => ui);
-vi.mock("@/components/tab-stack", () => ({ HelpButton: "HelpButton" }));
+vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", headerActions: (element: unknown) => ({ headerRight: () => element }) }));
 vi.mock("../components/ui", () => ui);
 vi.mock("@/components/care-glance", () => ({ useMinuteClock: () => new Date() }));
 vi.mock("@/components/feed-timer", async () => {
@@ -113,7 +113,7 @@ const now = () => renderer!.root.findAll((n) => String(n.type) === "View" && Str
 const listed = () => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityRole === "button" && /(AM|PM)/.test(String(n.props.accessibilityLabel)) && !String(n.props.accessibilityLabel).startsWith("St"));
 // The header's Help is an element, not text: left out so the tree can be read as words in order.
 const json = () => JSON.stringify(renderer!.toJSON(), (key, value) => key === "action" ? undefined : value).replace(/\u00A0/g, " ");
-const help = () => renderer!.root.findAll((n) => String(n.type) === "Screen")[0].props.action;
+const help = () => renderer!.root.findAll((n) => String(n.type) === "StackScreen")[0].props.options.headerRight();
 /** Every list header's plain text, "8 PM · 8 · every ~2½ min · ~40 sec each", in order: its summary is drawn with bold numbers. */
 const headings = () => renderer!.root.findAll((n) => (n.type as { name?: string })?.name === "FoldHeader").map((n) => `${n.props.heading.label} · ${n.props.heading.parts.map((part: { text: string }) => part.text).join("")}`);
 const ended = (id: string, startMinutes: number, seconds: number): BabyRecord => ({ ...optimisticRecord({ id, kind: "contraction", title: "Contraction", body: "", child_id: "baby",
@@ -249,8 +249,8 @@ describe("the first screen", () => {
   it("keeps Help one tap away in the header", async () => {
     setup();
     await mount();
-    // The shared Help button, the same word pill as every other header (its own tests are in ui-primitives.test.tsx).
-    expect(String(help().type)).toBe("HelpButton");
+    // The shared care header, the same word pill as every other page (its own tests are in ui-primitives.test.tsx).
+    expect(String(help().type)).toBe("CareActions");
   });
 });
 

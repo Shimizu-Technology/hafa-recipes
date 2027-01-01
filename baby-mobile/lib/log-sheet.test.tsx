@@ -64,7 +64,8 @@ const ui = await vi.hoisted(async () => {
   const React = await import("react");
   return {
     undoSettle: 0, KeyboardSave: { Provider: "KeyboardSave" }, KeyboardDone: "KeyboardDone", PressTarget: "Pressable", Icon: "Icon", Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty",
-    Grouped: "Grouped", Row: "Row", QuietRow: "QuietRow", Notice: "Notice", OnSurface: "OnSurface", Field: "Field", Chips: "Chips", TopBar: "TopBar",
+    Grouped: "Grouped", Row: "Row", QuietRow: "QuietRow", Notice: "Notice", OnSurface: "OnSurface", Field: "Field", Chips: "Chips", // Help is drawn beside Close, so what the bar was given stays plain data.
+    TopBar: ({ help, ...rest }: { help?: React.ReactNode }) => React.createElement("TopBar", rest, help),
     space: { xs: 4, sm: 8, md: 12, gutter: 16, header: 16, card: 22, section: 26 }, easeOut: () => 0, fonts: {}, radii: {}, typeScale: { footnote: {}, caption: {}, headline: {} },
     useColors: () => ({}), useToast: () => scope.toast, tap: () => undefined, Segmented: "Segmented", sectionHeadingLimit: 2.2,
     // A page that asks to be scrolled gets a scroller that remembers it.
@@ -89,7 +90,7 @@ for (const [path, names] of Object.entries({ "@/components/child-filter": ["Chil
   "@/components/tips": ["PregnancyHero", "TipSection", "WeekDetails"], "@/components/age-card": ["AgeCard"], "../components/date-field": ["DateField"],
   "@/components/tracker-month": ["TrackerMonth"], "@/components/calendar-day": ["CalendarDay"], "@/components/tracker-stats": ["TrackerStats"] }))
   vi.doMock(path, () => Object.fromEntries(names.map((name) => [name, name])));
-const tabStack = vi.hoisted(() => ({ HeaderPill: "HeaderPill", HeaderIconButton: "HeaderIconButton", CareActions: "CareActions", TabActions: "TabActions", headerActions: () => ({}) }));
+const tabStack = vi.hoisted(() => ({ HelpButton: "HelpButton", SearchButton: "SearchButton", HeaderPill: "HeaderPill", HeaderIconButton: "HeaderIconButton", CareActions: "CareActions", TabActions: "TabActions", headerActions: () => ({}) }));
 vi.mock("@/components/tab-stack", () => tabStack);
 vi.mock("../components/tab-stack", () => tabStack);
 vi.mock("@/components/tracker-day", () => ({ OrderToggle: "OrderToggle", TimelineRow: "TimelineRow", WeekStrip: "WeekStrip", dayTitle: () => "Today" }));
@@ -411,6 +412,17 @@ describe("the log sheet", () => {
     expect(all("Pressable").some((n) => String(n.props.accessibilityLabel).startsWith("Undo"))).toBe(true);
     // The form is done, so it's gone rather than asking for the reading again.
     expect(all("Field").find((n) => n.props.label === "Temperature")).toBeUndefined();
+  });
+
+  it("has Help at the top, and Open Help opens over the form, so what she typed is still there", async () => {
+    setup([newborn]);
+    await sheet("temperature", newborn);
+    expect(all("TopBar")[0].findAll((n) => String(n.type) === "HelpButton")).toHaveLength(1);
+    await type("Temperature", "99.1");
+    await act(async () => all("Button").find((n) => n.props.title === "Open Help")!.props.onPress());
+    expect(scope.push).toHaveBeenCalledExactlyOnceWith("/help-sheet");
+    expect(scope.back).not.toHaveBeenCalled();
+    expect(all("Field").find((n) => n.props.label === "Temperature")!.props.value).toBe("99.1");
   });
 
   it("ignores future growth for both Last and the default measurement units", async () => {
