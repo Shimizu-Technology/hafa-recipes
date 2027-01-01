@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Stack, useNavigation, useRouter } from 'expo-router';
 import { useIsFocused } from 'expo-router/react-navigation';
 import { useAuth } from '@clerk/expo';
@@ -20,7 +20,9 @@ import { getRecipeSourcePresentation } from '@/lib/recipeSource';
 type SearchRow = { id: string; heading: 'My recipes' | 'Discover' } | { id: string; recipe: RecipeListItem };
 export default function SearchRoute() {
   const generation = useRecipeOwnerGeneration();
-  return <LibrarySearch key={generation} />;
+  // Kept here, so a change of account while Search is open doesn't count as opening it again.
+  const opened = useRef(false);
+  return <LibrarySearch key={generation} opened={opened} />;
 }
 /** Where a result came from and how long it takes, or '' when neither is known. */
 function rowDetails(row: { id: string; recipe: RecipeListItem }): string {
@@ -28,7 +30,7 @@ function rowDetails(row: { id: string; recipe: RecipeListItem }): string {
   return [source, row.recipe.total_time].filter(Boolean).join(' · ');
 }
 
-function LibrarySearch() {
+function LibrarySearch({ opened }: { opened: RefObject<boolean> }) {
   const colors = useColors();
   // iOS adds the home indicator's room itself; Android doesn't.
   const insets = useSafeAreaInsets();
@@ -43,13 +45,19 @@ function LibrarySearch() {
   // iOS ignores a focus while the screen is still sliding in, so the keyboard comes up once it has. Only as it opens:
   // coming back from a recipe, the results stay in view. A tap here first, on "Search by ingredient", keeps it away.
   const navigation = useNavigation();
-  const opened = useRef(false);
-  useEffect(() => navigation.addListener('transitionEnd' as never, ((event: { data?: { closing?: boolean } }) => {
-    if (opened.current || event.data?.closing) return;
-    opened.current = true;
-    bar.current?.focus();
-  }) as never), [navigation]);
-  useEffect(() => { if (!active) { opened.current = true; bar.current?.blur(); } }, [active]);
+  useEffect(() => {
+    const on = (name: 'transitionStart' | 'transitionEnd', act: (closing: boolean) => void) =>
+      navigation.addListener(name as never, ((event: { data?: { closing?: boolean } }) => act(Boolean(event.data?.closing))) as never);
+    // A swipe back that she lets go of ends like an opening does, so starting to leave counts as opened too.
+    const leaving = on('transitionStart', closing => { if (closing) opened.current = true; });
+    const arrived = on('transitionEnd', closing => {
+      if (opened.current || closing) return;
+      opened.current = true;
+      bar.current?.focus();
+    });
+    return () => { leaving(); arrived(); };
+  }, [navigation, opened]);
+  useEffect(() => { if (!active) { opened.current = true; bar.current?.blur(); } }, [active, opened]);
   const remember = () => { const text = query.trim(); if (text) setRecent(rows => [text, ...rows.filter(row => row.toLowerCase() !== text.toLowerCase())].slice(0, 6)); };
   const chooseRecent = (text: string) => { setQuery(text); bar.current?.setText(text); bar.current?.focus(); };
   const debounced = useDebouncedSearchQuery(query);

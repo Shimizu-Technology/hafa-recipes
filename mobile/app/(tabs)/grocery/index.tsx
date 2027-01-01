@@ -912,7 +912,7 @@ function GroceryScreenContent() {
               options={[{ value: 'toBuy', label: 'To buy' }, { value: 'all', label: 'All' }]} />
           </RNView>}
           {/* Household sharing, here with an empty list too: it often comes before the first item. Only the icon where its word would squeeze the view switch. */}
-          <TouchableOpacity onPress={() => setShowSettings(true)} accessibilityRole="button" accessibilityLabel={listInfo?.is_shared ? 'Household sharing' : 'Share with household'} style={[styles.toolbarTarget, stackToolbar && styles.toolbarTargetStacked]}>
+          <TouchableOpacity onPress={() => { putKeyboardAway(); setShowSettings(true); }} accessibilityRole="button" accessibilityLabel={listInfo?.is_shared ? 'Household sharing' : 'Share with household'} style={[styles.toolbarTarget, stackToolbar && styles.toolbarTargetStacked]}>
             <RNView style={[styles.toolbarButton, stackToolbar && styles.toolbarButtonStacked, { backgroundColor: colors.surface2 }]}>
               <Ionicons name="people-outline" size={toolbarIcon} color={colors.textSecondary} />
               {shareWord && <Text numberOfLines={1} maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.toolbarLabel, { color: colors.text }]}>{listInfo?.is_shared ? 'Shared' : 'Share'}</Text>}
