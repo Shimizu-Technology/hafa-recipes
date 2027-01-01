@@ -146,6 +146,8 @@ describe("the screen", () => {
     expect(lines()).toHaveLength(starterItems().length);
     expect(new Set(lines())).toEqual(new Set(["PressTarget"]));
     expect(all("PressTarget")[0].props.style).toMatchObject({ paddingVertical: 13, minHeight: 50, gap: 12 });
+    // Its words allow for the icon as Choice's do, so a long one is the same size in both.
+    expect(all("PressTarget")[0].findAll((node) => String(node.type) === "Copy")[0].props.inside).toBe(34);
     expect(all("Field")).toEqual([]);
     expect(all("Screen")[0].props.footer.props.title).toBe("Add something");
     // At the largest text it stays one line, docked, with the list above it (#1051 walk).

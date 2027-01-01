@@ -1196,6 +1196,19 @@ it("draws a word too long for its line smaller at the largest text only, in plai
   const box = renderer!.root.findAll((n) => String(n.type) === "View" && n.props.style?.justifyContent === "center" && n.props.style?.height > 22).at(-1)!;
   expect(box.props.style.height).toBeCloseTo(24 * choice, 5);
 });
+it("keeps a one-line button's height when its label turns into a longer word, which is drawn smaller (UI-07)", async () => {
+  mock.fontScale = 3.1;
+  const label = async (title: string) => {
+    await act(async () => renderer?.unmount()); renderer = undefined;
+    await mount(<Button icon="play" lines={1} title={title} onPress={() => {}} />);
+    const { maxFontSizeMultiplier: limit, style } = renderer!.root.findByType("Text" as React.ElementType).props;
+    return { limit, height: style.lineHeight * Math.min(mock.fontScale, limit) };
+  };
+  const short = await label("Resume"), long = await label("Recommending…");
+  expect(long.limit).toBeLessThan(short.limit);
+  expect(long.height).toBeCloseTo(short.height, 5);
+  expect(short.height).toBeCloseTo(22 * wordsLimit(17, 375, 66), 5);
+});
 it("wraps a long screen title in content while retaining the native navigation title", async () => {
   mock.fontScale = 3.1;
   await mount(<NativeHeaderContext.Provider value><Screen title="About the health information" wrapTitle back><Copy>Health information</Copy></Screen></NativeHeaderContext.Provider>);
