@@ -8,6 +8,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   View as RNView,
+  useWindowDimensions,
 } from 'react-native';
 import { Stack } from 'expo-router';
 import Ionicons from '@/components/Icon';
@@ -35,6 +36,7 @@ import {
 
 export default function SafetyCenterScreen() {
   const colors = useColors();
+  const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const pillRoom = useTimerPillRoom();
   const { isSignedIn } = useAuth();
@@ -126,7 +128,7 @@ export default function SafetyCenterScreen() {
 
         <RNView style={styles.section}>
           <RNView style={styles.sectionHeader}>
-            <Text style={[styles.sectionTitle, { color: colors.text }]}>Blocked contributors</Text>
+            <Text fitWidth={width - 80} style={[styles.sectionTitle, { color: colors.text }]}>Blocked contributors</Text>
             <Text style={[styles.sectionCount, { color: colors.textMuted }]}>{blocksQuery.data?.length ?? 0}</Text>
           </RNView>
           {blocksQuery.isLoading ? (
@@ -168,7 +170,7 @@ export default function SafetyCenterScreen() {
 
         <RNView style={styles.section}>
           <RNView style={styles.sectionHeader}>
-            <Text style={[styles.sectionTitle, { color: colors.text }]}>Reports and appeals</Text>
+            <Text fitWidth={width - 80} style={[styles.sectionTitle, { color: colors.text }]}>Reports and appeals</Text>
             <Text style={[styles.sectionCount, { color: colors.textMuted }]}>{reportsQuery.data?.length ?? 0}</Text>
           </RNView>
           {reportsQuery.isLoading ? (

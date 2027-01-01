@@ -14,6 +14,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   View as RNView,
+  useWindowDimensions,
 } from 'react-native';
 import Ionicons from '@/components/Icon';
 import * as Clipboard from 'expo-clipboard';
@@ -44,6 +45,7 @@ function PasteRecipeScreenContent() {
 function PasteRecipeForm() {
   const router = useRouter();
   const colors = useColors();
+  const largeText = useWindowDimensions().fontScale >= 1.6;
   const insets = useSafeAreaInsets();
   const pillRoom = useTimerPillRoom();
   const params = useLocalSearchParams<{
@@ -198,9 +200,10 @@ function PasteRecipeForm() {
           showsVerticalScrollIndicator={false}
         >
           <RNView style={[styles.introCard, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}>
-            <RNView style={[styles.introIcon, { backgroundColor: colors.accentSoft }]}>
+            {/* At large text the words need this room more than the picture does. */}
+            {!largeText && <RNView style={[styles.introIcon, { backgroundColor: colors.accentSoft }]}>
               <Ionicons name="document-text-outline" size={26} color={colors.accent} />
-            </RNView>
+            </RNView>}
             <RNView style={styles.introCopy}>
               <Text style={[styles.introTitle, { color: colors.text }]}>Paste the whole recipe</Text>
               <Text style={[styles.introBody, { color: colors.textSecondary }]}>Copy a caption, DM, note, or recipe post. AI will organize the ingredients and steps, then save your recipe.</Text>
@@ -241,8 +244,8 @@ function PasteRecipeForm() {
             ]}
             accessibilityLabel="Pasted recipe text"
           />
-          <RNView style={styles.inputMeta}>
-            <Text style={[styles.inputHint, { color: colors.textMuted }]}>Include both ingredients and instructions for the best result.</Text>
+          <RNView style={[styles.inputMeta, largeText && styles.inputMetaStacked]}>
+            <Text style={[styles.inputHint, largeText && styles.inputHintStacked, { color: colors.textMuted }]}>Include both ingredients and instructions for the best result.</Text>
             <Text style={[styles.characterCount, { color: isOverLimit ? colors.error : colors.textMuted }]}>{characterCount.toLocaleString()} / {MAX_PASTED_RECIPE_CHARS.toLocaleString()}</Text>
           </RNView>
 
@@ -319,12 +322,15 @@ const styles = StyleSheet.create({
   introBody: { fontSize: fontSize.sm, lineHeight: 20 },
   sectionHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    columnGap: spacing.sm,
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: spacing.sm,
   },
   label: { fontSize: fontSize.sm, fontWeight: fontWeight.semibold, marginBottom: spacing.sm },
   pasteButton: {
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
@@ -342,6 +348,8 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.regular,
     lineHeight: 22,
   },
+  inputHintStacked: { flex: 0 },
+  inputMetaStacked: { flexDirection: 'column' },
   inputMeta: {
     flexDirection: 'row',
     alignItems: 'flex-start',

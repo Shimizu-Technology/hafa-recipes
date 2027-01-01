@@ -136,7 +136,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
   // Two boxes side by side, or a button beside its heading, don't fit once the words are this large.
   const { fontScale, width } = useWindowDimensions();
   const stack = fontScale * useContext(TextScaleContext) >= 1.6;
-  const pillWords = width - spacing.md * 2 - 200;
+  const pillWords = width - spacing.md * 2 - 236;
   const scrollRef = useRef<ScrollView>(null), goToEquipment = useRef(focus === 'equipment');
   const colors = useColors();
   const insets = useSafeAreaInsets();
