@@ -4,6 +4,7 @@ import { Alert, StyleSheet, TouchableOpacity, View, useWindowDimensions } from '
 import Ionicons from '@/components/Icon';
 import { cookAmount, countedName, spokenQuantity } from '@/lib/quantityPresentation';
 import { Card, Text, useColors } from '@/components/Themed';
+import { largestScale } from '@/lib/largeText';
 import { getCookingNotes, getIngredientAmount } from '@/lib/recipeTrust';
 import { getMissingQuantityLabel } from '@/lib/recipeReviewPresentation';
 import type { Ingredient } from '@/types/recipe';
@@ -27,13 +28,15 @@ type Props = {
 /** Detail and Cook share the same amount, notes and uncertainty hierarchy. */
 export function RecipeIngredientGroup({ title, caption, ingredients, scaleFactor, isScaled, scaleFontSize, checked, onToggle, showCosts = false, selectable = false, remark }: Props) {
   const colors = useColors();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width } = useWindowDimensions();
   const lineHeight = scaleFontSize(24);
   const textScale = useContext(TextScaleContext);
   // Beside a price, larger words had so little room that they broke in the middle.
   const costUnder = fontScale * textScale >= 1.3;
   // The widest words need the room more than the margin does.
   const inset = fontScale * textScale >= 2 ? 46 : 60;
+  // The card's margins and the row's own; on a small phone "cucumbers," is wider than what's left.
+  const wordRoom = width - 32 - (onToggle ? inset : 16) - 16;
   if (ingredients.length === 0) return null;
   return <View style={styles.group}>
     {title ? <Text selectable={selectable} accessibilityRole="header" style={[styles.title, caption ? { marginBottom: 2 } : null, { color: colors.textSecondary, fontSize: scaleFontSize(17), lineHeight: scaleFontSize(24) }]}>{title}</Text> : null}
@@ -58,7 +61,7 @@ export function RecipeIngredientGroup({ title, caption, ingredients, scaleFactor
           </TouchableOpacity>}
           <View style={styles.main}>
             {/* With a checkbox, the checkbox says the ingredient, so VoiceOver doesn't stop on it twice. */}
-            <Text selectable={selectable} {...(onToggle ? { accessible: false, importantForAccessibility: 'no' as const } : { accessibilityLabel: spokenQuantity(`${prefix}${name}`) })} style={[styles.name, { color, fontSize: scaleFontSize(17), lineHeight }, isChecked && styles.checked]}>
+            <Text selectable={selectable} maxFontSizeMultiplier={largestScale(scaleFontSize(17), 1, { text: `${prefix}${name}`, width: wordRoom })} {...(onToggle ? { accessible: false, importantForAccessibility: 'no' as const } : { accessibilityLabel: spokenQuantity(`${prefix}${name}`) })} style={[styles.name, { color, fontSize: scaleFontSize(17), lineHeight }, isChecked && styles.checked]}>
               {prefix ? <Text style={[styles.amount, isScaled && !isChecked && { color: colors.actionText }]}>{prefix}</Text> : null}
               {name}
             </Text>

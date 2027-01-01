@@ -66,7 +66,7 @@ export function RecipeDetailAction({ icon, title, onPress, selected }: {
   return (
     <Pressable key={fontScale} onPress={onPress} accessibilityRole="button" accessibilityLabel={title}
       accessibilityState={selected === undefined ? undefined : { expanded: selected }}
-      style={({ pressed }) => [styles.action, { flexBasis: Math.ceil(110 * fontScale * textScale) }, { backgroundColor: selected ? colors.accentTint : colors.backgroundElevated, borderColor: selected ? 'transparent' : colors.border }, pressed && styles.pressed]}>
+      style={({ pressed }) => [styles.action, { flexBasis: Math.ceil(104 * fontScale * textScale) }, { backgroundColor: selected ? colors.accentTint : colors.backgroundElevated, borderColor: selected ? 'transparent' : colors.border }, pressed && styles.pressed]}>
       <Ionicons name={icon} size={16} color={tint} />
       <Text numberOfLines={1} style={[styles.actionTitle, { color: tint }]}>{title}</Text>
     </Pressable>

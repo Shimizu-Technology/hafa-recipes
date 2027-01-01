@@ -923,7 +923,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color={colors.actionText} />
-        <Text style={[styles.loadingText, { color: colors.textMuted }]}>Loading recipe...</Text>
+        <Text style={[styles.loadingText, { color: colors.textMuted }]}>Loading recipe…</Text>
       </View>
     );
   }
@@ -1503,6 +1503,7 @@ const styles = StyleSheet.create({
     gap: spacing.md,
   },
   loadingText: {
+    textAlign: 'center',
     fontSize: fontSize.md,
   },
   scrollContent: {

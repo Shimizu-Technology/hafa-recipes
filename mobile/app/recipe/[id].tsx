@@ -566,7 +566,7 @@ function RecipeDetailScreenContent() {
       <RecipeDetailFrame><View style={styles.centerContainer}>
         <ActivityIndicator size="large" color={colors.actionText} />
         <Text style={[styles.loadingText, { color: colors.textSecondary }]}>
-          Loading recipe...
+          Loading recipe…
         </Text>
       </View></RecipeDetailFrame>
     );
@@ -1369,6 +1369,7 @@ const styles = StyleSheet.create({
     padding: spacing.xl,
   },
   loadingText: {
+    textAlign: 'center',
     marginTop: spacing.md,
     fontSize: fontSize.md,
   },

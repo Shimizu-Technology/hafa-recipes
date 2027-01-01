@@ -1,4 +1,4 @@
-import { PINNED_TEXT_SCALE } from '@/components/Themed';
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { SegmentedControl as ViewSwitch } from '@/components/chrome/SegmentedControl';
 import { offlineRecipes } from '@/lib/offlineRecipes';
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
@@ -602,11 +602,11 @@ function CookModeScreenContent({ generation }: { generation: string }) {
   // Sits above Back and Next, which stay pinned to the bottom when it appears after a timer starts (UI-07).
   const alertsRow = (view === 'steps' || activeTimers.size > 0) && (hasPermission === false || hasAlertFailure) && (
     <RNView style={{ paddingHorizontal: 16, paddingBottom: 4, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
-      <Text style={{ color: cook.textMuted, fontSize: 13, lineHeight: 18 }} accessibilityLiveRegion="polite">Alerts are off outside the app ·</Text>
+      <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={{ color: cook.textMuted, fontSize: 13, lineHeight: 18 }} accessibilityLabel="Alerts are off outside the app" accessibilityLiveRegion="polite">{largeText ? 'Alerts are off ·' : 'Alerts are off outside the app ·'}</Text>
       {hasPermission !== true ? <TouchableOpacity onPress={() => { void Linking.openSettings().catch(() => Alert.alert('Could not open Settings', 'Open your device Settings to allow notifications for Håfa Recipes.')); }} accessibilityRole="button" accessibilityLabel="Open notification settings" style={{ minHeight: 44, justifyContent: 'center' }}>
-        <Text style={{ color: cook.actionText, fontSize: 13, lineHeight: 18 }}>Open Settings</Text>
+        <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={{ color: cook.actionText, fontSize: 13, lineHeight: 18 }}>Open Settings</Text>
       </TouchableOpacity> : <TouchableOpacity onPress={() => { void retryFailedAlerts(); }} accessibilityRole="button" accessibilityLabel="Retry alert" style={{ minHeight: 44, justifyContent: 'center' }}>
-        <Text style={{ color: cook.actionText, fontSize: 13, lineHeight: 18 }}>Retry alert</Text>
+        <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={{ color: cook.actionText, fontSize: 13, lineHeight: 18 }}>Retry alert</Text>
       </TouchableOpacity>}
     </RNView>
   );
@@ -620,7 +620,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
           accessibilityLabel={`Ask Håfa about step ${currentStepIndex + 1}`} accessibilityHint="Opens chat. Your step and timers stay where they are." /> : <></>) }} />
       <StatusBar barStyle={appearance === 'dark' ? 'light-content' : 'dark-content'} />
 
-      {(usingOffline || error) && <Text accessibilityRole="alert" style={{ color: cook.text, padding: 12 }}>
+      {(usingOffline || error) && <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} accessibilityRole="alert" style={{ color: cook.text, padding: 12 }}>
         {['Offline copy', updatedOn(offlineSavedAt)].filter(Boolean).join(' · ')}. Changes may be missing.
       </Text>}
       <RNView style={{ marginHorizontal: layout.margin, marginVertical: largeText ? 4 : 12 }}>
