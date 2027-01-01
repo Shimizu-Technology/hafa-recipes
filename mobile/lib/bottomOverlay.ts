@@ -37,7 +37,7 @@ const getTabDock = () => (screenDock?.place === 'tab' ? screenDock.height : 0);
 const getWindowDock = () => (screenDock?.place === 'window' ? screenDock.height : 0);
 
 /**
- * Record what the focused screen keeps at its bottom (a pinned bar, its own Ask pill) so floating things sit above it;
+ * Record what the focused screen keeps at its bottom (a pinned bar) so floating things sit above it;
  * 0 when it leaves. A tab measures from the tab bar ("tab"), any other screen from the window bottom ("window").
  */
 export function reportScreenDock(owner: object, height: number, place: DockPlace = 'tab') {
@@ -76,23 +76,19 @@ export function overlayBottom({ inTabs, tabInset, windowInset, clearance, stacke
   return Math.max(windowInset + clearance, dock && dock + OVERLAY_GAP) + stacked;
 }
 
-/** Height of the floating Ask Håfa pill (kept here so lists can clear it without importing UI). */
-export const ASK_PILL_HEIGHT = 48;
-
 /**
  * Bottom padding for a tab screen's scroll content. Tab screens end at the top of
- * the opaque tab bar, so only the screen's own spacing, a docked cook timer pill
- * and the floating Ask pill need room for the last row to scroll clear.
+ * the opaque tab bar, so only the screen's own spacing and a docked cook timer pill
+ * need room for the last row to scroll clear.
  */
-export function scrollEndPadding(base: number, timerDocked = false, askPill = false): number {
+export function scrollEndPadding(base: number, timerDocked = false): number {
   return base
-    + (timerDocked ? DOCKED_TIMER_HEIGHT + OVERLAY_GAP : 0)
-    + (askPill ? ASK_PILL_HEIGHT + OVERLAY_GAP : 0);
+    + (timerDocked ? DOCKED_TIMER_HEIGHT + OVERLAY_GAP : 0);
 }
 
-/** `scrollEndPadding` for a tab screen, with room for a running timer and, where shown, the Ask pill. */
-export function useTabScrollEndPadding(base: number, { askPill = false }: { askPill?: boolean } = {}): number {
-  return scrollEndPadding(base, useCookTimerRunning(), askPill);
+/** `scrollEndPadding` for a tab screen, with room for a running timer. */
+export function useTabScrollEndPadding(base: number): number {
+  return scrollEndPadding(base, useCookTimerRunning());
 }
 
 /** Room a screen outside the tabs leaves after its last row for the cook timer pill at the bottom of the window. */

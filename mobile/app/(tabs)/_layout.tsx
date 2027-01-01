@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@clerk/expo';
 import { View } from 'react-native';
 import { HafaTabBar } from '@/components/chrome/HafaTabBar';
-import { AskHafaFloating } from '@/components/chrome/AskHafaFloating';
+import { AskHafaChat } from '@/components/chrome/AskHafaChat';
 import { prefetchTabData } from '@/lib/tabPrefetch';
 
 export const unstable_settings = { initialRouteName: 'recipes' };
@@ -22,5 +22,5 @@ export default function TabLayout() {
     <Tabs.Screen name="discover" options={{ title: 'Discover' }} />
     <Tabs.Screen name="planner" options={{ title: 'Plan' }} />
     <Tabs.Screen name="grocery" options={{ title: 'Grocery' }} />
-  </Tabs><AskHafaFloating /></View>;
+  </Tabs><AskHafaChat /></View>;
 }

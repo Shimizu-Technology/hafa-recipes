@@ -60,7 +60,7 @@ import { useRecipe } from '@/hooks/useRecipes';
 import { layout, spacing, fontSize, fontWeight, radius, fontFamily } from '@/constants/Colors';
 import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { reportScreenDock, useTabScrollEndPadding } from '@/lib/bottomOverlay';
-import { openAskHafa } from '@/lib/askPill';
+import { openAskHafa } from '@/lib/askHafa';
 import { AskBarButton } from '@/components/RecipeCookBar';
 import { mealServings, shoppingDays, shoppingDaysLabel, spokenDays } from '@/lib/planGroceries';
 import { useToday } from '@/hooks/useToday';

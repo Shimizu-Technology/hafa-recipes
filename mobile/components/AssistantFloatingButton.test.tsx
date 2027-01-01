@@ -1,74 +1,63 @@
 import React, { act } from 'react';
 import { createRoot } from 'test-renderer';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const dimensions = vi.hoisted(() => ({ fontScale: 1 }));
-vi.mock('react-native', () => ({ Pressable: 'Pressable', Text: 'Text', useWindowDimensions: () => dimensions, StyleSheet: { create: (styles: unknown) => styles } }));
-vi.mock('react-native-reanimated', () => ({
-  default: { View: 'AnimatedView' },
-  useSharedValue: (value: number) => ({ value }),
-  useAnimatedStyle: (style: () => object) => style(),
-  withTiming: (value: number) => value,
-}));
-vi.mock('@expo/vector-icons/Ionicons', () => ({ default: 'Ionicons' }));
-vi.mock('@/components/Themed', async () => ({ TextInput: 'TextInput', TextScaleContext: (await import('react')).createContext(1),  Text: 'Text', useColors: () => ({ tint: '#5B3827', onTint: '#FFFBF7', backgroundElevated: '#FFFFFF', border: '#DFCFC2', text: '#281D18', actionText: '#873B16', shadowColor: '#281D18', dark: false }) }));
-vi.mock('@/hooks/useReduceMotion', () => ({ useReduceMotion: () => true }));
-vi.mock('@/lib/bottomOverlay', () => ({ ASK_PILL_HEIGHT: 48 }));
+const auth = vi.hoisted(() => ({ isSignedIn: true, userId: 'juniper' as string | null }));
+vi.mock('react-native', () => ({ Pressable: 'Pressable', View: 'View', Platform: { OS: 'ios' }, ActionSheetIOS: {}, Modal: 'Modal', StyleSheet: { create: (styles: unknown) => styles } }));
+vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+vi.mock('expo-router', () => ({ Stack: { Screen: ({ options }: any) => options.headerRight() } }));
+vi.mock('@clerk/expo', () => ({ useAuth: () => auth }));
+vi.mock('@/components/TabChrome', () => ({ AccountHeaderButton: () => React.createElement('Account') }));
+vi.mock('@/components/RecipeChatModal', () => ({ default: 'RecipeChatModal' }));
+vi.mock('@/components/Icon', () => ({ default: 'Icon' }));
+vi.mock('@/components/Themed', () => ({ Text: 'Text', useColors: () => ({ backgroundElevated: '#FFFFFF', border: '#DFCFC2', text: '#281D18', actionText: '#873B16' }) }));
 vi.mock('@/utils/haptics', () => ({ haptics: { medium: vi.fn() } }));
 
 import { AskHafaPill } from './AssistantFloatingButton';
-import { askPillCollapseFor, showsAskPill } from '@/lib/askPill';
+import { RecipeBrowseHeader } from './RecipeBrowseHeader';
+import { AskHafaChat } from './chrome/AskHafaChat';
+import { openAskHafa } from '@/lib/askHafa';
 
-describe('AskHafaPill', () => {
-  it('names itself by its label, sits on a white surface with a reef sparkle and opens chat', async () => {
-    const r = createRoot();
+describe('Ask Håfa', () => {
+  let root: ReturnType<typeof createRoot>;
+  const render = async (node: React.ReactElement) => { root = createRoot(); await act(async () => root.render(node)); };
+  const find = (label: string) => root.container.queryAll(n => n.type === 'Pressable' && n.props.accessibilityLabel === label);
+  const chat = () => root.container.queryAll(n => n.type === 'RecipeChatModal').map(n => n.props.isVisible);
+  afterEach(async () => { Object.assign(auth, { isSignedIn: true, userId: 'juniper' }); await act(async () => root.unmount()); });
+
+  it('names itself and opens chat at the end of Import', async () => {
     const onPress = vi.fn();
-    try {
-      await act(async () => r.render(<AskHafaPill label="Ask about this" onPress={onPress} />));
-      const button = r.container.queryAll(n => n.props.accessibilityLabel === 'Ask about this')[0];
-      expect(button.props.accessibilityRole).toBe('button');
-      expect(r.container.queryAll(n => n.type === 'Text')[0].props.children).toBe('Ask about this');
-      expect(r.container.queryAll(n => n.type === 'AnimatedView')[0].props.style[1].backgroundColor).toBe('#FFFFFF');
-      expect(r.container.queryAll(n => n.type === 'Ionicons')[0].props.color).toBe('#873B16');
-      await act(async () => button.props.onPress());
-      expect(onPress).toHaveBeenCalledOnce();
-    } finally { await act(async () => r.unmount()); }
+    await render(<AskHafaPill onPress={onPress} />);
+    expect(find('Ask Håfa')[0].props.accessibilityRole).toBe('button');
+    await act(async () => find('Ask Håfa')[0].props.onPress());
+    expect(onPress).toHaveBeenCalledOnce();
   });
 
-  it('folds the label at accessibility sizes while retaining its name', async () => {
-    dimensions.fontScale = 3;
-    const r = createRoot();
-    try {
-      await act(async () => r.render(<AskHafaPill onPress={vi.fn()} />));
-      expect(r.container.queryAll(n => n.type === 'AnimatedView')[1].props.style[1].maxWidth).toBe(0);
-      expect(r.container.queryAll(n => n.props.accessibilityLabel === 'Ask Håfa')).toHaveLength(1);
-    } finally { dimensions.fontScale = 1; await act(async () => r.unmount()); }
+  it("opens the tabs' one chat from the header on Library and Discover, before the menu and the account", async () => {
+    await render(<><RecipeBrowseHeader library actions={[{ title: 'Select recipes', onPress: vi.fn() }]} /><AskHafaChat /></>);
+    expect(root.container.queryAll(n => n.type === 'Pressable' || n.type === 'Account').map(n => n.props.accessibilityLabel ?? 'Account')).toEqual(['Ask Håfa', 'Library options', 'Account']);
+    expect(chat()).toEqual([]);
+    await act(async () => find('Ask Håfa')[0].props.onPress());
+    expect(chat()).toEqual([true]);
+    await act(async () => root.container.queryAll(n => n.type === 'RecipeChatModal')[0].props.onClose());
+    expect(chat()).toEqual([false]);
   });
 
-  it('folds the label away while collapsed but keeps the accessible name', async () => {
-    const r = createRoot();
-    try {
-      await act(async () => r.render(<AskHafaPill collapsed onPress={vi.fn()} />));
-      const label = r.container.queryAll(n => n.type === 'AnimatedView')[1];
-      expect(label.props.style[1]).toEqual(expect.objectContaining({ maxWidth: 0, opacity: 0 }));
-      expect(r.container.queryAll(n => n.props.accessibilityLabel === 'Ask Håfa')).toHaveLength(1);
-    } finally { await act(async () => r.unmount()); }
-  });
-});
-
-describe('Ask pill placement', () => {
-  it('folds on scroll down, unfolds on scroll up and at the top', () => {
-    expect(askPillCollapseFor(0, 200)).toBe(true);
-    expect(askPillCollapseFor(200, 150)).toBe(false);
-    expect(askPillCollapseFor(200, 204)).toBeNull();
-    expect(askPillCollapseFor(200, 10)).toBe(false);
+  it('is not offered signed out', async () => {
+    Object.assign(auth, { isSignedIn: false, userId: null });
+    await render(<><RecipeBrowseHeader actions={[]} /><AskHafaChat /></>);
+    expect(find('Ask Håfa')).toHaveLength(0);
+    await act(async () => openAskHafa());
+    expect(chat()).toEqual([]);
   });
 
-  it('shows on signed-in Library and Discover only', () => {
-    expect(['recipes', 'discover', 'planner', 'grocery'].map(tab => showsAskPill(['(tabs)', tab], true))).toEqual([true, true, false, false]);
-    expect(showsAskPill(['(tabs)', 'recipes'], false)).toBe(false);
-    expect(showsAskPill(['recipe', '[id]'], true)).toBe(false);
+  it.each([['signing out and back in', [{ isSignedIn: false, userId: null }, { isSignedIn: true, userId: 'juniper' }]], ['switching accounts', [{ isSignedIn: true, userId: 'wren' }]]])("closes the chat on %s", async (_, steps) => {
+    await render(<AskHafaChat />);
+    await act(async () => openAskHafa());
+    expect(chat()).toEqual([true]);
+    for (const step of steps) { Object.assign(auth, step); await act(async () => root.render(<AskHafaChat />)); }
+    expect(chat()).toEqual([]);
   });
 });
