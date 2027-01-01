@@ -895,9 +895,9 @@ describe('GroceryScreen shopping views', () => {
       expect(icon('pencil').props.size).toBe(pencil);
       const target = renderer.container.queryAll((node) => node.type === 'TouchableOpacity' && node.props.accessibilityRole === 'checkbox')[0];
       expect(flatStyle(target.props.style)).toMatchObject({ width: 44, height: 44 });
-      // The name's longest word is fitted to what the bigger pencil leaves: margins 32, tick column 60, padding 16, gap 12.
+      // The name's longest word is fitted to what the bigger pencil leaves: margins 40 here, tick column 60, padding 16, gap 12.
       const name = renderer.container.queryAll((node) => node.type === 'Text' && typeof node.props.fitWidth === 'number')[0];
-      expect(name.props.fitWidth).toBe(402 - 32 - 60 - 16 - 12 - pencil);
+      expect(name.props.fitWidth).toBe(402 - 40 - 60 - 16 - 12 - pencil);
     } finally { await act(async () => renderer.unmount()); mocks.fontScale = 1; }
   });
 
