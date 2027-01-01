@@ -391,7 +391,10 @@ const styles = StyleSheet.create({
     fontWeight: fontWeight.bold,
   },
   closeButton: {
-    padding: spacing.xs,
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   content: {
     padding: spacing.lg,
@@ -491,7 +494,10 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   removeButton: {
-    padding: spacing.xs,
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   leaveButton: {
     flexDirection: 'row',

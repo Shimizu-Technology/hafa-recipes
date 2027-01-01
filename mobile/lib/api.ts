@@ -471,6 +471,7 @@ class ApiClient {
     tags?: string[],
     signal?: AbortSignal,
     ownership?: 'own' | 'saved' | 'all',
+    mealType?: string,
   ): Promise<PaginatedRecipes> {
     const { data } = await this.client.get('/api/recipes/search', {
       signal,
@@ -482,6 +483,7 @@ class ApiClient {
         time_filter: timeFilter || undefined,
         tags: tags?.join(',') || undefined,
         ownership,
+        meal_type: mealType || undefined,
       },
     });
     return data;
@@ -807,7 +809,7 @@ class ApiClient {
     return data;
   }
 
-  async getPopularTags(scope: 'user' | 'public' = 'user', limit = 10): Promise<{ tag: string; count: number }[]> {
+  async getPopularTags(scope: 'user' | 'public' = 'user', limit = 20): Promise<{ tag: string; count: number }[]> {
     const { data } = await this.client.get('/api/recipes/tags/popular', {
       params: { scope, limit },
     });

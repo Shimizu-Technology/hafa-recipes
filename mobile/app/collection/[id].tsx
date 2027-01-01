@@ -22,10 +22,11 @@ import Ionicons from '@/components/Icon';
 
 import { View, Text, Button, useColors } from '@/components/Themed';
 import CreateCollectionModal from '@/components/CreateCollectionModal';
-import { HeaderIconButton, headerRightOptions } from '@/components/chrome/HeaderButton';
-import { useCollectionRecipes, useCollections, useRemoveFromCollection } from '@/hooks/useCollections';
+import RecipePickerModal from '@/components/RecipePickerModal';
+import { HeaderMenuButton, headerRightOptions } from '@/components/chrome/HeaderButton';
+import { useAddToCollection, useCollectionRecipes, useCollections, useRemoveFromCollection } from '@/hooks/useCollections';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
-import { CollectionRecipe, Collection } from '@/types/recipe';
+import { CollectionRecipe, RecipeListItem } from '@/types/recipe';
 import { layout, spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import { haptics } from '@/utils/haptics';
@@ -133,6 +134,7 @@ export default function CollectionDetailScreen() {
   const largeText = useWindowDimensions().fontScale >= 1.3;
 
   const [showEditModal, setShowEditModal] = useState(false);
+  const [showAddRecipes, setShowAddRecipes] = useState(false);
 
   // Get collection details
   const collectionsQuery = useCollections(!!id);
@@ -154,7 +156,34 @@ export default function CollectionDetailScreen() {
     () => Promise.all([collectionsQuery.refetch(), refetch()]),
   );
 
+  const addToCollection = useAddToCollection();
   const removeFromCollection = useRemoveFromCollection();
+  const existingRecipeIds = useMemo(() => new Set((recipes ?? []).map(r => r.id)), [recipes]);
+
+  const handleAddRecipes = useCallback(async (selected: RecipeListItem[]) => {
+    if (scope.current !== committedScope || selected.length === 0) return;
+    let failed = 0;
+    for (const item of selected) {
+      if (scope.current !== committedScope) return;
+      try {
+        await addToCollection.mutateAsync({ collectionId: id, recipeId: item.id });
+      } catch {
+        failed += 1;
+      }
+    }
+    if (scope.current !== committedScope) return;
+    if (failed > 0) {
+      Alert.alert(
+        'Couldn’t add all recipes',
+        failed === selected.length
+          ? 'Check your connection and try again.'
+          : `${selected.length - failed} added, ${failed} couldn’t be added. Try again.`,
+      );
+    } else {
+      haptics.success();
+    }
+    setShowAddRecipes(false);
+  }, [addToCollection, committedScope, id]);
 
   const handleRemoveRecipe = useCallback((recipeId: string, recipeTitle: string) => {
     Alert.alert(
@@ -208,9 +237,9 @@ export default function CollectionDetailScreen() {
         No recipes yet
       </Text>
       <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
-        Open a recipe and choose Collections to add it here.
+        Pick recipes from your library to add them here.
       </Text>
-      <Button title="Find a recipe" onPress={() => router.push('/(tabs)/recipes')} style={{ marginTop: spacing.lg }} />
+      <Button title="Add recipes" onPress={() => setShowAddRecipes(true)} style={{ marginTop: spacing.lg }} />
     </RNView>
   );
 
@@ -242,7 +271,15 @@ export default function CollectionDetailScreen() {
       <Stack.Screen
         options={{
           headerTitle: 'Collection', headerLargeTitleEnabled: false,
-          ...headerRightOptions(() => <HeaderIconButton icon="ellipsis-horizontal" accessibilityLabel="Collection options" onPress={() => setShowEditModal(true)} />),
+          ...headerRightOptions(() => (
+            <HeaderMenuButton
+              accessibilityLabel="Collection options"
+              actions={[
+                { title: 'Add recipes', onPress: () => setShowAddRecipes(true) },
+                { title: 'Edit collection', onPress: () => setShowEditModal(true) },
+              ]}
+            />
+          )),
         }}
       />
 
@@ -252,6 +289,16 @@ export default function CollectionDetailScreen() {
         onClose={() => setShowEditModal(false)}
         editingCollection={collection}
         onDeleted={leaveCollection}
+      />
+
+      {/* Add Recipes from Library Modal */}
+      <RecipePickerModal
+        visible={showAddRecipes}
+        onClose={() => setShowAddRecipes(false)}
+        title={`Add to ${collection.name}`}
+        scopes={['all', 'mine', 'saved']}
+        alreadyAddedIds={existingRecipeIds}
+        onAddSelected={handleAddRecipes}
       />
 
       <FlatList contentInsetAdjustmentBehavior="automatic"

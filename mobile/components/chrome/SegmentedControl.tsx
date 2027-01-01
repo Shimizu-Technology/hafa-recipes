@@ -47,7 +47,7 @@ const styles = StyleSheet.create({
   control: { flexDirection: 'row', minHeight: MIN_TOUCH, marginVertical: -OVERHANG, paddingHorizontal: 2 },
   track: { position: 'absolute', left: 0, right: 0, top: OVERHANG, bottom: OVERHANG, borderRadius: 10 },
   target: { flex: 1, minHeight: MIN_TOUCH, justifyContent: 'center', paddingVertical: OVERHANG + 2 },
-  segment: { minHeight: SEGMENT_HEIGHT, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
+  segment: { minHeight: SEGMENT_HEIGHT, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
   selected: { position: 'absolute', left: 0, top: OVERHANG + 2, bottom: OVERHANG + 2, borderRadius: 8, borderWidth: StyleSheet.hairlineWidth },
   label: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
 });

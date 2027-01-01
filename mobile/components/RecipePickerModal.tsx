@@ -23,7 +23,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSheetTop } from '@/hooks/useSheetTop';
 import Ionicons from '@/components/Icon';
 
-import { View, Text, Chip, useColors } from '@/components/Themed';
+import { Button, View, Text, Chip, useColors } from '@/components/Themed';
+import { formatTagLabel } from '@/lib/recipeDetailPresentation';
 import { usePlannerRecipeSearch, usePopularTags } from '@/hooks/useRecipes';
 import { RecipeListItem } from '@/types/recipe';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
@@ -36,7 +37,10 @@ type TabType = 'all' | 'mine' | 'saved' | 'discover';
 interface RecipePickerModalProps {
   visible: boolean;
   onClose: () => void;
-  onSelect: (recipe: RecipeListItem) => void;
+  onSelect?: (recipe: RecipeListItem) => void;
+  onAddSelected?: (recipes: RecipeListItem[]) => Promise<void> | void;
+  scopes?: readonly TabType[];
+  alreadyAddedIds?: ReadonlySet<string>;
   title?: string;
 }
 
@@ -44,6 +48,8 @@ type RecipePickerRowProps = {
   item: RecipeListItem;
   colors: ReturnType<typeof useColors>;
   onPress: () => void;
+  selected?: boolean;
+  alreadyAdded?: boolean;
 };
 
 // Time filter options
@@ -56,15 +62,22 @@ const TIME_FILTERS = [
 
 /** Render one recipe choice with its current readiness state. */
 /** Render one selectable recipe in the planner picker. */
-export function RecipePickerRow({ item, colors, onPress }: RecipePickerRowProps) {
+export function RecipePickerRow({ item, colors, onPress, selected, alreadyAdded }: RecipePickerRowProps) {
+  const multi = selected !== undefined;
   return (
     <TouchableOpacity
-      accessibilityRole="button"
+      accessibilityRole={multi ? 'checkbox' : 'button'}
+      accessibilityState={multi ? { checked: Boolean(selected || alreadyAdded), disabled: Boolean(alreadyAdded) } : undefined}
       style={[
         styles.recipeItem,
-        { backgroundColor: colors.card, borderColor: colors.cardBorder },
+        {
+          backgroundColor: selected ? colors.tint + '14' : colors.card,
+          borderColor: selected ? colors.tint : colors.cardBorder,
+          opacity: alreadyAdded ? 0.65 : 1,
+        },
       ]}
       onPress={onPress}
+      disabled={Boolean(alreadyAdded)}
       activeOpacity={0.7}
     >
       <RecipeThumbnail
@@ -91,27 +104,65 @@ export function RecipePickerRow({ item, colors, onPress }: RecipePickerRowProps)
               <Text accessibilityLabel={`Serves ${item.servings}`} style={[styles.metaText, { color: colors.textMuted }]}>{item.servings}</Text>
             </RNView>
           )}
+          {alreadyAdded && (
+            <Text style={[styles.metaText, { color: colors.textMuted }]}>Already added</Text>
+          )}
         </RNView>
       </RNView>
-      <Ionicons name="chevron-forward" size={20} color={colors.textMuted} />
+      {alreadyAdded ? (
+        <Ionicons name="checkmark-circle" size={22} color={colors.textMuted} />
+      ) : multi ? (
+        <Ionicons
+          name={selected ? 'checkbox' : 'square-outline'}
+          size={22}
+          color={selected ? colors.tint : colors.textMuted}
+        />
+      ) : (
+        <Ionicons name="chevron-forward" size={20} color={colors.textMuted} />
+      )}
     </TouchableOpacity>
   );
 }
+
+const ALL_SCOPES: readonly TabType[] = ['all', 'mine', 'saved', 'discover'];
+const SCOPE_LABELS: Record<TabType, string> = {
+  all: 'All library',
+  mine: 'Mine',
+  saved: 'Saved',
+  discover: 'Discover',
+};
 
 export default function RecipePickerModal({
   visible,
   onClose,
   onSelect,
+  onAddSelected,
+  scopes = ALL_SCOPES,
+  alreadyAddedIds,
   title = 'Select Recipe',
 }: RecipePickerModalProps) {
   const insets = useSafeAreaInsets();
   const sheetTop = useSheetTop();
   const colors = useColors();
   const [search, setSearch] = useState('');
-  const [activeTab, setActiveTab] = useState<TabType>('all');
+  const [activeTab, setActiveTab] = useState<TabType>(scopes[0] ?? 'all');
   const [timeFilter, setTimeFilter] = useState<string | null>(null);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [showFilters, setShowFilters] = useState(false);
+  const [selectedById, setSelectedById] = useState<Map<string, RecipeListItem>>(() => new Map());
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const isMultiSelect = Boolean(onAddSelected);
+
+  useEffect(() => {
+    if (!visible) {
+      setSelectedById(new Map());
+      setIsSubmitting(false);
+    }
+  }, [visible]);
+
+  useEffect(() => {
+    if (!scopes.includes(activeTab)) setActiveTab(scopes[0] ?? 'all');
+  }, [scopes, activeTab]);
 
   const [debouncedSearch, setDebouncedSearch] = useState('');
   useEffect(() => {
@@ -127,10 +178,30 @@ export default function RecipePickerModal({
   const handleSelect = useCallback(
     (recipe: RecipeListItem) => {
       lightHaptic();
-      onSelect(recipe);
+      if (isMultiSelect) {
+        if (alreadyAddedIds?.has(recipe.id)) return;
+        setSelectedById((prev) => {
+          const next = new Map(prev);
+          if (next.has(recipe.id)) next.delete(recipe.id);
+          else next.set(recipe.id, recipe);
+          return next;
+        });
+        return;
+      }
+      onSelect?.(recipe);
     },
-    [onSelect]
+    [alreadyAddedIds, isMultiSelect, onSelect]
   );
+
+  const handleConfirmSelected = useCallback(async () => {
+    if (!onAddSelected || selectedById.size === 0 || isSubmitting) return;
+    setIsSubmitting(true);
+    try {
+      await onAddSelected([...selectedById.values()]);
+    } finally {
+      setIsSubmitting(false);
+    }
+  }, [isSubmitting, onAddSelected, selectedById]);
 
   const toggleTag = useCallback((tag: string) => {
     setSelectedTags((prev) =>
@@ -151,9 +222,11 @@ export default function RecipePickerModal({
         item={item}
         colors={colors}
         onPress={() => handleSelect(item)}
+        selected={isMultiSelect ? selectedById.has(item.id) : undefined}
+        alreadyAdded={alreadyAddedIds?.has(item.id)}
       />
     ),
-    [colors, handleSelect]
+    [alreadyAddedIds, colors, handleSelect, isMultiSelect, selectedById]
   );
 
   const isLoading = results.isLoading;
@@ -266,30 +339,33 @@ export default function RecipePickerModal({
                 <RNView style={styles.filterSection}>
                   <Text style={[styles.filterLabel, { color: colors.textMuted }]}>Tags</Text>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterScroll}>
-                    {popularTags.slice(0, 8).map((tagItem) => (
-                      <TouchableOpacity
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: selectedTags.includes(tagItem.tag) }}
-                        key={tagItem.tag}
-                        style={[
-                          styles.filterChip,
-                          {
-                            backgroundColor: selectedTags.includes(tagItem.tag) ? colors.tint : colors.card,
-                            borderColor: colors.cardBorder,
-                          },
-                        ]}
-                        onPress={() => toggleTag(tagItem.tag)}
-                      >
-                        <Text
+                    {popularTags.map((tagItem) => {
+                      const label = formatTagLabel(tagItem.tag);
+                      return (
+                        <TouchableOpacity
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: selectedTags.includes(tagItem.tag) }}
+                          key={tagItem.tag}
                           style={[
-                            styles.filterChipText,
-                            { color: selectedTags.includes(tagItem.tag) ? colors.onTint : colors.text },
+                            styles.filterChip,
+                            {
+                              backgroundColor: selectedTags.includes(tagItem.tag) ? colors.tint : colors.card,
+                              borderColor: colors.cardBorder,
+                            },
                           ]}
+                          onPress={() => toggleTag(tagItem.tag)}
                         >
-                          {tagItem.tag}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
+                          <Text
+                            style={[
+                              styles.filterChipText,
+                              { color: selectedTags.includes(tagItem.tag) ? colors.onTint : colors.text },
+                            ]}
+                          >
+                            {label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
                   </ScrollView>
                 </RNView>
               )}
@@ -306,11 +382,14 @@ export default function RecipePickerModal({
           )}
 
           <RNView style={styles.tabRow} accessibilityRole="radiogroup">
-            {([['all', 'All library'], ['mine', 'Mine'], ['saved', 'Saved'], ['discover', 'Discover']] as const).map(([scope, label]) => (
-              <Chip key={scope} label={label} selected={activeTab === scope}
-                accessibilityRole="radio" accessibilityLabel={scope === 'mine' ? 'Mine, my recipes' : `${label} recipes`}
-                onPress={() => setActiveTab(scope)} />
-            ))}
+            {scopes.map((scope) => {
+              const label = SCOPE_LABELS[scope];
+              return (
+                <Chip key={scope} label={label} selected={activeTab === scope}
+                  accessibilityRole="radio" accessibilityLabel={scope === 'mine' ? 'Mine, my recipes' : `${label} recipes`}
+                  onPress={() => setActiveTab(scope)} />
+              );
+            })}
           </RNView>
 
         </RNView>
@@ -360,6 +439,21 @@ export default function RecipePickerModal({
               ) : null
             }
           />
+        )}
+        {isMultiSelect && (
+          <RNView style={[styles.multiFooter, { borderTopColor: colors.border, backgroundColor: colors.background, paddingBottom: insets.bottom + spacing.md }]}>
+            <Button
+              pinned
+              title={isSubmitting
+                ? 'Adding…'
+                : selectedById.size > 0
+                  ? `Add ${selectedById.size} ${selectedById.size === 1 ? 'recipe' : 'recipes'}`
+                  : 'Add recipes'}
+              onPress={handleConfirmSelected}
+              disabled={selectedById.size === 0 || isSubmitting}
+              loading={isSubmitting}
+            />
+          </RNView>
         )}
       </KeyboardAvoidingView>
     </Modal>
@@ -530,5 +624,10 @@ const styles = StyleSheet.create({
   },
   footerLoader: {
     paddingVertical: spacing.lg,
+  },
+  multiFooter: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.md,
   },
 });

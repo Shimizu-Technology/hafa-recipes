@@ -6,7 +6,7 @@ import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
 import { guestRecipeIntent } from '@/lib/guestRecipeIntent';
 import { useAuth } from '@clerk/expo';
 import Ionicons from '@/components/Icon';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useIsFocused } from 'expo-router/react-navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Keyboard, Modal, RefreshControl, ScrollView, View as RNView, StyleSheet, TouchableOpacity, useWindowDimensions } from 'react-native';
@@ -21,7 +21,8 @@ import { useTabScrollEndPadding } from '@/lib/bottomOverlay';
 import { useAskPillScroll } from '@/lib/askPill';
 import { useTabScrollToTop } from '@/lib/tabScrollToTop';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
-import { DiscoverSort, filterRecipesLocally, SearchFilters, useCurrentUserIdentity, useDiscoverRecipes, useIsRecipeSaved, usePopularTags, useSaveRecipe, useSearchPublicRecipes, useUnsaveRecipe, } from '@/hooks/useRecipes';
+import { DiscoverSort, filterRecipesLocally, SearchFilters, useAvailableMealTypes, useCurrentUserIdentity, useDiscoverRecipes, useIsRecipeSaved, usePopularTags, useSaveRecipe, useSearchPublicRecipes, useUnsaveRecipe, } from '@/hooks/useRecipes';
+import { formatTagLabel, mergeFilterTags } from '@/lib/recipeDetailPresentation';
 import { api } from '@/lib/api';
 import { baseDiscoverQueryOptions, canFilterDiscoverLocally, hasServerDiscoverFilters, hideOwnedDiscoverRecipes, resolveDiscoverResults, } from '@/lib/discoverResults';
 import { getRecipeSourcePresentation } from '@/lib/recipeSource';
@@ -35,6 +36,14 @@ import { RECIPE_GRID_GAP, RecipeGridCardFrame, } from '@/components/RecipeGridCa
 import { recipeCardAccessibilityLabel } from '@/lib/recipeCardLabel';
 
 const ITEMS_PER_PAGE = 20;
+
+const SURPRISE_MEAL_KINDS = [
+  { key: 'breakfast', label: 'Random Breakfast', icon: 'sunny-outline' },
+  { key: 'lunch', label: 'Random Lunch', icon: 'cafe-outline' },
+  { key: 'dinner', label: 'Random Dinner', icon: 'restaurant-outline' },
+  { key: 'snack', label: 'Random Snack', icon: 'nutrition-outline' },
+  { key: 'dessert', label: 'Random Dessert', icon: 'ice-cream-outline' },
+] as const;
 
 function getContributorId(value: { contributor_id?: string | null; user_id?: string | null }): string | null {
   return value.contributor_id ?? value.user_id ?? null;
@@ -156,7 +165,7 @@ function GridRecipeCard({
   );
 }
 
-export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
+export function DiscoverScreen({ active = true, initialTag }: { active?: boolean; initialTag?: string } = {}) {
   const router = useRouter();
   const colors = useColors();
   const largeText = useWindowDimensions().fontScale >= 1.3;
@@ -181,11 +190,25 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
   // Filter state
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [timeFilter, setTimeFilter] = useState<TimeFilter>('all');
-  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [selectedTags, setSelectedTags] = useState<string[]>(() => initialTag ? [initialTag] : []);
   const [hideMyRecipes, setHideMyRecipes] = useState(false);
   const [sortOrder, setSortOrder] = useState<DiscoverSort>('recent');
   const [mealTypeFilter, setMealTypeFilter] = useState<MealTypeFilter>('all');
   const lastPopulatedBaseSort = useRef<DiscoverSort>(sortOrder);
+
+  const routerRef = useRef(router);
+  routerRef.current = router;
+  useEffect(() => {
+    if (!initialTag) return;
+    setSelectedTags([initialTag]);
+    setSourceFilter('all');
+    setTimeFilter('all');
+    setSelectedExtractor(null);
+    setMealTypeFilter('all');
+    setHideMyRecipes(false);
+    setDisplayCount(ITEMS_PER_PAGE);
+    routerRef.current.setParams?.({ tag: undefined });
+  }, [initialTag]);
 
   // Pass source filter to server-side queries
   const sourceTypeParam = sourceFilter === 'all' ? undefined : sourceFilter;
@@ -267,6 +290,21 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
   }, canBrowseDiscover);
 
   const { data: popularTags } = usePopularTags('public', canBrowseDiscover);
+  const allFilterTags = useMemo(
+    () => mergeFilterTags(popularTags, recipes, selectedTags),
+    [popularTags, recipes, selectedTags],
+  );
+  const surpriseKindsQuery = useAvailableMealTypes(
+    fromLibrary ? 'library' : 'public',
+    sourceTypeParam,
+    recipes,
+    !sourceTypeParam && !hasServerFilters && !isLoading && !hasMoreRecipes,
+    active && showSurpriseModal,
+  );
+  const availableSurpriseKinds = useMemo(() => {
+    const allowed = new Set(surpriseKindsQuery.data ?? []);
+    return SURPRISE_MEAL_KINDS.filter((kind) => allowed.has(kind.key));
+  }, [surpriseKindsQuery.data]);
 
   // Handle filter apply
   const handleApplyFilters = useCallback((filters: FilterState) => {
@@ -490,13 +528,15 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
       <SearchLauncher />
       <FilterButton count={activeFilterCount} onPress={() => setShowFilterModal(true)} />
     </SearchRow>
-    <ChipRow accessibilityLabel="Discover tools">
+    <ChipRow wrap accessibilityLabel="Discover tools">
       <Chip label="Under 30 min" icon="flash-outline" selected={timeFilter === 'quick'} onPress={() => setTimeFilter(current => current === 'quick' ? 'all' : 'quick')} accessibilityLabel="Under 30 minutes filter" />
       <Chip label="Surprise me" icon="shuffle-outline" onPress={openSurprise} />
       <Chip label="Top contributors" icon="people-outline" onPress={() => setShowAllContributors(true)} />
       <Chip label="What can I make?" icon="basket-outline" onPress={() => router.push('/ingredient-search')} accessibilityLabel="What can I make, search by ingredient" />
     </ChipRow>
   </>;
+
+  const hasOtherFilters = sourceFilter !== 'all' || timeFilter !== 'all' || selectedTags.length > 0 || mealTypeFilter !== 'all' || hideMyRecipes;
 
   return (
     // No touchable around the page: it would stop a drag that starts between two cards (see TapOutside).
@@ -508,7 +548,7 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
         onClose={() => setShowFilterModal(false)}
         onApply={handleApplyFilters}
         initialFilters={{ sourceFilter, timeFilter, selectedTags, sortOrder, hideMyRecipes, mealTypeFilter }}
-        popularTags={popularTags}
+        popularTags={allFilterTags}
         showSortOption
         showHideMyRecipes={!!isSignedIn}
         showMealTypeFilter
@@ -550,62 +590,26 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
                 </Text>
               </TouchableOpacity>
 
-              <RNView style={[styles.surpriseDivider, { backgroundColor: colors.border }]} />
-
-              <TouchableOpacity
-                accessibilityRole="button"
-                style={[styles.surpriseOption, { backgroundColor: colors.backgroundSecondary }]}
-                onPress={() => handleRandomRecipe('breakfast')}
-              >
-                <Ionicons name="sunny-outline" size={24} color={colors.actionText} style={styles.surpriseOptionIcon} />
-                <Text style={[styles.surpriseOptionText, { color: colors.text }]}>
-                  Random Breakfast
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                accessibilityRole="button"
-                style={[styles.surpriseOption, { backgroundColor: colors.backgroundSecondary }]}
-                onPress={() => handleRandomRecipe('lunch')}
-              >
-                <Ionicons name="cafe-outline" size={24} color={colors.actionText} style={styles.surpriseOptionIcon} />
-                <Text style={[styles.surpriseOptionText, { color: colors.text }]}>
-                  Random Lunch
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                accessibilityRole="button"
-                style={[styles.surpriseOption, { backgroundColor: colors.backgroundSecondary }]}
-                onPress={() => handleRandomRecipe('dinner')}
-              >
-                <Ionicons name="restaurant-outline" size={24} color={colors.actionText} style={styles.surpriseOptionIcon} />
-                <Text style={[styles.surpriseOptionText, { color: colors.text }]}>
-                  Random Dinner
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                accessibilityRole="button"
-                style={[styles.surpriseOption, { backgroundColor: colors.backgroundSecondary }]}
-                onPress={() => handleRandomRecipe('snack')}
-              >
-                <Ionicons name="nutrition-outline" size={24} color={colors.actionText} style={styles.surpriseOptionIcon} />
-                <Text style={[styles.surpriseOptionText, { color: colors.text }]}>
-                  Random Snack
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                accessibilityRole="button"
-                style={[styles.surpriseOption, { backgroundColor: colors.backgroundSecondary }]}
-                onPress={() => handleRandomRecipe('dessert')}
-              >
-                <Ionicons name="ice-cream-outline" size={24} color={colors.actionText} style={styles.surpriseOptionIcon} />
-                <Text style={[styles.surpriseOptionText, { color: colors.text }]}>
-                  Random Dessert
-                </Text>
-              </TouchableOpacity>
+              {surpriseKindsQuery.isLoading ? (
+                <ActivityIndicator accessibilityLabel="Checking available recipe types" color={colors.actionText} style={{ marginVertical: spacing.md }} />
+              ) : availableSurpriseKinds.length > 0 && (
+                <>
+                  <RNView style={[styles.surpriseDivider, { backgroundColor: colors.border }]} />
+                  {availableSurpriseKinds.map((kind) => (
+                    <TouchableOpacity
+                      key={kind.key}
+                      accessibilityRole="button"
+                      style={[styles.surpriseOption, { backgroundColor: colors.backgroundSecondary }]}
+                      onPress={() => handleRandomRecipe(kind.key)}
+                    >
+                      <Ionicons name={kind.icon} size={24} color={colors.actionText} style={styles.surpriseOptionIcon} />
+                      <Text style={[styles.surpriseOptionText, { color: colors.text }]}>
+                        {kind.label}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </>
+              )}
             </ScrollView>
 
             <TouchableOpacity
@@ -643,9 +647,23 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
           ListHeaderComponent={<>
             {discoverTools}
             {!isSignedIn && <SignInBanner message="Sign in to save recipes" />}
-            {hasVisibleFilters && <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear Discover filters" onPress={() => { setSourceFilter('all'); setTimeFilter('all'); setSelectedTags([]); setSelectedExtractor(null); setMealTypeFilter('all'); setHideMyRecipes(false); setSortOrder('recent'); }} style={{ minHeight: 44, justifyContent: 'center', marginBottom: 12 }}>
-              <Text style={{ color: colors.textSecondary }}>{[selectedExtractor?.name, sourceFilter !== 'all' && SOURCE_FILTERS.find(filter => filter.key === sourceFilter)?.label, timeFilter !== 'all' && cookTimeLabel(timeFilter), ...selectedTags, mealTypeFilter !== 'all' && mealTypeFilter, hideMyRecipes && 'Mine hidden'].filter(Boolean).join(' · ')} ×</Text>
-            </TouchableOpacity>}
+            {hasVisibleFilters && <RNView style={styles.activeFiltersRow}>
+              {selectedExtractor && <RNView style={[styles.activeFilterChip, { backgroundColor: colors.ink, borderColor: colors.ink }]}>
+                <Ionicons name="person-outline" size={16} color={colors.onInk} />
+                <Text style={[styles.activeFilterChipText, { color: colors.onInk }]}>{selectedExtractor.name}</Text>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove ${selectedExtractor.name} filter`}
+                  onPress={() => setSelectedExtractor(null)}
+                  style={styles.activeFilterClear}
+                >
+                  <Ionicons name="close" size={18} color={colors.onInk} />
+                </TouchableOpacity>
+              </RNView>}
+              {hasOtherFilters && <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear Discover filters" onPress={() => { setSourceFilter('all'); setTimeFilter('all'); setSelectedTags([]); setMealTypeFilter('all'); setHideMyRecipes(false); setSortOrder('recent'); }} style={[styles.activeFilterChip, styles.activeFilterButton, { backgroundColor: colors.backgroundElevated, borderColor: colors.border }]}>
+                <Text style={[styles.activeFilterChipText, { color: colors.text }]}>{[sourceFilter !== 'all' && SOURCE_FILTERS.find(filter => filter.key === sourceFilter)?.label, timeFilter !== 'all' && cookTimeLabel(timeFilter), ...selectedTags.map(formatTagLabel), mealTypeFilter !== 'all' && mealTypeFilter, hideMyRecipes && 'Mine hidden'].filter(Boolean).join(' · ')} ×</Text>
+              </TouchableOpacity>}
+            </RNView>}
             {Boolean(displayRecipes?.length) && <Text style={{ fontFamily: fontFamily.displaySemibold, fontWeight: '600', fontSize: 20, lineHeight: 25, marginBottom: 12 }}>All recipes</Text>}
           </>}
           ListEmptyComponent={hasPrimaryLoadError ? renderError() : renderEmpty()}
@@ -824,11 +842,45 @@ const styles = StyleSheet.create({
     fontSize: fontSize.md,
     fontWeight: fontWeight.medium,
   },
+  activeFiltersRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginBottom: 12,
+  },
+  activeFilterChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 44,
+    maxWidth: '100%',
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingLeft: 12,
+    gap: 6,
+  },
+  activeFilterButton: {
+    paddingRight: 12,
+  },
+  activeFilterChipText: {
+    flexShrink: 1,
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '500',
+  },
+  activeFilterClear: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });
 
 /** Pause background browsing and retire local UI when the stable owner changes. */
 export default function DiscoverRoute() {
   const focused = useIsFocused();
   const generation = useRecipeOwnerGeneration();
-  return <DiscoverScreen key={generation} active={focused} />;
+  const { tag } = useLocalSearchParams<{ tag?: string | string[] }>();
+  const initialTag = (Array.isArray(tag) ? tag[0] : tag)?.trim() || undefined;
+  return <DiscoverScreen key={generation} active={focused} initialTag={initialTag} />;
 }
