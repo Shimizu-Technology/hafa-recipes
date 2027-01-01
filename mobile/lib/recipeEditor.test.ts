@@ -183,6 +183,10 @@ it('puts a removed line back where it was, or in the first part when its own has
   expect(restoreItem(back, salt, order(0), lists.parts)).toBe(back);
   const soy = lists.ingredients[3], one = removePart(lists, lists.parts[1].id, false);
   expect(names({ ...one, ingredients: restoreItem(one.ingredients, soy, order(1), one.parts) })).toEqual(['chicken', 'salt', 'rice', 'soy sauce']);
+  // The amount the recipe's own page gives was for the part it was in.
+  const found = { ...soy, siteSuggestion: { quantity: '2', unit: 'tbsp' } as typeof soy.siteSuggestion };
+  expect(restoreItem(one.ingredients, found, order(1), one.parts).at(-1)).toMatchObject({ name: 'soy sauce', siteSuggestion: null, beforeSiteSuggestion: null });
+  expect(restoreItem(lists.ingredients.filter(item => item !== soy), found, order(1), lists.parts)).toContain(found);
   // Everything around it can move first: another part's line joins this one, or the part before goes.
   const rest = { ...lists, ingredients: lists.ingredients.filter(item => item !== soy) }, last = rest.parts[1].id;
   const own = (ingredients: typeof lists.ingredients) => inPart(restoreItem(ingredients, soy, order(1), lists.parts), last).map(item => item.name);
