@@ -604,7 +604,7 @@ function ManualRecipeForm() {
             // iOS keeps the field being typed in above the keyboard.
             automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
           >
-            <RecipeDraftNotice draft={draft} />
+            <RecipeDraftNotice form draft={draft} />
             {/* Image Section */}
             <TouchableOpacity
               style={[styles.imageSection, { backgroundColor: colors.backgroundSecondary }]}

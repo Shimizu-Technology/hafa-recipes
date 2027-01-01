@@ -270,7 +270,7 @@ function PasteRecipeForm() {
             <Text style={[styles.limitError, { color: colors.error }]}>Shorten the pasted text before importing.</Text>
           )}
 
-          <RecipeDraftNotice draft={draft} />
+          <RecipeDraftNotice form draft={draft} />
           <RecipeVisibilitySelector compact
             value={isPublic ? 'public' : 'private'}
             onChange={(value) => setIsPublic(value === 'public')}

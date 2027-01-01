@@ -2,16 +2,18 @@ import { Alert, StyleSheet, View } from 'react-native';
 import { Text, Button, useColors } from '@/components/Themed';
 import { radius, spacing } from '@/constants/Colors';
 
-export function RecipeDraftNotice({ draft }: { draft: { hasContent?: boolean; available: unknown; name?: string; error: string | null; resume: () => void; discard: () => Promise<void> } }) {
+/** `form`: a page that's typed into says where the draft lives from the start, so the first letter doesn't push the field down. */
+export function RecipeDraftNotice({ draft, form = false }: { form?: boolean; draft: { hasContent?: boolean; available: unknown; name?: string; error: string | null; resume: () => void; discard: () => Promise<void> } }) {
   const colors = useColors();
-  if (!draft.available && !draft.error && !draft.hasContent) return null;
+  const saysWhere = form || draft.hasContent;
+  if (!draft.available && !draft.error && !saysWhere) return null;
   // There is no way back from this one, and it sits beside Resume.
   const askToDiscard = () => Alert.alert('Delete this draft?', draft.name ? `“${draft.name}” is deleted for good.` : 'The saved draft is deleted for good.', [
     { text: 'Keep draft', style: 'cancel' },
     { text: 'Delete draft', style: 'destructive', onPress: () => { void draft.discard(); } },
   ]);
   return <View style={[styles.notice, !!draft.available && [styles.card, { backgroundColor: colors.backgroundSecondary }]]}>
-    {draft.hasContent && !draft.available && <Text style={[styles.detail, { color: colors.textSecondary }]}>Your draft stays on this device. It’s cleared when you sign out.</Text>}
+    {saysWhere && !draft.available && <Text style={[styles.detail, { color: colors.textSecondary }]}>Your draft stays on this device. It’s cleared when you sign out.</Text>}
     {!!draft.available && <>
       <Text accessibilityRole="header" style={styles.title}>{draft.name ? `Draft: ${draft.name}` : 'You have a saved draft'}</Text>
       <Text style={[styles.detail, { color: colors.textSecondary }]}>Only on this device. It’s cleared when you sign out.</Text>

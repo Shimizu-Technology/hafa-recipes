@@ -970,7 +970,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
             automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
             keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
           >
-            {capture && <RecipeDraftNotice draft={localDraft} />}
+            {capture && <RecipeDraftNotice form draft={localDraft} />}
             {newerRecipeAvailable && <RNView style={{ paddingBottom: spacing.md }} accessibilityRole="alert">
               <Text>This recipe changed elsewhere. Your edits are kept.</Text>
               <TouchableOpacity accessibilityRole="button" accessibilityLabel="Reload latest recipe" onPress={() => Alert.alert(
