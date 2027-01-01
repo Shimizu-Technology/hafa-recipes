@@ -1,8 +1,9 @@
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { useEffect, useState, type ReactNode } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@/components/Icon';
-import { PINNED_TEXT_SCALE, Input, Text, useColors } from '@/components/Themed';
+import { Input, Text, useColors } from '@/components/Themed';
 import { fontFamily, fontSize, radius, spacing } from '@/constants/Colors';
 
 function ImportPanel({ visible, title, onClose, children }: {

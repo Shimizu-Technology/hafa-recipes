@@ -5,19 +5,20 @@ import { Text } from '@/components/Themed';
  * A button label that always takes the width of its widest state, so swapping "Save note" for
  * "Saving…" never resizes the button or slides its neighbours under a second tap (UI-07).
  */
-export function StableLabel({ label, states, style }: {
+export function StableLabel({ label, states, style, maxFontSizeMultiplier }: {
   label: string;
   /** Every label this control can show, including `label`. */
   states: string[];
   style?: StyleProp<TextStyle>;
+  maxFontSizeMultiplier?: number;
 }) {
   return (
     <View>
       {states.map((state) => (
-        <Text key={state} style={[style, styles.sizer]} numberOfLines={1} accessible={false}
+        <Text key={state} maxFontSizeMultiplier={maxFontSizeMultiplier} style={[style, styles.sizer]} numberOfLines={1} accessible={false}
           accessibilityElementsHidden importantForAccessibility="no-hide-descendants">{state}</Text>
       ))}
-      <Text style={[style, styles.shown]}>{label}</Text>
+      <Text maxFontSizeMultiplier={maxFontSizeMultiplier} style={[style, styles.shown]}>{label}</Text>
     </View>
   );
 }

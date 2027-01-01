@@ -2,6 +2,7 @@
  * Modal for selecting which ingredients to add to grocery list
  */
 
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { useContext, useState, useEffect } from 'react';
 import {
   StyleSheet,
@@ -16,7 +17,7 @@ import { useSheetTop } from '@/hooks/useSheetTop';
 import Ionicons from '@/components/Icon';
 import { cookAmount, countedName, spokenQuantity } from '@/lib/quantityPresentation';
 
-import { PINNED_TEXT_SCALE, Text, TextScaleContext, View, useColors } from './Themed';
+import { Text, TextScaleContext, View, useColors } from './Themed';
 import { Ingredient } from '@/types/recipe';
 import { layout, spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 import { scaleIngredient } from '@/hooks/useScaledServings';

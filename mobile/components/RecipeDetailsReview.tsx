@@ -1,4 +1,5 @@
-import { PINNED_TEXT_SCALE, TextInput } from '@/components/Themed';
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
+import { TextInput } from '@/components/Themed';
 import { recipeScope, assertRecipeScope, scopedRecipeKey, ownerQueryClient } from '@/lib/recipeQueryScope';
 import { getIngredientAmount, formatIngredientAmount, hasStatedIngredientAmount, normalizeIngredientUnit } from '@/lib/recipeTrust';
 import { useEffect, useRef, useState } from 'react';

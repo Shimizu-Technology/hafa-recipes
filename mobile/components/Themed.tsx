@@ -18,7 +18,7 @@ import {
 import Ionicons from '@/components/Icon';
 
 import Colors, { spacing, radius, fontSize, fontFamily, shadows, typography, lineHeightForSize, resolveFont, type ColorToken } from '@/constants/Colors';
-import { largestScale, limitFromBase } from '@/lib/largeText';
+import { largestScale, limitFromBase, PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { useColorScheme } from './useColorScheme';
 import { ScalePressable } from './Animated';
 
@@ -275,8 +275,7 @@ export function Input({
 }
 
 // Button component
-/** A bar that stays on screen stops growing here, so the page under it stays readable. Its words take a second line before they shrink. */
-export const PINNED_TEXT_SCALE = 1.6;
+export { PINNED_TEXT_SCALE };
 /** For the controls over a list, so at the largest text the list itself still starts on the first screen. */
 export const LIST_HEADER_TEXT_SCALE = 2;
 

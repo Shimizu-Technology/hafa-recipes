@@ -1,4 +1,5 @@
-import { PINNED_TEXT_SCALE, TextInput } from '@/components/Themed';
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
+import { TextInput } from '@/components/Themed';
 import { useEffect, useState } from 'react';
 import {
   KeyboardAvoidingView,

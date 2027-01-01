@@ -1,3 +1,6 @@
+/** A bar that stays on screen stops growing here, so the page under it stays readable. Its words take a second line before they shrink. */
+export const PINNED_TEXT_SCALE = 1.6;
+
 /**
  * How far text follows the phone's text size. Body text has no limit. Large text (titles, a big step, a timer)
  * already starts large, so it grows to about the sizes iOS gives its own titles, and stays the larger of the two;

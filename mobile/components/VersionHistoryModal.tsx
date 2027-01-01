@@ -1,3 +1,4 @@
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { loadFailed } from '@/lib/loadFailed';
 import React, { useState } from 'react';
 import {
@@ -13,7 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSheetTop } from '@/hooks/useSheetTop';
 import Ionicons from '@/components/Icon';
 
-import { PINNED_TEXT_SCALE, Button, Text, View, useColors } from './Themed';
+import { Button, Text, View, useColors } from './Themed';
 import { useRecipeVersions, useRestoreRecipeVersion } from '@/hooks/useRecipes';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 

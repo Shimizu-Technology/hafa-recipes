@@ -1,4 +1,5 @@
-import { PINNED_TEXT_SCALE, TextInput } from '@/components/Themed';
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
+import { TextInput } from '@/components/Themed';
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -300,7 +301,7 @@ export function RecipeOrganizer({
                         accessibilityLabel="Cancel note editing"
                         accessibilityState={{ disabled: isNoteSaveInFlight }}
                       >
-                        <Text style={[styles.secondaryButtonText, { color: colors.text }]}>Cancel</Text>
+                        <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.secondaryButtonText, { color: colors.text }]}>Cancel</Text>
                       </TouchableOpacity>
                       <TouchableOpacity
                         onPress={() => { void saveNote(); }}
@@ -320,7 +321,7 @@ export function RecipeOrganizer({
                         }}
                       >
                         {/* "Saving…" replaces the label in the same width, so Cancel doesn't slide over (UI-07). */}
-                        <StableLabel style={[styles.primaryButtonText, { color: colors.onTint }]} label={isNoteSaveInFlight ? 'Saving…' : 'Save note'}
+                        <StableLabel maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.primaryButtonText, { color: colors.onTint }]} label={isNoteSaveInFlight ? 'Saving…' : 'Save note'}
                           states={['Save note', 'Saving…']} />
                       </TouchableOpacity>
                     </RNView>
@@ -474,6 +475,7 @@ const styles = StyleSheet.create({
   noteHeader: {
     minHeight: 44,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.md,
@@ -482,9 +484,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    flex: 1,
+    flexGrow: 1,
+    maxWidth: '100%',
   },
   noteTitle: {
+    flexShrink: 1,
     fontSize: fontSize.md,
     fontWeight: fontWeight.semibold,
   },
