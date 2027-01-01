@@ -35,6 +35,7 @@ import ExtractionProgress from '@/components/ExtractionProgress';
 import { StableLabel } from '@/components/StableLabel';
 import { ImportSettingsPanel, ImportHelpPanel } from '@/components/ImportPanels';
 import RecipeChatModal from '@/components/RecipeChatModal';
+import { AskHafaPill } from '@/components/AssistantFloatingButton';
 import { SignInBanner } from '@/components/SignInBanner';
 import { useExtractionJobs, useLocations, useCheckDuplicate, useSaveCapturedRecipe, useRecipe, useToggleRecipeSharing } from '@/hooks/useRecipes';
 import { showToast } from '@/lib/toast';
@@ -1039,11 +1040,7 @@ function ExtractScreenContent() {
               <Ionicons name="help-circle-outline" size={18} color={colors.textMuted} />
               <Text style={[styles.smallActionText, { color: colors.textSecondary }]}>Import help</Text>
             </TouchableOpacity>
-            {isSignedIn && <TouchableOpacity style={[styles.textAction, fontScale >= 1.3 && { flexWrap: 'wrap' }]} accessibilityRole="button" accessibilityLabel="Ask Håfa"
-              onPress={() => { Keyboard.dismiss(); setHasOpenedChat(true); setShowChat(true); }}>
-              <Ionicons name="sparkles" size={18} color={colors.actionText} />
-              <Text style={[styles.smallActionText, { color: colors.text }]}>Ask Håfa</Text>
-            </TouchableOpacity>}
+            {isSignedIn && <AskHafaPill onPress={() => { Keyboard.dismiss(); setHasOpenedChat(true); setShowChat(true); }} />}
           </RNView>
         </ScrollView>
       </KeyboardAvoidingView>

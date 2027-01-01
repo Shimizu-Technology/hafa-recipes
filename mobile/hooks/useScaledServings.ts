@@ -13,6 +13,8 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const SCALED_SERVINGS_KEY_PREFIX = 'scaled_servings_';
+/** Cook Mode sits over the recipe page with the same servings, so a change in one shows in the other. */
+const open = new Set<(key: string, servings: number | null) => void>();
 let writes: Promise<unknown> = Promise.resolve();
 function commitServing(key: string, value: string | null, authority: string) {
   const run = async () => {
@@ -55,11 +57,20 @@ export function useScaledServings(recipeId: string, originalServings: number) {
     return () => { cancelled = true; };
   }, [recipeId, storageKey, authority]);
 
+  useEffect(() => {
+    const follow = (key: string, servings: number | null) => {
+      if (key !== storageKey || authority !== recipeScope()) return;
+      editRevision.current += 1;
+      setSelection({ recipeId, authority, servings });
+    };
+    open.add(follow);
+    return () => { open.delete(follow); };
+  }, [recipeId, storageKey, authority]);
+
   const setScaledServings = useCallback(async (servings: number | null) => {
     if (authority !== recipeScope()) return;
-    editRevision.current += 1;
     const next = servings !== null && Number.isInteger(servings) && servings > 0 ? servings : null;
-    setSelection({ recipeId, authority, servings: next });
+    open.forEach(follow => follow(storageKey, next));
     try {
       if (next === null || next === originalServings) {
         await commitServing(storageKey, null, authority);
@@ -73,8 +84,7 @@ export function useScaledServings(recipeId: string, originalServings: number) {
 
   const resetServings = useCallback(async () => {
     if (authority !== recipeScope()) return;
-    editRevision.current += 1;
-    setSelection({ recipeId, authority, servings: null });
+    open.forEach(follow => follow(storageKey, null));
     try {
       await commitServing(storageKey, null, authority);
     } catch {

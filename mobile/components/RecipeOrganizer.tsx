@@ -46,6 +46,9 @@ type RecipeOrganizerProps = {
   onSaveNote: (note: string) => Promise<void>;
   /** Rejects if it couldn't, after saying so. */
   onDeleteNote?: () => Promise<void>;
+  /** Arriving to write a note, from the end of Cook Mode: opens it once, ready to type. */
+  startNote?: boolean;
+  onNoteStarted?: () => void;
   compact?: boolean;
   panels?: OrganizerPanel[];
 };
@@ -78,6 +81,8 @@ export function RecipeOrganizer({
   onDeleteNote,
   compact = false,
   panels,
+  startNote = false,
+  onNoteStarted,
 }: RecipeOrganizerProps) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
@@ -91,6 +96,14 @@ export function RecipeOrganizer({
   useEffect(() => {
     if (!isEditingNote) setNoteDraft(savedNote || '');
   }, [isEditingNote, savedNote]);
+
+  useEffect(() => {
+    if (!startNote || isNoteLoading) return;
+    setActivePanel('notes');
+    setIsEditingNote(true);
+    onNoteStarted?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the callback is new each render; the request isn't.
+  }, [startNote, isNoteLoading]);
 
   const closeSheet = () => {
     if (isNoteSaveInFlight) return;
