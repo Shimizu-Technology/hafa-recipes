@@ -77,7 +77,7 @@ export function usePrivateRecipeDraft<T>(owner: string | null, kind: RecipeDraft
   }, [hasContent, available]);
   const flush = async () => {
     if (!lease || lease.owner !== current.current.owner || finished.current) return;
-    if (available) throw new Error('Resume or discard the saved draft first. This phone keeps one.');
+    if (available) throw new Error('Resume or delete the saved draft first. This phone keeps one.');
     if (current.current.hasContent) await save();
   };
   const save = async () => {

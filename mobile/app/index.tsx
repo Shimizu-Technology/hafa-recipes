@@ -452,7 +452,7 @@ function ExtractScreenContent() {
   };
 
   const extractFromImages = async () => {
-    if (recoveryDraft.available) { Alert.alert('Finish your saved draft', 'Resume or discard the recipe recovery before starting another scan.'); return; }
+    if (recoveryDraft.available) { Alert.alert('Finish your saved draft', 'Resume or delete the recipe draft before starting another scan.'); return; }
     if (!scanDraft.ready || scanDraft.available || selectedImages.length === 0 || imageImportInFlight.current || isCheckingDisclosure) return;
     const originalOwner = inbox.ownerId;
     if (!originalOwner) { Alert.alert('Sign in to import', 'Please sign in and wait for your recipe library to load.'); return; }

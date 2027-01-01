@@ -40,8 +40,8 @@ export function TitleField({ value, onChange, inputRef }: { value: string; onCha
 
 export type Basics = { servings: string; prepTime: string; cookTime: string; totalTime: string };
 const BASICS: { key: keyof Basics; label: string; placeholder: string; keyboardType?: TextInputProps['keyboardType'] }[][] = [
-  [{ key: 'servings', label: 'Servings', placeholder: '4', keyboardType: 'number-pad' }, { key: 'prepTime', label: 'Prep time', placeholder: '15 min' }],
-  [{ key: 'cookTime', label: 'Cook time', placeholder: '30 min' }, { key: 'totalTime', label: 'Total time', placeholder: '45 min' }],
+  [{ key: 'servings', label: 'Servings', placeholder: 'e.g. 4', keyboardType: 'number-pad' }, { key: 'prepTime', label: 'Prep time', placeholder: 'e.g. 15 min' }],
+  [{ key: 'cookTime', label: 'Cook time', placeholder: 'e.g. 30 min' }, { key: 'totalTime', label: 'Total time', placeholder: 'e.g. 45 min' }],
 ];
 
 /** Two to a row, or one where the words are large. */
@@ -73,7 +73,7 @@ export function TagsField({ value, onChange, ...pill }: { value: string; onChang
   return <View style={editorStyles.section}>
     <SectionRow title="Tags"><AiPill label="Suggest" accessibilityLabel="Suggest tags" busy={pill.busy} disabled={pill.disabled} onPress={pill.onSuggest} /></SectionRow>
     <TextInput style={box} value={value} onChangeText={onChange} multiline submitBehavior="blurAndSubmit"
-      placeholder="dinner, quick, easy" placeholderTextColor={colors.textMuted} accessibilityLabel="Tags, separated by commas" />
+      placeholder="e.g. dinner, quick, easy" placeholderTextColor={colors.textMuted} accessibilityLabel="Tags, separated by commas" />
   </View>;
 }
 
@@ -101,16 +101,16 @@ function SectionRow({ title, children }: { title: string; children: ReactNode })
   return <View style={styles.titleRow}><Text accessibilityRole="header" style={editorStyles.sectionTitle}>{title}</Text>{children}</View>;
 }
 
-/** A small AI action. The label stays laid out under the spinner, so the pill keeps its size while it works (UI-07). */
+/** A small AI action, outlined: Save is the page's one filled button. The label stays laid out under the spinner, so the pill keeps its size while it works (UI-07). */
 function AiPill({ label, accessibilityLabel, busy, disabled, onPress }: { label: string; accessibilityLabel: string; busy: boolean; disabled: boolean; onPress: () => void }) {
   const { colors } = useField();
   return <TouchableOpacity onPress={onPress} disabled={busy || disabled} accessibilityRole="button" accessibilityLabel={accessibilityLabel}
-    accessibilityState={{ disabled: busy || disabled, busy }} style={[styles.pill, { backgroundColor: disabled && !busy ? colors.surface2 : colors.tint }]}>
+    accessibilityState={{ disabled: busy || disabled, busy }} style={[styles.pill, { borderColor: colors.border, backgroundColor: colors.backgroundSecondary }]}>
     <View style={[styles.pillContent, busy && styles.hidden]}>
-      <Ionicons name="sparkles" size={14} color={disabled ? colors.textSecondary : colors.onTint} />
-      <Text style={[styles.pillText, { color: disabled && !busy ? colors.textSecondary : colors.onTint }]}>{label}</Text>
+      <Ionicons name="sparkles" size={14} color={disabled ? colors.textMuted : colors.actionText} />
+      <Text style={[styles.pillText, { color: disabled && !busy ? colors.textMuted : colors.text }]}>{label}</Text>
     </View>
-    {busy && <ActivityIndicator style={styles.spinner} size="small" color={colors.onTint} />}
+    {busy && <ActivityIndicator style={styles.spinner} size="small" color={colors.actionText} />}
   </TouchableOpacity>;
 }
 
@@ -136,7 +136,7 @@ const styles = StyleSheet.create({
   stale: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, borderWidth: 1, borderRadius: radius.md, padding: spacing.md, marginBottom: spacing.sm },
   staleText: { flex: 1, fontSize: 15, lineHeight: 20 },
   hint: { fontSize: 15, lineHeight: 20 },
-  pill: { minWidth: 44, minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.md, paddingVertical: spacing.xs, borderRadius: radius.full },
+  pill: { minWidth: 44, minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.md, paddingVertical: spacing.xs, borderWidth: 1, borderRadius: radius.full },
   pillContent: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   pillText: { flexShrink: 1, fontSize: 15, lineHeight: 20, fontWeight: fontWeight.medium },
   hidden: { opacity: 0 },

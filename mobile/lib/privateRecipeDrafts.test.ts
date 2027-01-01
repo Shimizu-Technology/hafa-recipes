@@ -114,8 +114,8 @@ it('blocks a different scan or recovery while A is unresolved, permits A retry a
   const a = { captureId: 'a', request: { original_pages: [{ uri: 'a.jpg' }] } };
   await drafts.write(lease, 'scan', { selectedImages: [{ uri: 'a.jpg' }] });
   await drafts.write(lease, 'recovery', a);
-  await expect(drafts.write(lease, 'scan', { selectedImages: [{ uri: 'b.jpg' }] })).rejects.toThrow('Finish or discard');
-  await expect(drafts.write(lease, 'recovery', { captureId: 'b' })).rejects.toThrow('Finish or discard');
+  await expect(drafts.write(lease, 'scan', { selectedImages: [{ uri: 'b.jpg' }] })).rejects.toThrow('Finish or delete');
+  await expect(drafts.write(lease, 'recovery', { captureId: 'b' })).rejects.toThrow('Finish or delete');
   await drafts.write(lease, 'recovery', { ...a, retry: true });
   await drafts.remove(lease, 'recovery', a);
   expect(await drafts.read(lease, 'recovery')).toMatchObject({ captureId: 'a', retry: true });

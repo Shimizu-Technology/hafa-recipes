@@ -46,11 +46,12 @@ export function NutritionPanel({ nutrition, metadata, scaleFactor = 1, isLoading
   const assumptionsKey = JSON.stringify(assumptions);
   useEffect(() => { setDetailsExpanded(false); }, [assumptionsKey]);
 
+  const hidesTitle = titleAbove && !!basis;
   return <View style={styles.container}>
-    {!(titleAbove && basis) && <View style={styles.header}>
-      <Text accessibilityRole="header" style={[styles.title, textStyles.title, { color: colors.text }]}>
+    {(!hidesTitle || onRefresh) && <View style={[styles.header, hidesTitle && styles.headerEnd]}>
+      {!hidesTitle && <Text accessibilityRole={titleAbove ? undefined : 'header'} style={[styles.title, textStyles.title, { color: colors.text }]}>
         {isLoading ? 'Updating nutrition…' : basis ? 'Nutrition' : 'Nutrition unavailable'}
-      </Text>
+      </Text>}
       {onRefresh && <TouchableOpacity onPress={onRefresh} disabled={isLoading} style={styles.action}
         accessibilityRole="button" accessibilityLabel={basis ? 'Refresh nutrition' : 'Estimate nutrition'}
         accessibilityState={{ disabled: isLoading, busy: isLoading }}>
@@ -115,6 +116,7 @@ export function NutritionPanel({ nutrition, metadata, scaleFactor = 1, isLoading
 const styles = StyleSheet.create({
   container: { gap: spacing.sm, marginBottom: spacing.lg },
   header: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, justifyContent: 'space-between' },
+  headerEnd: { justifyContent: 'flex-end' },
   title: { fontFamily: fontFamily.semibold, fontWeight: '600', flexGrow: 1, flexShrink: 1 },
   action: { minHeight: 44, minWidth: 44, paddingHorizontal: spacing.sm, justifyContent: 'center', alignItems: 'center' },
   notice: { borderWidth: 1, borderRadius: radius.md, padding: spacing.sm },

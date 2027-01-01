@@ -41,6 +41,7 @@ import { isSharedCopy, SHARED_COPY_PUBLISH_NOTE } from '@/lib/recipeShare';
 import { servingsLabel } from '@/lib/servingsNote';
 import { showToast } from '@/lib/toast';
 import type { Recipe } from '@/types/recipe';
+import { HeaderSave } from '@/components/recipe-editor/HeaderSave';
 import { BasicsFields, NotesField, NutritionField, PhotoField, SaveButton, TagsField, TitleField, type Basics } from '../../components/recipe-editor/RecipeFields';
 import { RecipeListsEditor } from '../../components/recipe-editor/RecipeListsEditor';
 import { editorStyles } from '../../components/recipe-editor/styles';
@@ -342,12 +343,7 @@ function Editor({ recipe, capture, owner, guard, newer, onReload }: {
       <Stack.Screen
         options={{
           headerTitle: capture ? 'Edit captured recipe' : 'Edit recipe',
-          headerRight: () => (
-            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Save" accessibilityState={{ busy: isSaving, disabled: isSaving }} onPress={save} disabled={isSaving} style={styles.headerSave}>
-              {isSaving ? <ActivityIndicator size="small" color={colors.actionText} />
-                : <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[styles.headerSaveText, { color: colors.actionText }]}>Save</Text>}
-            </TouchableOpacity>
-          ),
+          headerRight: () => <HeaderSave title={capture && isPublic ? 'Publish' : 'Save'} busy={isSaving} onPress={save} />,
         }}
       />
       <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? undefined : 'height'}>
@@ -421,8 +417,6 @@ const styles = StyleSheet.create({
   message: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: spacing.md, padding: layout.margin },
   loadingText: { textAlign: 'center', fontSize: fontSize.md },
   content: { padding: layout.margin },
-  headerSave: { minHeight: 44, minWidth: 44, justifyContent: 'center', paddingHorizontal: spacing.md },
-  headerSaveText: { fontSize: fontSize.md, fontWeight: fontWeight.semibold },
   newer: { paddingBottom: spacing.md },
   reload: { minHeight: 44, justifyContent: 'center' },
   shared: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, borderRadius: radius.lg, marginBottom: spacing.md },

@@ -416,7 +416,7 @@ it('saves a rejected multi-component capture through the canonical editor with i
   captured.extracted.components = [1, 2, 3].map(i => ({ name: `Part ${i}`, notes: `Family note ${i}`, ingredients: [{ name: `Ingredient ${i}`, quantity: '1', unit: 'cup', notes: `Note ${i}` }], steps: [`Cook ${i}`] }));
   let tree!: ReactTestRenderer;
   await act(async () => { tree = create(<EditRecipeForm owner="subject-a" capture={{ id: 'capture-id', ownerId: 'stable-a', recipe: captured, guard: vi.fn() }} />); });
-  const save = tree.root.findAllByType('TouchableOpacity' as any).find(node => node.findAllByType('Text' as any).some(text => text.props.children === 'Save'));
+  const save = tree.root.findAllByType('TouchableOpacity' as any).find(node => node.findAllByType('Text' as any).some(text => ['Save', 'Publish'].includes(text.props.children as string)));
   // Invoke the immutable snapshot through the existing mutation harness.
   await act(async () => save!.props.onPress());
   const snapshot = mocks.editorSubmit.mock.calls.at(-1)![0];
@@ -436,7 +436,7 @@ it('keeps the exact Private capture request through a failed save and relaunched
   try {
     await act(async () => host(tree, 'TouchableOpacity', props => props.accessibilityLabel === 'Private')[0].props.onPress());
     expect(mocks.alert).not.toHaveBeenCalled();
-    const save = tree.root.findAllByType('TouchableOpacity' as any).find(node => node.findAllByType('Text' as any).some(text => text.props.children === 'Save'));
+    const save = tree.root.findAllByType('TouchableOpacity' as any).find(node => node.findAllByType('Text' as any).some(text => ['Save', 'Publish'].includes(text.props.children as string)));
     await act(async () => save!.props.onPress());
     const snapshot = mocks.editorSubmit.mock.calls.at(-1)![0];
     expect(snapshot.data.is_public).toBe(false);
@@ -498,7 +498,7 @@ it.each([true, false])('confirms an unsaved public capture and saves the chosen 
   let tree!: ReactTestRenderer;
   await act(async () => { tree = create(<EditRecipeForm owner="subject-a" capture={{ id: 'capture-id', ownerId: 'stable-a', recipe: captured, guard: vi.fn() }} />); });
   try {
-    const save = tree.root.findAllByType('TouchableOpacity' as any).find(node => node.findAllByType('Text' as any).some(text => text.props.children === 'Save'))!;
+    const save = tree.root.findAllByType('TouchableOpacity' as any).find(node => node.findAllByType('Text' as any).some(text => ['Save', 'Publish'].includes(text.props.children as string)))!;
     await act(async () => { save.props.onPress(); save.props.onPress(); });
     expect(mocks.requestPublishing).toHaveBeenCalledTimes(1);
     // Nothing about a photo or a link: a capture's pages are never published.
@@ -516,7 +516,7 @@ it('does not reuse a stale Keep private choice when the edit has no publishing p
   let tree!: ReactTestRenderer;
   await act(async () => { tree = create(<EditRecipeForm owner="subject-a" capture={{ id: 'capture-id', ownerId: 'stable-a', recipe: captured, guard: vi.fn() }} />); });
   try {
-    const save = tree.root.findAllByType('TouchableOpacity' as any).find(node => node.findAllByType('Text' as any).some(text => text.props.children === 'Save'))!;
+    const save = tree.root.findAllByType('TouchableOpacity' as any).find(node => node.findAllByType('Text' as any).some(text => ['Save', 'Publish'].includes(text.props.children as string)))!;
     await act(async () => save.props.onPress());
     expect(mocks.requestPublishing).not.toHaveBeenCalled();
     expect(mocks.editorSubmit).not.toHaveBeenCalled();

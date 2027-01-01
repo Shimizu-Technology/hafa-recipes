@@ -52,14 +52,27 @@ describe('NutritionPanel', () => {
       expect(headings()).toBe(0);
     } finally { await act(async () => panel.renderer.unmount()); }
   });
+  it('keeps Refresh without its heading, and one heading when there is nothing to show', async () => {
+    const withRefresh = renderPanel({ titleAbove: true, onRefresh: () => undefined });
+    try { await act(async () => withRefresh.render()); expect(withRefresh.byLabel('Refresh nutrition')).toHaveLength(1); expect(withRefresh.text()).not.toMatch(/^Nutrition /); }
+    finally { await act(async () => withRefresh.renderer.unmount()); }
+    const empty = renderPanel({ titleAbove: true, nutrition: null });
+    try {
+      await act(async () => empty.render());
+      expect(empty.text()).toContain('Nutrition unavailable');
+      expect(empty.renderer.container.queryAll(node => node.props.accessibilityRole === 'header')).toHaveLength(0);
+    } finally { await act(async () => empty.renderer.unmount()); }
+  });
   it('says once that it is out of date', async () => {
-    const said = async (staleAbove: boolean) => {
-      const panel = renderPanel({ metadata: { ...metadata, status: 'stale' }, staleAbove });
-      try { await act(async () => panel.render()); return panel.text().includes('This earlier nutrition may no longer match'); }
+    const said = async (staleAbove: boolean, status: 'stale' | 'unverified' = 'stale') => {
+      const panel = renderPanel({ metadata: { ...metadata, status }, staleAbove });
+      try { await act(async () => panel.render()); return /may no longer match|has not been verified/.test(panel.text()); }
       finally { await act(async () => panel.renderer.unmount()); }
     };
     expect(await said(false)).toBe(true);
     expect(await said(true)).toBe(false);
+    // Anything else it has to say still shows.
+    expect(await said(true, 'unverified')).toBe(true);
   });
   it('shows one basis at a time and changes totals without losing zero or fractional values', async () => {
     const panel = renderPanel({ scaleFactor: 2 });

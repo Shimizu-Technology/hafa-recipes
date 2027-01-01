@@ -240,6 +240,23 @@ describe('AddRecipeScreen visibility', () => {
     } finally { await act(async () => renderer.unmount()); }
   });
 
+  it('has Save in the top bar, which says what is missing and opens it, and saves nothing from the gray examples', async () => {
+    mocks.params.initialData = undefined as never; mocks.params.captureSource = undefined as never;
+    const renderer = await renderRecipe();
+    try {
+      const bar = () => renderer.root.findAllByType('StackScreen' as unknown as React.ComponentType)[0].findAllByType('TouchableOpacity' as unknown as React.ComponentType);
+      expect(bar().map(node => node.props.accessibilityLabel)).toContain('Save');
+      await act(async () => bar().find(node => node.props.accessibilityLabel === 'Save')!.props.onPress());
+      expect(mocks.alert).toHaveBeenCalledTimes(1);
+      expect(mocks.alert.mock.calls[0][0]).toMatch(/title/i);
+      expect(mocks.createManualRecipe).not.toHaveBeenCalled();
+      for (const label of ['Servings', 'Prep time', 'Cook time', 'Total time']) {
+        const field = renderer.root.findAll(node => node.props.accessibilityLabel === label && node.props.placeholder)[0];
+        expect(field.props).toMatchObject({ value: '', placeholder: expect.stringMatching(/^e\.g\. /) });
+      }
+    } finally { await act(async () => renderer.unmount()); }
+  });
+
   it('publishes only after the public choice is accepted', async () => {
     const renderer = await renderRecipe();
 
