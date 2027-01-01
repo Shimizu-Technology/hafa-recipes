@@ -2,6 +2,7 @@ import { recipeScope, assertRecipeScope } from '@/lib/recipeQueryScope';
 import { useRecipeQueryClient as useQueryClient, useRecipeMutation as useMutation } from '@/hooks/useRecipeQuery';
 import { combineGroceryLines } from '@/lib/combineIngredients';
 import { ingredientToGroceryItem } from '@/lib/recipeTrust';
+import { noteOwnGroceryChange, ownGroceryChanges } from '@/lib/steadyGroceries';
 /** Durable, account-scoped grocery synchronization hooks. */
 
 import { useQuery } from '@tanstack/react-query';
@@ -164,6 +165,7 @@ async function commitMutations(
     if (mutations.length === 0) return { ...snapshot, syncStatus: 'queued' };
 
     for (const mutation of mutations) {
+      noteOwnGroceryChange(mutation);
       await addToSyncQueue(mutation, lease);
       snapshot = applyOptimisticGroceryMutation(snapshot, mutation);
       await cacheGrocerySnapshot(snapshot, lease);
@@ -204,6 +206,8 @@ async function commitMutations(
       } catch (error) {
         if (isRetryableGroceryError(error)) return { ...snapshot, syncStatus: 'queued' };
         await removeFromSyncQueue(mutation.mutation_id, lease);
+        // A refused add leaves the list as this phone's own change, not as someone else's.
+        if (mutation.operation === 'add') noteOwnGroceryChange({ operation: 'delete', item_id: mutation.item_id });
         try {
           const serverSnapshot = await fetchAndCacheSnapshot(lease);
           snapshot = outbox
@@ -307,6 +311,8 @@ export function useRestoreGroceryItem() {
       recipe_id: item.recipe_id,
       recipe_title: item.recipe_title,
     });
+    // It takes its old seat back instead of arriving as something new.
+    ownGroceryChanges.returned.set(add.item_id, item.id);
     return item.checked ? [add, createCheckedMutation(snapshot.list.id, add.item_id, true)] : [add];
   });
 }
@@ -420,6 +426,7 @@ export function useGrocerySync(enabled = true) {
           if (isRetryableGroceryError(error)) break;
           if (status !== undefined) {
             await removeFromSyncQueue(entry.mutation.mutation_id, lease);
+            if (entry.mutation.operation === 'add') noteOwnGroceryChange({ operation: 'delete', item_id: entry.mutation.item_id });
             displayedSnapshot = queued
               .slice(index + 1)
               .reduce(

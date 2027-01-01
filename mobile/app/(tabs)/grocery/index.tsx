@@ -26,6 +26,7 @@ import {
   Share,
   ActivityIndicator,
   ActionSheetIOS,
+  AccessibilityInfo,
   LayoutAnimation,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -37,6 +38,8 @@ import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { usePantrySnapshot, useTransferGroceriesToPantry } from '@/hooks/usePantry';
 import { useGroceryCollapse } from '@/hooks/useGroceryCollapse';
 import { useReduceMotion } from '@/hooks/useReduceMotion';
+import { useSteadyGroceries } from '@/hooks/useSteadyGroceries';
+import { JUST_ADDED_SECTION_KEY, type SteadyGroceryItem } from '@/lib/steadyGroceries';
 
 import { View, Text, Button, LIST_HEADER_TEXT_SCALE, PINNED_TEXT_SCALE, useColors } from '@/components/Themed';
 import { SignInBanner } from '@/components/SignInBanner';
@@ -45,7 +48,6 @@ import GroceryListSettingsModal from '@/components/GroceryListSettingsModal';
 import { GrocerySectionHeader } from '@/components/GrocerySectionHeader';
 import {
   useGroceryList,
-  useGroceryCount,
   useToggleGroceryItem,
   useDeleteGroceryItem,
   useClearCheckedItems,
@@ -80,7 +82,6 @@ import {
 } from '@/lib/grocerySections';
 import { appRoutes } from '@/lib/routes';
 import { filterGroceryItems } from '@/lib/groceryFilters';
-import { showsSectionHeaders } from '@/lib/groceryCollapse';
 import {
   hasStatedIngredientAmount,
   MISSING_AMOUNT_LABEL,
@@ -102,7 +103,7 @@ function GroceryItemRow({
   isSharedList = false,
   scaleFontSize,
 }: {
-  item: GroceryItem;
+  item: SteadyGroceryItem;
   colors: ReturnType<typeof useColors>;
   onToggle: () => void;
   onDelete: () => void;
@@ -114,7 +115,7 @@ function GroceryItemRow({
   isSharedList?: boolean;
   scaleFontSize: (size: number) => number;
 }) {
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width } = useWindowDimensions();
   const textScale = useContext(TextScaleContext);
   const firstLineHeight = scaleFontSize(22) * textScale * fontScale;
   const hasAmount = hasStatedIngredientAmount(item.quantity);
@@ -152,6 +153,28 @@ function GroceryItemRow({
     if (Platform.OS === 'ios') ActionSheetIOS.showActionSheetWithOptions({ title: item.name, options: actions.map(action => action.text), cancelButtonIndex: 2, destructiveButtonIndex: 1 }, index => actions[index]?.onPress?.());
     else Alert.alert(item.name, undefined, actions);
   };
+  const nameStyle = [styles.itemName, { fontSize: scaleFontSize(17), lineHeight: scaleFontSize(22), color: item.checked || item.removed ? colors.textSecondary : colors.text }, (item.checked || item.removed) && styles.itemNameChecked];
+  // The page margins, the checkbox column, the padding, and the pencil with its gap.
+  const nameWidth = width - layout.margin * 2 - 60 - 16 - 27;
+  const details = [hasAmount && displayedAmount, showMissingAmount && MISSING_AMOUNT_LABEL, hasNotes && item.notes, isSharedList && item.added_by_name && `Added by ${item.added_by_name}`].filter(Boolean).join(' · ');
+  const detailStyle = { color: colors.textSecondary, fontSize: scaleFontSize(15), lineHeight: scaleFontSize(21), marginTop: 4 };
+  if (item.removed) {
+    // Someone else took it off the list. The words it had stay, unseen, to hold the row's height, so the rows below
+    // don't move up under a finger; the note sits over its second line, or beside the name when there isn't one.
+    return <RNView accessible accessibilityLabel={`${item.name}, removed from the list`} style={[styles.itemRow, { backgroundColor: colors.backgroundElevated }]}>
+      <RNView style={[styles.itemCheck, { top: 12 + (firstLineHeight - 44) / 2 }]}>
+        <Ionicons name="remove-circle-outline" size={24} color={colors.textSecondary} />
+      </RNView>
+      <RNView style={styles.itemBody}>
+        <RNView style={styles.itemText}>
+          <Text fitWidth={nameWidth} style={[nameStyle, !details && styles.held]}>{name}</Text>
+          {details ? <Text style={[detailStyle, styles.held]}>{details}</Text> : null}
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} style={[detailStyle, styles.removedNote, details ? styles.removedNoteLast : styles.removedNoteFirst]}>{details ? 'Removed from the list' : `Removed: ${name}`}</Text>
+        </RNView>
+        <RNView style={styles.editHint} />
+      </RNView>
+    </RNView>;
+  }
   return <RNView {...swipe.panHandlers} style={{ flexDirection: 'row', backgroundColor: colors.backgroundElevated }}>
     <RNView style={[styles.itemRow, { flex: 1, backgroundColor: colors.backgroundElevated }]}>
       <TouchableOpacity onPress={onToggle} activeOpacity={1} style={[styles.itemCheck, { top: 12 + (firstLineHeight - 44) / 2 }]}
@@ -163,10 +186,8 @@ function GroceryItemRow({
         accessibilityActions={[{ name: 'remove', label: `Remove ${item.name}` }]}
         onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'remove') onDelete(); }}>
         <RNView style={styles.itemText}>
-          <Text style={[styles.itemName, { fontSize: scaleFontSize(17), lineHeight: scaleFontSize(22), color: item.checked ? colors.textSecondary : colors.text }, item.checked && styles.itemNameChecked]}>{name}</Text>
-          {(hasAmount || showMissingAmount || hasNotes || (isSharedList && item.added_by_name)) && <Text style={{ color: colors.textSecondary, fontSize: scaleFontSize(15), lineHeight: scaleFontSize(21), marginTop: 4 }}>
-            {[hasAmount && displayedAmount, showMissingAmount && MISSING_AMOUNT_LABEL, hasNotes && item.notes, isSharedList && item.added_by_name && `Added by ${item.added_by_name}`].filter(Boolean).join(' · ')}
-          </Text>}
+          <Text fitWidth={swiped ? undefined : nameWidth} style={nameStyle}>{name}</Text>
+          {details ? <Text style={detailStyle}>{details}</Text> : null}
         </RNView>
         {/* A quiet hint that the name opens the editor; centred on the first line. */}
         {!swiped && <Ionicons name="pencil" size={15} color={colors.textSecondary} style={[styles.editHint, { marginTop: (firstLineHeight - 15) / 2 }]} />}
@@ -189,7 +210,7 @@ function GroceryScreenContent() {
   // At large text, or a little over normal on the narrowest phone, the view switch, Share and Pantry get their own rows
   // so none squeezes another.
   const textScale = fontScale * useContext(TextScaleContext), stackToolbar = textScale >= 1.35 || width < 170 + 140 * textScale;
-  const shareWord = stackToolbar || width >= 194 + 191 * textScale;
+  const shareWord = stackToolbar || width >= 178 + 191 * textScale;
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const endPadding = useTabScrollEndPadding(spacing.xl);
@@ -241,7 +262,7 @@ function GroceryScreenContent() {
 
   // Wait for Clerk before enabling any private grocery request.
   const {
-    data: groceryItems,
+    data: savedItems,
     isLoading,
     isFetching,
     isError: listError,
@@ -251,26 +272,42 @@ function GroceryScreenContent() {
     freshness,
     refetch,
     isRefetching,
-  } = useGroceryList(showChecked, isAuthenticated);
+  } = useGroceryList(true, isAuthenticated);
   const isError = loadFailed({ isError: listError, isLoading, errorUpdateCount });
-  const { data: countData } = useGroceryCount(isAuthenticated);
-  const { data: allGroceryItems } = useGroceryList(true, isAuthenticated);
+  // A tick shows at once. Changes are saved one at a time, and on a weak signal the one before can take seconds.
+  const [pendingChecks, setPendingChecks] = useState<Record<string, { checked: boolean; tap: number }>>({});
+  const allGroceryItems = useMemo(
+    () => savedItems?.map((item) => pendingChecks[item.id] ? { ...item, checked: pendingChecks[item.id].checked } : item),
+    [pendingChecks, savedItems],
+  );
+  const groceryItems = useMemo(() => showChecked ? allGroceryItems : allGroceryItems?.filter((item) => !item.checked), [allGroceryItems, showChecked]);
+  const counts = useMemo(() => {
+    const checked = allGroceryItems?.filter((item) => item.checked).length ?? 0;
+    return { total: allGroceryItems?.length ?? 0, checked, unchecked: (allGroceryItems?.length ?? 0) - checked };
+  }, [allGroceryItems]);
   const pantry = usePantrySnapshot('active', isAuthenticated);
   const transferToPantry = useTransferGroceriesToPantry();
   const transferredIds = new Set(pantry.data?.transferred_grocery_item_ids ?? []);
-  const readyForPantry = (allGroceryItems ?? []).filter((item) => item.checked && !transferredIds.has(item.id));
+  const readyForPantry = (savedItems ?? []).filter((item) => item.checked && !transferredIds.has(item.id));
   const isSharedList = listInfo?.is_shared === true;
   const reduceMotion = useReduceMotion();
 
   // Shared lists may change elsewhere. Quietly revalidate only after the
   // cached snapshot has aged; tab switches should never trigger pull UI.
   const lastBackgroundRefresh = useRef(0);
+  const isFetchingRef = useRef(isFetching);
+  isFetchingRef.current = isFetching;
+  const refreshOnArrival = useCallback(() => {
+    if (!isAuthenticated) return undefined;
+    if (isSharedList && Date.now() - lastBackgroundRefresh.current > 30_000) {
+      lastBackgroundRefresh.current = Date.now();
+      return refetch({ cancelRefetch: false });
+    }
+    // Joins a load that is already under way.
+    return isFetchingRef.current ? refetch({ cancelRefetch: false }) : undefined;
+  }, [isAuthenticated, isSharedList, refetch]);
   useFocusEffect(
     useCallback(() => {
-      if (isAuthenticated && isSharedList && Date.now() - lastBackgroundRefresh.current > 30_000) {
-        lastBackgroundRefresh.current = Date.now();
-        void refetch();
-      }
       if (isAuthenticated && focusAdd === '1') {
         const focusTimer = setTimeout(() => {
           addItemInputRef.current?.focus();
@@ -278,7 +315,7 @@ function GroceryScreenContent() {
         }, 150);
         return () => clearTimeout(focusTimer);
       }
-    }, [focusAdd, isAuthenticated, isSharedList, refetch, router])
+    }, [focusAdd, isAuthenticated, router])
   );
   const toggleMutation = useToggleGroceryItem();
   const deleteMutation = useDeleteGroceryItem();
@@ -324,7 +361,18 @@ function GroceryScreenContent() {
     () => filterGroceryItems(groceryItems ?? [], normalizedSearchQuery),
     [groceryItems, normalizedSearchQuery],
   );
-  const sections = useMemo(() => groupGroceryItems(visibleItems), [visibleItems]);
+  const steady = useSteadyGroceries(allGroceryItems, {
+    scope: JSON.stringify([accountScopeId, listInfo?.id, showChecked]), showChecked, refresh: refreshOnArrival,
+  });
+  // A search looks through the rows where they are.
+  const sections = useMemo(
+    () => steady.sections.flatMap((section) => {
+      const data = filterGroceryItems(section.data, normalizedSearchQuery);
+      return data.length ? [{ ...section, data }] : [];
+    }),
+    [normalizedSearchQuery, steady.sections],
+  );
+  const rowCount = sections.reduce((count, section) => count + section.data.length, 0);
   const fullSections = useMemo(() => groupGroceryItems(allGroceryItems ?? groceryItems ?? []), [allGroceryItems, groceryItems]);
   // Folds belong to this account's view of this list. They are tidied against
   // the whole list, never a search or the To buy view.
@@ -332,12 +380,17 @@ function GroceryScreenContent() {
     () => (accountScopeId && listInfo?.id ? { accountScopeId, listId: listInfo.id } : null),
     [accountScopeId, listInfo?.id],
   );
-  const collapse = useGroceryCollapse(collapseScope, allGroceryItems ? fullSections : null);
-  const showHeaders = showsSectionHeaders(sections);
+  // A recipe whose last item someone else just removed is still on screen, so it stays folded.
+  const foldable = useMemo(
+    () => [...fullSections, ...steady.sections.filter((section) => section.key !== JUST_ADDED_SECTION_KEY && !fullSections.some((full) => full.key === section.key))],
+    [fullSections, steady.sections],
+  );
+  const collapse = useGroceryCollapse(collapseScope, allGroceryItems ? foldable : null);
+  const showHeaders = steady.headers;
   // Searching shows every match, so folding pauses until the search clears.
   const canCollapse = showHeaders && !isSearching;
   const isSectionCollapsed = useCallback(
-    (section: GrocerySection) => canCollapse && collapse.isCollapsed(section),
+    (section: GrocerySection) => canCollapse && section.key !== JUST_ADDED_SECTION_KEY && collapse.isCollapsed(section),
     [canCollapse, collapse],
   );
   // A folded section keeps its header and hands the list no rows.
@@ -345,7 +398,7 @@ function GroceryScreenContent() {
     () => sections.map(section => isSectionCollapsed(section) ? { ...section, data: [] } : section),
     [isSectionCollapsed, sections],
   );
-  const anyExpanded = canCollapse && sections.some(section => !isSectionCollapsed(section));
+  const anyExpanded = canCollapse && sections.some(section => section.key !== JUST_ADDED_SECTION_KEY && !isSectionCollapsed(section));
 
   const animateFold = () => {
     if (!reduceMotion) LayoutAnimation.configureNext(SECTION_FOLD_ANIMATION);
@@ -358,27 +411,22 @@ function GroceryScreenContent() {
   const setAllSectionsCollapsed = (collapsed: boolean) => {
     haptics.light();
     animateFold();
-    if (collapsed) collapse.setAll(sections, true);
+    if (collapsed) collapse.setAll(sections.filter(section => section.key !== JUST_ADDED_SECTION_KEY), true);
     else collapse.expandAll();
   };
 
   const { isPullRefreshing, onPullRefresh } = usePullToRefresh(refetch);
   
-  const handleToggle = (item: GroceryItem, undoable = true) => {
-    toggleMutation.mutate(
-      { id: item.id, checked: !item.checked },
-      {
-        onSuccess: () => {
-          haptics.light();
-          // To buy hides a checked row at once, so offer the way back that the
-          // widget gives with its recently checked rows.
-          if (undoable && !item.checked && !showChecked) {
-            showToast({ message: `Checked off ${item.name}`, actionLabel: 'Undo', onAction: () => handleToggle({ ...item, checked: true }, false) });
-          }
-        },
-        onError: () => Alert.alert('Couldn’t update item', 'Your change wasn’t saved. Please try again.'),
-      },
-    );
+  const taps = useRef(0);
+  const handleToggle = (item: GroceryItem) => {
+    const change = { checked: !item.checked, tap: ++taps.current };
+    steady.hold();
+    haptics.light();
+    setPendingChecks((pending) => ({ ...pending, [item.id]: change }));
+    toggleMutation.mutateAsync({ id: item.id, checked: change.checked })
+      .catch(() => Alert.alert('Couldn’t update item', 'Your change wasn’t saved. Please try again.'))
+      // The saved list has it now. A later tap on the same row is still on its way.
+      .finally(() => setPendingChecks(({ [item.id]: latest, ...others }) => !latest || latest.tap === change.tap ? others : { ...others, [item.id]: latest }));
   };
 
   const setSwipeOpen = (id: string | null) => {
@@ -411,12 +459,16 @@ function GroceryScreenContent() {
     });
   };
 
+  // Clearing empties everyone's list, not only this phone's.
+  const others = (listInfo?.members ?? []).filter((member) => !member.is_you).length;
+  const sharedNote = !isSharedList ? '' : ` You share this list, so ${others > 1 ? `the ${others} other people on it` : 'the other person on it'} will lose ${counts.total === 1 ? 'it' : 'them'} too.`;
+
   const handleClearChecked = () => {
-    if (!countData || countData.checked === 0) return;
+    if (counts.checked === 0) return;
     
     Alert.alert(
       'Clear checked items',
-      `Remove ${countData.checked} checked item${countData.checked !== 1 ? 's' : ''}?`,
+      `Remove ${counts.checked} checked item${counts.checked !== 1 ? 's' : ''}?${sharedNote}`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -462,13 +514,13 @@ function GroceryScreenContent() {
   };
 
   const handleClearAll = () => {
-    const totalItems = countData?.total ?? groceryItems?.length ?? 0;
+    const totalItems = counts.total;
     
     if (totalItems === 0) return;
     
     Alert.alert(
       'Clear all items',
-      `Remove all ${totalItems} item${totalItems !== 1 ? 's' : ''} from your grocery list? This cannot be undone.`,
+      `Remove all ${totalItems} item${totalItems !== 1 ? 's' : ''} from your grocery list?${sharedNote} This can’t be undone.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -488,7 +540,7 @@ function GroceryScreenContent() {
     
     Alert.alert(
       'Clear recipe items',
-      `Remove all ${section.totalCount} item${section.totalCount !== 1 ? 's' : ''} from "${section.title}"?`,
+      `Remove all ${section.totalCount} item${section.totalCount !== 1 ? 's' : ''} from "${section.title}"?${sharedNote}`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -506,37 +558,25 @@ function GroceryScreenContent() {
     );
   };
 
-  const handleAddItem = (keepInputFocused = false) => {
-    if (!newItemName.trim() || addItemMutation.isPending) return;
-    
-    
-    // New items land in "Other", so unfold it to show them arriving.
-    const otherSection = { key: OTHER_GROCERY_SECTION_KEY, title: OTHER_GROCERY_SECTION_TITLE };
-    if (collapse.isCollapsed(otherSection)) collapse.setAll([otherSection], false);
-    
-    addItemMutation.mutate(
-      parseGroceryItemInput(newItemName),
-      {
-        onSuccess: (result) => {
-          if (result.syncStatus === 'confirmed') {
-            haptics.success();
-            showToast({ message: 'Item added to grocery list', tone: 'success' });
-          }
-          setAddPendingSync(result.syncStatus === 'queued');
-          setNewItemName(draft => draft.trim() === newItemName.trim() ? '' : draft);
-          if (keepInputFocused) {
-            // Return adds and stays ready for the next item; Return on an
-            // empty field ends entry.
-            setTimeout(() => {
-              addItemInputRef.current?.focus();
-            }, 100);
-          } else {
-            Keyboard.dismiss();
-          }
-        },
-        onError: () => Alert.alert('Couldn’t add item', 'The item wasn’t added. Please try again.'),
-      }
-    );
+  const handleAddItem = () => {
+    const typed = newItemName;
+    const entry = parseGroceryItemInput(typed);
+    // It goes on top, right under this field, so unfold that group to show it arriving.
+    const byHand = { key: OTHER_GROCERY_SECTION_KEY, title: OTHER_GROCERY_SECTION_TITLE };
+    if (collapse.isCollapsed(byHand)) collapse.setAll([byHand], false);
+    steady.hold();
+    // Ready for the next one straight away: the field empties and the keyboard stays.
+    setNewItemName('');
+    addItemMutation.mutateAsync(entry).then((result) => {
+      setAddPendingSync(result.syncStatus === 'queued');
+      if (result.syncStatus === 'confirmed') haptics.success();
+      // A search can hide the new row, and VoiceOver stays in the field. Otherwise the row itself says it.
+      if (isSearching) showToast({ message: `Added ${entry.name}`, tone: 'success' });
+      else AccessibilityInfo.announceForAccessibility(`Added ${entry.name}`);
+    }, () => {
+      setNewItemName((draft) => draft || typed);
+      Alert.alert('Couldn’t add item', `${entry.name} wasn’t added. Please try again.`);
+    });
   };
 
   const formatGroceryListAsText = () => {
@@ -555,7 +595,7 @@ function GroceryScreenContent() {
       return `${marker} ${qtyUnit}${hasAmount ? countedName(item.name, formatQuantity(item.quantity, normalizeIngredientUnit(item.unit)), normalizeIngredientUnit(item.unit)) : item.name}${notes}${amountWarning}`;
     };
 
-    sections.forEach((section, index) => {
+    groupGroceryItems(visibleItems).forEach((section, index) => {
       if (index > 0) text += '\n';
       text += `${section.title}\n`;
       section.data.forEach(item => {
@@ -610,8 +650,11 @@ function GroceryScreenContent() {
     }
   };
 
-  const renderItem = ({ item, index, section }: { item: GroceryItem; index: number; section: GrocerySection }) => {
-    const firstOfSheet = !showHeaders && index === 0 && section.key === shownSections[0]?.key;
+  // A list added all by hand has no header. What others add to it meanwhile does, at the end.
+  const headerShown = (section: GrocerySection) => showHeaders || section.key !== OTHER_GROCERY_SECTION_KEY;
+
+  const renderItem = ({ item, index, section }: { item: SteadyGroceryItem; index: number; section: GrocerySection }) => {
+    const firstOfSheet = !headerShown(section) && index === 0 && section.key === shownSections[0]?.key;
     const lastOfSheet = index === section.data.length - 1 && section.key === shownSections[shownSections.length - 1]?.key;
     return (
       // Every section shares one sheet; only its outermost rows round their corners.
@@ -634,18 +677,19 @@ function GroceryScreenContent() {
   };
 
   const renderSectionHeader = ({ section }: { section: GrocerySection }) => {
-    if (!showHeaders) return null;
-    const fullSection = fullSections.find(candidate => candidate.key === section.key) ?? section;
+    if (!headerShown(section)) return null;
+    const whole = fullSections.find(candidate => candidate.key === section.key);
+    const fullSection = whole ?? section;
     return <GrocerySectionHeader
       onShowMenu={setOverflowActions}
       section={fullSection}
       isCollapsed={isSectionCollapsed(section)}
-      isCollapsible={canCollapse}
+      isCollapsible={canCollapse && section.key !== JUST_ADDED_SECTION_KEY}
       onToggle={unlessSwipeOpen(() => toggleSection(section))}
       first={section.key === shownSections[0]?.key}
       last={section.key === shownSections[shownSections.length - 1]?.key}
       onOpenRecipe={(recipeId) => router.push(appRoutes.recipe(recipeId))}
-      onClearSection={section.recipeId ? () => handleClearRecipeSection(fullSection) : undefined}
+      onClearSection={whole?.recipeId ? () => handleClearRecipeSection(whole) : undefined}
     />;
   };
 
@@ -725,7 +769,7 @@ function GroceryScreenContent() {
       );
     }
 
-    if (!showChecked && (countData?.checked ?? 0) > 0) {
+    if (!showChecked && counts.checked > 0) {
       return (
         <RNView style={styles.emptyContainer}>
           <Ionicons name="checkmark-circle-outline" size={64} color={colors.success} />
@@ -772,14 +816,14 @@ function GroceryScreenContent() {
   // Handle overflow menu actions
   const handleShowOverflowMenu = () => {
     haptics.light();
-    const hasCheckedItems = (countData?.checked ?? 0) > 0 || groceryItems?.some(item => item.checked);
-    const hasItems = (countData?.total ?? 0) > 0 || (groceryItems?.length ?? 0) > 0;
+    const hasCheckedItems = counts.checked > 0;
+    const hasItems = counts.total > 0;
     
     const options: { text: string; style?: 'destructive' | 'cancel'; onPress?: () => void }[] = [];
     
     if (hasCheckedItems) {
       options.push({
-        text: `Clear checked (${countData?.checked ?? 0})`,
+        text: `Clear checked (${counts.checked})`,
         onPress: handleClearChecked,
       });
     }
@@ -808,6 +852,9 @@ function GroceryScreenContent() {
     else setOverflowActions(options);
   };
 
+  // The summary stays while there are rows, also when every one of them is ticked.
+  const rowsShown = steady.sections.length > 0;
+
   const syncStatus = addPendingSync || hasQueuedChanges ? 'Saved on this device · waiting to sync'
     : hasQueuedChanges === undefined || freshness === 'checking' ? 'Checking sync status…'
       : freshness === 'offline' ? 'Offline · showing this device’s list'
@@ -815,7 +862,7 @@ function GroceryScreenContent() {
 
   // Build subtitle text
   const getSubtitleText = () => {
-    const itemCount = countData?.unchecked ?? 0;
+    const itemCount = counts.unchecked;
     const itemText = itemCount === 1 ? '1 item left' : `${itemCount} items left`;
     
     if (listInfo?.is_shared) {
@@ -826,10 +873,11 @@ function GroceryScreenContent() {
 
   return (
     <>
-      <Stack.Screen options={{ title: 'Grocery', headerLargeTitleStyle: { fontFamily: fontFamily.display, fontSize: 34, color: colors.text }, headerTitleStyle: { fontFamily: fontFamily.semibold, color: colors.text }, headerSearchBarOptions: { placement: 'stacked', placeholder: 'Search grocery list', onChangeText: event => setSearchQuery(event.nativeEvent.text), onCancelButtonPress: () => setSearchQuery('') }, ...headerRightOptions(() => <>{isAuthenticated && <HeaderAskButton onPress={openAskHafa} />}{isAuthenticated && <HeaderIconButton icon="ellipsis-horizontal" accessibilityLabel="More grocery list actions" onPress={handleShowOverflowMenu} />}<AccountHeaderButton /></>) }} />
+      <Stack.Screen options={{ title: 'Grocery', headerLargeTitleStyle: { fontFamily: fontFamily.display, fontSize: 34, color: colors.text }, headerTitleStyle: { fontFamily: fontFamily.semibold, color: colors.text }, headerSearchBarOptions: { placement: 'stacked', placeholder: 'Search grocery list', barTintColor: colors.surface2, textColor: colors.text, hintTextColor: colors.textSecondary, headerIconColor: colors.textSecondary, tintColor: colors.actionText, onChangeText: event => setSearchQuery(event.nativeEvent.text), onCancelButtonPress: () => setSearchQuery('') }, ...headerRightOptions(() => <>{isAuthenticated && <HeaderAskButton onPress={openAskHafa} />}{isAuthenticated && <HeaderIconButton icon="ellipsis-horizontal" accessibilityLabel="More grocery list actions" onPress={handleShowOverflowMenu} />}<AccountHeaderButton /></>) }} />
       <SectionList
         ref={listRef}
         {...tabScroll}
+        onTouchStart={steady.hold}
         onScrollBeginDrag={event => {
           tabScroll.onScrollBeginDrag(event);
           if (openSwipeId) setSwipeOpen(null);
@@ -844,9 +892,9 @@ function GroceryScreenContent() {
           <>
         <RNView style={[styles.addItemRow, { backgroundColor: colors.backgroundElevated, borderColor: colors.border }]}>
           <Ionicons name="add-circle-outline" size={24} color={colors.actionText} />
-          <TextInput ref={addItemInputRef} style={[styles.addItemInput, { color: colors.text, lineHeight: 22 }]}
+          <TextInput ref={addItemInputRef} style={[styles.addItemInput, { color: colors.text }]}
             placeholder="Add an item" maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} placeholderTextColor={colors.textSecondary} value={newItemName} onChangeText={setNewItemName}
-            onSubmitEditing={() => newItemName.trim() ? handleAddItem(true) : addItemInputRef.current?.blur()} returnKeyType="done" submitBehavior="submit" maxLength={255} accessibilityLabel="Add an item" />
+            onSubmitEditing={() => newItemName.trim() ? handleAddItem() : addItemInputRef.current?.blur()} returnKeyType="done" submitBehavior="submit" maxLength={255} accessibilityLabel="Add an item" />
         </RNView>
 
         {Platform.OS === 'web' && <TextInput accessibilityLabel="Search grocery list" placeholder="Search grocery list" placeholderTextColor={colors.textSecondary}
@@ -854,7 +902,7 @@ function GroceryScreenContent() {
 
         {/* Focus the shopping view while keeping completed items close by. */}
         <RNView style={[styles.viewRow, stackToolbar && styles.viewRowStacked]}>
-          {((countData && countData.total > 0) || (groceryItems && groceryItems.length > 0)) && <RNView style={stackToolbar ? undefined : { flex: 1 }}>
+          {(counts.total > 0 || steady.sections.length > 0) && <RNView style={stackToolbar ? undefined : { flex: 1 }}>
             <SegmentedControl accessibilityLabel="Grocery view" value={showChecked ? 'all' : 'toBuy'} onChange={value => { setOpenSwipeId(null); setShowChecked(value === 'all'); }}
               options={[{ value: 'toBuy', label: 'To buy' }, { value: 'all', label: 'All' }]} />
           </RNView>}
@@ -874,8 +922,8 @@ function GroceryScreenContent() {
           </TouchableOpacity>
         </RNView>
 
-        {(groceryItems?.length ?? 0) > 0 && <RNView style={styles.summaryRow}>
-          <Text maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.summaryText, { color: colors.textSecondary }]}>{isSearching ? `${visibleItems.length} match${visibleItems.length === 1 ? '' : 'es'}` : getSubtitleText()}</Text>
+        {rowsShown && <RNView style={styles.summaryRow}>
+          <Text maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.summaryText, { color: colors.textSecondary }]}>{isSearching ? `${rowCount} match${rowCount === 1 ? '' : 'es'}` : getSubtitleText()}</Text>
           {canCollapse && sections.length > 1 && <TouchableOpacity onPress={() => setAllSectionsCollapsed(anyExpanded)} accessibilityRole="button"
             accessibilityLabel={anyExpanded ? 'Collapse all recipes' : 'Expand all recipes'} style={styles.summaryAction}>
             <Text maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.summaryActionText, { color: colors.actionText }]}>{anyExpanded ? 'Collapse all' : 'Expand all'}</Text>
@@ -890,7 +938,7 @@ function GroceryScreenContent() {
             lower touches on Android, where Text ignores pointerEvents, and cover the summary at large text. */}
         <Text testID="grocery-sync-status" accessibilityLiveRegion="polite" accessibilityElementsHidden={!syncStatus} importantForAccessibility={syncStatus ? 'auto' : 'no-hide-descendants'}
           numberOfLines={1} adjustsFontSizeToFit minimumFontScale={1 / PINNED_TEXT_SCALE} maxFontSizeMultiplier={PINNED_TEXT_SCALE}
-          style={[styles.syncText, { color: colors.textSecondary, marginTop: (groceryItems?.length ?? 0) > 0 ? 0 : spacing.md }]}>
+          style={[styles.syncText, { color: colors.textSecondary, marginTop: rowsShown ? 0 : spacing.md }]}>
           {syncStatus || '\u00a0'}
         </Text>
           </>
@@ -902,10 +950,13 @@ function GroceryScreenContent() {
         keyExtractor={(item) => item.id}
         ListEmptyComponent={ListEmpty}
         ListFooterComponent={isAuthenticated ? <RNView>
-        {readyForPantry.length > 0 && <TouchableOpacity
+        {/* Keeps its place when nothing is ticked: at the end of the list, one that came and went would move the rows. */}
+        {(rowsShown || readyForPantry.length > 0) && <TouchableOpacity
           onPress={handleAddCheckedToPantry}
-          disabled={transferToPantry.isPending}
-          style={[styles.pantryLink, { backgroundColor: colors.successSoft }]}
+          disabled={transferToPantry.isPending || readyForPantry.length === 0}
+          accessibilityElementsHidden={readyForPantry.length === 0}
+          importantForAccessibility={readyForPantry.length ? 'auto' : 'no-hide-descendants'}
+          style={[styles.pantryLink, { backgroundColor: colors.successSoft }, readyForPantry.length === 0 && styles.held]}
           accessibilityRole="button"
           accessibilityLabel={`Add ${readyForPantry.length} checked item${readyForPantry.length === 1 ? '' : 's'} to pantry`}
         >
@@ -1008,7 +1059,7 @@ const styles = StyleSheet.create({
   toolbarTarget: { minHeight: 44, marginVertical: -4, justifyContent: 'center' },
   // On its own row, the row's gap is the whole gap.
   toolbarTargetStacked: { marginVertical: 0 },
-  toolbarButton: { minHeight: 36, borderRadius: 10, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  toolbarButton: { minHeight: 36, borderRadius: 10, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 6 },
   viewRowStacked: { flexDirection: 'column', alignItems: 'stretch', gap: 12 },
   toolbarButtonStacked: { justifyContent: 'center', paddingVertical: 6 },
   toolbarLabel: { flexShrink: 1, fontSize: 15, lineHeight: 20, fontWeight: '600' },
@@ -1063,7 +1114,9 @@ const styles = StyleSheet.create({
   addItemInput: {
     flex: 1,
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.md,
+    // No line height: iOS sits one-line text low in it and cuts the tails of g and p.
+    paddingVertical: 12,
+    minHeight: 52,
     fontSize: fontSize.md,
   },
   addButton: {
@@ -1123,7 +1176,12 @@ const styles = StyleSheet.create({
   // Item styles
   itemBody: { flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
   itemText: { flex: 1 },
-  editHint: { opacity: 0.6 },
+  editHint: { width: 15, opacity: 0.6 },
+  // Unseen, but still taking its room.
+  held: { opacity: 0 },
+  removedNote: { position: 'absolute', left: 0, right: 0, marginTop: 0 },
+  removedNoteFirst: { top: 0 },
+  removedNoteLast: { bottom: 0 },
   swipeDelete: { minWidth: 88, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', gap: 2 },
   swipeDeleteLabel: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
   itemCheck: { position: 'absolute', left: 6, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },

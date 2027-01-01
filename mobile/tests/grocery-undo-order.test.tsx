@@ -67,6 +67,7 @@ vi.mock('@/lib/groceryWidget', () => ({ publishConfirmedGrocerySnapshot: vi.fn(a
 vi.mock('expo-crypto', () => ({ randomUUID: () => `synthetic-${++state.ids}` }));
 
 import { GroceryListChangedError, useAddFromRecipe, useGrocerySync, useRestoreGroceryItem, useToggleGroceryItem } from '@/hooks/useGrocery';
+import { ownGroceryChanges } from '@/lib/steadyGroceries';
 
 beforeEach(() => {
   state.queue = [];
@@ -156,6 +157,9 @@ it('brings a deleted item back with its details, recipe and check', async () => 
     const [add, check] = state.queue.map((entry) => entry.mutation);
     expect(add).toMatchObject({ operation: 'add', item: { name: 'Vinegar', quantity: '1/3', unit: 'cup', notes: 'cane', recipe_id: 'recipe-2', recipe_title: 'Adobo' } });
     expect(add.item_id).not.toBe('gone');
+    // The list on screen knows whose change this is, and which row the item belongs back in.
+    expect(ownGroceryChanges.added.has(add.item_id)).toBe(true);
+    expect(ownGroceryChanges.returned.get(add.item_id)).toBe('gone');
     expect(check).toMatchObject({ operation: 'set_checked', item_id: add.item_id, checked: true });
     expect(restored.items.find((entry: any) => entry.id === add.item_id)).toMatchObject({ name: 'Vinegar', checked: true });
   } finally { await act(async () => root.unmount()); }

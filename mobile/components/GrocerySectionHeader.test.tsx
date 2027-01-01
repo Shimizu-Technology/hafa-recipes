@@ -112,14 +112,17 @@ describe('GrocerySectionHeader', () => {
     } finally { Object.assign(Platform, { OS: original }); await act(async () => renderer.unmount()); }
   });
 
-  it('gives "Other" no menu but keeps its column so the counts line up', async () => {
+  it('gives the hand-added group no menu but keeps its column so the counts line up', async () => {
     const { renderer, find, text } = await render({
-      section: section({ key: 'other-items', title: 'Other items', recipeId: null, checkedCount: 0, totalCount: 3 }),
+      section: section({ key: 'other-items', title: 'Added by hand', recipeId: null, checkedCount: 0, totalCount: 3 }),
       onOpenRecipe: vi.fn(), onClearSection: vi.fn(),
     });
     try {
       expect(find('TouchableOpacity')).toHaveLength(0);
-      expect(text()).toBe('Other | 3 left');
+      // The unseen "3 of 3 left" keeps the count's room, so ticking the first one can't wrap the title.
+      expect(text()).toBe('Added by hand | 3 of 3 left | 3 left');
+      expect(find('Text')[1].props.style).toContainEqual({ opacity: 0 });
+      expect(find('Text')[1].props.accessibilityElementsHidden).toBe(true);
       expect(find('Pressable')[0].props.onLongPress).toBeUndefined();
     } finally { await act(async () => renderer.unmount()); }
   });
