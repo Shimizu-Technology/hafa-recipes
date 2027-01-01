@@ -77,6 +77,6 @@ const styles = StyleSheet.create({
   count: { flex: 1, textAlign: 'center', fontSize: 17, lineHeight: 22, fontWeight: '600' },
   countAlone: { flex: 0, paddingTop: 8 },
   choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 8 },
-  choice: { flexGrow: 1, minHeight: 44, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  choice: { flexGrow: 1, flexBasis: 80, minHeight: 44, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   choiceText: { fontSize: 16, lineHeight: 21, fontWeight: '600' },
 });
