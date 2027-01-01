@@ -124,6 +124,39 @@ describe('Edit recipe', () => {
     await act(async () => tree.unmount());
   });
 
+  it('takes the saved photo away only once it’s saved, and keeps that choice with the draft', async () => {
+    mocks.recipe = { ...structuredClone(saved), thumbnail_url: 'https://images.example.test/rice.jpg' } as Recipe;
+    const choices = () => mocks.alert.mock.calls.at(-1)![2].map((button: any) => button.text);
+    let tree = await openScreen(<EditRecipeScreen />);
+    await press(tree, 'Change recipe photo');
+    expect(choices()).toEqual(['Take photo', 'Choose from library', 'Remove photo', 'Cancel']);
+    await answer('Remove photo');
+    expect(mocks.editRecipe).not.toHaveBeenCalled();
+    await press(tree, 'Add recipe photo');
+    expect(choices()).toEqual(['Take photo', 'Choose from library', 'Put back the saved photo', 'Cancel']);
+    await answer('Put back the saved photo');
+    expect(find(tree, 'TouchableOpacity', 'Change recipe photo')).toHaveLength(1);
+    expect(mocks.guards.size).toBe(0);
+
+    await press(tree, 'Change recipe photo'); await answer('Remove photo');
+    await leaveApp(); await act(async () => tree.unmount());
+    tree = await openScreen(<EditRecipeScreen />);
+    await press(tree, 'Continue with them');
+    expect(find(tree, 'TouchableOpacity', 'Add recipe photo')).toHaveLength(1);
+    await press(tree, 'Save');
+    expect(mocks.editRecipe).toHaveBeenCalledWith('r1', expect.objectContaining({ remove_photo: true, title: 'Rice' }), null, expect.any(Function));
+    await act(async () => tree.unmount());
+  });
+
+  it('never asks to take a photo away that’s still there', async () => {
+    mocks.recipe = { ...structuredClone(saved), thumbnail_url: 'https://images.example.test/rice.jpg' } as Recipe;
+    const tree = await openScreen(<EditRecipeScreen />);
+    await type(tree, 'Recipe title', 'Red rice');
+    await press(tree, 'Save');
+    expect(mocks.editRecipe.mock.calls[0][1]).not.toHaveProperty('remove_photo');
+    await act(async () => tree.unmount());
+  });
+
   it('asks on the way out: kept for later, or thrown away', async () => {
     let tree = await openScreen(<EditRecipeScreen />);
     await type(tree, 'Recipe title', 'Red rice');

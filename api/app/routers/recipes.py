@@ -226,6 +226,9 @@ def generate_change_summary(old_extracted: dict, new_extracted: dict) -> str:
         else:
             changes.append("Modified notes")
 
+    if (old_extracted.get("media") or {}).get("thumbnail") and not (new_extracted.get("media") or {}).get("thumbnail"):
+        changes.append("Removed photo")
+
     # Compare tags
     old_tags = set(old_extracted.get("tags") or [])
     new_tags = set(new_extracted.get("tags") or [])
@@ -483,6 +486,8 @@ class RecipeEdit(BaseModel):
     notes: Optional[str] = None
     tags: Optional[List[str]] = None
     is_public: Optional[bool] = None
+    # Takes the recipe's own photo away. Phones that don't know about it never send it, and a new photo wins over it.
+    remove_photo: bool = False
     nutrition: Optional[ManualNutrition] = None
     nutrition_total: Optional[ManualNutrition] = None
     nutrition_serving_basis: Optional[Literal["source", "recipe_servings", "whole_recipe"]] = None
@@ -643,6 +648,8 @@ def _build_edited_extracted(
         "media": (
             {"thumbnail": thumbnail_url}
             if thumbnail_url is not None
+            else {"thumbnail": None}
+            if edit.remove_photo
             else old_extracted.get("media", {"thumbnail": None})
         ),
         "totalEstimatedCost": old_extracted.get("totalEstimatedCost"),
@@ -2533,6 +2540,9 @@ async def edit_recipe(
     )
     if correction_event:
         db.add(correction_event)
+    if edit.remove_photo:
+        # Only this recipe lets go of it: the file stays for Version history and for anyone's copy.
+        recipe.thumbnail_url = None
     recipe.total_minutes = compute_total_minutes(new_extracted)  # Update for SQL filtering
     if recipe.is_public:
         require_recipe_publishable(recipe)
@@ -2619,7 +2629,7 @@ async def edit_recipe_with_image(
     target_is_public = edit.is_public if edit.is_public is not None else recipe.is_public
     if target_is_public:
         reject_shared_copy_publish(recipe.extracted)
-    thumbnail_url = uploaded_url or recipe.thumbnail_url
+    thumbnail_url = uploaded_url or (None if edit.remove_photo else recipe.thumbnail_url)
 
     old_extracted = dict(recipe.extracted or {})
     before_review_state = recipe.review_state

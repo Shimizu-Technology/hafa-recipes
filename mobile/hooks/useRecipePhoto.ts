@@ -7,12 +7,13 @@ import { preserveDraftImage, privateRecipeDrafts } from '@/lib/privateRecipeDraf
 const OPTIONS: ImagePicker.ImagePickerOptions = { mediaTypes: ImagePicker.MediaTypeOptions?.Images, allowsEditing: true, aspect: [4, 3], quality: 0.8 };
 
 /** Takes or picks a recipe's photo and keeps a copy of it with the draft, for the account that was signed in when it was asked for. */
-export function useRecipePhoto({ ownerId, onPick, onRemove, removeLabel = 'Remove photo' }: {
+export function useRecipePhoto({ ownerId, onPick, onPutBack, onRemove }: {
   ownerId: string | null;
   onPick: (uri: string) => void;
+  /** Only when the recipe's saved photo isn't the one showing. */
+  onPutBack?: () => void;
   /** Only when there's one to take away. */
   onRemove?: () => void;
-  removeLabel?: string;
 }) {
   const current = useRef({ ownerId, mounted: true });
   current.current.ownerId = ownerId;
@@ -36,7 +37,8 @@ export function useRecipePhoto({ ownerId, onPick, onRemove, removeLabel = 'Remov
   return () => Alert.alert('Recipe photo', undefined, [
     { text: 'Take photo', onPress: () => { void get('camera'); } },
     { text: 'Choose from library', onPress: () => { void get('photos'); } },
-    ...(onRemove ? [{ text: removeLabel, onPress: onRemove, style: 'destructive' as const }] : []),
+    ...(onPutBack ? [{ text: 'Put back the saved photo', onPress: onPutBack }] : []),
+    ...(onRemove ? [{ text: 'Remove photo', onPress: onRemove, style: 'destructive' as const }] : []),
     { text: 'Cancel', style: 'cancel' as const },
   ]);
 }
