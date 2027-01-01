@@ -1,5 +1,6 @@
 import { TextInput } from '@/components/Themed';
 import { fontFamily } from '@/constants/Colors';
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
 import { useMemo, useState } from 'react';
 import {
@@ -205,7 +206,7 @@ function PantryScreenContent() {
     <Modal visible={editing !== null} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setEditing(null)}>
       <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.groupedBackground }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.form, { paddingBottom: insets.bottom + spacing.xxl }]} keyboardShouldPersistTaps="handled">
-          <RNView style={styles.formTop}><Text style={[styles.heading, { color: colors.text }]}>{editing === 'new' ? 'Add pantry item' : 'Edit pantry item'}</Text><TouchableOpacity accessibilityRole="button" onPress={() => setEditing(null)} accessibilityLabel="Close editor"><Ionicons name="close" size={26} color={colors.text} /></TouchableOpacity></RNView>
+          <RNView style={styles.formTop}><Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.heading, styles.formTitle, { color: colors.text }]}>{editing === 'new' ? 'Add pantry item' : 'Edit pantry item'}</Text><TouchableOpacity accessibilityRole="button" onPress={() => setEditing(null)} accessibilityLabel="Close editor" style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="close" size={26} color={colors.text} /></TouchableOpacity></RNView>
           <Text style={[styles.label, { color: colors.text }]}>Name *</Text><TextInput style={[styles.field, { color: colors.text, backgroundColor: colors.backgroundElevated, borderColor: colors.border }]} value={form.name} onChangeText={(name) => setForm({ ...form, name })} placeholder="e.g. Rice" placeholderTextColor={colors.textMuted} maxLength={255} autoFocus accessibilityLabel="Item name" />
           <RNView style={styles.twoColumns}><RNView style={{ flex: 1 }}><Text style={[styles.label, { color: colors.text }]}>Amount</Text><TextInput style={[styles.field, { color: colors.text, backgroundColor: colors.backgroundElevated, borderColor: colors.border }]} value={form.quantity ?? ''} onChangeText={(quantity) => setForm({ ...form, quantity: quantity || null })} keyboardType="decimal-pad" placeholder="Optional" placeholderTextColor={colors.textMuted} accessibilityLabel="Item amount" /></RNView><RNView style={{ flex: 1 }}><Text style={[styles.label, { color: colors.text }]}>Unit</Text><TextInput style={[styles.field, { color: colors.text, backgroundColor: colors.backgroundElevated, borderColor: colors.border }]} value={form.unit ?? ''} onChangeText={(unit) => setForm({ ...form, unit: unit || null })} placeholder="cups, lb, etc." placeholderTextColor={colors.textMuted} maxLength={50} accessibilityLabel="Item unit" /></RNView></RNView>
           <Text style={[styles.label, { color: colors.text }]}>Stored in</Text><TextInput style={[styles.field, { color: colors.text, backgroundColor: colors.backgroundElevated, borderColor: colors.border }]} value={form.location ?? ''} onChangeText={(location) => setForm({ ...form, location: location || null })} placeholder="Pantry, fridge, freezer…" placeholderTextColor={colors.textMuted} maxLength={50} accessibilityLabel="Storage location" />
@@ -244,7 +245,7 @@ const styles = StyleSheet.create({
   itemContent: { flex: 1, gap: 2 }, itemName: { fontSize: fontSize.md, fontWeight: fontWeight.semibold },
   iconButton: { width: 42, height: 44, alignItems: 'center', justifyContent: 'center' },
   empty: { padding: spacing.xl, alignItems: 'center', gap: spacing.md }, emptyText: { textAlign: 'center', lineHeight: 22 },
-  form: { padding: layout.margin, gap: spacing.sm }, formTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.md },
+  form: { padding: layout.margin, gap: spacing.sm }, formTitle: { flexShrink: 1 }, formTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.md },
   label: { fontSize: fontSize.sm, fontWeight: fontWeight.semibold, marginTop: spacing.sm },
   field: { minHeight: 48, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, paddingHorizontal: spacing.md, fontSize: fontSize.md },
   twoColumns: { flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap' },

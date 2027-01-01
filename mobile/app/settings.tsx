@@ -1,5 +1,6 @@
 import { TextInput } from '@/components/Themed';
 import { fontFamily } from '@/constants/Colors';
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { recipeScope, assertRecipeScope } from '@/lib/recipeQueryScope';
 import { privateRecipeDrafts } from '@/lib/privateRecipeDrafts';
 import React, { useEffect, useState } from 'react';
@@ -595,7 +596,7 @@ export default function SettingsScreen() {
               <RNView style={styles.pickerLeft}>
                 <Ionicons name="notifications-outline" size={20} color={colors.actionText} style={styles.pickerIcon} />
                 <RNView style={styles.pickerText}>
-                  <Text style={[styles.pickerLabel, { color: colors.text }]}>Timer Sound</Text>
+                  <Text style={[styles.pickerLabel, { color: colors.text }]}>Timer sound</Text>
                   <Text style={[styles.pickerValue, { color: colors.textMuted }]}>
                     {TIMER_SOUNDS.find(s => s.id === soundPreference)?.label || 'Default'}
                   </Text>
@@ -616,7 +617,7 @@ export default function SettingsScreen() {
               <RNView style={styles.pickerLeft}>
                 <Ionicons name="mic-outline" size={20} color={colors.actionText} style={styles.pickerIcon} />
                 <RNView style={styles.pickerText}>
-                  <Text style={[styles.pickerLabel, { color: colors.text }]}>AI Voice</Text>
+                  <Text style={[styles.pickerLabel, { color: colors.text }]}>AI voice</Text>
                   <Text style={[styles.pickerValue, { color: colors.textMuted }]}>
                     {TTS_VOICES.find(v => v.id === ttsVoice)?.name || 'Alloy'}
                   </Text>
@@ -638,7 +639,7 @@ export default function SettingsScreen() {
             <TapOutside onPress={() => setShowTimerSoundPicker(false)} />
             <RNView style={[styles.pickerModal, { backgroundColor: colors.card }]}>
               <RNView style={styles.pickerModalHeader}>
-                <Text style={[styles.pickerModalTitle, { color: colors.text }]}>Timer Sound</Text>
+                <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.pickerModalTitle, { color: colors.text }]}>Timer sound</Text>
                 <TouchableOpacity
                   onPress={() => setShowTimerSoundPicker(false)}
                   accessibilityRole="button"
@@ -699,7 +700,7 @@ export default function SettingsScreen() {
             <TapOutside onPress={() => setShowVoicePicker(false)} />
             <RNView style={[styles.pickerModal, { backgroundColor: colors.card }]}>
               <RNView style={styles.pickerModalHeader}>
-                <Text style={[styles.pickerModalTitle, { color: colors.text }]}>AI Voice</Text>
+                <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.pickerModalTitle, { color: colors.text }]}>AI voice</Text>
                 <TouchableOpacity
                   onPress={() => setShowVoicePicker(false)}
                   accessibilityRole="button"
@@ -991,9 +992,9 @@ export default function SettingsScreen() {
           {/* Modal Header */}
           <RNView style={[styles.modalHeader, { borderBottomColor: colors.border }]}>
             <TouchableOpacity onPress={() => setShowProfileModal(false)} accessibilityRole="button" style={styles.modalHeaderButton}>
-              <Text style={[styles.modalCancel, { color: colors.actionText }]}>Cancel</Text>
+              <Text maxFontSizeMultiplier={1.3} style={[styles.modalCancel, { color: colors.actionText }]}>Cancel</Text>
             </TouchableOpacity>
-            <Text style={[styles.modalTitle, { color: colors.text }]}>Edit Profile</Text>
+            <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.modalTitle, { color: colors.text }]}>Edit profile</Text>
             <TouchableOpacity
               onPress={handleSaveProfile}
               disabled={isSavingProfile}
@@ -1005,7 +1006,7 @@ export default function SettingsScreen() {
               {isSavingProfile ? (
                 <ActivityIndicator size="small" color={colors.actionText} />
               ) : (
-                <Text style={[styles.modalSave, { color: colors.actionText }]}>Save</Text>
+                <Text maxFontSizeMultiplier={1.3} style={[styles.modalSave, { color: colors.actionText }]}>Save</Text>
               )}
             </TouchableOpacity>
           </RNView>
@@ -1232,6 +1233,7 @@ const styles = StyleSheet.create({
     fontSize: fontSize.md,
   },
   modalTitle: {
+    flexShrink: 1,
     fontSize: fontSize.lg,
     fontWeight: fontWeight.semibold,
   },
@@ -1372,6 +1374,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   pickerModalTitle: {
+    flexShrink: 1,
     flex: 1,
     fontSize: fontSize.lg,
     fontWeight: fontWeight.semibold,

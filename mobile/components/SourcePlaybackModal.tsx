@@ -14,6 +14,7 @@ import { WebView } from 'react-native-webview';
 
 import { Text, useColors } from '@/components/Themed';
 import { fontFamily, fontSize, radius, spacing } from '@/constants/Colors';
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import {
   getAutoplayEmbedUrl,
   isSourcePlaybackNavigationAllowed,
@@ -130,7 +131,7 @@ export function SourcePlaybackModal({
             <Ionicons name="close" size={26} color={colors.text} />
           </TouchableOpacity>
           <RNView style={styles.headerCopy}>
-            <Text style={[styles.headerTitle, { color: colors.text }]} numberOfLines={2}>
+            <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.headerTitle, { color: colors.text }]} numberOfLines={2}>
               {playback.providerLabel} {mediaLabel}
             </Text>
             <RNView style={styles.status} accessibilityLiveRegion="polite">

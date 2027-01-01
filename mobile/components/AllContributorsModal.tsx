@@ -21,6 +21,7 @@ import Ionicons from '@/components/Icon';
 import { Text, useColors } from '@/components/Themed';
 import { TapOutside } from '@/components/TapOutside';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { useAllContributors, Contributor } from '@/hooks/useRecipes';
 
 interface AllContributorsModalProps {
@@ -128,7 +129,7 @@ export default function AllContributorsModal({
 
           {/* Header */}
           <RNView style={styles.header}>
-            <Text style={[styles.title, { color: colors.text }]}>Top contributors</Text>
+            <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.title, { color: colors.text }]}>Top contributors</Text>
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close contributors" onPress={onClose} style={styles.closeButton}>
               <Ionicons name="close" size={24} color={colors.textMuted} />
             </TouchableOpacity>
@@ -223,6 +224,7 @@ const styles = StyleSheet.create({
     marginBottom: spacing.md,
   },
   title: {
+    flexShrink: 1,
     fontSize: fontSize.xl,
     fontWeight: fontWeight.bold,
   },

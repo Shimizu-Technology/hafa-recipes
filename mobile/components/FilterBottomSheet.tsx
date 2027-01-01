@@ -185,7 +185,7 @@ export default function FilterBottomSheet({
 
           {/* Header */}
           <RNView style={styles.header}>
-            <Text style={[styles.title, { color: colors.text }]}>Filters</Text>
+            <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.title, { color: colors.text }]}>Filters</Text>
             <ScalePressable onPress={onClose} style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }} accessibilityRole="button" accessibilityLabel="Close filters">
               <Ionicons name="close" size={24} color={colors.textMuted} />
             </ScalePressable>
@@ -532,6 +532,7 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.md,
   },
   title: {
+    flexShrink: 1,
     fontSize: fontSize.xl,
     fontWeight: fontWeight.bold,
   },
