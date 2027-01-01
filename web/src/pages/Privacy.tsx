@@ -3,7 +3,7 @@ export default function Privacy() {
     <div className="page">
       <div className="container">
         <h1>Privacy Policy</h1>
-        <p><em>Last updated: December 5, 2026</em></p>
+        <p><em>Last updated: January 2, 2027</em></p>
 
         <h2>Overview</h2>
         <p>
@@ -68,7 +68,7 @@ export default function Privacy() {
           If you attach a photo in AI chat, we send it to OpenAI to answer your request and store it with that conversation so the chat can keep its context. Chat-image links are not an authentication boundary: anyone who obtains a link may be able to view the image until it is removed. Do not upload sensitive personal information. Supported app versions request deletion of stored chat images when you clear their conversation. If deletion fails, the app retries later and the images may remain available until a retry succeeds. Deleting your account removes the remaining images associated with your account.
         </p>
         <p>
-          We retain your data for as long as your account is active. You can delete your account through the app's Settings or <a href="/delete-account">request deletion without the app</a>.
+          We retain your data for as long as your account is active. You can delete your account through the app's Settings or <a href="/delete-account">request deletion without the app</a>. One Håfa account works in every Håfa app, so deleting it also deletes what you saved in Håfa Baby and Håfa Workouts with that account. <a href="/delete-account">See what is deleted and what stays with people you share with</a>.
         </p>
 
         <h2>Original scanned pages</h2>
@@ -84,7 +84,7 @@ export default function Privacy() {
         <ul>
           <li>Access your personal data</li>
           <li>Export your recipes</li>
-          <li>Delete your account and all associated data</li>
+          <li>Delete your account and its data in every Håfa app</li>
           <li>Opt out of anonymous mobile app usage analytics in the app's Settings</li>
           <li>Opt out of non-essential communications</li>
         </ul>
