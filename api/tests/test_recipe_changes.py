@@ -69,8 +69,8 @@ def test_names_what_was_added_and_removed():
 
 @pytest.mark.parametrize("old", [
     {"title": None, "nutrition": None, "ingredients": None, "steps": None, "times": None},
-    {"title": 123, "nutrition": "300 cal", "ingredients": "2 cups rice", "steps": "Cook the rice.", "times": "30 min"},
-    {"title": "Red rice", "nutrition": {"perServing": "300 cal"}, "ingredients": ["2 cups rice", None, 7, {"quantity": "1"}]},
+    {"title": 123, "nutrition": "300 cal", "ingredients": "2 cups rice", "steps": "Cook the rice.", "times": "30 min", "tags": "dinner"},
+    {"title": "Red rice", "nutrition": {"perServing": "300 cal"}, "ingredients": ["2 cups rice", None, 7, {"quantity": "1"}], "tags": [None, 3, {"name": "dinner"}]},
 ])
 def test_an_old_or_odd_copy_never_stops_a_save(old):
     for before, after in ((old, recipe()), (recipe(), old)):
@@ -80,6 +80,8 @@ def test_an_old_or_odd_copy_never_stops_a_save(old):
 
 def test_numbers_saved_as_numbers_read_the_same_as_text():
     old = recipe(ingredients=[{"name": "Rice", "quantity": 2.0, "unit": "cups"}], nutrition={"perServing": {"calories": "300", "fiber": ""}})
+    old["servings"] = "4"
+    old["ingredients"] += [None, {}, ""]
     new = recipe(ingredients=[{"name": "Rice", "quantity": "2.0", "unit": "cups"}], nutrition={"perServing": {"calories": 300, "fiber": None}})
     assert generate_change_summary(old, new) == "Minor updates"
     assert generate_change_summary(old, recipe(ingredients=[{"name": "Rice", "quantity": "2.5", "unit": "cups"}])) == "Modified ingredient: Rice"

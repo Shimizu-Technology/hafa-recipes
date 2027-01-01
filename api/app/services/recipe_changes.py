@@ -29,10 +29,14 @@ def _lines_by_name(ingredients: object) -> dict[str, tuple[str, Counter]]:
     found: dict[str, tuple[str, Counter]] = {}
     for ingredient in as_list(ingredients):
         ingredient = {"name": ingredient} if isinstance(ingredient, str) else as_dict(ingredient)
-        name = plain(ingredient.get("name")) or "one with no name"
+        name = plain(ingredient.get("name"))
+        details = tuple(plain(ingredient.get(field)) for field in ("quantity", "unit", "notes"))
+        if not name and not any(details):
+            continue
+        name = name or "one with no name"
         _, lines = found.setdefault(name.lower(), (name, Counter()))
         # Only what a person can read on the line. Costs, guessed amounts and suggestions are the app's own.
-        lines[(name, *(plain(ingredient.get(field)) for field in ("quantity", "unit", "notes")))] += 1
+        lines[(name, *details)] += 1
     return found
 
 

@@ -331,7 +331,7 @@ def _generate_reextract_change_summary(old_extracted: dict, new_extracted: dict)
     # Compare servings
     old_servings = old_extracted.get("servings")
     new_servings = new_extracted.get("servings")
-    if old_servings != new_servings:
+    if plain(old_servings) != plain(new_servings):
         changes.append(f"Servings: {old_servings or 'none'} → {new_servings or 'none'}")
     
     # Compare ingredients in detail

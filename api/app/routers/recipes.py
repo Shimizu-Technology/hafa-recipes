@@ -194,7 +194,7 @@ def generate_change_summary(old_extracted: dict, new_extracted: dict) -> str:
     # Compare servings
     old_servings = old_extracted.get("servings")
     new_servings = new_extracted.get("servings")
-    if old_servings != new_servings:
+    if plain(old_servings) != plain(new_servings):
         changes.append(f"Servings: {old_servings or 'none'} → {new_servings or 'none'}")
 
     # Compare times
@@ -228,8 +228,8 @@ def generate_change_summary(old_extracted: dict, new_extracted: dict) -> str:
             changes.append("Modified notes")
 
     # Compare tags
-    old_tags = set(old_extracted.get("tags") or [])
-    new_tags = set(new_extracted.get("tags") or [])
+    old_tags = {plain(tag) for tag in as_list(old_extracted.get("tags"))} - {""}
+    new_tags = {plain(tag) for tag in as_list(new_extracted.get("tags"))} - {""}
     if old_tags != new_tags:
         added_tags = new_tags - old_tags
         removed_tags = old_tags - new_tags
