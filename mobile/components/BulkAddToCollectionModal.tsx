@@ -26,6 +26,7 @@ import {
   useCreateCollection,
 } from '@/hooks/useCollections';
 import { Collection } from '@/types/recipe';
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { haptics } from '@/utils/haptics';
 
 interface BulkAddToCollectionModalProps {
@@ -155,10 +156,10 @@ export default function BulkAddToCollectionModal({
                 {/* Header */}
                 <RNView style={styles.header}>
                   <RNView style={styles.headerContent}>
-                    <Text style={[styles.title, { color: colors.text }]}>
+                    <Text accessibilityRole="header" maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.title, { color: colors.text }]}>
                       Add to Collection
                     </Text>
-                    <Text style={[styles.subtitle, { color: colors.textMuted }]}>
+                    <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.subtitle, { color: colors.textMuted }]}>
                       {recipeIds.length} recipe{recipeIds.length !== 1 ? 's' : ''} selected
                     </Text>
                   </RNView>
@@ -190,6 +191,7 @@ export default function BulkAddToCollectionModal({
                   </RNView>
                 ) : (
                   <ScrollView
+                    keyboardShouldPersistTaps="handled"
                     style={styles.scrollView}
                     showsVerticalScrollIndicator={false}
                   >
@@ -317,6 +319,7 @@ export default function BulkAddToCollectionModal({
                 {/* Footer with action button */}
                 <RNView style={styles.footer}>
                   <Button
+                  pinned
                     title={isAdding
                       ? 'Adding...'
                       : `Add to ${selectedCollectionIds.size} Collection${selectedCollectionIds.size !== 1 ? 's' : ''}`
@@ -393,7 +396,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   scrollView: {
-    maxHeight: 400,
+    // The heading and button keep their room and the list scrolls in what's left.
+    flexShrink: 1,
     paddingHorizontal: spacing.lg,
   },
   collectionRow: {

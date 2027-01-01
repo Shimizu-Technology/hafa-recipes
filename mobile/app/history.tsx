@@ -150,7 +150,7 @@ export function GridRecipeCard({
 export function HistoryScreen({ active = true, initialTag }: { active?: boolean; initialTag?: string } = {}) {
   const router = useRouter();
   const colors = useColors();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width } = useWindowDimensions();
   const appScale = useContext(TextScaleContext);
   const largeText = fontScale >= 1.3;
   const endPadding = useTabScrollEndPadding(spacing.xl, { askPill: true });
@@ -653,7 +653,7 @@ export function HistoryScreen({ active = true, initialTag }: { active?: boolean;
   // Sized to the longer "Collections" label so it wraps to full width instead of shrinking beside "Recipes".
   const switchScale = Math.min(1.6, fontScale * appScale);
   const librarySwitch = isSignedIn && !isSelectionMode ? <RNView style={styles.switchRow}>
-    <RNView style={[styles.switch, { flexBasis: Math.ceil(208 * switchScale) }]}>
+    <RNView style={[styles.switch, { minWidth: Math.min(Math.ceil(208 * switchScale), width - 2 * layout.margin) }]}>
       <SegmentedControl accessibilityLabel="Library view" value={segment} onChange={setSegment}
         options={[{ value: 'recipes', label: 'Recipes' }, { value: 'collections', label: 'Collections' }]} />
     </RNView>

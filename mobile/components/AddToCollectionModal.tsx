@@ -29,6 +29,7 @@ import {
   useCreateCollection,
 } from '@/hooks/useCollections';
 import { Collection } from '@/types/recipe';
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { haptics } from '@/utils/haptics';
 import { SlideUpView, ScalePressable } from '@/components/Animated';
 
@@ -248,10 +249,10 @@ export default function AddToCollectionModal({
               {/* Header */}
               <RNView style={styles.header}>
                 <RNView style={styles.headerContent}>
-                  <Text style={[styles.title, { color: colors.text }]}>
+                  <Text accessibilityRole="header" maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.title, { color: colors.text }]}>
                     Add to Collection
                   </Text>
-                  <Text style={[styles.subtitle, { color: colors.textMuted }]} numberOfLines={1}>
+                  <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.subtitle, { color: colors.textMuted }]} numberOfLines={1}>
                     {recipeTitle}
                   </Text>
                 </RNView>
@@ -276,6 +277,7 @@ export default function AddToCollectionModal({
                 </RNView>
               ) : (
                 <ScrollView
+                  keyboardShouldPersistTaps="handled"
                   style={styles.scrollView}
                   showsVerticalScrollIndicator={false}
                 >
@@ -396,6 +398,7 @@ export default function AddToCollectionModal({
               {/* Smart main button - changes based on context */}
               <RNView style={styles.footer}>
                 <Button
+                  pinned
                   title={buttonConfig.title}
                   onPress={handleMainButtonPress}
                   disabled={buttonConfig.disabled}
@@ -454,7 +457,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   scrollView: {
-    maxHeight: 400,
+    // The heading and button keep their room and the list scrolls in what's left.
+    flexShrink: 1,
     paddingHorizontal: spacing.lg,
   },
   collectionRow: {
