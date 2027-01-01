@@ -230,6 +230,12 @@ function dotted(children: React.ReactNode) {
   const parts = [children].flat();
   return parts.every((part) => part === null || typeof part !== "object") ? dots(parts.filter((part) => typeof part === "string" || typeof part === "number").join("")) : children;
 }
+/**
+ * iOS draws wrapped text in a box of its measured height and drops a last line that doesn't fit. Far down a long page,
+ * rounding can leave the box a hair short, and the last line goes missing ("6 cucumbers, thinly slic"). Lines this much
+ * shorter leave room for that; nobody can see it, and the box rounds up to the same height.
+ */
+export const lineSlack = 0.01;
 export function Copy({
   children,
   selectable,
@@ -266,6 +272,7 @@ export function Copy({
       accessibilityRole={kind === "title" || kind === "heading" ? "header" : undefined}
       style={{
         ...style,
+        lineHeight: style.lineHeight - lineSlack,
         // Never undefined: when `numeric` turns off on a mounted Text, React Native diffs a removed
         // fontVariant to null and processFontVariant(null) throws a render error.
         fontVariant: numeric ? ["tabular-nums"] : [],
@@ -691,8 +698,9 @@ export function Button({
         justifyContent: "center",
         gap: 9,
         backgroundColor: plain ? "transparent" : variant === "delete" ? (disabled && !busy ? c.disabledFill : c.errorBg) : variant === "discard" ? (on && !off ? c.soft : "transparent") : off ? c.disabledFill : quiet ? c.soft : c.action,
-        // The border is inside the same height, so an outlined button lines up with a filled one.
-        ...outlined && { borderWidth: 1.5, borderColor: ink },
+        // The border is inside the same height, so an outlined button lines up with a filled one. One that can't be used yet
+        // has an edge too: its fill alone is close to the page's.
+        ...outlined ? { borderWidth: 1.5, borderColor: ink } : disabled && !busy && !plain ? { borderWidth: 1, borderColor: c.fieldBorder } : {},
       })}
     >
       {busy ? <ActivityIndicator color={ink} /> : icon && <Icon name={icon} size={19} color={ink} />}
@@ -1511,7 +1519,7 @@ export function ToastProvider({ children }: PropsWithChildren) {
   // words, and the × stays up with the words, so neither crowds an action.
   const stacked = two || (!!toast?.actions.length && fontScale >= 1.5),
     words = toast && <PressTarget style={{ flex: 1, paddingVertical: 9 }} onPress={() => close(toast.key)}>
-      <Text key={fontScale} maxFontSizeMultiplier={2} style={{ color: c.background, fontFamily: fonts.regular, fontSize: 15, lineHeight: 20 }}>
+      <Text key={fontScale} maxFontSizeMultiplier={2} style={{ color: c.text, fontFamily: fonts.medium, fontSize: 15, lineHeight: 20 }}>
         {toast.message}
       </Text>
     </PressTarget>;
@@ -1530,10 +1538,13 @@ export function ToastProvider({ children }: PropsWithChildren) {
             bottom,
             left: 22,
             right: 22,
-            backgroundColor: c.text,
-            paddingVertical: 8,
-            paddingLeft: 17,
-            paddingRight: 8,
+            // The same card as the row that says what just saved, so every message looks like one thing.
+            backgroundColor: c.surface,
+            borderWidth: 1,
+            borderColor: c.outline,
+            paddingVertical: 7,
+            paddingLeft: 16,
+            paddingRight: 7,
             borderRadius: radii.toast,
             flexDirection: stacked ? "column" : "row",
             alignItems: stacked ? "stretch" : "center",
@@ -1570,14 +1581,14 @@ function ToastClose({ onPress }: { onPress: () => void }) {
     onPress={onPress}
     style={({ pressed: on }) => ({ width: 44, height: 44, borderRadius: 14, alignItems: "center", justifyContent: "center", opacity: on ? 0.6 : 1 })}
   >
-    <Icon name="close" size={20} color={c.background} />
+    <Icon name="close" size={20} color={c.muted} />
   </PressTarget>;
 }
 /** A toast's action. With no `action` it's an empty, hidden slot as wide as `placeholder`'s, for one gone from a row of two. */
 function ToastButton({ action, placeholder, onPress }: { action?: ToastAction; placeholder?: ToastAction; onPress: () => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions(),
     box = { minHeight: 44, minWidth: 64, paddingHorizontal: 14, borderRadius: 14, alignItems: "center", justifyContent: "center" } as const,
-    words = (label: string) => <Text key={fontScale} maxFontSizeMultiplier={2} style={{ color: c.background, fontFamily: fonts.bold, fontSize: 15, lineHeight: 20 }}>
+    words = (label: string) => <Text key={fontScale} maxFontSizeMultiplier={2} style={{ color: c.accentText, fontFamily: fonts.bold, fontSize: 15, lineHeight: 20 }}>
       {label}
     </Text>;
   if (!action) return <View testID="toast-slot" pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"

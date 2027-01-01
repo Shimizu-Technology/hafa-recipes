@@ -81,7 +81,7 @@ function AvailableJournal({ scoped }: { scoped?: string | null }) {
     >
       <Stack.Screen options={headerActions(<CareActions action={write} />)} />
       <HeaderSearch value={q} onChange={setQ} placeholder="Search notes and questions" />
-      <SyncStatus reserve snug={{ above: 18, below: 18 }} />
+      <SyncStatus reserve snug="gap" />
       <ChildFilter scroll chosen={shown} onChoose={scoped !== undefined ? (id) => router.setParams({ child: id || everyBaby }) : undefined} />
       <FilterChips
         value={filter}

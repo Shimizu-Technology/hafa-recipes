@@ -86,12 +86,12 @@ it("uses short native press feedback and honours a live Reduce Motion change", a
 it("remeasures visible text after a live scale change without clipping line heights or capping content", async () => {
   await mount(<Copy kind="title">A longer entry heading</Copy>);
   const original = renderer!.root.findByType("Text" as React.ElementType);
-  expect(original.props.style).toMatchObject({ lineHeight: 38, fontFamily: "Newsreader_500Medium" });
+  expect(original.props.style).toMatchObject({ lineHeight: 37.99, fontFamily: "Newsreader_500Medium" });
   mock.fontScale = 3.1;
   await act(async () => renderer!.update(<Copy kind="title">A longer entry heading</Copy>));
   const large = renderer!.root.findByType("Text" as React.ElementType);
   expect(large).not.toBe(original);
-  expect(large.props.style.lineHeight).toBe(38);
+  expect(large.props.style.lineHeight).toBe(37.99);
   expect(large.props.maxFontSizeMultiplier).toBe(0);
 });
 it("keeps a long word whole in a row's title at the largest text size, rather than clipping it", async () => {
@@ -566,17 +566,11 @@ it.each([[1, "pill"], [1.35, "pill"], [1.5, "pill"], [3.1, "pill"]] as const)("s
   await act(async () => control.props.onPress());
   expect(mock.push).toHaveBeenLastCalledWith("/help");
 });
-it("keeps Help the circle at every size where a header asks for it, as Ask's does", async () => {
-  await mount(<HelpButton icon />);
-  const [control] = renderer!.root.findAllByType("AnimatedPressable" as React.ElementType);
-  expect(control.props).toMatchObject({ accessibilityRole: "button", accessibilityLabel: "Help" });
-  expect(control.findAllByType("Text" as React.ElementType)).toHaveLength(0);
-  expect(control.findAllByType("Icon" as React.ElementType).map((icon) => icon.props.name)).toEqual(["medkit-outline"]);
+it("puts Help before the initials in a tab's header", async () => {
   mock.baby = { ...mock.baby, state: { ...mock.baby.state, bootstrap: { profile: { display_name: "Kami Shimizu" } } } as any };
-  // The Ask tab's header (help-header.test.ts checks Ask passes helpIcon): Help as the circle, then the initials.
-  await mount(<TabActions helpIcon />);
+  await mount(<TabActions />);
   expect(renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).map((c) => c.props.accessibilityLabel)).toEqual(["Help", "Settings and profiles"]);
-  expect(renderer!.root.findAllByType("Text" as React.ElementType).map((node) => node.props.children)).toEqual(["KS"]);
+  expect(renderer!.root.findAllByType("Text" as React.ElementType).map((node) => node.props.children)).toEqual(["Help", "KS"]);
 });
 it("leads a pushed care page's header with one Help, then the page's own action", async () => {
   await mount(<CareActions action={<HeaderIconButton icon="ellipsis-horizontal" label="More actions" onPress={() => {}} />} />);
@@ -1197,7 +1191,7 @@ describe("A toast with two actions (Photo's Undo and Open album, Dec 10)", () =>
   });
   it("keeps a one-action toast exactly as it was: one row, the words filling it, the action beside them", async () => {
     await open("Saved", { label: "Undo", onPress() {} });
-    expect(box().props.style).toMatchObject({ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 56, paddingLeft: 17, paddingRight: 8 });
+    expect(box().props.style).toMatchObject({ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 56, paddingLeft: 16, paddingRight: 7, backgroundColor: palettes.light.surface, borderColor: palettes.light.outline });
     expect(message().props.style[0]).toEqual({ flex: 1, paddingVertical: 9 });
     // The action is the toast's own child, with no row around it, and the × comes after it.
     expect(box().children.map(labelOf)).toEqual([undefined, "Undo", "Dismiss"]);
@@ -1219,7 +1213,7 @@ describe("A toast with two actions (Photo's Undo and Open album, Dec 10)", () =>
       const close = button("Dismiss")!;
       expect(close.props).toMatchObject({ accessibilityRole: "button", accessibilityLabel: "Dismiss" });
       expect(close.props.style[0]).toMatchObject({ width: 44, height: 44, alignItems: "center", justifyContent: "center" });
-      expect(close.findByType("Icon" as React.ElementType).props).toMatchObject({ name: "close", color: palettes.light.background });
+      expect(close.findByType("Icon" as React.ElementType).props).toMatchObject({ name: "close", color: palettes.light.muted });
       // VoiceOver goes in reading order: the words, then beside them what it offers and the ×. With two, the × is up
       // with the words and the actions are on the row under them.
       const offered = actions.slice(1).map((one) => (one as { label: string }).label);

@@ -730,7 +730,7 @@ it("starts a bottle from the last one and saves when a milk is chosen", async ()
   expect(lastSave().occurred_at).toBe(start.toISOString());
   expect(target("Undo Formula, 2.5 oz")).toBeDefined();
   // The amount never splits from its unit when the words wrap beside the time and Undo.
-  expect(renderer!.root.findAll((n) => String(n.type) === "Text" && n.props.children === "Formula, 2.5\u00a0oz")).toHaveLength(1);
+  expect(renderer!.root.findAll((n) => String(n.type) === "Text" && n.props.children === "Formula\u00a0· 2.5\u00a0oz")).toHaveLength(1);
 });
 
 it("defaults to ounces, steps the amount, and keeps the last unit used", async () => {
@@ -1815,9 +1815,9 @@ describe("Undo that can't be hit by accident", () => {
     expect(row.children.at(-2)).toBe(undoNode());
     expect(close.props.style).toMatchObject({ width: 44, minHeight: quickTarget });
     expect(close.props.style.marginLeft + row.props.style.gap).toBeGreaterThanOrEqual(16);
-    // A 375 pt phone, with the time and Undo both on the row: the words keep their width, and the × doesn't sit beside Undo.
+    // A 360 pt phone, with the time and Undo both on the row: the words keep their width, and the × doesn't sit beside Undo.
     await act(async () => renderer!.unmount());
-    scope.width = 375;
+    scope.width = 360;
     setup();
     await mount();
     await press("Diaper");
@@ -1843,8 +1843,8 @@ describe("Undo that can't be hit by accident", () => {
   });
   it("only takes two rows where the words, the time, Undo and the × don't fit on one", () => {
     const fits = (width: number, time?: string, undo = true, fontScale = 1) => savedRowFits({ width, fontScale, time, undo });
-    // With a clock time and Undo at 100% text: two rows on a 375 or 393 pt phone, one from 402 pt up.
-    expect([375, 393, 402, 430, 440].map((width) => fits(width, "10:40 PM"))).toEqual([false, false, true, true, true]);
+    // With a clock time and Undo at 100% text: two rows on a 375 pt phone, one from 393 pt up.
+    expect([375, 393, 402, 430, 440].map((width) => fits(width, "10:40 PM"))).toEqual([false, true, true, true, true]);
     // Without the time, or without Undo, one row on the smallest phone.
     expect(fits(375)).toBe(true);
     expect(fits(375, "10:40 PM", false)).toBe(true);

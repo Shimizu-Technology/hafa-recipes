@@ -30,7 +30,7 @@ function ShelfCard({ record }: { record: BabyRecord }) {
   return <PressTarget accessibilityRole="button" accessibilityLabel={[title, timing].filter(Boolean).join(". ")}
     onPress={() => router.push({ pathname: "/record/[id]", params: { id: record.id } })} style={{ width: SHELF_CARD, gap: 8 }}>
     <View style={{ width: SHELF_CARD, height: SHELF_CARD, borderRadius: radii.tile, overflow: "hidden" }}>
-      <Cover title={title} size={SHELF_CARD} />
+      <Cover record={record} size={SHELF_CARD} />
       {thumbnail && !broken && <Image source={{ uri: thumbnail }} style={{ position: "absolute", width: SHELF_CARD, height: SHELF_CARD }}
         cachePolicy="memory" contentFit="cover" transition={150} onError={() => setBroken(true)} />}
       {!!timing && <View style={{ position: "absolute", left: 10, bottom: 10, right: 10, flexDirection: "row" }}>

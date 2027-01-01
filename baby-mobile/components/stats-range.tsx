@@ -48,10 +48,10 @@ function Stepper({ view, today, choose }: { view: Exclude<StatsView, { unit: "cu
   const c = useColors(), [picking, setPicking] = useState(false), words = viewTitle(view, today), latest = atLatest(view, today), span = spans[view.unit],
     // VoiceOver stays on the arrow, so it's told the date it moved to. Android reads the live label.
     go = (next: StatsView) => { if (Platform.OS === "ios" && next.unit !== "custom") AccessibilityInfo.announceForAccessibility(viewTitle(next, today).spoken); choose(next); },
-    arrow = (by: -1 | 1) => <PressTarget accessibilityRole="button" accessibilityLabel={`${by < 0 ? "Previous" : "Next"} ${span}`} disabled={by > 0 && latest}
+    arrow = (by: -1 | 1) => <PressTarget accessibilityRole="button" accessibilityLabel={`${by < 0 ? "Previous" : "Next"} ${span}`} disabled={by > 0 && latest} fadeDisabled={false}
       accessibilityState={{ disabled: by > 0 && latest }} onPress={() => go(stepView(view, today, by))}
       style={{ width: 52, minHeight: 56, alignItems: "center", justifyContent: "center" }}>
-      {/* Faded by color: PressTarget has its own opacity. */}
+      {/* Muted by color alone: PressTarget's fade on top of it lost the arrow in the dark. */}
       <Icon name={by < 0 ? "chevron-back" : "chevron-forward"} size={24} color={by > 0 && latest ? c.muted : c.text} />
     </PressTarget>;
   return <View>

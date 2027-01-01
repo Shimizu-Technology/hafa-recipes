@@ -275,6 +275,7 @@ const escape = (text: string) => text.replace(/[&<>"']/g, (mark) => ({ "&": "&am
 const shortDay = (key: string) => keyDate(key).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
 const longDay = (key: string) => keyDate(key).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" });
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+/** Oz and mL stay apart, as she logged them, so no total is a conversion. */
 const bottle = (oz: number, ml: number) => [oz && `${oz} oz`, ml && `${ml} mL`].filter(Boolean).join(", ");
 
 const logged = (day: StatsDay) => day.feeding.count + day.diapers.count + day.sleep.total_minutes + day.contractions.count + day.kicks.sessions + (day.spit_ups?.count ?? 0) > 0;
@@ -322,6 +323,11 @@ export function checkupTotals(stats: CareStats) {
     { label: "Poo colors", value: buckets("color_counts", colorOptions) },
     { label: "Poo textures", value: buckets("texture_counts", textureOptions) },
   ].filter(({ value }) => value);
+}
+
+/** The app's own Totals line for bottles, with the page's numbers: "Bottles: 2 · 7 oz". */
+export function bottlesLine({ feeding }: CareStats) {
+  return feeding.bottle_count > 0 ? [`Bottles: ${bottlesUsed(feeding)}`, bottle(feeding.bottle_oz, feeding.bottle_ml)].filter(Boolean).join(" · ") : "";
 }
 
 function totals(stats: CareStats) {

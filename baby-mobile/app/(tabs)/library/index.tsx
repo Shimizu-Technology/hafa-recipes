@@ -142,7 +142,7 @@ export default function Library() {
         disabled={listingCategories || !history.rows.length} onPress={() => { setSelecting(!selecting); setSelected([]); }} />} />)} />
     {/* The sync line's room is kept, tight under search, so organizing's "syncing" never moves the card she tapped. */}
     <HeaderSearch value={q} onChange={setQ} placeholder="Search Saved" />
-    <SyncStatus reserve snug={{ above: 22, below: 18 }} />
+    <SyncStatus reserve snug="gap" />
     <ChildFilter scroll />
     <FilterChips value={collection ? `topic:${collection}` : view} label="Saved" options={[
       { label: "All saved", value: "all" },

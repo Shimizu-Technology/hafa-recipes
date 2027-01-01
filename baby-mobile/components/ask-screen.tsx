@@ -84,7 +84,7 @@ function Question({ text, failed = false }: { text: string; failed?: boolean }) 
     style={{ alignSelf: "flex-end", maxWidth: "86%", backgroundColor: c.action, opacity: failed ? 0.85 : 1, borderRadius: radii.bubble,
       borderBottomRightRadius: 6, paddingVertical: 12, paddingHorizontal: 16, gap: 4 }}>
     <Text key={fontScale} maxFontSizeMultiplier={0} numberOfLines={long && !open ? foldedLines : undefined}
-      style={{ color: c.onAction, fontFamily: fonts.regular, fontSize: 17, lineHeight: 22 }}>{text}</Text>
+      style={{ color: c.onAction, fontFamily: fonts.regular, fontSize: 17, lineHeight: 21.99 /* as Copy: a long question kept its last line */ }}>{text}</Text>
     {/* VoiceOver reads the whole question from the bubble's label, so this is for the eye. */}
     {long && <PressTarget accessibilityRole="button" accessibilityLabel={open ? "Show less" : "Show all of your question"} onPress={() => setOpen(!open)}
       style={{ minHeight: 44, justifyContent: "center", alignSelf: "flex-end" }}>
@@ -170,7 +170,7 @@ function AskChat({ back }: { back: boolean }) {
   useFocusEffect(useCallback(() => { setScreenFocused(true); return () => setScreenFocused(false); }, []));
   const b = useBaby(),
     params = useLocalSearchParams<{ record_id?: string; date?: string; question?: string; child?: string }>(),
-    { fontScale, height } = useWindowDimensions(),
+    { fontScale, height, width } = useWindowDimensions(),
     composerMinimum = Math.max(46, Math.ceil(17 * fontScale * 1.45 + 24)),
     chat = useAskSession(params.record_id, screenFocused, params.date, params.child || undefined),
     { question, messages, history, showHistory, busy, error, send, openHistory, load, turn } = chat;
@@ -274,13 +274,14 @@ function AskChat({ back }: { back: boolean }) {
     historyTitle = showHistory ? "Done" : "History",
     // History can't open over a held recording, but Done always closes it: a kept one can be offered while it's open.
     historyLocked = chat.resolving || (dictating && !showHistory),
-    // On the tab, the shared header actions already lead with Help. Beside New chat and History, Help is the circle at
-    // every size: three pills and the initials don't fit an SE's bar.
+    // Help keeps its word, as on every other care screen, so on a narrow bar the other two give way and become circles.
+    // On the tab, the shared header actions already lead with Help.
+    circles = large || width < 390 || fontScale > 1.15,
     actions = <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-      {back && <HelpButton icon />}
-      {large ? <HeaderIconButton icon="create-outline" label="New chat" disabled={locked} onPress={newChat} />
+      {back && <HelpButton />}
+      {circles ? <HeaderIconButton icon="create-outline" label="New chat" disabled={locked} onPress={newChat} />
         : <HeaderPill title="New chat" disabled={locked} onPress={newChat} />}
-      {large ? <HeaderIconButton icon={showHistory ? "close" : "time-outline"} label={historyTitle} disabled={historyLocked} onPress={() => void openHistory()} />
+      {circles ? <HeaderIconButton icon={showHistory ? "close" : "time-outline"} label={historyTitle} disabled={historyLocked} onPress={() => void openHistory()} />
         : <HeaderPill title={historyTitle} disabled={historyLocked} onPress={() => void openHistory()} />}
     </View>;
   // The reminder about sources appears under her first answer, and stays out of every chat after that.
@@ -355,7 +356,7 @@ function AskChat({ back }: { back: boolean }) {
         </View>}
       </View>}
     >
-      <Stack.Screen options={headerActions(back ? actions : <TabActions helpIcon action={actions} />)} />
+      <Stack.Screen options={headerActions(back ? actions : <TabActions action={actions} />)} />
       {focused && (
         <>
           <Notice>{focusedDay ? "Questions start with this day’s log." : focusedCategory ? "Questions start with the posts in this category." : "Questions use this saved entry and its own child profile, including general entries."}</Notice>

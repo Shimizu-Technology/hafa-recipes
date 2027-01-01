@@ -1082,13 +1082,13 @@ it("scopes appointment questions, names the visit and lets her read before ticki
   const linked = { ...question, data: { event_id: "visit-a" } }, other = { ...question, id: "other", title: "Another visit", data: { event_id: "visit-b" } };
   mock.baby.api.records = vi.fn(async (filters: any) => ({ items: [
     ...filters.kinds.includes("question") ? [linked, other] : [],
-    ...filters.kinds.includes("journal") && !filters.event_id ? [secret] : [],
+    ...filters.kinds.includes("journal") && !filters.event_id ? [{ ...secret, data: { ...secret.data, attachment_ids: ["photo"] } }] : [],
   ], has_more: false }));
   await mount();
   expect(mock.baby.api.records).toHaveBeenCalledWith(expect.objectContaining({ event_id: "visit-a", kinds: ["question"] }));
   expect(choices().some((n) => n.props.label === "Another visit")).toBe(false);
   expect(JSON.stringify(renderer!.toJSON())).toContain("For Mia’s check");
-  const reader = renderer!.root.findAll((n) => String(n.type) === "Row").find((n) => n.props.detail === "Tuesday night")!;
+  const reader = renderer!.root.findAll((n) => String(n.type) === "QuietRow").find((n) => n.props.spokenDetail === "Tuesday night")!;
   await act(async () => reader.props.onPress());
   expect(mock.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: "private", fromVisit: "visit-a", visitAt: mock.params.at } });
   expect(choices().find((n) => n.props.label === "Tuesday night")!.props.selected).toBe(false);
@@ -1138,10 +1138,13 @@ it.each([
   {},
 ] as Record<string, string>[])("keeps the occurrence return hint while opening a full entry, and leaves Stats unscoped (%j)", async (params) => {
   mock.params = params;
-  const linked = { ...question, title: "Visit question", body: "Question marker", data: { event_id: "visit" } };
-  mock.baby.api.records = vi.fn(async (filters: any) => ({ items: filters.kinds.includes("question") ? [linked] : [], has_more: false }));
+  const linked = { ...question, title: "Visit question", body: "Question marker", data: { event_id: "visit", attachment_ids: ["photo"] } },
+    short = { ...linked, id: "short", title: "All of it is here", data: { event_id: "visit" } };
+  mock.baby.api.records = vi.fn(async (filters: any) => ({ items: filters.kinds.includes("question") ? [linked, short] : [], has_more: false }));
   await mount();
-  const reader = renderer!.root.findAll((n) => String(n.type) === "Row").find((n) => n.props.title === "Read full entry" && n.props.detail === "Visit question")!;
+  const readers = renderer!.root.findAll((n) => String(n.type) === "QuietRow" && n.props.title === "Read full entry"), [reader] = readers;
+  // Only the one with more to it: a second row that repeats the words above it is noise.
+  expect(readers.map((n) => n.props.spokenDetail)).toEqual(["Visit question"]);
   await act(async () => reader.props.onPress());
   expect(mock.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: linked.id, ...(params.visit ? { fromVisit: params.visit, visitAt: params.visitAt ?? params.at } : {}) } });
 });

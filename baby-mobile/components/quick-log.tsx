@@ -46,20 +46,25 @@ export const undoClearance = 16;
  */
 export const statusTextLimit = 2;
 /**
- * Whether what just saved fits on one row with its ×: the tick, the words (one line of "Saved · Fix"),
- * the time, Undo a full clearance from both, and the ×. Estimated from the text sizes, on Today's and Tracker's card, 16 pt
- * in from each edge. Without the time or without Undo it fits on any phone; with both, at 100% text, a clock time
- * ("10:40 PM") needs a 402 pt phone or wider.
+ * The width left for the words of what just saved, on one row with the time, Undo a full clearance from both, and the ×.
+ * Estimated from the text sizes, on Today's and Tracker's card, 16 pt in from each edge.
  */
-export function savedRowFits({ width, fontScale, time, undo }: { width: number; fontScale: number; time?: string; undo: boolean }) {
+function savedRowRoom({ width, fontScale, time, undo }: { width: number; fontScale: number; time?: string; undo: boolean }) {
   const text = Math.min(fontScale, statusTextLimit),
-    // "Saved · Fix" at 100% text.
-    words = 66 * text,
     chip = time ? rowGap + 36 + time.length * 7.4 * Math.min(fontScale, 1.4) : 0,
     undoBox = undo ? undoClearance + 32 + 40 * text : 0,
     close = (undo ? undoClearance : rowGap) + 44;
-  return 12 + 28 + rowGap + words + chip + undoBox + close <= width - 32;
+  return width - 32 - 12 - chip - undoBox - close;
 }
+/**
+ * Whether what just saved fits on one row with its ×, which takes one line of "✓ Saved · Fix". Without the time or
+ * without Undo it fits on any phone; with both, at 100% text, a clock time ("10:40 PM") needs a 393 pt phone or wider.
+ */
+export function savedRowFits(row: Parameters<typeof savedRowRoom>[0]) {
+  return savedRowRoom(row) >= 84 * Math.min(row.fontScale, statusTextLimit);
+}
+/** What saved, as the row shows it: an amount stays whole, after a dot like the line under it ("Formula · 3 oz"). */
+export const savedLabel = (label: string) => dots(label.replace(/, (?=\d)/g, " · ").replace(/(\d) (oz|mL)\b/g, `$1${nbsp}$2`));
 const rowGap = 10;
 
 export type Saved = { key: number; label: string;
@@ -466,17 +471,18 @@ export function SavedRow({ saved, compact, under, color, texture, textureNote, p
   const time = saved.at ? friendlyTime(saved.at, now, timeZone) : undefined,
     large = fontScale >= 2,
     stacked = large || !savedRowFits({ width, fontScale, time, undo: !!saved.undo }),
-    said = (detail: string) => <>
-      <View style={{ width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: c.addFill }}>
-        <Icon name="checkmark" size={17} color={c.onAdd} />
+    label = savedLabel(saved.label), textScale = Math.min(fontScale, statusTextLimit),
+    // One line where the words fit, a little smaller if that's all it takes: "Formula · 3 oz" on two lines pressed on Undo.
+    oneLine = label.length * 7.6 * 0.8 * textScale <= (stacked ? width - 32 - 24 - rowGap - 44 : savedRowRoom({ width, fontScale, time, undo: !!saved.undo })),
+    said = (detail: string) => <View style={{ flex: 1, minWidth: 0 }}>
+      <Text key={`l:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} {...(oneLine ? { numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.8 } : {})}
+        style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 19, color: c.text }}>{label}</Text>
+      {/* The tick sits with "Saved", so the words above have the row's whole width. */}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <Icon name="checkmark-circle" size={Math.round(14 * textScale)} color={c.accentText} />
+        <Text key={`s:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ ...typeScale.caption, color: c.muted, flexShrink: 1 }}>{dots(detail)}</Text>
       </View>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text key={`l:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 19, color: c.text }}>{
-          // An amount stays whole when the words wrap: "Formula, / 4 oz".
-          saved.label.replace(/(\d) (oz|mL)\b/g, `$1${nbsp}$2`)}</Text>
-        <Text key={`s:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ ...typeScale.caption, color: c.muted }}>{dots(detail)}</Text>
-      </View>
-    </>,
+    </View>,
     undo = !!saved.undo && <PressTarget accessibilityRole="button" accessibilityLabel={`Undo ${saved.label}`}
       // After a ×, still in its place (nothing moves), but dimmed and doing nothing: she chose to keep the entry.
       disabled={keptShown} accessibilityState={keptShown ? { disabled: true } : undefined}

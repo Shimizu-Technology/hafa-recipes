@@ -54,16 +54,21 @@ export function Monogram({ title, size, fill }: { title: string; size: number; f
     </Text>
   </View>;
 }
+/** What kind of post it is, as one line icon: something to watch, a page to read, or her own note. */
+export function postIcon(record: Pick<BabyRecord, "data">): IconName {
+  const from = platformName(record)?.toLowerCase();
+  return !from ? "create-outline" : ["youtube", "instagram", "tiktok"].includes(from) ? "play-outline" : "reader-outline";
+}
 /**
- * A blush cover with the post's title in Newsreader italic, for a post without a photo; it also sits under a loading
- * or broken photo, so the cover is never empty. Decorative: the row or card around it is labelled.
+ * A blush cover with the post's kind as a line icon, for a post without a photo: its title is right beside it, so the
+ * cover doesn't say it again. It also sits under a loading or broken photo, so the cover is never empty. Decorative:
+ * the row or card around it is labelled.
  */
-export function Cover({ title, size }: { title: string; size: number }) {
-  const c = useColors(), fontSize = Math.max(9, Math.round(size * 0.14)), lineHeight = Math.round(fontSize * 1.2);
+export function Cover({ record, size }: { record: Pick<BabyRecord, "data">; size: number }) {
+  const c = useColors();
   return <View accessible={false} importantForAccessibility="no-hide-descendants"
-    style={{ position: "absolute", top: 0, left: 0, width: size, height: size, backgroundColor: c.placeholder, padding: Math.round(size * 0.1) }}>
-    <Text allowFontScaling={false} numberOfLines={Math.max(2, Math.floor((size * 0.62) / lineHeight))}
-      style={{ fontFamily: fonts.displayItalic, fontSize, lineHeight, color: c.placeholderInk }}>{title}</Text>
+    style={{ position: "absolute", top: 0, left: 0, width: size, height: size, backgroundColor: c.placeholder, alignItems: "center", justifyContent: "center" }}>
+    <Icon name={postIcon(record)} size={Math.round(size * 0.38)} color={c.placeholderInk} />
   </View>;
 }
 /**
@@ -90,7 +95,7 @@ export function SavedPostRow({ record, pending, meta }: { record: BabyRecord; pe
     style={({ pressed }) => ({ minHeight: 88, flexDirection: stacked ? "column" : "row", gap: 14, alignItems: "flex-start",
       paddingVertical: 14, paddingHorizontal: 16, backgroundColor: c.surface })}>
     <View style={{ width: 64, height: 64, borderRadius: radii.thumb, overflow: "hidden" }}>
-      <Cover title={title} size={64} />
+      <Cover record={record} size={64} />
       {thumbnail && !broken && <Image source={{ uri: thumbnail }} style={{ position: "absolute", width: 64, height: 64 }}
         cachePolicy="memory" contentFit="cover" transition={150} onError={() => setBroken(thumbnail)} />}
       {/* Over the cover's corner, so choosing never moves the title. */}
