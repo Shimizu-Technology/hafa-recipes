@@ -7,26 +7,26 @@ import { useTimerContext } from '@/contexts/TimerContext';
 import { currentCookModeScope, suggestCookModeStep } from '@/lib/cookModeProgress';
 import { cancelTimerAlert, cookTimerScope } from '@/hooks/useBackgroundTimer';
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
-import { cookTimerPlace, orderCookTimers, type CookTimer } from '@/lib/cookModeTimers';
+import { cookTimerPlace, orderCookTimers, timerStep, type CookTimer } from '@/lib/cookModeTimers';
 import { lightHaptic } from '@/utils/haptics';
 
+/** 4:05, and 3:00:00 once there are hours: 180:00 takes working out. */
 export function formatTime(seconds: number): string {
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
-  return `${mins}:${secs.toString().padStart(2, '0')}`;
+  const hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds / 60) % 60, rest = String(seconds % 60).padStart(2, '0');
+  return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`;
 }
 
 /** Opens cook mode at a timer's step, with its recipe underneath. */
 export function openCookTimer(router: ReturnType<typeof useRouter>, timer: CookTimer) {
   lightHaptic();
-  void suggestCookModeStep(timer.recipeId, timer.stepIndex, currentCookModeScope()).catch(() => undefined);
+  void suggestCookModeStep(timer.recipeId, timerStep(timer.stepIndex), currentCookModeScope()).catch(() => undefined);
 
   // Push recipe detail first, then cook mode
   // Stack becomes: [current] → Recipe Detail → Cook Mode
   // When leaving cook mode, user lands on Recipe Detail (with back button to previous screen)
   router.push({
     pathname: '/recipe/[id]',
-    params: { id: timer.recipeId },
+    params: { id: timer.recipeId, ...(timer.planned && timer.servings !== undefined && { planned: timer.servings.toString() }) },
   });
 
   // Small delay to let the push complete, then push cook mode on top
@@ -37,6 +37,7 @@ export function openCookTimer(router: ReturnType<typeof useRouter>, timer: CookT
         id: timer.recipeId,
         ...(timer.scaleFactor !== undefined && { scaleFactor: timer.scaleFactor.toString() }),
         ...(timer.servings !== undefined && { servings: timer.servings.toString() }),
+        ...(timer.planned && { planned: '1' }),
       },
     });
   }, 100);

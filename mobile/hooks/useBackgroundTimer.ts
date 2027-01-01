@@ -271,7 +271,8 @@ export function useBackgroundTimer(scope = 'default', recipeId = '', recipeTitle
   useEffect(() => {
     let mounted = true;
     const check = () => Notifications.getPermissionsAsync()
-      .then(({ granted }) => { if (mounted) setHasPermission(granted); })
+      // Nobody has been asked yet until the first timer starts, so alerts aren't "off".
+      .then(({ granted, status }) => { if (mounted) setHasPermission(granted || status !== 'undetermined' ? granted : null); })
       .catch(() => { if (mounted) setHasPermission(false); });
     void check();
     const subscription = AppState.addEventListener('change', state => { if (state === 'active') void check(); });

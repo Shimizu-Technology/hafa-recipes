@@ -10,7 +10,7 @@ import { openCookTimer } from '@/components/CookTimerAccessory';
 import { useTimerContext } from '@/contexts/TimerContext';
 import { cookTimerScope, hasScheduledAlert } from '@/hooks/useBackgroundTimer';
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
-import { findNewlyCompletedTimers } from '@/lib/cookModeTimers';
+import { findNewlyCompletedTimers, timerStep } from '@/lib/cookModeTimers';
 import { recipeScope } from '@/lib/recipeQueryScope';
 import { hideToast, showToast } from '@/lib/toast';
 import { heavyHaptic } from '@/utils/haptics';
@@ -40,7 +40,7 @@ export function CookTimerDoneNotice() {
     Vibration.vibrate([0, 500, 200, 500, 200, 500]);
     const [timer] = done;
     shown.current = showToast({
-      message: done.length > 1 ? `${done.length} timers done` : `Timer done: step ${timer.stepIndex + 1}, ${timer.recipeTitle}`,
+      message: done.length > 1 ? `${done.length} timers done` : `Timer done: step ${timerStep(timer.stepIndex) + 1}, ${timer.recipeTitle}`,
       actionLabel: 'Open', duration: NOTICE_MS,
       onAction: () => { if (generation === recipeScope()) openCookTimer(router, timer); },
     });

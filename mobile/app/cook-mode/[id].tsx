@@ -1,8 +1,8 @@
-import { PINNED_TEXT_SCALE, TextInput } from '@/components/Themed';
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { SegmentedControl as ViewSwitch } from '@/components/chrome/SegmentedControl';
 import { offlineRecipes } from '@/lib/offlineRecipes';
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
-import { canRetainRecipeOnError } from '@/lib/recipeDetailPresentation';
+import { canRetainRecipeOnError, recipeLoadError } from '@/lib/recipeDetailPresentation';
 import { useEffect, useState, useRef, useCallback, useMemo, useContext } from 'react';
 import {
   Alert,
@@ -21,10 +21,9 @@ import {
   Vibration,
   AppState,
   AppStateStatus,
-  KeyboardAvoidingView,
-  Platform,
 } from 'react-native';
-import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
+import { useAuth } from '@clerk/expo';
+import { useLocalSearchParams, useNavigation, useRouter, Stack } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
@@ -37,9 +36,17 @@ import { useTimerSoundPreference, getTimerSoundFile } from '@/hooks/useTimerSoun
 import { cancelTimerAlert, cookTimerScope, hasScheduledAlert, useBackgroundTimer } from '@/hooks/useBackgroundTimer';
 import { useTimerContext } from '@/contexts/TimerContext';
 import { CookTimerStrip } from '@/components/CookTimerStrip';
+import { RecipeEquipmentList } from '@/components/RecipeEquipment';
+import { HeaderAskButton, headerRightOptions } from '@/components/chrome/HeaderButton';
+import { CookStepTimers } from '@/components/CookStepTimers';
+import { CookTimerDialog } from '@/components/CookTimerDialog';
+import { useScaledServings } from '@/hooks/useScaledServings';
+import { usableEquipment } from '@/lib/recipeEquipment';
+import { plannedLabel, servingsLabel, unscaledSteps } from '@/lib/servingsNote';
+import RecipeChatModal from '@/components/RecipeChatModal';
 import { CookIngredientsList } from '@/components/CookIngredientsList';
 import { RecipeIngredientGroup } from '@/components/RecipeIngredientGroup';
-import { ingredientsByStep } from '@/lib/stepIngredients';
+import { ingredientsByStep, shortList, statesAmount, unmentionedIngredients } from '@/lib/stepIngredients';
 import { getIngredientAmount } from '@/lib/recipeTrust';
 import { updatedOn } from '@/lib/shortDate';
 import { lightHaptic, mediumHaptic, successHaptic, heavyHaptic } from '@/utils/haptics';
@@ -53,6 +60,9 @@ import {
   type AwayWindow,
   type CookTimer,
   type CookTimerState,
+  stepTimes,
+  timerSlot,
+  timerStep,
   timesOneSide,
 } from '@/lib/cookModeTimers';
 
@@ -82,6 +92,14 @@ function stepTextSize(step: string, largeText: boolean): { fontSize: number; lin
 /** Above this many steps the marks get too thin to count, so they join into one bar. */
 const MAX_STEP_MARKS = 20;
 
+/** Where "Back to Egg Rice" goes. Anything that isn't what this screen wrote is nowhere. */
+function cameFrom(param: string | undefined): { title?: unknown; params: { id: string } & Record<string, string | undefined> } | null {
+  try {
+    const from = JSON.parse(param ?? 'null');
+    return typeof from?.params?.id === 'string' ? from : null;
+  } catch { return null; }
+}
+
 interface CookingStep {
   step: string;
   /** The ingredients listed with this step's part of the recipe. */
@@ -89,68 +107,6 @@ interface CookingStep {
   componentName: string | null;
   stepNumber: number;
   totalSteps: number;
-}
-
-// Extract time patterns from step text
-function extractTimeFromStep(step: string): { time: number; unit: string; display: string } | null {
-  let totalMinutes = 0;
-  let totalSeconds = 0;
-  let displayParts: string[] = [];
-  
-  // Pattern for hours (handles "1 hour", "2 hours", "1-2 hours", "1 to 2 hours")
-  const hourPattern = /(\d+)\s*(?:[-–to]+\s*\d+\s*)?(?:hour|hr)s?/gi;
-  const hourMatches = step.matchAll(hourPattern);
-  for (const match of hourMatches) {
-    const hours = parseInt(match[1], 10);
-    totalMinutes += hours * 60;
-    displayParts.push(`${hours} hour${hours > 1 ? 's' : ''}`);
-  }
-  
-  // Pattern for minutes (handles "15 minutes", "30 min", "15-20 minutes")
-  const minutePattern = /(\d+)\s*(?:[-–to]+\s*\d+\s*)?(?:minute|min)s?/gi;
-  const minuteMatches = step.matchAll(minutePattern);
-  for (const match of minuteMatches) {
-    const minutes = parseInt(match[1], 10);
-    totalMinutes += minutes;
-    displayParts.push(`${minutes} min`);
-  }
-  
-  // Pattern for seconds (handles "30 seconds", "45 sec")
-  const secondPattern = /(\d+)\s*(?:[-–to]+\s*\d+\s*)?(?:second|sec)s?/gi;
-  const secondMatches = step.matchAll(secondPattern);
-  for (const match of secondMatches) {
-    const seconds = parseInt(match[1], 10);
-    totalSeconds += seconds;
-    displayParts.push(`${seconds} sec`);
-  }
-  
-  // If we found any time
-  if (totalMinutes > 0 || totalSeconds > 0) {
-    // Convert everything to the most appropriate unit
-    if (totalMinutes > 0 && totalSeconds > 0) {
-      // Both minutes and seconds - convert all to seconds
-      const totalInSeconds = (totalMinutes * 60) + totalSeconds;
-      return { 
-        time: totalInSeconds, 
-        unit: 'seconds', 
-        display: displayParts.join(' ') 
-      };
-    } else if (totalMinutes > 0) {
-      return { 
-        time: totalMinutes, 
-        unit: 'minutes', 
-        display: displayParts.join(' ') 
-      };
-    } else {
-      return { 
-        time: totalSeconds, 
-        unit: 'seconds', 
-        display: displayParts.join(' ') 
-      };
-    }
-  }
-  
-  return null;
 }
 
 export default function CookModeScreen() {
@@ -168,13 +124,18 @@ export default function CookModeScreen() {
 }
 
 function CookModeScreenContent({ generation }: { generation: string }) {
-  const { id, scaleFactor: scaleFactorParam, servings: servingsParam } = useLocalSearchParams<{ 
+  const { id, scaleFactor: scaleFactorParam, servings: servingsParam, planned: plannedParam, from: fromParam } = useLocalSearchParams<{ 
     id: string; 
     scaleFactor?: string;
     servings?: string;
+    /** Opened from a planned meal; `servings` is what it was planned for. */
+    planned?: string;
+    /** The recipe that was being cooked when a tap on this one's timer came here. */
+    from?: string;
   }>();
   const router = useRouter();
-  const { fontScale } = useWindowDimensions();
+  const navigation = useNavigation();
+  const { fontScale, width } = useWindowDimensions();
   // The in-app text size scales the header title like the root stack does (17 → 22 at Extra Large).
   const appTextScale = useContext(TextScaleContext);
   const largeText = fontScale * appTextScale >= 1.3;
@@ -184,28 +145,31 @@ function CookModeScreenContent({ generation }: { generation: string }) {
   const styles = useMemo(() => createStyles(cook), [cook]);
   const insets = useSafeAreaInsets();
   
-  const { data: recipe, isLoading, error, offlineSavedAt, usingOffline } = useRecipe(id);
+  const { data: recipe, isLoading, isFetching, refetch, error, offlineSavedAt, usingOffline } = useRecipe(id);
   
   // Parse scaling params
   const scaleFactor = scaleFactorParam ? parseFloat(scaleFactorParam) : 1;
   const currentServings = servingsParam ? parseInt(servingsParam, 10) : null;
   const displayedServings = currentServings ?? recipe?.extracted?.servings;
   const isScaled = scaleFactor !== 1 && currentServings !== null;
+  const isPlanned = plannedParam === '1' && currentServings !== null;
+  const { resetServings } = useScaledServings(id, recipe?.extracted?.servings ?? 1);
   
   const [stepIndex, setCurrentStepIndex] = useState(0);
   const [showComplete, setShowComplete] = useState(false);
-  const [showIngredients, setShowIngredients] = useState(false);
-  const [showCustomTimer, setShowCustomTimer] = useState(false);
-  const [showEditTimer, setShowEditTimer] = useState(false);
-  const [customHours, setCustomHours] = useState('');
-  const [customMinutes, setCustomMinutes] = useState('');
-  const [customSeconds, setCustomSeconds] = useState('');
+  const [view, setView] = useState<'steps' | 'ingredients' | 'equipment'>('steps');
+  const [showChat, setShowChat] = useState(false);
+  const { isSignedIn } = useAuth();
+  /** The timer being set by hand, by its key, and the time the step says for it. */
+  const [settingTimer, setSettingTimer] = useState<{ key: number; seconds?: number } | null>(null);
+  /** The step a tap on another step's timer came from, offered until they're back on it. */
+  const [cameFromStep, setCameFromStep] = useState<number | null>(null);
   const [gestureX, setGestureX] = useState(0);
   const [isSwiping, setIsSwiping] = useState(false);
   
-  // Timer presets in minutes
-  const TIMER_PRESETS = [1, 5, 10, 15, 20, 30, 45, 60];
-  
+  // At the largest sizes a step can end exactly above Back and Next with its timer out of sight, so say there's more.
+  const stepScroll = useRef<ScrollView>(null);
+  const [moreBelow, setMoreBelow] = useState(false);
   const slideAnim = useRef(new Animated.Value(0)).current;
   const fadeAnim = useRef(new Animated.Value(1)).current;
   const reduceMotionRef = useRef(false);
@@ -303,24 +267,28 @@ function CookModeScreenContent({ generation }: { generation: string }) {
   const currentStepIndex = Math.min(stepIndex, Math.max(0, steps.length - 1));
   const currentStep = steps[currentStepIndex];
   const nextStep = steps[currentStepIndex + 1];
-  const stepIngredients = useMemo(() => ingredientsByStep(steps,
-    // "To taste" is not an amount to read off while cooking.
-    (ingredient) => /[\d⅛¼⅓⅜½⅝⅔¾⅞]/.test(getIngredientAmount(ingredient).quantity ?? '')), [steps]);
+  // Each step scrolls on its own and starts at its top, which no scroll event says.
+  const stepSpace = useMemo(() => ({ view: 0, content: 0, y: 0 }), [currentStepIndex, view]);
+  const measureStep = (change: Partial<typeof stepSpace>) => {
+    const { view: height, content, y } = Object.assign(stepSpace, change);
+    setMoreBelow(height > 0 && content - height - y > 24);
+  };
+  const stepIngredients = useMemo(() => ingredientsByStep(steps, () => true), [steps]);
   const forThisStep = stepIngredients[currentStepIndex] ?? [];
-  const detectedTime = currentStep ? extractTimeFromStep(currentStep.step) : null;
-  const detectedSeconds = detectedTime ? detectedTime.time * (detectedTime.unit === 'seconds' ? 1 : 60) : 0;
-  const currentTimer = activeTimers.get(currentStepIndex);
-  // Room for a running timer from the start, so starting or stopping one moves nothing below it:
-  // the card and one line under it, or two rows and two lines once large text wraps them.
-  const textScale = fontScale * appTextScale;
-  const timerHeight = spacing.md + 4 + (textScale < 1.15 ? 60 + 20 * textScale : 68 + 28 * textScale + 40 * textScale);
+  const allIngredients = useMemo((): Ingredient[] => recipe?.extracted?.components?.length
+    ? recipe.extracted.components.flatMap(({ ingredients }) => ingredients ?? []) : recipe?.extracted?.ingredients ?? [], [recipe]);
+  const unmentioned = useMemo(() => unmentionedIngredients(steps, steps.length ? allIngredients : []), [steps, allIngredients]);
+  const detectedTimes = useMemo(() => currentStep ? stepTimes(currentStep.step).slice(0, 3) : [], [currentStep]);
+  const equipment = usableEquipment(recipe?.extracted?.equipment);
+  // One for each time the step says, and one set by hand where the step says none or several.
+  const stepSlots = detectedTimes.length === 1 ? 1 : detectedTimes.length + 1;
+  const stepTimers = Array.from({ length: stepSlots }, (_, slot) => activeTimers.get(timerSlot(currentStepIndex, slot)));
+  useEffect(() => { if (cameFromStep === currentStepIndex) setCameFromStep(null); }, [cameFromStep, currentStepIndex]);
   const isLastStep = currentStepIndex === steps.length - 1;
 
-  // Get all ingredients
-  const allIngredients = recipe?.extracted?.components?.flatMap(
-    (c: RecipeComponent) => c.ingredients
-  ) || [];
-  const allTotals = forThisStep.every(({ isTotal }) => isTotal);
+  // "To taste" has no amount to say anything about.
+  const measured = forThisStep.filter(({ ingredient }) => /[\d⅛¼⅓⅜½⅝⅔¾⅞]/.test(getIngredientAmount(ingredient).quantity ?? ''));
+  const allTotals = measured.length > 0 && measured.every(({ isTotal }) => isTotal);
   const totalOf = currentStep?.componentName && currentStep.ingredients.length < allIngredients.length ? `all of ${currentStep.componentName}` : 'the whole recipe';
 
   const putTimer = (stepIndex: number, state: CookTimerState) => {
@@ -329,10 +297,11 @@ function CookModeScreenContent({ generation }: { generation: string }) {
       recipeId: id,
       recipeTitle: recipe?.extracted?.title || 'Recipe',
       stepIndex,
-      stepText: steps[stepIndex]?.step || 'Timer complete!',
+      stepText: steps[timerStep(stepIndex)]?.step || 'Timer complete!',
       sound: soundPreference,
       scaleFactor: scaleFactor !== 1 ? scaleFactor : undefined,
       servings: currentServings ?? undefined,
+      planned: isPlanned || undefined,
       ...state,
     });
   };
@@ -482,130 +451,34 @@ function CookModeScreenContent({ generation }: { generation: string }) {
     }
   };
 
-  // Timer controls - with background notification support
-  const startTimer = async () => {
-    if (detectedTime && !currentTimer) {
-      mediumHaptic();
-      const totalSeconds = detectedSeconds;
-      
-      const endTime = Date.now() + (totalSeconds * 1000);
-      
-      putTimer(currentStepIndex, { remaining: totalSeconds, total: totalSeconds, isPaused: false, endTime });
-      
-      // Schedule background notification
-      await scheduleTimerNotification(
-        currentStepIndex,
-        totalSeconds,
-        currentStep?.step || 'Timer complete!',
-        soundPreference,
-        endTime,
-      );
-    }
-  };
-
-  const startCustomTimer = async (minutes: number) => {
-    await startTimerWithSeconds(minutes * 60);
-  };
-
-  const startTimerWithSeconds = async (totalSeconds: number) => {
+  // Timer controls, each with its own alert while the app is away.
+  const startTimer = async (key: number, totalSeconds: number) => {
     if (totalSeconds <= 0) return;
-    
     mediumHaptic();
     const endTime = Date.now() + (totalSeconds * 1000);
-    
-    putTimer(currentStepIndex, { remaining: totalSeconds, total: totalSeconds, isPaused: false, endTime });
-    setShowCustomTimer(false);
-    setShowEditTimer(false);
-    setCustomHours('');
-    setCustomMinutes('');
-    setCustomSeconds('');
-    
-    // Schedule background notification
-    await scheduleTimerNotification(
-      currentStepIndex,
-      totalSeconds,
-      currentStep?.step || 'Timer complete!',
-      soundPreference,
-      endTime,
-    );
+    putTimer(key, { remaining: totalSeconds, total: totalSeconds, isPaused: false, endTime });
+    setSettingTimer(null);
+    await scheduleTimerNotification(key, totalSeconds, steps[timerStep(key)]?.step || 'Timer complete!', soundPreference, endTime);
   };
 
-  const handleStartCustomInput = async () => {
-    const hours = parseInt(customHours) || 0;
-    const minutes = parseInt(customMinutes) || 0;
-    const seconds = parseInt(customSeconds) || 0;
-    const totalSeconds = (hours * 3600) + (minutes * 60) + seconds;
-    
-    if (totalSeconds > 0) {
-      await startTimerWithSeconds(totalSeconds);
-    }
-  };
-
-  const openEditTimer = () => {
-    if (detectedTime) {
-      // Pre-fill with detected time
-      const totalMins = detectedTime.unit === 'seconds' 
-        ? Math.floor(detectedTime.time / 60) 
-        : detectedTime.time;
-      const hours = Math.floor(totalMins / 60);
-      const mins = totalMins % 60;
-      const secs = detectedTime.unit === 'seconds' ? detectedTime.time % 60 : 0;
-      
-      setCustomHours(hours > 0 ? hours.toString() : '');
-      setCustomMinutes(mins > 0 ? mins.toString() : '');
-      setCustomSeconds(secs > 0 ? secs.toString() : '');
-    }
-    setShowEditTimer(true);
-  };
-
-  const togglePauseTimer = async () => {
-    if (currentTimer && currentTimer.remaining > 0) {
-      lightHaptic();
-      const nowPaused = !currentTimer.isPaused;
-      
-      if (nowPaused) {
-        // Pausing - cancel the notification
-        // Keep remaining time as-is (will resume from here)
-        setTimer({ ...currentTimer, isPaused: true });
-        await pauseTimerNotification(currentStepIndex);
-      } else {
-        // Resuming - reschedule notification with remaining time
-        const newEndTime = Date.now() + (currentTimer.remaining * 1000);
-        setTimer({ ...currentTimer, isPaused: false, endTime: newEndTime });
-        await resumeTimerNotification(
-          currentStepIndex,
-          currentTimer.remaining,
-          currentStep?.step || 'Timer complete!',
-          soundPreference,
-          newEndTime,
-        );
-      }
-    }
-  };
-
-  const resetTimer = async () => {
-    if (currentTimer) {
-      mediumHaptic();
-      const newEndTime = Date.now() + (currentTimer.total * 1000);
-      
-      putTimer(currentStepIndex, { remaining: currentTimer.total, total: currentTimer.total, isPaused: false, endTime: newEndTime });
-      
-      // Reschedule notification with full time
-      await scheduleTimerNotification(
-        currentStepIndex,
-        currentTimer.total,
-        currentStep?.step || 'Timer complete!',
-        soundPreference,
-        newEndTime,
-      );
-    }
-  };
-
-  const stopTimer = async () => {
+  const togglePauseTimer = async (timer: CookTimer) => {
+    if (timer.remaining <= 0) return;
     lightHaptic();
-    
-    if (id) removeTimer(id, currentStepIndex);
-    await cancelTimerNotification(currentStepIndex);
+    if (!timer.isPaused) {
+      // The time left stays as it is, and counts on from there.
+      setTimer({ ...timer, isPaused: true });
+      await pauseTimerNotification(timer.stepIndex);
+      return;
+    }
+    const newEndTime = Date.now() + (timer.remaining * 1000);
+    setTimer({ ...timer, isPaused: false, endTime: newEndTime });
+    await resumeTimerNotification(timer.stepIndex, timer.remaining, timer.stepText, soundPreference, newEndTime);
+  };
+
+  const stopTimer = async (timer: CookTimer) => {
+    lightHaptic();
+    if (id) removeTimer(id, timer.stepIndex);
+    await cancelTimerNotification(timer.stepIndex);
   };
 
   const putAway = (timer: CookTimer) => {
@@ -615,39 +488,65 @@ function CookModeScreenContent({ generation }: { generation: string }) {
 
   const openTimer = (timer: CookTimer) => {
     lightHaptic();
+    const step = timerStep(timer.stepIndex);
     if (timer.recipeId === id) {
-      setShowIngredients(false);
-      if (timer.stepIndex < steps.length) setCurrentStepIndex(timer.stepIndex);
+      // Hopping between timers keeps the step they were cooking, not the last one they looked at.
+      if (step !== currentStepIndex) setCameFromStep(from => from ?? currentStepIndex);
+      setView('steps');
+      if (step < steps.length) setCurrentStepIndex(step);
       return;
     }
     // The new screen reads its place from here, after this write.
-    void writeCookModeStep(timer.recipeId, String(timer.stepIndex), generation).catch(() => undefined);
+    void writeCookModeStep(timer.recipeId, String(step), generation).catch(() => undefined);
     router.replace({ pathname: '/cook-mode/[id]', params: {
       id: timer.recipeId,
       ...(timer.scaleFactor !== undefined && { scaleFactor: String(timer.scaleFactor) }),
       ...(timer.servings !== undefined && { servings: String(timer.servings) }),
+      ...(timer.planned && { planned: '1' }),
+      from: JSON.stringify({ title: recipe?.extracted?.title, params: { id, scaleFactor: scaleFactorParam, servings: servingsParam, planned: plannedParam } }),
     } });
   };
 
-  const formatTime = (seconds: number): string => {
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${mins}:${secs.toString().padStart(2, '0')}`;
+  const from = useMemo(() => cameFrom(fromParam), [fromParam]);
+  const goBackTo = cameFromStep !== null && cameFromStep !== currentStepIndex ? { label: `Back to step ${cameFromStep + 1}`, onPress: () => {
+    lightHaptic();
+    setView('steps');
+    setCurrentStepIndex(Math.min(cameFromStep, steps.length - 1));
+    setCameFromStep(null);
+  } } : from ? { label: typeof from.title === 'string' && from.title.trim() ? `Back to ${from.title.trim()}` : 'Go back', onPress: () => {
+    lightHaptic();
+    router.replace({ pathname: '/cook-mode/[id]', params: from.params });
+  } } : undefined;
+
+  /** To this recipe's page, also when another recipe's timer opened Cook Mode and that recipe is the one underneath. */
+  const leave = (addNote = false) => {
+    const routes = navigation.getState()?.routes, under = routes?.[routes.length - 2];
+    const isUnder = under?.name === 'recipe/[id]' && (under.params as { id?: string } | undefined)?.id === id;
+    if (isUnder && !addNote) router.back();
+    else router.dismissTo({ pathname: '/recipe/[id]', params: { id, ...(isPlanned && { planned: servingsParam }), ...(addNote && { note: 'add' }) } });
   };
 
   const handleClose = () => {
     lightHaptic();
-    router.back();
+    leave();
   };
 
-  const handleFinish = () => {
+  const handleFinish = (addNote = false) => {
     successHaptic();
     clearSavedStep(); // Clear progress when recipe is completed
     // A timer still counting keeps going, with its alert, in the floating pill. Finished and paused ones go.
     activeTimers.forEach(timer => {
       if (timer.isPaused || timer.remaining === 0) putAway(timer);
     });
-    router.back();
+    setShowComplete(false);
+    leave(addNote);
+  };
+
+  /** The recipe's own amounts again, here and on its page. */
+  const backToRecipeServings = () => {
+    lightHaptic();
+    void resetServings();
+    router.setParams({ scaleFactor: undefined, servings: undefined, planned: undefined });
   };
 
   if (isLoading) {
@@ -666,6 +565,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
   }
 
   if ((error && !canRetainRecipeOnError(error)) || !recipe || steps.length === 0) {
+    const noSteps = Boolean(recipe) && !(error && !canRetainRecipeOnError(error)), problem = recipeLoadError(error), canRetry = !noSteps && problem.canRetry;
     return (
       <View style={styles.container}>
         <Stack.Screen options={{ headerShown: true, title: recipe?.extracted.title || 'Cook', headerShadowVisible: false,
@@ -675,10 +575,13 @@ function CookModeScreenContent({ generation }: { generation: string }) {
         <RNView style={styles.errorContainer}>
           <Ionicons name="alert-circle-outline" size={64} color={cook.actionText} />
           <Text style={styles.errorText}>
-            {steps.length === 0 ? 'No steps found for this recipe' : 'Failed to load recipe'}
+            {noSteps ? 'This recipe doesn’t have any steps yet.' : `${problem.title}. ${problem.message}`}
           </Text>
-          <TouchableOpacity accessibilityRole="button" onPress={handleClose} style={styles.closeErrorButton}>
-            <Text style={styles.closeErrorText}>Go Back</Text>
+          {canRetry && <TouchableOpacity accessibilityRole="button" accessibilityState={{ disabled: isFetching, busy: isFetching }} disabled={isFetching} onPress={() => { void refetch(); }} style={styles.closeErrorButton}>
+            <Text style={styles.closeErrorText}>{isFetching ? 'Trying…' : 'Try again'}</Text>
+          </TouchableOpacity>}
+          <TouchableOpacity accessibilityRole="button" onPress={handleClose} style={canRetry ? styles.quietErrorButton : styles.closeErrorButton}>
+            <Text style={canRetry ? styles.quietErrorText : styles.closeErrorText}>Go back</Text>
           </TouchableOpacity>
         </RNView>
       </View>
@@ -687,20 +590,37 @@ function CookModeScreenContent({ generation }: { generation: string }) {
 
   const countingTimers = [...activeTimers.values()].filter(timer => !timer.isPaused && timer.remaining > 0).length;
   const marks = steps.length <= MAX_STEP_MARKS ? steps.length : 1;
+  /** What the recipe makes as written, when the amounts on screen are for something else. */
+  const scaledFrom = isScaled && recipe.extracted.servings ? recipe.extracted.servings : null;
+
+  // The card's margins and padding, and never wider than it grows.
+  const completeWidth = Math.min(width - 40, 400) - 40;
+  const oneSide = timesOneSide(currentStep.step);
+  const stepTimerRows = <CookStepTimers times={detectedTimes} timers={stepTimers}
+    hint={oneSide ? 'Times one side. Restart it when you turn.' : undefined}
+    statusOf={timer => [
+      timer.isPaused ? 'Clock paused' : oneSide && timer.total === detectedTimes[0]?.seconds ? 'Times one side' : 'Clock running',
+      timer.isPaused ? 'Alert paused' : alertStatus(timer.stepIndex) === 'scheduling' ? 'Setting up alert…' : hasPermission !== false && hasScheduledNotification(timer.stepIndex) ? 'Alert scheduled' : 'No alert scheduled',
+    ].join(' · ')}
+    onStart={(slot, seconds) => { void startTimer(timerSlot(currentStepIndex, slot), seconds); }}
+    onOther={(slot, seconds) => setSettingTimer({ key: timerSlot(currentStepIndex, slot), seconds })}
+    onPause={timer => { void togglePauseTimer(timer); }}
+    onRestart={timer => { void startTimer(timer.stepIndex, timer.total); }}
+    onStop={timer => { void stopTimer(timer); }} />;
 
   // The step on screen shows its own timer; every other one stays in view here.
-  const otherTimers = [...timers.values()].filter(timer => showIngredients || timer.recipeId !== id || timer.stepIndex !== currentStepIndex);
-  const timerStrip = <CookTimerStrip recipeId={id} onOpen={openTimer}
+  const otherTimers = [...timers.values()].filter(timer => view !== 'steps' || timer.recipeId !== id || !stepTimers.includes(timer));
+  const timerStrip = <CookTimerStrip recipeId={id} onOpen={openTimer} back={goBackTo}
     onDismiss={timer => { lightHaptic(); putAway(timer); }} timers={otherTimers} />;
 
   // Sits above Back and Next, which stay pinned to the bottom when it appears after a timer starts (UI-07).
-  const alertsRow = (!showIngredients || activeTimers.size > 0) && (hasPermission === false || hasAlertFailure) && (
+  const alertsRow = (view === 'steps' || activeTimers.size > 0) && (hasPermission === false || hasAlertFailure) && (
     <RNView style={{ paddingHorizontal: 16, paddingBottom: 4, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
-      <Text style={{ color: cook.textMuted, fontSize: 13, lineHeight: 18 }} accessibilityLiveRegion="polite">Alerts are off outside the app ·</Text>
+      <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={{ color: cook.textMuted, fontSize: 13, lineHeight: 18 }} accessibilityLabel="Alerts are off outside the app" accessibilityLiveRegion="polite">{largeText ? 'Alerts are off ·' : 'Alerts are off outside the app ·'}</Text>
       {hasPermission !== true ? <TouchableOpacity onPress={() => { void Linking.openSettings().catch(() => Alert.alert('Could not open Settings', 'Open your device Settings to allow notifications for Håfa Recipes.')); }} accessibilityRole="button" accessibilityLabel="Open notification settings" style={{ minHeight: 44, justifyContent: 'center' }}>
-        <Text style={{ color: cook.actionText, fontSize: 13, lineHeight: 18 }}>Open Settings</Text>
+        <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={{ color: cook.actionText, fontSize: 13, lineHeight: 18 }}>Open Settings</Text>
       </TouchableOpacity> : <TouchableOpacity onPress={() => { void retryFailedAlerts(); }} accessibilityRole="button" accessibilityLabel="Retry alert" style={{ minHeight: 44, justifyContent: 'center' }}>
-        <Text style={{ color: cook.actionText, fontSize: 13, lineHeight: 18 }}>Retry alert</Text>
+        <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={{ color: cook.actionText, fontSize: 13, lineHeight: 18 }}>Retry alert</Text>
       </TouchableOpacity>}
     </RNView>
   );
@@ -709,24 +629,34 @@ function CookModeScreenContent({ generation }: { generation: string }) {
     <View style={styles.container}>
       <Stack.Screen options={{ headerShown: true, title: recipe?.extracted.title || 'Cook', headerShadowVisible: false,
         headerTitleStyle: { fontFamily: fontFamily.recipeTitle, fontSize: Math.round(17 * appTextScale), color: cook.text },
-        headerLeft: () => <TouchableOpacity onPress={handleClose} style={styles.headerButton} accessibilityRole="button" accessibilityLabel="Exit cook mode"><Ionicons name="close" size={24} color={cook.text} /></TouchableOpacity> }} />
+        headerLeft: () => <TouchableOpacity onPress={handleClose} style={styles.headerButton} accessibilityRole="button" accessibilityLabel="Exit cook mode"><Ionicons name="close" size={24} color={cook.text} /></TouchableOpacity>,
+        ...headerRightOptions(() => isSignedIn ? <HeaderAskButton onPress={() => { lightHaptic(); setShowChat(true); }}
+          accessibilityLabel={`Ask Håfa about step ${currentStepIndex + 1}`} accessibilityHint="Opens chat. Your step and timers stay where they are." /> : <></>) }} />
       <StatusBar barStyle={appearance === 'dark' ? 'light-content' : 'dark-content'} />
 
-      {(usingOffline || error) && <Text accessibilityRole="alert" style={{ color: cook.text, padding: 12 }}>
+      {(usingOffline || error) && <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} accessibilityRole="alert" style={{ color: cook.text, padding: 12 }}>
         {['Offline copy', updatedOn(offlineSavedAt)].filter(Boolean).join(' · ')}. Changes may be missing.
       </Text>}
       <RNView style={{ marginHorizontal: layout.margin, marginVertical: largeText ? 4 : 12 }}>
-        <ViewSwitch accessibilityLabel="Cook mode view" value={showIngredients ? 'ingredients' : 'steps'}
-          onChange={value => setShowIngredients(value === 'ingredients')}
-          options={[{ value: 'steps', label: 'Steps' }, { value: 'ingredients', label: 'Ingredients' }]} />
+        <ViewSwitch accessibilityLabel="Cook mode view" value={view} onChange={setView}
+          options={[{ value: 'steps', label: 'Steps' }, { value: 'ingredients', label: 'Ingredients' },
+            ...(equipment.length > 0 ? [{ value: 'equipment' as const, label: 'Equipment' }] : [])]} />
       </RNView>
-      {showIngredients ? <>
-        {displayedServings != null && <Text style={{ color: colors.textSecondary, fontSize: scaleFontSize(15), lineHeight: scaleFontSize(20), paddingHorizontal: layout.margin, paddingTop: 12 }}>
-          {`${displayedServings} ${displayedServings === 1 ? 'serving' : 'servings'}${isScaled ? ' (scaled)' : ''}`}
-        </Text>}
+      {view !== 'steps' ? <>
+        {view === 'ingredients' ? <>
+        {displayedServings != null && <RNView style={styles.servingsRow}>
+          <Text style={styles.servingsText}>{isPlanned ? plannedLabel(currentServings!, recipe.extracted.servings) : servingsLabel(displayedServings, scaledFrom)}</Text>
+          {scaledFrom && <TouchableOpacity onPress={backToRecipeServings} style={styles.servingsReset} accessibilityRole="button"
+            accessibilityLabel={`Go back to ${scaledFrom} servings`}>
+            <Text style={styles.servingsResetText}>{`Back to ${scaledFrom}`}</Text>
+          </TouchableOpacity>}
+        </RNView>}
         <CookIngredientsList ingredients={allIngredients} components={recipe.extracted.components} scaleFactor={scaleFactor} isScaled={isScaled}
-        warningColor={colors.warning} scaleFontSize={scaleFontSize} />
-        {(otherTimers.length > 0 || alertsRow) && <RNView style={{ paddingBottom: insets.bottom }}>{timerStrip}{alertsRow}</RNView>}</> : <>
+        warningColor={colors.warning} scaleFontSize={scaleFontSize}
+        footnote={unmentioned.length > 0 ? `The steps don’t mention ${shortList(unmentioned, 'or')}.` : undefined} /></> : <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: layout.margin, paddingVertical: 16 }}>
+          <RecipeEquipmentList equipment={equipment} />
+        </ScrollView>}
+        {(otherTimers.length > 0 || goBackTo || alertsRow) && <RNView style={{ paddingBottom: insets.bottom }}>{timerStrip}{alertsRow}</RNView>}</> : <>
       {/* Step Counter & Progress */}
       <RNView style={[styles.progressSection, largeText && { paddingBottom: 4 }]}>
         <Text style={[styles.stepCounter, largeText && { marginBottom: 4 }]}>
@@ -761,124 +691,43 @@ function CookModeScreenContent({ generation }: { generation: string }) {
         )}
 
         {/* Step Text */}
-        <ScrollView key={currentStepIndex}
+        <ScrollView key={currentStepIndex} ref={stepScroll}
+          onLayout={({ nativeEvent }) => measureStep({ view: nativeEvent.layout.height })}
+          onContentSizeChange={(_width, content) => measureStep({ content })}
+          onScroll={({ nativeEvent }) => measureStep({ y: nativeEvent.contentOffset.y })} scrollEventThrottle={64}
           style={styles.stepScrollView}
           contentContainerStyle={[styles.stepScrollContent, largeText && { paddingVertical: 4 }]}
           showsVerticalScrollIndicator={false}
         >
+          {/* Before anything is hot: what to get out, one tap from the whole list. */}
+          {currentStepIndex === 0 && equipment.length > 0 && <TouchableOpacity onPress={() => setView('equipment')} style={styles.getOut}
+            accessibilityRole="button" accessibilityLabel={`Get out: ${equipment.join(', ')}`} accessibilityHint="Shows the equipment list">
+            <Text style={styles.getOutText} numberOfLines={2}><Text style={styles.nextStepLabel}>Get out  </Text>{equipment.join(', ')}</Text>
+            <Ionicons name="chevron-forward" size={18} color={cook.textMuted} />
+          </TouchableOpacity>}
+          {/* A list beside each step looks complete, so what no step names is said once, before cooking starts. */}
+          {currentStepIndex === 0 && unmentioned.length > 0 && <Text style={styles.alsoIn}>
+            <Text style={styles.nextStepLabel}>Also in this recipe  </Text>{shortList(unmentioned)}
+          </Text>}
           <Text style={[styles.stepText, stepTextSize(currentStep.step, largeText)]}>
             {currentStep.step}
           </Text>
+          {/* The list under the step is scaled and the sentence isn't, so both numbers are on screen together. */}
+          {scaledFrom && statesAmount(currentStep.step) && <Text style={styles.stepServings}>{unscaledSteps(scaledFrom, 'this step', currentServings, isPlanned)}</Text>}
 
-          {/* The timer belongs to the step, so it sits right under it. */}
-          <RNView style={[styles.timerSection, (currentTimer || detectedTime) && { minHeight: timerHeight }]}>
-            {currentTimer ? (
-              <RNView style={styles.timerCard}>
-                {/* Timer Display */}
-                <RNView style={styles.timerDisplay} accessible accessibilityRole="timer"
-                  accessibilityLabel={currentTimer.remaining === 0 ? 'Timer done' : `Timer, ${formatTime(currentTimer.remaining)} left${currentTimer.isPaused ? ', paused' : ''}`}>
-                  <Ionicons 
-                    name={currentTimer.remaining === 0 ? "checkmark-circle" : (currentTimer.isPaused ? "pause-circle" : "time")} 
-                    size={28} 
-                    color={cook.actionText}
-                  />
-                  <Text style={[
-                    styles.timerText,
-                    currentTimer.remaining === 0 && styles.timerComplete
-                  ]}>
-                    {currentTimer.remaining === 0 ? "Timer Done!" : formatTime(currentTimer.remaining)}
-                  </Text>
-                </RNView>
-                
-                {/* Progress Bar */}
-                <RNView style={styles.timerProgress}>
-                  <RNView 
-                    style={[
-                      styles.timerProgressFill, 
-                      { width: `${((currentTimer.total - currentTimer.remaining) / currentTimer.total) * 100}%` }
-                    ]} 
-                  />
-                </RNView>
-
-                {/* Timer Controls */}
-                <RNView style={styles.timerControls}>
-                  {currentTimer.remaining > 0 ? (
-                    <>
-                      <TouchableOpacity
-                        onPress={togglePauseTimer}
-                        style={styles.timerControlButton}
-                        accessibilityRole="button"
-                        accessibilityLabel={currentTimer.isPaused ? 'Resume timer' : 'Pause timer'}
-                      >
-                        <Ionicons 
-                          name={currentTimer.isPaused ? "play" : "pause"} 
-                          size={22} 
-                          color={cook.text} 
-                        />
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        onPress={resetTimer}
-                        style={styles.timerControlButton}
-                        accessibilityRole="button"
-                        accessibilityLabel="Restart timer"
-                      >
-                        <Ionicons name="refresh" size={22} color={cook.text} />
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        onPress={stopTimer}
-                        style={styles.timerControlButton}
-                        accessibilityRole="button"
-                        accessibilityLabel="Stop timer"
-                      >
-                        <Ionicons name="stop" size={22} color={cook.text} />
-                      </TouchableOpacity>
-                    </>
-                  ) : (
-                    <TouchableOpacity onPress={resetTimer} style={styles.timerRestartButton} accessibilityRole="button">
-                      <Ionicons name="refresh" size={20} color={cook.onTint} />
-                      <Text style={styles.timerRestartText}>Restart Timer</Text>
-                    </TouchableOpacity>
-                  )}
-                </RNView>
-              </RNView>
-          ) : detectedTime ? (
-              <RNView style={styles.detectedTimerRow}>
-                <TouchableOpacity onPress={startTimer} style={styles.timerButton} accessibilityRole="button" accessibilityLabel={`Start ${detectedTime.display} timer`}>
-                  <Ionicons name="timer-outline" size={22} color={cook.text} />
-                  <Text style={styles.timerButtonText}>Start {detectedTime.display} timer</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={openEditTimer}
-                  style={styles.editTimerButton}
-                  accessibilityRole="button"
-                  accessibilityLabel="Edit timer duration"
-                >
-                  <Ionicons name="pencil" size={18} color={cook.text} />
-                </TouchableOpacity>
-              </RNView>
-          ) : (
-            <TouchableOpacity onPress={() => setShowCustomTimer(true)} style={[styles.addTimerButton, { alignSelf: 'flex-start', paddingVertical: 8, marginTop: 0, minHeight: 44 }]} accessibilityRole="button" accessibilityLabel="Add timer">
-              <Ionicons name="add-circle-outline" size={22} color={cook.textSecondary} />
-              <Text style={styles.addTimerButtonText}>Add Timer</Text>
-            </TouchableOpacity>
-            )}
-            {currentTimer && currentTimer.remaining > 0 ? (
-              <Text style={styles.timerNote} accessibilityLiveRegion="polite">
-                {currentTimer.isPaused ? 'Clock paused' : timesOneSide(currentStep.step) && currentTimer.total === detectedSeconds ? 'Times one side' : 'Clock running'}{' · '}
-                {currentTimer.isPaused ? 'Alert paused' : alertStatus(currentStepIndex) === 'scheduling' ? 'Setting up alert…' : hasPermission !== false && hasScheduledNotification(currentStepIndex) ? 'Alert scheduled' : 'No alert scheduled'}
-              </Text>
-            ) : detectedTime && timesOneSide(currentStep.step) ? (
-              <Text style={styles.timerNote}>Times one side. Restart it when you turn.</Text>
-            ) : null}
-          </RNView>
-
+          {stepTimerRows}
           {forThisStep.length > 0 && <RecipeIngredientGroup title="For this step" ingredients={forThisStep.map(({ ingredient }) => ingredient)}
             scaleFactor={scaleFactor} isScaled={isScaled} scaleFontSize={scaleFontSize}
-            caption={allTotals ? `${forThisStep.length > 1 ? 'Amounts are' : 'Amount is'} for ${totalOf}` : undefined}
-            remark={(index) => (allTotals || !forThisStep[index].isTotal ? undefined : `For ${totalOf}`)} />}
+            caption={allTotals ? `${measured.length > 1 ? 'Amounts are' : 'Amount is'} for ${totalOf}` : undefined}
+            remark={(index) => (allTotals || !forThisStep[index].isTotal || !measured.includes(forThisStep[index]) ? undefined : `For ${totalOf}`)} />}
         </ScrollView>
       </Animated.View>
 
+      {largeText && moreBelow && <TouchableOpacity onPress={() => stepScroll.current?.scrollTo({ y: stepSpace.y + stepSpace.view * 0.8, animated: !reduceMotionRef.current })}
+        style={styles.moreBelow} accessible={false} importantForAccessibility="no-hide-descendants">
+        <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={styles.servingsResetText}>More below</Text>
+        <Ionicons name="chevron-down" size={20} color={cook.actionText} />
+      </TouchableOpacity>}
       {timerStrip}
       {alertsRow}
       {!largeText && nextStep && <Text style={styles.nextStep} numberOfLines={2} accessibilityLabel={`Next: ${nextStep.step}`}>
@@ -919,250 +768,53 @@ function CookModeScreenContent({ generation }: { generation: string }) {
 
       </>}
 
+      {/* Over Cook Mode, so closing it is back at the same step with the same timers. */}
+      {isSignedIn && <RecipeChatModal isVisible={showChat} onClose={() => setShowChat(false)} recipe={recipe}
+        cooking={{ step: currentStepIndex + 1, total: steps.length, text: currentStep.step,
+        }} servings={scaledFrom ? { making: currentServings!, written: scaledFrom } : undefined}
+        timers={<CookTimerStrip recipeId={id} timers={[...timers.values()]} onOpen={timer => { setShowChat(false); openTimer(timer); }}
+          onDismiss={timer => { lightHaptic(); putAway(timer); }} />} />}
+
       {/* Completion Modal */}
       <Modal
         visible={showComplete}
         animationType="fade"
         transparent={true}
+        onRequestClose={() => setShowComplete(false)}
       >
         <RNView style={styles.modalOverlay}>
-          <RNView style={styles.completeCard}>
+          <RNView accessibilityViewIsModal style={[styles.completeCard, { marginTop: insets.top + spacing.sm, marginBottom: insets.bottom + spacing.sm }]}>
+            <ScrollView contentContainerStyle={styles.completeContent} bounces={false}>
             <Ionicons
               name="checkmark-circle"
               size={64}
               color={cook.actionText}
               style={styles.completeIcon}
             />
-            <Text style={styles.completeTitle}>Recipe Complete!</Text>
-            <Text style={styles.completeSubtitle}>{recipe.extracted.title}</Text>
+            <Text accessibilityRole="header" fitWidth={completeWidth} style={styles.completeTitle}>Recipe Complete!</Text>
+            <Text fitWidth={completeWidth} style={styles.completeSubtitle}>{recipe.extracted.title}</Text>
             <Text style={styles.completeMessage}>
-              Great job! You've finished all {steps.length} steps.{countingTimers > 0 ? ` ${countingTimers === 1 ? '1 timer is' : `${countingTimers} timers are`} still running.` : ''}
+              Great job! You’ve finished every step.{countingTimers > 0 ? ` ${countingTimers === 1 ? '1 timer is' : `${countingTimers} timers are`} still running.` : ''}
             </Text>
-            <TouchableOpacity onPress={handleFinish} style={styles.completeButton} accessibilityRole="button">
-              <Text style={styles.completeButtonText}>Done Cooking</Text>
+            <TouchableOpacity onPress={() => handleFinish()} style={styles.completeButton} accessibilityRole="button">
+              <Text fitWidth={completeWidth - spacing.lg * 2} style={styles.completeButtonText}>Done cooking</Text>
             </TouchableOpacity>
+            {isSignedIn && <TouchableOpacity onPress={() => handleFinish(true)} style={styles.completeSecond} accessibilityRole="button"
+              accessibilityHint="Ends cooking and opens your private note on this recipe">
+              <Ionicons name="pencil-outline" size={20} color={cook.actionText} />
+              <Text style={styles.completeSecondText}>Add a note</Text>
+            </TouchableOpacity>}
+            <TouchableOpacity onPress={() => setShowComplete(false)} style={styles.completeSecond} accessibilityRole="button">
+              <Text style={[styles.completeSecondText, { color: cook.textSecondary }]}>Back to the last step</Text>
+            </TouchableOpacity>
+            </ScrollView>
           </RNView>
         </RNView>
       </Modal>
 
-      {/* Custom Timer Modal */}
-      <Modal
-        visible={showCustomTimer}
-        animationType="fade"
-        transparent={true}
-      >
-        <KeyboardAvoidingView 
-          style={styles.modalOverlay}
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        >
-          <TouchableOpacity 
-            style={styles.modalOverlayTouch} 
-            activeOpacity={1} 
-            onPress={() => setShowCustomTimer(false)}
-            // Backdrop wraps the sheet: keep it out of the accessibility tree so
-            // screen readers can reach the controls inside.
-            accessible={false}
-          >
-            <RNView style={styles.customTimerCard} onStartShouldSetResponder={() => true}>
-              <Text style={styles.customTimerTitle}>Set Timer</Text>
-              <Text style={styles.customTimerSubtitle}>Quick presets</Text>
-              
-              <RNView style={styles.timerPresetGrid}>
-                {TIMER_PRESETS.map((minutes) => (
-                  <TouchableOpacity
-                    key={minutes}
-                    style={styles.timerPresetButton}
-                    onPress={() => startCustomTimer(minutes)}
-                    accessibilityRole="button"
-                    accessibilityLabel={minutes >= 60
-                      ? `Start ${minutes / 60} hour timer`
-                      : `Start ${minutes} minute timer`}
-                  >
-                    <Text style={styles.timerPresetValue}>
-                      {minutes >= 60 ? `${minutes / 60}` : minutes}
-                    </Text>
-                    <Text style={styles.timerPresetUnit}>
-                      {minutes >= 60 ? 'hour' : 'min'}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </RNView>
-
-              {/* Custom Input Section */}
-              <Text style={[styles.customTimerSubtitle, { marginTop: spacing.lg }]}>Or enter custom time</Text>
-              <RNView style={styles.customInputRow}>
-                <RNView style={styles.customInputGroup}>
-                  <TextInput
-                    style={styles.customTimeInput}
-                    accessibilityLabel="Timer hours"
-                    value={customHours}
-                    onChangeText={setCustomHours}
-                    keyboardType="number-pad"
-                    placeholder="0"
-                    placeholderTextColor={cook.textMuted}
-                    maxLength={2}
-                  />
-                  <Text style={styles.customInputLabel}>hrs</Text>
-                </RNView>
-                <Text style={styles.customInputSeparator}>:</Text>
-                <RNView style={styles.customInputGroup}>
-                  <TextInput
-                    style={styles.customTimeInput}
-                    accessibilityLabel="Timer minutes"
-                    value={customMinutes}
-                    onChangeText={setCustomMinutes}
-                    keyboardType="number-pad"
-                    placeholder="0"
-                    placeholderTextColor={cook.textMuted}
-                    maxLength={2}
-                  />
-                  <Text style={styles.customInputLabel}>min</Text>
-                </RNView>
-                <Text style={styles.customInputSeparator}>:</Text>
-                <RNView style={styles.customInputGroup}>
-                  <TextInput
-                    style={styles.customTimeInput}
-                    accessibilityLabel="Timer seconds"
-                    value={customSeconds}
-                    onChangeText={setCustomSeconds}
-                    keyboardType="number-pad"
-                    placeholder="0"
-                    placeholderTextColor={cook.textMuted}
-                    maxLength={2}
-                  />
-                  <Text style={styles.customInputLabel}>sec</Text>
-                </RNView>
-              </RNView>
-              
-              <TouchableOpacity 
-                style={[
-                  styles.startCustomButton,
-                  (!customHours && !customMinutes && !customSeconds) && styles.startCustomButtonDisabled
-                ]} 
-                onPress={handleStartCustomInput}
-                disabled={!customHours && !customMinutes && !customSeconds}
-                accessibilityRole="button"
-                accessibilityState={{ disabled: !customHours && !customMinutes && !customSeconds }}
-              >
-                <Ionicons name="play" size={18} color={cook.onTint} />
-                <Text style={styles.startCustomButtonText}>Start Timer</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                accessibilityRole="button" 
-                style={styles.customTimerCancel} 
-                onPress={() => {
-                  setShowCustomTimer(false);
-                  setCustomHours('');
-                  setCustomMinutes('');
-                  setCustomSeconds('');
-                }}
-              >
-                <Text style={styles.customTimerCancelText}>Cancel</Text>
-              </TouchableOpacity>
-            </RNView>
-          </TouchableOpacity>
-        </KeyboardAvoidingView>
-      </Modal>
-
-      {/* Edit Detected Timer Modal */}
-      <Modal
-        visible={showEditTimer}
-        animationType="fade"
-        transparent={true}
-      >
-        <KeyboardAvoidingView 
-          style={styles.modalOverlay}
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        >
-          <TouchableOpacity 
-            style={styles.modalOverlayTouch} 
-            activeOpacity={1} 
-            onPress={() => setShowEditTimer(false)}
-            // Backdrop wraps the sheet: keep it out of the accessibility tree so
-            // screen readers can reach the controls inside.
-            accessible={false}
-          >
-            <RNView style={styles.customTimerCard} onStartShouldSetResponder={() => true}>
-              <Text style={styles.customTimerTitle}>Edit Timer</Text>
-              <Text style={styles.customTimerSubtitle}>
-                {detectedTime ? `Detected: ${detectedTime.display}` : 'Set your preferred time'}
-              </Text>
-              
-              <RNView style={styles.customInputRow}>
-                <RNView style={styles.customInputGroup}>
-                  <TextInput
-                    style={styles.customTimeInput}
-                    accessibilityLabel="Timer hours"
-                    value={customHours}
-                    onChangeText={setCustomHours}
-                    keyboardType="number-pad"
-                    placeholder="0"
-                    placeholderTextColor={cook.textMuted}
-                    maxLength={2}
-                  />
-                  <Text style={styles.customInputLabel}>hrs</Text>
-                </RNView>
-                <Text style={styles.customInputSeparator}>:</Text>
-                <RNView style={styles.customInputGroup}>
-                  <TextInput
-                    style={styles.customTimeInput}
-                    accessibilityLabel="Timer minutes"
-                    value={customMinutes}
-                    onChangeText={setCustomMinutes}
-                    keyboardType="number-pad"
-                    placeholder="0"
-                    placeholderTextColor={cook.textMuted}
-                    maxLength={2}
-                  />
-                  <Text style={styles.customInputLabel}>min</Text>
-                </RNView>
-                <Text style={styles.customInputSeparator}>:</Text>
-                <RNView style={styles.customInputGroup}>
-                  <TextInput
-                    style={styles.customTimeInput}
-                    accessibilityLabel="Timer seconds"
-                    value={customSeconds}
-                    onChangeText={setCustomSeconds}
-                    keyboardType="number-pad"
-                    placeholder="0"
-                    placeholderTextColor={cook.textMuted}
-                    maxLength={2}
-                  />
-                  <Text style={styles.customInputLabel}>sec</Text>
-                </RNView>
-              </RNView>
-              
-              <TouchableOpacity 
-                style={[
-                  styles.startCustomButton,
-                  (!customHours && !customMinutes && !customSeconds) && styles.startCustomButtonDisabled
-                ]} 
-                onPress={handleStartCustomInput}
-                disabled={!customHours && !customMinutes && !customSeconds}
-                accessibilityRole="button"
-                accessibilityState={{ disabled: !customHours && !customMinutes && !customSeconds }}
-              >
-                <Ionicons name="play" size={18} color={cook.onTint} />
-                <Text style={styles.startCustomButtonText}>Start Timer</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                accessibilityRole="button" 
-                style={styles.customTimerCancel} 
-                onPress={() => {
-                  setShowEditTimer(false);
-                  setCustomHours('');
-                  setCustomMinutes('');
-                  setCustomSeconds('');
-                }}
-              >
-                <Text style={styles.customTimerCancelText}>Cancel</Text>
-              </TouchableOpacity>
-            </RNView>
-          </TouchableOpacity>
-        </KeyboardAvoidingView>
-      </Modal>
+      <CookTimerDialog visible={settingTimer !== null} seconds={settingTimer?.seconds} onClose={() => setSettingTimer(null)}
+        // It still takes taps while it fades out.
+        onStart={seconds => { if (settingTimer) void startTimer(settingTimer.key, seconds); }} />
     </View>
   );
 }
@@ -1205,28 +857,14 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
     fontSize: fontSize.md,
     fontWeight: fontWeight.semibold,
   },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: spacing.sm,
-    paddingBottom: spacing.xs,
-  },
+  quietErrorButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.xl },
+  quietErrorText: { color: cook.actionText, fontSize: fontSize.md, fontWeight: fontWeight.semibold },
   headerButton: {
     width: 44,
     height: 44,
     justifyContent: 'center',
     alignItems: 'center',
     borderRadius: 22,
-  },
-  headerCenter: {
-    flex: 1,
-    alignItems: 'center',
-    paddingHorizontal: spacing.sm,
-  },
-  recipeTitle: {
-    color: cook.textSecondary,
-    fontSize: fontSize.sm,
-    fontWeight: fontWeight.medium,
   },
   progressSection: {
     paddingHorizontal: layout.margin,
@@ -1298,117 +936,19 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
     paddingHorizontal: layout.margin,
     paddingTop: spacing.sm,
   },
+  servingsRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 12, minHeight: 44, paddingHorizontal: layout.margin },
+  servingsText: { color: cook.textSecondary, fontSize: 15, lineHeight: 20 },
+  servingsReset: { minHeight: 44, justifyContent: 'center' },
+  servingsResetText: { color: cook.actionText, fontSize: 15, lineHeight: 20, fontWeight: fontWeight.semibold },
+  stepServings: { color: cook.textSecondary, fontSize: 15, lineHeight: 20, marginTop: 8 },
+  completeSecond: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 8, paddingHorizontal: 12 },
+  completeSecondText: { color: cook.actionText, fontSize: 17, lineHeight: 22, fontWeight: fontWeight.semibold, flexShrink: 1, textAlign: 'center' },
+  moreBelow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  alsoIn: { color: cook.textSecondary, fontSize: 15, lineHeight: 20, marginBottom: 12 },
+  getOut: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, marginBottom: 12 },
+  getOutText: { flex: 1, color: cook.textSecondary, fontSize: 15, lineHeight: 20 },
   nextStepLabel: {
     color: cook.text,
-    fontWeight: fontWeight.semibold,
-  },
-  // Tall enough for the running timer and its line from the start, so what's below stays put when it begins (UI-07).
-  timerSection: {
-    paddingTop: spacing.md,
-    marginBottom: spacing.sm,
-    gap: 4,
-  },
-  timerNote: {
-    color: cook.textMuted,
-    fontSize: 15,
-    lineHeight: 20,
-  },
-  timerButton: {
-    flexShrink: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: cook.tint + '20',
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: radius.full,
-    gap: spacing.sm,
-    minHeight: 44,
-  },
-  timerButtonText: {
-    flexShrink: 1,
-    color: cook.actionText,
-    fontSize: fontSize.md,
-    fontWeight: fontWeight.medium,
-  },
-  detectedTimerRow: {
-    alignSelf: 'flex-start', flexWrap: 'wrap',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  editTimerButton: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.full,
-    backgroundColor: cook.backgroundElevated,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  timerCard: {
-    alignSelf: 'flex-start', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8,
-    backgroundColor: cook.tint + '18',
-    borderRadius: 20,
-    padding: 8,
-  },
-  timerDisplay: {
-    flexShrink: 1, minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    marginBottom: 0,
-  },
-  timerText: {
-    flexShrink: 1,
-    color: cook.actionText,
-    fontSize: 22,
-    lineHeight: 28,
-    fontWeight: fontWeight.bold,
-    fontVariant: ['tabular-nums'],
-  },
-  timerComplete: {
-    color: cook.actionText,
-    fontSize: 22, lineHeight: 28,
-  },
-  timerProgress: {
-    position: 'absolute', left: 12, right: 12, bottom: 2,
-    height: 2,
-    backgroundColor: cook.border,
-    borderRadius: 2,
-    overflow: 'hidden',
-  },
-  timerProgressFill: {
-    height: '100%',
-    backgroundColor: cook.actionText,
-  },
-  timerControls: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    gap: 4,
-  },
-  timerControlButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 24,
-    backgroundColor: cook.backgroundElevated,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  timerRestartButton: {
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: cook.tint,
-    paddingVertical: spacing.sm,
-    paddingHorizontal: 16,
-    borderRadius: radius.full,
-    gap: spacing.sm,
-  },
-  timerRestartText: {
-    color: cook.onTint,
-    fontSize: fontSize.sm,
     fontWeight: fontWeight.semibold,
   },
   navigation: {
@@ -1453,21 +993,18 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
     flex: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.9)',
     justifyContent: 'center',
-    alignItems: 'center',
-  },
-  modalOverlayTouch: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    width: '100%',
+    paddingHorizontal: 20,
   },
   completeCard: {
     backgroundColor: cook.backgroundSecondary,
     borderRadius: radius.xl,
-    padding: spacing.xl,
-    alignItems: 'center',
-    marginHorizontal: spacing.lg,
+    flexShrink: 1,
+    width: '100%',
+    maxWidth: 400,
+    alignSelf: 'center',
+    overflow: 'hidden',
   },
+  completeContent: { alignItems: 'center', padding: 20 },
   completeIcon: {
     marginBottom: spacing.md,
   },
@@ -1476,6 +1013,7 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
     fontSize: 28,
     fontWeight: fontWeight.bold,
     marginBottom: spacing.xs,
+    textAlign: 'center',
   },
   completeSubtitle: {
     color: cook.actionText,
@@ -1493,169 +1031,16 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
   completeButton: {
     backgroundColor: cook.tint,
     paddingVertical: spacing.md,
-    paddingHorizontal: spacing.xl * 2,
+    paddingHorizontal: spacing.lg,
+    minWidth: 200,
+    maxWidth: '100%',
+    alignItems: 'center',
     borderRadius: radius.full,
   },
   completeButtonText: {
     color: cook.onTint,
     fontSize: fontSize.lg,
     fontWeight: fontWeight.bold,
-  },
-  ingredientsCard: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: cook.backgroundSecondary,
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
-    maxHeight: '70%',
-    borderWidth: 1,
-    borderBottomWidth: 0,
-    borderColor: cook.border,
-  },
-  ingredientsHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: spacing.lg,
-    borderBottomWidth: 1,
-    borderBottomColor: cook.border,
-  },
-  ingredientsTitle: {
-    color: cook.text,
-    fontSize: fontSize.xl,
-    fontWeight: fontWeight.bold,
-  },
-  ingredientsSubtitle: {
-    color: cook.actionText,
-    fontSize: fontSize.sm,
-    marginTop: 2,
-  },
-  closeIngredients: {
-    width: 40,
-    height: 40,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  // Add Timer Button (when no detected time)
-  addTimerButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'transparent',
-    borderStyle: 'dashed',
-    paddingVertical: spacing.md,
-    paddingHorizontal: 16,
-    borderRadius: radius.full,
-    gap: spacing.sm,
-  },
-  addTimerButtonText: {
-    color: cook.textSecondary,
-    fontSize: fontSize.md,
-    fontWeight: fontWeight.medium,
-  },
-  // Custom Timer Modal
-  customTimerCard: {
-    backgroundColor: cook.backgroundSecondary,
-    borderRadius: radius.xl,
-    padding: spacing.xl,
-    marginHorizontal: spacing.lg,
-    alignItems: 'center',
-  },
-  customTimerTitle: {
-    color: cook.text,
-    fontSize: fontSize.xl,
-    fontWeight: fontWeight.bold,
-    marginBottom: spacing.xs,
-  },
-  customTimerSubtitle: {
-    color: cook.textSecondary,
-    fontSize: fontSize.sm,
-    marginBottom: spacing.lg,
-  },
-  timerPresetGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: spacing.sm,
-    marginBottom: spacing.lg,
-  },
-  timerPresetButton: {
-    width: 70,
-    height: 70,
-    borderRadius: radius.full,
-    backgroundColor: cook.backgroundElevated,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  timerPresetValue: {
-    color: cook.actionText,
-    fontSize: 24,
-    fontWeight: fontWeight.bold,
-  },
-  timerPresetUnit: {
-    color: cook.textSecondary,
-    fontSize: fontSize.xs,
-    marginTop: 2,
-  },
-  customTimerCancel: {
-    paddingVertical: spacing.md,
-    paddingHorizontal: spacing.xl,
-  },
-  customTimerCancelText: {
-    color: cook.textSecondary,
-    fontSize: fontSize.md,
-    fontWeight: fontWeight.medium,
-  },
-  customInputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: spacing.md,
-    gap: spacing.xs,
-  },
-  customInputGroup: {
-    alignItems: 'center',
-  },
-  customTimeInput: {
-    width: 60,
-    height: 50,
-    backgroundColor: cook.backgroundElevated,
-    borderRadius: radius.md,
-    color: cook.text,
-    fontSize: fontSize.xl,
-    fontWeight: fontWeight.bold,
     textAlign: 'center',
-  },
-  customInputLabel: {
-    color: cook.textSecondary,
-    fontSize: fontSize.xs,
-    marginTop: spacing.xs,
-  },
-  customInputSeparator: {
-    color: cook.textMuted,
-    fontSize: fontSize.xl,
-    fontWeight: fontWeight.bold,
-    marginBottom: spacing.lg,
-  },
-  startCustomButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: cook.tint,
-    paddingVertical: spacing.md,
-    paddingHorizontal: spacing.xl,
-    borderRadius: radius.full,
-    marginTop: spacing.lg,
-    gap: spacing.sm,
-  },
-  startCustomButtonDisabled: {
-    opacity: 0.45,
-  },
-  startCustomButtonText: {
-    color: cook.onTint,
-    fontSize: fontSize.md,
-    fontWeight: fontWeight.semibold,
   },
 });
