@@ -23,7 +23,7 @@
 }
 
 *, ::before, ::after { box-sizing: border-box; margin: 0; padding: 0; }
-html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; scroll-padding-top: 84px; }
 body { background: var(--bg); color: var(--text); font: 400 1.0625rem/1.5882 Figtree, 'Figtree wait', system-ui, sans-serif; overflow-wrap: break-word; -webkit-font-smoothing: antialiased; }
 img { display: block; max-width: 100%; height: auto; }
 h1, h2 { font-family: var(--serif); font-weight: 500; text-wrap: balance; }
@@ -39,11 +39,14 @@ a { color: var(--link); text-underline-offset: 0.2em; -webkit-tap-highlight-colo
 .skip:not(:focus) { clip-path: inset(50%); width: 1px; height: 1px; padding: 0; overflow: hidden; white-space: nowrap; }
 main:focus { outline: none; }
 
-.site-header .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; column-gap: 20px; min-height: 72px; padding-block: 14px; }
+.site-header { border-bottom: 1px solid var(--line); background: var(--bg); }
+.site-header .wrap, .site-header nav { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; }
+.site-header .wrap { justify-content: space-between; min-height: 64px; padding-block: 9px; }
 .site-header a, .site-footer a { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; color: inherit; text-decoration: none; }
-.site-header .logo { gap: 10px; font: 500 1.25rem/1.2 var(--serif); }
-.logo img { border-radius: 10px; }
-.site-header .nav-link { justify-content: flex-end; }
+.site-header .logo { gap: 9px; font: 500 1.125rem/1.2 var(--serif); }
+.logo img { width: 34px; height: 34px; border-radius: 9px; }
+.site-header .nav-link { justify-content: center; font-size: 1rem; }
+.site-header .get { padding: 6px 15px; border-radius: 999px; background: var(--tint); color: var(--on-tint); font-size: 0.9375rem; font-weight: 600; line-height: 1.3; }
 .nav-link[aria-current] { text-decoration: underline; }
 
 .cta { display: inline-flex; align-items: center; min-height: 54px; padding: 12px 28px; border-radius: 999px; background: var(--tint); color: var(--on-tint); font-weight: 600; line-height: 1.3; text-decoration: none; }
@@ -55,20 +58,29 @@ section { padding-block: var(--section); }
 .band { background: var(--band); }
 
 .phone { overflow: hidden; border: 8px solid var(--phone); border-radius: 13.5% / 6.3%; background: var(--phone); box-shadow: var(--phone-shadow); }
+.phone picture { display: block; overflow: hidden; }
 .phone img { width: 100%; }
 
-/* The phones run off the bottom of the hero on purpose. Only the bottom is trimmed, so the shadows keep their edges. */
+/* On a small screen a phone runs off the bottom edge on purpose. --show is how far down the 402-point-wide screen
+   it shows, and each one ends between two lines. A new picture needs its number checked. */
+.stage .phone, .steps .phone { border-bottom: 0; border-radius: 36px 36px 0 0; box-shadow: none; }
+.phone-recipe picture { --show: 733; }
+.phone-save picture { --show: 499; }
+.phone-plan picture { --show: 489; }
+.phone-review picture { --show: 459; }
+.phone-cook picture { --show: 669; }
+.stage picture, .steps picture { aspect-ratio: 402 / var(--show); }
+
 .hero { padding-block: 28px 0; }
 .hero .cta { margin-top: 26px; }
-.stage { width: min(100%, 310px); aspect-ratio: 310 / 560; min-height: 0; margin: 36px auto 0; clip-path: inset(-60px -60px 0); }
+.stage { width: min(100%, 310px); margin: 36px auto 0; }
 .stage .phone-library { display: none; }
 
-.steps { display: flex; gap: 20px; margin: 28px calc(-1 * var(--gutter)) 0; padding: 0 var(--gutter) 8px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
-.steps::-webkit-scrollbar { display: none; }
-.steps:focus-visible { outline-offset: -3px; }
-.steps > div { flex: 0 0 240px; min-width: 0; scroll-snap-align: center; }
-.steps h3 { margin-top: 18px; }
+.steps { display: grid; gap: 20px; margin-top: 28px; padding: 0; list-style: none; counter-reset: step; }
+.steps li { counter-increment: step; display: grid; align-content: space-between; gap: 22px; overflow: hidden; padding: 22px 20px 0; border-radius: 24px; background: var(--bg); }
+.steps h3::before { content: counter(step) '.\a0'; color: var(--link); }
 .steps p { margin-top: 4px; font-size: 1rem; line-height: 1.5; color: var(--soft); }
+.steps .phone { width: min(100%, 270px); margin-inline: auto; }
 
 /* One card, turning into a recipe. Everything is a share of the width, so the card never reaches the dish name. */
 .pair { display: grid; gap: 40px; align-items: center; }
@@ -107,16 +119,38 @@ section { padding-block: var(--section); }
 .page a { padding-block: 12px; overflow-wrap: anywhere; }
 .page code { padding: 1px 5px; border-radius: 5px; background: var(--band); font-size: 0.9em; }
 
-@media (hover: hover) { .site-header .nav-link:hover, .site-footer a:hover { text-decoration: underline; } .cta:hover { opacity: 0.9; } }
+@media (hover: hover) { .site-header .nav-link:hover, .site-footer a:hover { text-decoration: underline; } .cta:hover, .site-header .get:hover { opacity: 0.9; } }
 @media (prefers-reduced-motion: no-preference) { .cta { transition: transform 120ms ease-out; } .cta:active { transform: scale(0.98); } }
 
-/* In em, so large text keeps one column. */
+/* In em, so large text keeps one column and lets the header scroll away. */
+@media (min-width: 20.5em) and (min-height: 35em) { .site-header { position: sticky; top: 0; z-index: 1; } }
+@media (max-width: 22em) {
+  .logo img { display: none; }
+  .site-header .wrap, .site-header nav { column-gap: 8px; }
+  .site-header .logo { font-size: 1.0625rem; }
+  .site-header .nav-link { font-size: 0.9375rem; }
+  .site-header .get { padding-inline: 11px; }
+}
 @media (min-width: 45em) {
-  .stage { position: relative; width: min(100%, 520px); aspect-ratio: 520 / 696; }
-  .stage .phone { position: absolute; width: 59.6%; }
+  .site-header .wrap { min-height: 72px; }
+  .site-header nav { column-gap: 20px; }
+  .site-header .logo { gap: 10px; font-size: 1.25rem; }
+  .logo img { width: 40px; height: 40px; border-radius: 10px; }
+  .stage { position: relative; width: min(100%, 520px); aspect-ratio: 520 / 738; margin-bottom: var(--section); }
+  .stage .phone { position: absolute; width: 59.6%; border-bottom: 8px solid var(--phone); border-radius: 13.5% / 6.3%; box-shadow: var(--phone-shadow); }
+  .stage picture { aspect-ratio: auto; }
   .stage .phone-recipe { z-index: 1; left: 0; top: 0; }
-  .stage .phone-library { display: block; right: 0; top: 12%; }
-  .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 280px)); gap: min(5vw, 56px); justify-content: center; margin: 44px 0 0; padding: 0; overflow: visible; }
+  .stage .phone-library { display: block; right: 0; top: 11%; }
+  .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+  /* Closer to Cook Mode's height, beside it. */
+  .phone-review picture { --show: 599; }
+}
+/* Four whole phones in a row. The words share one row, so the phones start level. */
+@media (min-width: 64em) {
+  .steps { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px min(4vw, 44px); margin-top: 44px; }
+  .steps li { grid-row: span 2; grid-template-rows: subgrid; overflow: visible; padding: 0; border-radius: 0; background: none; }
+  .steps .phone { width: 100%; border-bottom: 8px solid var(--phone); border-radius: 13.5% / 6.3%; box-shadow: var(--phone-shadow); }
+  .steps picture { aspect-ratio: auto; }
 }
 @media (min-width: 56.25em) {
   :root { --section: 104px; }
@@ -124,7 +158,7 @@ section { padding-block: var(--section); }
   h2 { font-size: 2.875rem; line-height: 1.087; }
   .hero { padding-top: 48px; }
   .hero .wrap { display: grid; grid-template-columns: minmax(0, 1fr) min(48.2%, 520px); gap: 48px; align-items: center; }
-  .stage { width: 100%; margin-top: 0; }
+  .stage { width: 100%; margin-top: 0; margin-bottom: 72px; }
   .pair { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 72px; }
   .scene { max-width: 470px; }
   .paper { width: 74.5%; }

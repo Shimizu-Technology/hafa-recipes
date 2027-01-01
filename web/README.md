@@ -18,21 +18,30 @@ npm run build
 ```
 
 `npm run build` writes one HTML file per address, with its words, title, description and link
-preview already in it (`scripts/prerender.mjs`). Add a page in `src/site.ts` and `src/App.tsx`.
+preview already in it (`scripts/prerender.mjs`), plus `404.html`, which Netlify serves for an address that
+doesn't exist. Add a page in `src/site.ts` and `src/App.tsx`.
+
+The built pages don't run React. `src/main.ts` only loads `src/analytics.ts`, once the page is ready.
+`npm run dev` draws the pages in the browser instead (`src/dev.tsx`).
 
 ## App pictures
 
-The home page shows six app screens, each in light and dark. To swap them, put the new PNGs in a
-folder (`recipe-light.png`, `recipe-dark.png`, and the same for `library`, `plan`, `review`, `cook`
-and `redrice`) and run:
+The home page shows seven app screens, each in light and dark. To swap them, put the new PNGs in a
+folder (`recipe-light.png`, `recipe-dark.png`, and the same for `library`, `save`, `plan`, `review`,
+`cook` and `redrice`) and run:
 
 ```bash
 scripts/app-pictures.sh <folder>
 ```
 
-It overwrites `public/images/app`. Their alt text is in `src/appPictures.ts`. The link preview,
+It overwrites `public/images/app`. Their alt text is in `src/appPictures.ts`. On small screens each phone is
+cut off at the bottom between two lines; that height is the `--show` number in `src/index.css`, so check it for
+each new picture. Follow one recipe through `save`, `plan`, `review` and `cook`, and use only made-up data. The link preview,
 `public/images/link-preview.jpg` (1200 x 630), also shows the recipe and library screens, so retake
 it at the same time.
+
+The recipe card, `public/images/recipe-card.webp`, is a drawing, not a photo. Its letters start from the Caveat
+font (SIL Open Font License) and each one is bent a little differently.
 
 ## Dish photos
 
@@ -51,4 +60,4 @@ Fonts are in `public/fonts` under the SIL Open Font License.
 
 ## Deployment
 
-The site is deployed on Netlify. `netlify.toml` configures the Vite build, SPA fallback routing, and security headers.
+The site is deployed on Netlify. `netlify.toml` configures the Vite build, the shared recipe links (`/r/*`) and security headers.

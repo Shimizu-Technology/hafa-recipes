@@ -27,8 +27,12 @@ export const pages: Record<PagePath, { title: string; description: string }> = {
   },
 };
 
-/** The page an address shows; Netlify also serves each file by name (/support.html). Anything unknown gets the home page, which is also what Netlify serves for it. */
-export function pageFor(pathname: string): PagePath {
+/** What any other address shows. Netlify serves it as 404.html. */
+export const notFound = { title: 'Page not found | Håfa Recipes', description: 'There’s nothing at this address.' };
+export type Page = PagePath | '/404';
+
+/** The page the dev server shows for an address. On the real site Netlify picks the file. */
+export function pageFor(pathname: string): Page {
   const path = pathname.replace(/\/+$/, '').replace(/\.html$/, '') || '/';
-  return Object.hasOwn(pages, path) ? (path as PagePath) : '/';
+  return path === '/index' ? '/' : Object.hasOwn(pages, path) ? (path as PagePath) : '/404';
 }

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment } from 'react';
 import { appPictures, pictureHeight, pictureSet, pictureWidth, type AppPicture } from '../appPictures';
 import { appStore } from '../site';
 
@@ -6,7 +6,7 @@ const Download = () => (
   <a href={appStore} target="_blank" rel="noopener noreferrer" className="cta">Get the app</a>
 );
 
-/** An app picture in a phone. It follows the visitor's light or dark setting. */
+/** An app picture in a phone. It follows the visitor's light or dark setting. index.css says where a small screen cuts it off. */
 function Phone({ name, sizes, first = false }: { name: AppPicture; sizes: string; first?: boolean }) {
   return (
     <div className={`phone phone-${name}`}>
@@ -23,9 +23,10 @@ function Phone({ name, sizes, first = false }: { name: AppPicture; sizes: string
 }
 
 const steps: { name: AppPicture; title: string; text: string }[] = [
-  { name: 'plan', title: 'Plan the week', text: 'Put saved recipes on the days you’ll cook them.' },
-  { name: 'review', title: 'Shop from one list', text: 'Uncheck what you have. Share the list with your household.' },
-  { name: 'cook', title: 'Cook step by step', text: 'Big steps, the amounts you need and timers that keep running.' },
+  { name: 'save', title: 'Save it', text: 'Share a video or a website to Håfa, or paste the link.' },
+  { name: 'plan', title: 'Plan it', text: 'Put it on the day you’ll cook it.' },
+  { name: 'review', title: 'Shop for it', text: 'Uncheck what you have. Share the list with your household.' },
+  { name: 'cook', title: 'Cook it', text: 'Big steps, the amounts you need and timers that keep running.' },
 ];
 
 // Real photos under CC BY 2.0. web/README.md says who took each one and what we changed.
@@ -38,15 +39,6 @@ const dishes = [
 ];
 
 export default function Home() {
-  // Phones swipe the row of pictures, so there it takes focus for anyone scrolling with a keyboard.
-  const row = useRef<HTMLDivElement>(null);
-  const [swipes, setSwipes] = useState(true);
-  useEffect(() => {
-    const measure = () => { if (row.current) setSwipes(row.current.scrollWidth > row.current.clientWidth); };
-    measure();
-    window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
-  }, []);
   return (
     <>
       <section className="hero">
@@ -66,17 +58,19 @@ export default function Home() {
 
       <section className="band">
         <div className="wrap">
-          <h2 id="link-to-dinner">One recipe, from link to dinner</h2>
+          <h2>One recipe, from link to dinner</h2>
           <p className="intro">In TikTok or Safari, tap Share and choose Håfa Recipes. It pulls out the ingredients and steps, and points out details to check.</p>
-          <div ref={row} className="steps" role="region" aria-labelledby="link-to-dinner" tabIndex={swipes ? 0 : undefined}>
+          <ol className="steps">
             {steps.map((step) => (
-              <div key={step.name}>
-                <Phone name={step.name} sizes="264px" />
-                <h3>{step.title}</h3>
-                <p>{step.text}</p>
-              </div>
+              <li key={step.name}>
+                <div>
+                  <h3>{step.title}</h3>
+                  <p>{step.text}</p>
+                </div>
+                <Phone name={step.name} sizes="(min-width: 64em) 240px, 254px" />
+              </li>
             ))}
-          </div>
+          </ol>
         </div>
       </section>
 
@@ -89,7 +83,7 @@ export default function Home() {
           <div className="scene">
             <img
               className="paper" src="/images/recipe-card.webp" width="1050" height="696" loading="lazy" decoding="async"
-              alt="A handwritten card. Red Rice (for the party): 3 cups rice, rinse! 2 T achiote, 3½ c water, ½ onion, 2 garlic, 1 T oil, salt. Simmer low 20 min."
+              alt="A drawing of a handwritten recipe card. Red Rice (for the party): 3 cups rice, rinse! 2 T achiote, 3½ c water, ½ onion, 2 garlic, 1 T oil, salt. Simmer low 20 min."
             />
             <Phone name="redrice" sizes="220px" />
           </div>

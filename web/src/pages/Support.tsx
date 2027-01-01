@@ -1,93 +1,75 @@
+const email = 'support@shimizu-technology.com';
+
 export default function Support() {
   return (
     <div className="page">
       <div className="container">
         <h1>Support</h1>
         <p>
-          Need help with Håfa Recipes? We're here for you!
+          Something not working, or not sure how to do it? Email{' '}
+          <a href={`mailto:${email}`}>{email}</a>. We usually reply within 24 to 48 hours.
         </p>
 
-        <h2>Contact Us</h2>
+        <h2>Saving recipes</h2>
+
+        <h3>How do I save a recipe from a video or a website?</h3>
         <p>
-          The best way to reach us is by email. We typically respond within 24-48 hours.
-        </p>
-        <p>
-          <strong>Email:</strong> <a href="mailto:support@shimizu-technology.com">support@shimizu-technology.com</a>
+          In TikTok or Safari, tap Share and choose Håfa Recipes. You can also copy a link and paste it in the app under Import.
         </p>
 
-        <h2>Frequently Asked Questions</h2>
-
-        <h3>What video platforms are supported?</h3>
+        <h3>Which videos and websites work?</h3>
         <p>
-          Håfa Recipes currently supports TikTok, YouTube, and Instagram cooking videos. Simply paste the video URL and our AI will extract the recipe.
+          Cooking videos from TikTok, Instagram and YouTube, and recipe pages from most blogs, publishers and independent sites. Every site is built differently, so if one doesn’t come in right,{' '}
+          <a href={`mailto:${email}?subject=H%C3%A5fa%20Recipes%20website%20extraction%20issue`}>email us the link</a>.
         </p>
 
-        <h3>What recipe websites are supported?</h3>
+        <h3>How does Håfa read a recipe?</h3>
         <p>
-          We aim to support recipe pages from popular blogs, publishers, and independent websites. Some sites format recipes differently, so if a page does not import cleanly, email us at{' '}
-          <a href="mailto:support@shimizu-technology.com?subject=H%C3%A5fa%20Recipes%20website%20extraction%20issue">support@shimizu-technology.com</a>{' '}
-          with the link and we can tune support for it.
+          AI pulls out the ingredients, steps and cooking times. For a video, it uses the caption, the sound and what’s on screen. It can make mistakes, so check the amounts and steps before you cook.
         </p>
 
-        <h3>How does the recipe extraction work?</h3>
+        <h3>Can I save a recipe card or a cookbook page?</h3>
         <p>
-          Paste a link to a cooking video or recipe website, and our AI pulls out the ingredients, steps, and cooking times. For videos, it uses the caption, the audio, and what's shown on screen.
-        </p>
-        <p>
-          You can also paste recipe text, scan photos or screenshots, or write a recipe yourself. AI can make mistakes, so check the amounts and steps before you cook.
+          Yes. Take photos or choose screenshots, up to 10 for one recipe. Handwriting works too. You can also paste the text of a recipe or write your own.
         </p>
 
-        <h3>Can I extract recipes from photos?</h3>
-        <p>
-          Yes! You can scan handwritten or printed recipe cards using your camera. We support multi-page recipes with up to 10 images.
-        </p>
+        <h2>Using the app</h2>
 
         <h3>Who can see my recipes?</h3>
         <p>
-          New recipes start public, so other people can find them in Discover with credit to you and the original source. You can make any recipe private, or change the default in the app under Settings, "New recipes start as."
+          New recipes start public, so other people can find them in Discover with credit to you and the original source. You can make any recipe private, or change the default in the app under Settings, “New recipes start as.”
         </p>
 
-        <h3>Is my data secure?</h3>
+        <h3>Does it work offline?</h3>
         <p>
-          Absolutely. We use industry-standard encryption and secure authentication through Clerk. Your recipes and personal data are stored securely and are never shared with third parties for marketing purposes.
+          Recipes and groceries do. When you’re signed in, recipes from your library that you opened recently stay on your phone, and you can mark others to keep offline. Your grocery list works offline and syncs when you reconnect. Importing a recipe needs the internet.
         </p>
 
-        <h3>Can I use the app offline?</h3>
+        <h3>What does it cost?</h3>
+        <p>Nothing. Håfa Recipes is free.</p>
+
+        <h3>Is there an Android version?</h3>
+        <p>No. Håfa Recipes is for iPhone and iPad.</p>
+
+        <h2>Your account</h2>
+
+        <h3>Is my data safe?</h3>
         <p>
-          Yes, for recipes and groceries. When you're signed in, recipes from your library that you opened recently stay on your device, and you can mark others to keep offline. Your grocery list works offline and syncs when you reconnect. Importing a recipe needs an internet connection.
+          Your recipes travel over an encrypted connection, and sign-in is handled by Clerk. We don’t share your recipes or personal data with anyone for marketing. The <a href="/privacy">Privacy Policy</a> has the details.
         </p>
 
         <h3>How do I delete my account?</h3>
         <p>
-          You can delete your account through the app's Settings page. If you no longer have the app, <a href="/delete-account">request account deletion here</a>. This also deletes what you saved in other Håfa apps with the same account.
-        </p>
-
-        <h3>Is there an Android version?</h3>
-        <p>
-          No. Håfa Recipes is available on iPhone and iPad.
-        </p>
-
-        <h3>Does Håfa Recipes cost anything?</h3>
-        <p>
-          No, Håfa Recipes is free.
-        </p>
-
-        <h2>Bug Reports & Feature Requests</h2>
-        <p>
-          Found a bug or have an idea for a feature? We'd love to hear from you! Send us an email at{' '}
-          <a href="mailto:support@shimizu-technology.com">support@shimizu-technology.com</a> with details.
+          In the app, open Settings and choose Delete account. This deletes what you saved in every Håfa app with that account. If you no longer have the app, <a href="/delete-account">ask us to delete it</a>.
         </p>
 
         <h2>About Håfa Recipes</h2>
         <p>
-          Håfa Recipes is developed by{' '}
-          <a href="https://shimizu-technology.com" target="_blank" rel="noopener noreferrer">Shimizu Technology</a>, 
-          a small software company based in Guam, USA. 
-          "Håfa" comes from "Håfa Adai," the Chamorro greeting meaning "Hello" or "Welcome."
+          Håfa Recipes is made by{' '}
+          <a href="https://shimizu-technology.com" target="_blank" rel="noopener noreferrer">Shimizu Technology</a>, a small software company in Guam. “Håfa” comes from “Håfa Adai,” the CHamoru greeting that means hello or welcome.
         </p>
         <p>
-          Our mission is to make cooking more accessible by preserving and organizing recipes from social media 
-          and family traditions using the power of AI.
+          Found a bug, or have an idea? <a href={`mailto:${email}`}>Tell us</a>.
         </p>
       </div>
     </div>
