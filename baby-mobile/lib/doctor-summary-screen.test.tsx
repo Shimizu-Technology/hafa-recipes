@@ -642,13 +642,17 @@ it("won't make a page for more than a month, and says so", async () => {
   expect(footerButton().props.disabled).toBe(true);
 });
 it("tells her when notes had to go to keep to one page, and when it still doesn't fit", async () => {
-  mock.result = { level: 2, fits: true };
+  // Smaller print, with every word still there, isn't worth a notice.
+  mock.result = { level: 1, fits: true };
   await mount();
+  await share();
+  expect(notices().join()).not.toContain("shortened or left out");
+  mock.result = { level: 2, fits: true };
   await share();
   expect(notices().join()).toContain("shortened or left out");
   mock.result = { level: 3, fits: false };
   await share();
-  expect(notices().join()).toMatch(/wasn’t shared.*fewer days/);
+  expect(notices().join()).toMatch(/runs past a page.*fewer days/);
 });
 
 it("shares nothing when her family access changes while the totals load", async () => {
@@ -1034,7 +1038,7 @@ describe("questions and notes with no network", () => {
     mock.result = { level: 4, fits: false };
     await mount();
     await send();
-    expect(notices().join()).toMatch(/wasn’t shared/);
+    expect(notices().join()).toMatch(/runs past a page/);
   });
 });
 
@@ -1417,8 +1421,8 @@ describe("hospital details opt-in and exact preview (#1112)", () => {
 
     // Tick doctor on page.
     await act(async () => { choices().find((n) => /Dr\. Kim/.test(n.props.label))!.props.onPress(); });
-    // Simulate fitOnePagePdf needing level 4 (lastSummaryLevel) to fit on one page.
-    mock.result = { level: 4, fits: true };
+    // Simulate fitOnePagePdf needing level 5 (lastSummaryLevel) to fit on one page.
+    mock.result = { level: 5, fits: true };
     await act(async () => { await footerButton().props.onPress(); });
 
     expect(mock.shared).toEqual([]);

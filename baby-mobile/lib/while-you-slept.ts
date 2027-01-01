@@ -93,6 +93,9 @@ export function awayWords(person: AwayPerson) {
   ].filter(Boolean).join(", ");
 }
 
-/** "Last at 5:10 AM", on the family's clock. */
-export const awayLast = (person: AwayPerson, now = new Date(), timeZone?: string | null) => `Last at ${friendlyTime(person.last, now, timeZone)}`;
+/** "Last at 5:10 AM", on the family's clock, or "Last one yesterday 3:48 PM". */
+export const awayLast = (person: AwayPerson, now = new Date(), timeZone?: string | null) => {
+  const when = friendlyTime(person.last, now, timeZone);
+  return /^\d/.test(when) ? `Last at ${when}` : `Last one ${when.replace(/^Yesterday/, "yesterday")}`;
+};
 export const awaySince = (since: string, now = new Date(), timeZone?: string | null) => `Since ${friendlyTime(since, now, timeZone).replace(/^Yesterday/, "yesterday")}`;

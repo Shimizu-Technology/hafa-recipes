@@ -1,6 +1,6 @@
 import type { BabyRecord, Child, EventOccurrence } from "./models";
 import { babyAge, careGlance } from "./care-glance";
-import { careSummary, friendlyTime } from "./care-format";
+import { careSummary, friendlyTime, nbsp } from "./care-format";
 import { newestFirst } from "./feed-reducer";
 import { measuredOn } from "./growth-chart";
 import { bornEarlyLine, thenBornEarly } from "./timing";
@@ -107,6 +107,6 @@ export function latestFacts(rows: readonly BabyRecord[], child: Pick<Child, "id"
   if (care && diaper) facts.push({ key: "diaper", title: `Last diaper ${friendlyTime(diaper.occurred_at, now, timeZone)}`, detail: summary(diaper), record: diaper });
   if (care && sleep) facts.push({ key: "sleep", record: sleep, detail: "",
     title: glance.openSleep ? `Asleep since ${friendlyTime(sleep.occurred_at, now, timeZone)}` : `Awake since ${friendlyTime(sleep.data.end_at!, now, timeZone)}` });
-  if (weight) facts.push({ key: "weight", title: `Latest weight ${weight.text}`, detail: weight.atBirth ? "At birth" : shortDay(weight.day, todayKey), record: weight.record ?? undefined });
+  if (weight) facts.push({ key: "weight", title: `Latest weight ${weight.text.replace(/ /g, nbsp)}`, detail: weight.atBirth ? "At birth" : shortDay(weight.day, todayKey), record: weight.record ?? undefined });
   return facts;
 }

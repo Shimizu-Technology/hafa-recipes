@@ -10,6 +10,7 @@ import { pendingRecords } from "../lib/outbox";
 import { canChangeBaby } from "../lib/spaces";
 import { dayKey } from "../lib/tracker";
 import { HideLink, useHide } from "./this-week";
+import { openEvent } from "./event-row";
 import { MedicalSource } from "./medical-source";
 import { Copy, Icon, PressTarget, fonts, radii, useColors } from "./ui";
 
@@ -43,10 +44,17 @@ export function AgeCard({ child, today, now }: { child: Child; /** The profile's
       <MedicalSource source={line.source} url={line.url} />
     </View>}
     <View style={{ height: 1, backgroundColor: c.border }} />
-    <View accessible style={{ gap: 2 }}>
-      <Copy kind="label">{`Next: ${checkup.title}`}</Copy>
-      {!!when && <Copy numeric kind="small" tone="muted">{when}</Copy>}
-    </View>
+    {/* As on the age page: the visit if it's booked, or Well visits, where it can be. */}
+    <PressTarget accessibilityRole="button" accessibilityLabel={[`Next: ${checkup.title}`, when].filter(Boolean).join(", ")}
+      accessibilityHint={checkup.booked ? "Opens the visit" : "Opens Well visits"}
+      onPress={() => checkup.booked ? openEvent(checkup.booked) : router.push({ pathname: "/well-visits", params: { child: child.id } })}
+      style={{ minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+      <View style={{ flexShrink: 1, gap: 2 }}>
+        <Copy kind="label">{`Next: ${checkup.title}`}</Copy>
+        {!!when && <Copy numeric kind="small" tone="muted">{when}</Copy>}
+      </View>
+      <Icon name="chevron-forward" size={17} color={c.accentText} />
+    </PressTarget>
     <PressTarget accessibilityRole="button" accessibilityLabel={link} accessibilityHint="Opens the age page" hitSlop={4}
       onPress={() => router.push({ pathname: "/age", params: { child: child.id } })}
       style={{ minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>

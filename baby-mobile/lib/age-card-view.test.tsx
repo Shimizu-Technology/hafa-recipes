@@ -3,11 +3,12 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Child, DeviceState } from "./models";
 
-const m = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), toast: vi.fn(), fontScale: 1 }));
+const m = vi.hoisted(() => ({ baby: null as any, records: [] as any[], push: vi.fn(), openEvent: vi.fn(), toast: vi.fn(), fontScale: 1 }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", useWindowDimensions: () => ({ fontScale: m.fontScale }) }));
 vi.mock("expo-router", () => ({ router: { push: m.push } }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
-vi.mock("../lib/outbox", () => ({ pendingRecords: () => [] }));
+vi.mock("../lib/outbox", () => ({ pendingRecords: () => m.records }));
+vi.mock("../components/event-row", () => ({ openEvent: m.openEvent }));
 vi.mock("../components/medical-source", () => ({ MedicalSource: "MedicalSource" }));
 vi.mock("../components/ui", () => ({ Button: "Button", Copy: "Copy", Grouped: "Grouped", Icon: "Icon", PressTarget: "PressTarget", Row: "Row", Section: "Section",
   fonts: {}, radii: {}, typeScale: {}, useColors: () => ({}), useToast: () => m.toast }));
@@ -27,7 +28,7 @@ const said = () => renderer!.root.findAll((n) => String(n.type) === "Copy" || St
 const link = () => renderer!.root.findAll((n) => String(n.type) === "PressTarget").find((n) => n.props.accessibilityHint === "Opens the age page")!;
 const hide = () => renderer!.root.findAll((n) => n.props.accessibilityLabel === "Hide the age card" && String(n.type) === "PressTarget");
 
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.push.mockClear(); m.toast.mockClear(); m.fontScale = 1; setup(); });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.records = []; m.push.mockClear(); m.openEvent.mockClear(); m.toast.mockClear(); m.fontScale = 1; setup(); });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 describe("on Today", () => {
@@ -37,6 +38,19 @@ describe("on Today", () => {
     expect(said().slice(0, 6)).toEqual(["3 weeks", "Juniper · born Dec 4", page.card.text, "Next: 1-month well visit", "Around Jan 4, 2027 · suggested by AAP", "What’s common at 3 weeks"]);
     await act(async () => link().props.onPress());
     expect(m.push).toHaveBeenCalledWith({ pathname: "/age", params: { child: "juniper" } });
+  });
+  it("opens the next checkup: the visit once it's booked, or Well visits until then", async () => {
+    const next = () => renderer!.root.findAll((n) => String(n.type) === "PressTarget").find((n) => /^Next: /.test(n.props.accessibilityLabel ?? ""))!;
+    await mount();
+    expect(next().props.accessibilityLabel).toBe("Next: 1-month well visit, Around Jan 4, 2027 · suggested by AAP");
+    await act(async () => next().props.onPress());
+    expect(m.push).toHaveBeenCalledWith({ pathname: "/well-visits", params: { child: "juniper" } });
+    await act(async () => renderer!.unmount());
+    m.records = [{ id: "v2", kind: "event", title: "1 month checkup", body: "", child_id: "juniper", occurred_at: "2027-01-06T00:00:00Z", revision: 1, data: { category: "appointment" } }];
+    await mount();
+    expect(next().props.accessibilityLabel).toBe("Next: 1 month checkup, Booked · Jan 6, 2027");
+    await act(async () => next().props.onPress());
+    expect(m.openEvent).toHaveBeenCalledWith(expect.objectContaining({ event_id: "v2" }));
   });
   it("adds her age from the due date when she was born early", async () => {
     await mount({ ...juniper, birth_date: "2026-10-30", details: { weeks_at_birth: 34 } } as unknown as Child);
