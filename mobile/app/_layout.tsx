@@ -399,7 +399,7 @@ function RootLayoutNav() {
                     <Stack.Screen
                       name="add-recipe"
                       options={{
-                        headerTitle: 'Add Recipe',
+                        headerTitle: 'Write your own',
                         presentation: 'modal',
                       }}
                     />

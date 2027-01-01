@@ -58,11 +58,11 @@ export function isSharedCopy(recipe: { extracted?: { sharedCopy?: unknown } | nu
  * ("Instagram post by @lanicooks") and who shared it; never the viewer's own name.
  */
 export function recipeCreditLine(
-  recipe: Pick<Recipe, 'source_url' | 'source_type' | 'extractor_display_name'> & { extracted: Pick<Recipe['extracted'], 'sharedCopy'> },
+  recipe: Pick<Recipe, 'source_url' | 'source_type' | 'extractor_display_name' | 'is_owner'> & { extracted: Pick<Recipe['extracted'], 'sharedCopy'> },
   sourceLabel: string,
 ): string {
   const copy = recipe.extracted.sharedCopy;
-  if (!copy) return [sourceLabel, recipe.extractor_display_name].filter(Boolean).join(' · ');
+  if (!copy) return [sourceLabel, !recipe.is_owner && recipe.extractor_display_name].filter(Boolean).join(' · ');
   const original = getSourceCredit(recipe.source_url, recipe.source_type);
   const sharedBy = copy.sharedBy?.trim();
   return [original?.handle ? original.label : sourceLabel, sharedBy && `Shared by ${sharedBy}`].filter(Boolean).join(' · ');

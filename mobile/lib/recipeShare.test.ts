@@ -174,6 +174,10 @@ describe('credit line under the title', () => {
   it('keeps the usual source and importer for ordinary recipes', () => {
     expect(recipeCreditLine({ ...base, extracted: {} }, 'Instagram')).toBe('Instagram · Leon');
   });
+  it('never credits you to yourself on your own recipe', () => {
+    expect(recipeCreditLine({ ...base, extracted: {}, is_owner: true }, 'Instagram')).toBe('Instagram');
+    expect(recipeCreditLine({ ...base, extracted: {}, is_owner: true }, '')).toBe('');
+  });
   it('credits the original creator and the sharer on a saved copy, never the viewer', () => {
     const copy = { ...base, extractor_display_name: null, extracted: { sharedCopy: { sharedBy: 'Lani' } } };
     expect(recipeCreditLine(copy, 'Instagram')).toBe('Instagram post by @lanicooks · Shared by Lani');

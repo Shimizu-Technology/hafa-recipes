@@ -582,11 +582,11 @@ function ManualRecipeForm() {
     <>
       <Stack.Screen
         options={{
-          headerTitle: initialData ? 'Edit Recipe' : 'Add Recipe',
+          headerTitle: initialData ? 'Edit Recipe' : 'Write your own',
           headerLeft: () => <TouchableOpacity onPress={() => router.back()}
             accessibilityRole="button" accessibilityLabel={initialData ? 'Cancel editing recipe' : 'Cancel adding recipe'}
             style={{ minHeight: 44, minWidth: 44, justifyContent: 'center', paddingHorizontal: 10 }}>
-            <Text style={{ color: colors.actionText }}>Cancel</Text>
+            <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ color: colors.actionText }}>Cancel</Text>
           </TouchableOpacity>,
 
         }}
@@ -1043,9 +1043,10 @@ const styles = StyleSheet.create({
     marginBottom: spacing.xs,
   },
   ingredientBadge: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    minWidth: 28,
+    minHeight: 28,
+    paddingHorizontal: 6,
+    borderRadius: radius.full,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -1092,9 +1093,10 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   stepNumber: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    minWidth: 28,
+    minHeight: 28,
+    paddingHorizontal: 6,
+    borderRadius: radius.full,
     justifyContent: 'center',
     alignItems: 'center',
     marginTop: spacing.sm,
