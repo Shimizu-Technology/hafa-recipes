@@ -278,7 +278,8 @@ function CookModeScreenContent({ generation }: { generation: string }) {
     if (!height || !content) return;
     // The empty space a step ends with isn't more to read: the scroll's own, the last block's margin, and a timer's line with no words on it.
     const lastTimer = stepTimers[detectedTimes.length === 1 ? 0 : detectedTimes.length];
-    const emptyLine = !largeText && forThisStep.length === 0 && !oneSide && !lastTimer?.remaining ? 20 : 0;
+    // Bigger text drops that line under Add timer (CookStepTimers).
+    const emptyLine = (detectedTimes.length === 1 || fontScale * appTextScale < 1.15) && forThisStep.length === 0 && !oneSide && !lastTimer?.remaining ? 20 : 0;
     setLongStep(content - height - y > (largeText ? 4 : 16) + spacing.md + emptyLine + 8 ? stepSpace : null);
   };
   const stepIngredients = useMemo(() => ingredientsByStep(steps, () => true), [steps]);
