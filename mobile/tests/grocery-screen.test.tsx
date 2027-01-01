@@ -179,6 +179,7 @@ vi.mock('@/components/Themed', async () => ({
     warning: '#b70',
   }),
 }));
+vi.mock('@/components/useColorScheme', () => ({ useColorScheme: () => 'light' }));
 vi.mock('@/components/SignInBanner', () => ({ SignInBanner: host('SignInBanner') }));
 vi.mock('@/components/EditGroceryItemModal', () => ({ default: host('EditGroceryItemModal') }));
 vi.mock('@/components/GroceryListSettingsModal', () => ({ default: host('GroceryListSettingsModal') }));

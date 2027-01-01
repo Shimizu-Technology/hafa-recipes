@@ -42,6 +42,7 @@ import { useSteadyGroceries } from '@/hooks/useSteadyGroceries';
 import { JUST_ADDED_SECTION_KEY, type SteadyGroceryItem } from '@/lib/steadyGroceries';
 
 import { View, Text, Button, LIST_HEADER_TEXT_SCALE, PINNED_TEXT_SCALE, useColors } from '@/components/Themed';
+import { useColorScheme } from '@/components/useColorScheme';
 import { SignInBanner } from '@/components/SignInBanner';
 import EditGroceryItemModal from '@/components/EditGroceryItemModal';
 import GroceryListSettingsModal from '@/components/GroceryListSettingsModal';
@@ -211,7 +212,7 @@ function GroceryScreenContent() {
   // so none squeezes another.
   const textScale = fontScale * useContext(TextScaleContext), stackToolbar = textScale >= 1.35 || width < 170 + 140 * textScale;
   const shareWord = stackToolbar || width >= 178 + 191 * textScale;
-  const colors = useColors();
+  const colors = useColors(), scheme = useColorScheme();
   const insets = useSafeAreaInsets();
   const endPadding = useTabScrollEndPadding(spacing.xl);
   const listRef = useRef<SectionList<GroceryItem, any>>(null);
@@ -871,9 +872,12 @@ function GroceryScreenContent() {
     return itemText;
   };
 
+  // iOS lays its own cool gray over the field's color, so in the dark it starts from the page's darker one to end up warm.
+  const searchBarColors = { barTintColor: scheme === 'dark' ? colors.background : colors.surface2, textColor: colors.text, hintTextColor: colors.textSecondary, headerIconColor: colors.textSecondary, tintColor: colors.actionText };
+
   return (
     <>
-      <Stack.Screen options={{ title: 'Grocery', headerLargeTitleStyle: { fontFamily: fontFamily.display, fontSize: 34, color: colors.text }, headerTitleStyle: { fontFamily: fontFamily.semibold, color: colors.text }, headerSearchBarOptions: { placement: 'stacked', placeholder: 'Search grocery list', barTintColor: colors.surface2, textColor: colors.text, hintTextColor: colors.textSecondary, headerIconColor: colors.textSecondary, tintColor: colors.actionText, onChangeText: event => setSearchQuery(event.nativeEvent.text), onCancelButtonPress: () => setSearchQuery('') }, ...headerRightOptions(() => <>{isAuthenticated && <HeaderAskButton onPress={openAskHafa} />}{isAuthenticated && <HeaderIconButton icon="ellipsis-horizontal" accessibilityLabel="More grocery list actions" onPress={handleShowOverflowMenu} />}<AccountHeaderButton /></>) }} />
+      <Stack.Screen options={{ title: 'Grocery', headerLargeTitleStyle: { fontFamily: fontFamily.display, fontSize: 34, color: colors.text }, headerTitleStyle: { fontFamily: fontFamily.semibold, color: colors.text }, headerSearchBarOptions: { placement: 'stacked', placeholder: 'Search grocery list', ...searchBarColors, onChangeText: event => setSearchQuery(event.nativeEvent.text), onCancelButtonPress: () => setSearchQuery('') }, ...headerRightOptions(() => <>{isAuthenticated && <HeaderAskButton onPress={openAskHafa} />}{isAuthenticated && <HeaderIconButton icon="ellipsis-horizontal" accessibilityLabel="More grocery list actions" onPress={handleShowOverflowMenu} />}<AccountHeaderButton /></>) }} />
       <SectionList
         ref={listRef}
         {...tabScroll}
