@@ -100,7 +100,7 @@ export function PhotoViewer({ photos, start, onClose, actions, notice }: { photo
         gap: 10, backgroundColor: "rgba(0,0,0,0.45)" }}>
         <View style={{ gap: 2 }}>
           <Text numberOfLines={2} maxFontSizeMultiplier={1.4} style={{ ...typeScale.headline, color: "#fff" }}>{current.caption}</Text>
-          {!!current.detail && <Text numberOfLines={1} maxFontSizeMultiplier={1.4} style={{ ...typeScale.footnote, color: "rgba(255,255,255,0.75)" }}>{current.detail}</Text>}
+          {!!current.detail && <Text numberOfLines={2} maxFontSizeMultiplier={1.4} style={{ ...typeScale.footnote, color: "rgba(255,255,255,0.75)" }}>{current.detail}</Text>}
         </View>
         {!!notice?.text && noticeOn === current.key && <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={1.4} style={{ ...typeScale.footnote, color: "#fff" }}>{notice.text}</Text>}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>

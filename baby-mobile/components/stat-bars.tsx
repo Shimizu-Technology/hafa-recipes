@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View, useColorScheme, useWindowDimensions } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { fonts, useColors } from "./ui";
+import { wordsLimit } from "../lib/text-limit";
 
 /** Three series that stay apart in dark mode and for colour-blind eyes: checked with the data-viz palette validator. */
 export const seriesColors = {
@@ -102,11 +103,11 @@ export function SplitBar({ values, colors, label }: { values: number[]; colors: 
 
 /** The colour beside a name, since text never wears the data colour. */
 export function Legend({ items, colors }: { items: string[]; colors: readonly string[] }) {
-  const c = useColors(), { fontScale } = useWindowDimensions();
+  const c = useColors(), { fontScale, width } = useWindowDimensions();
   return <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 14, rowGap: 4 }}>
     {items.map((item, index) => <View key={item} style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 }}>
       <View style={{ width: 10, height: 10, borderRadius: 3, backgroundColor: colors[index] }} />
-      <Text key={fontScale} maxFontSizeMultiplier={0} style={{ flexShrink: 1, fontFamily: fonts.regular, fontSize: 14, lineHeight: 19, color: c.text, fontVariant: ["tabular-nums"] }}>{item}</Text>
+      <Text key={fontScale} maxFontSizeMultiplier={wordsLimit(14, width)} style={{ flexShrink: 1, fontFamily: fonts.regular, fontSize: 14, lineHeight: 19, color: c.text, fontVariant: ["tabular-nums"] }}>{item}</Text>
     </View>)}
   </View>;
 }

@@ -24,6 +24,7 @@ import { kindName, messageFor, type Citation, type Proposal } from "@/lib/models
 import { babyLabel, canChangeBaby, isCaregiver } from "../lib/spaces";
 import { Button, Card, Copy, FilterChips, Grouped, Icon, Loading, Notice, PressTarget, Row, Screen, Section, fonts, radii, sectionHeadingLimit, useColors, useToast } from "@/components/ui";
 import { HeaderIconButton, HeaderPill, HelpButton, TabActions, headerActions } from "./tab-stack";
+import { wordsLimit } from "../lib/text-limit";
 /** Where an older conversation from History searches; new chats always search everything. */
 const scopeLine = { all: "All your entries", library: "Saved only", journal: "Journal only", care: "Care logs only" } as const;
 
@@ -79,11 +80,11 @@ export function CantAnswer({ error, retry }: { error: string; retry?: () => void
 export const foldedLines = 10;
 export const isLongQuestion = (text: string) => text.length > 4000;
 function Question({ text, failed = false }: { text: string; failed?: boolean }) {
-  const c = useColors(), { fontScale } = useWindowDimensions(), long = isLongQuestion(text), [open, setOpen] = useState(false);
+  const c = useColors(), { fontScale, width } = useWindowDimensions(), long = isLongQuestion(text), [open, setOpen] = useState(false);
   return <View accessible accessibilityLabel={`You asked: ${text}${failed ? ". Not answered, kept on this phone." : ""}`}
     style={{ alignSelf: "flex-end", maxWidth: "86%", backgroundColor: c.action, opacity: failed ? 0.85 : 1, borderRadius: radii.bubble,
       borderBottomRightRadius: 6, paddingVertical: 12, paddingHorizontal: 16, gap: 4 }}>
-    <Text key={fontScale} maxFontSizeMultiplier={0} numberOfLines={long && !open ? foldedLines : undefined}
+    <Text key={fontScale} maxFontSizeMultiplier={wordsLimit(17, width)} numberOfLines={long && !open ? foldedLines : undefined}
       style={{ color: c.onAction, fontFamily: fonts.regular, fontSize: 17, lineHeight: 21.99 /* as Copy: a long question kept its last line */ }}>{text}</Text>
     {/* VoiceOver reads the whole question from the bubble's label, so this is for the eye. */}
     {long && <PressTarget accessibilityRole="button" accessibilityLabel={open ? "Show less" : "Show all of your question"} onPress={() => setOpen(!open)}

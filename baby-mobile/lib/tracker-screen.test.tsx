@@ -315,7 +315,7 @@ describe("Stats", () => {
     mock.baby.units = "us";
     await mount();
     expect(copy()).toContain("No measurements yet.");
-    const add = renderer!.root.findByProps({ title: "Add measurement" });
+    const add = renderer!.root.findByProps({ title: "Add a measurement" });
     await act(async () => add.props.onPress());
     expect(mock.push).toHaveBeenCalledWith({ pathname: "/log/[tracker]", params: { tracker: "growth", child: "baby" } });
 

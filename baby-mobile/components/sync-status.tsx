@@ -3,6 +3,7 @@ import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { noticeTitle, waitingToSend, recoverySummary, heldUpgradeNotice } from "../lib/outbox";
 import { Copy, Icon, PressTarget, Row, space, useColors } from "./ui";
+import { wordsScale } from "../lib/text-limit";
 /** The one quiet line, at its height: what a reserved slot holds while there's nothing to say. */
 const lineHeight = 44;
 /**
@@ -18,10 +19,10 @@ const lineHeight = 44;
  * a failed change, a notice, unfinished drafts), kept where she'll see it; "line" is the quiet line on its own.
  */
 export function SyncStatus({ reserve = false, snug, only }: { reserve?: boolean; snug?: "gap" | { above?: number | "air"; below?: number }; only?: "alerts" | "line" }) {
-  const b = useBaby(), c = useColors(), { fontScale } = useWindowDimensions(), gap = snug === "gap", room = gap ? undefined : snug,
-    above = room?.above === "air" ? Math.max(0, (lineHeight - 19 * fontScale) / 2) : room?.above ?? 0,
+  const b = useBaby(), c = useColors(), { fontScale, width } = useWindowDimensions(), scale = wordsScale(14, fontScale, width), gap = snug === "gap", room = gap ? undefined : snug,
+    above = room?.above === "air" ? Math.max(0, (lineHeight - 19 * scale) / 2) : room?.above ?? 0,
     // In a gap, the page's own space above and below goes, and what's left is the words and their air.
-    slot = gap ? { height: Math.max(space.section, Math.ceil(19 * fontScale) + 8), justifyContent: "center", marginVertical: -space.section } as const
+    slot = gap ? { height: Math.max(space.section, Math.ceil(19 * scale) + 8), justifyContent: "center", marginVertical: -space.section } as const
       : { minHeight: lineHeight, justifyContent: "center", marginTop: -above, marginBottom: -(room?.below ?? 0) } as const;
   const alert = only === "line" ? null : syncAlert(b, c.muted);
   if (alert) return alert;

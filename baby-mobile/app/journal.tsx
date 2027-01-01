@@ -4,7 +4,7 @@ import { View, useWindowDimensions } from "react-native";
 import { useBaby } from "@/lib/context";
 import { messageFor } from "@/lib/models";
 import { useHistoryPage } from "../lib/use-history-page";
-import { Button, Copy, HeaderAction, FilterChips, Grouped, Empty, Loading, Notice, Row, Screen, useToast } from "@/components/ui";
+import { Button, Copy, FilterChips, Grouped, Empty, Loading, Notice, Row, Screen, useToast } from "@/components/ui";
 import { HeaderSearch } from "@/components/header-search";
 import { firstWords, writtenTitle } from "../lib/journal-title";
 import { hasItsBox, withoutGoneVisit } from "../lib/visits";
@@ -16,7 +16,7 @@ import { RecordRow } from "@/components/record-row";
 import { ChildFilter, everyBaby } from "@/components/child-filter";
 import { SyncStatus } from "@/components/sync-status";
 import { LinkQuestions } from "@/components/visit-sections";
-import { CareActions, HeaderIconButton, headerActions } from "@/components/tab-stack";
+import { CareActions, HeaderIconButton, HeaderPill, headerActions } from "@/components/tab-stack";
 import { careFilters } from "../lib/use-open-journal";
 import { keepSearch, pruneSearches, searchScope, typedSearch } from "../lib/journal-search";
 /** Journal is her writing only (D5). Care logs are their own page, in Tracker. */
@@ -72,7 +72,7 @@ function AvailableJournal({ scoped }: { scoped?: string | null }) {
   const large = useWindowDimensions().fontScale >= 1.5,
     openWrite = () => router.push({ pathname: "/edit", params: { ...writing() } }),
     // A pushed screen has no tab bar, so Add isn't there to write from; fold to a circle at large text beside Help.
-    write = large ? <HeaderIconButton icon="create-outline" label="Write" onPress={openWrite} /> : <HeaderAction title="Write" onPress={openWrite} />;
+    write = large ? <HeaderIconButton icon="create-outline" label="Write" onPress={openWrite} /> : <HeaderPill title="Write" onPress={openWrite} />;
   return (
     <Screen
       title="Journal"
@@ -80,7 +80,7 @@ function AvailableJournal({ scoped }: { scoped?: string | null }) {
       back
     >
       <Stack.Screen options={headerActions(<CareActions action={write} />)} />
-      <HeaderSearch value={q} onChange={setQ} placeholder="Search notes and questions" />
+      <HeaderSearch value={q} onChange={setQ} placeholder={large ? "Search Journal" : "Search notes and questions"} />
       <SyncStatus reserve snug="gap" />
       <ChildFilter scroll chosen={shown} onChoose={scoped !== undefined ? (id) => router.setParams({ child: id || everyBaby }) : undefined} />
       <FilterChips

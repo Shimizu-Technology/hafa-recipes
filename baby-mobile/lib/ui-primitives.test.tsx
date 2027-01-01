@@ -1,4 +1,5 @@
 import React from "react";
+import { wordsLimit } from "./text-limit";
 import { OverPage } from "../components/over-page";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,7 +24,7 @@ vi.mock("react-native", () => ({
   // The responder's own handlers stand in for its touch props, so a test can drive a swipe.
   PanResponder: { create: (config: any) => ({ panHandlers: { panConfig: config } }) },
   Platform: { get OS() { return mock.platform; } }, Keyboard: { dismiss: vi.fn(), isVisible: () => mock.keyboard },
-  useColorScheme: () => mock.scheme, useWindowDimensions: () => ({ fontScale: mock.fontScale }),
+  useColorScheme: () => mock.scheme, useWindowDimensions: () => ({ fontScale: mock.fontScale, width: 375 }),
   AccessibilityInfo: { isReduceMotionEnabled: async () => mock.reduced, isScreenReaderEnabled: async () => false,
     addEventListener: (_: string, callback: (value: boolean) => void) => { mock.listener = callback; return { remove() {} }; } },
   AppState: { currentState: "active", addEventListener: (_: string, callback: (state: string) => void) => { mock.appState.push(callback); return { remove() { mock.appState = mock.appState.filter((one) => one !== callback); } }; } },
@@ -84,7 +85,7 @@ it("uses short native press feedback and honours a live Reduce Motion change", a
   await act(async () => control.props.onPressIn({}));
   expect(mock.timings.map(t => t.toValue)).toEqual([1, 0.88]);
 });
-it("remeasures visible text after a live scale change without clipping line heights or capping content", async () => {
+it("remeasures visible text after a live scale change without clipping line heights, and stops a page's title before its words break", async () => {
   await mount(<Copy kind="title">A longer entry heading</Copy>);
   const original = renderer!.root.findByType("Text" as React.ElementType);
   expect(original.props.style).toMatchObject({ lineHeight: 37.99, fontFamily: "Newsreader_500Medium" });
@@ -93,19 +94,19 @@ it("remeasures visible text after a live scale change without clipping line heig
   const large = renderer!.root.findByType("Text" as React.ElementType);
   expect(large).not.toBe(original);
   expect(large.props.style.lineHeight).toBe(37.99);
-  expect(large.props.maxFontSizeMultiplier).toBe(0);
+  expect(large.props.maxFontSizeMultiplier).toBe(1.6);
 });
 it("keeps a long word whole in a row's title at the largest text size, rather than clipping it", async () => {
   mock.fontScale = 3.1;
   await mount(<Row title="Contraction timer" detail="Start, stop, and the last hour" icon="pulse-outline" onPress={() => {}} />);
   const texts = renderer!.root.findAll((n) => String(n.type) === "Text");
-  expect(texts.find((n) => [n.props.children].flat().includes("Contraction timer"))!.props.maxFontSizeMultiplier).toBe(2.6);
-  // What's under it can still wrap, so it grows as far as she's set it.
-  expect(texts.find((n) => [n.props.children].flat().includes("Start, stop, and the last hour"))!.props.maxFontSizeMultiplier).toBe(0);
+  expect(texts.find((n) => [n.props.children].flat().includes("Contraction timer"))!.props.maxFontSizeMultiplier).toBe(wordsLimit(17, 375));
+  // What's under it is smaller, so it can grow more.
+  expect(texts.find((n) => [n.props.children].flat().includes("Start, stop, and the last hour"))!.props.maxFontSizeMultiplier).toBe(wordsLimit(14, 375));
   await act(async () => renderer!.unmount());
   mock.fontScale = 1.4;
   await mount(<Row title="Contraction timer" icon="pulse-outline" onPress={() => {}} />);
-  expect(renderer!.root.findAll((n) => String(n.type) === "Text").find((n) => [n.props.children].flat().includes("Contraction timer"))!.props.maxFontSizeMultiplier).toBe(0);
+  expect(renderer!.root.findAll((n) => String(n.type) === "Text").find((n) => [n.props.children].flat().includes("Contraction timer"))!.props.maxFontSizeMultiplier).toBe(wordsLimit(17, 375));
   mock.fontScale = 1;
 });
 it("gives a row's words the full width at the largest text, so 'calendar' isn't cut mid-word", async () => {
@@ -157,13 +158,13 @@ it.each([1, 1.6, 3.1])("puts a row's photo level with its leading tile at text s
   if (scale < 2) expect(renderer!.root.findAll((n) => n.props.style?.width === 44 && n.findAll((m) => m === chevron[0]).length > 0).length).toBeGreaterThan(0);
   mock.fontScale = 1;
 });
-it("stops a Section heading growing past where a long word would split, and leaves other headings alone", async () => {
+it("stops a heading growing past where a long word would split, in a Section or on its own", async () => {
   mock.fontScale = 3.1;
   await mount(<Section title="Social/Emotional Milestones"><Copy kind="heading">An entry's own title</Copy></Section>);
   const [section, own] = renderer!.root.findAllByType("Text" as React.ElementType);
   expect(section.props.maxFontSizeMultiplier).toBe(sectionHeadingLimit);
   expect(section.props.style.fontSize * sectionHeadingLimit).toBeLessThanOrEqual(53);
-  expect(own.props.maxFontSizeMultiplier).toBe(0);
+  expect(own.props.maxFontSizeMultiplier).toBe(sectionHeadingLimit);
 });
 it("puts a panel's Save on the bar above the keyboard, for every field in it, and only there", async () => {
   const save = vi.fn(), { Keyboard } = await import("react-native");
@@ -229,7 +230,7 @@ it("keeps full row labels and wrapping choices reachable at large text", async (
   await mount(<><Row title="A long entry for this child's care" detail="A full description" onPress={() => {}} />
     <Chips value="a" label="Kind" options={[{ label: "Doctor questions", value: "a" }]} onChange={() => {}} /></>);
   const text = renderer!.root.findAllByType("Text" as React.ElementType);
-  expect(text.every(t => t.props.maxFontSizeMultiplier === 0)).toBe(true);
+  expect(text.every(t => t.props.maxFontSizeMultiplier > 2)).toBe(true);
   expect(text.every(t => !t.props.numberOfLines)).toBe(true);
   const choice = renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).find(c => c.props.accessibilityRole === "radio")!;
   expect(choice.props.accessibilityState).toEqual({ selected: true, checked: true });
@@ -342,11 +343,23 @@ it.each([false, true])("keeps long choices wrapping or horizontally intrinsic (s
   }
   const texts = renderer!.root.findAllByType("Text" as React.ElementType);
   expect(texts.map(t => t.props.children)).toEqual(labels);
-  expect(texts.every(t => !t.props.numberOfLines && t.props.maxFontSizeMultiplier === 0)).toBe(true);
+  expect(texts.every(t => !t.props.numberOfLines && t.props.maxFontSizeMultiplier === wordsLimit(15, 375, 36))).toBe(true);
   const scrollers = renderer!.root.findAllByType("ScrollView" as React.ElementType);
   expect(renderer!.root.findByType("View" as React.ElementType).props.style.flexWrap).toBe(scroll ? "nowrap" : "wrap");
   expect(scrollers).toHaveLength(scroll ? 1 : 0);
   if (scroll) expect(scrollers[0].props.horizontal).toBe(true);
+});
+it("takes a page's own button out of the bar when it has none any more, and leaves the bar alone on a page that never had one", async () => {
+  const options = () => renderer!.root.findAll((n) => n.props.options?.headerShown === true)[0].props.options,
+    shown = () => options().unstable_headerRightItems?.();
+  const page = (action?: React.ReactNode) => <NativeHeaderContext.Provider value><Screen title="Lists" back action={action}><Copy>Words</Copy></Screen></NativeHeaderContext.Provider>;
+  await mount(page());
+  expect(options()).not.toHaveProperty("unstable_headerRightItems");
+  await act(async () => renderer!.update(page(<Copy>Create</Copy>)));
+  expect(shown()).toMatchObject([{ type: "custom", hidesSharedBackground: true }]);
+  // Options are merged into the ones before, so leaving it out would keep the old button.
+  await act(async () => renderer!.update(page(undefined)));
+  expect(shown()).toEqual([]);
 });
 it("opens a sideways chip row with the chosen chip in view, and glides only to one chosen later", async () => {
   const scrollTo = vi.fn(), layout = (x: number, width: number) => ({ nativeEvent: { layout: { x, y: 0, width, height: 44 } } });
@@ -812,7 +825,7 @@ it.each([1, 3.1])("keeps the feed number on one line at scale %s while preservin
   expect(number.props.numberOfLines).toBe(1);
   expect(number.props.style.fontSize).toBe(44);
   const detail = texts.find(t => String(t.props.children).startsWith("Left\u00a0· 15\u00A0min\u00a0· "))!;
-  expect(detail.props.maxFontSizeMultiplier).toBe(0);
+  expect(detail.props.maxFontSizeMultiplier).toBe(wordsLimit(14, 375));
   await act(async () => renderer!.root.findByType("AnimatedPressable" as React.ElementType).props.onPress());
   expect(mock.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: "feed" } });
 });
@@ -892,7 +905,7 @@ it("centres a checkbox on its label's first line at the largest text (QA build 7
   await mount(<Choice label="Auntie QA" selected onPress={() => {}} />);
   const box = () => renderer!.root.findAll(n => String(n.type) === "View" && n.findAll(x => String(x.type) === "Icon").length > 0).at(-1)!;
   // As tall as the name's first line at this size, with the box centred in it.
-  expect(box().props.style).toMatchObject({ height: 24 * 3.12, justifyContent: "center" });
+  expect(box().props.style).toMatchObject({ height: 24 * wordsLimit(17, 375), justifyContent: "center" });
   mock.fontScale = 1;
   await act(async () => renderer!.update(<Choice label="Auntie QA" selected onPress={() => {}} />));
   expect(box().props.style.height).toBe(24);
@@ -1123,18 +1136,18 @@ it("contains multiline button labels at every text scale without changing normal
     expect(style.height).toBeUndefined();
     const label = renderer!.root.findByType("Text" as React.ElementType);
     expect(label.props.numberOfLines).toBeUndefined();
-    expect(label.props.maxFontSizeMultiplier).toBe(0);
+    expect(label.props.maxFontSizeMultiplier).toBe(wordsLimit(17, 375, 40));
     expect(label.props.style).toMatchObject({ flexShrink: 1, color: scheme === "light" ? "#F8F3EE" : "#2D2420" });
     await act(async () => renderer!.unmount()); renderer = undefined;
   }
 });
-it("passes a caller's maxFontSizeMultiplier to the real Button label, where the default is no growth", async () => {
+it("passes a caller's maxFontSizeMultiplier to the real Button label, and otherwise lets it grow as far as the page's words", async () => {
   mock.scheme = "light"; mock.fontScale = 3.1;
   await mount(<Button title="Start" maxFontSizeMultiplier={1.5} onPress={() => {}} />);
   expect(renderer!.root.findByType("Text" as React.ElementType).props.maxFontSizeMultiplier).toBe(1.5);
   await act(async () => renderer!.unmount()); renderer = undefined;
   await mount(<Button title="Start" onPress={() => {}} />);
-  expect(renderer!.root.findByType("Text" as React.ElementType).props.maxFontSizeMultiplier).toBe(0);
+  expect(renderer!.root.findByType("Text" as React.ElementType).props.maxFontSizeMultiplier).toBe(wordsLimit(17, 375, 40));
 });
 it("wraps a long screen title in content while retaining the native navigation title", async () => {
   mock.fontScale = 3.1;
@@ -1142,7 +1155,7 @@ it("wraps a long screen title in content while retaining the native navigation t
   expect(mock.options.at(-1)).toMatchObject({ title: "About the health information", headerLargeTitle: false, headerShown: true });
   const heading = renderer!.root.findAllByType("Text" as React.ElementType).find(n => n.props.children === "About the health information")!;
   expect(heading.props.numberOfLines).toBeUndefined();
-  expect(heading.props.maxFontSizeMultiplier).toBe(0);
+  expect(heading.props.maxFontSizeMultiplier).toBe(1.6);
   expect(heading.props.accessibilityRole).toBe("header");
 });
 it("ignores a tap on a toast's Undo for 350 ms after it shows, so a double tap can't undo what it saved", async () => {

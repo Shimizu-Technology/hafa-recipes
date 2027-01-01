@@ -14,6 +14,7 @@ import { whoseLog } from "../lib/trackers";
 import { spitUpFeedDetail } from "../lib/spit-up";
 import { recordIcon } from "./record-row";
 import { entryLabel, holdsPhotos, photoWords } from "../lib/concerns";
+import { wordsLimit } from "../lib/text-limit";
 
 const letters = ["S", "M", "T", "W", "T", "F", "S"];
 /** Weeks either side of the one on screen, one swipe apart. */
@@ -78,7 +79,7 @@ export function TimelineRow({ record, rows, day, timeZone, personalSpace, pendin
   waiting?: readonly Pick<LocalFile, "mime_type">[];
   /** Puts the row in a long-press menu (`TrackerLogRow`), which then opens `href` on a tap. Without it, a tap opens the entry. */
   wrap?: (row: ReactElement<PressableProps>, href: Href, title: string) => ReactNode }) {
-  const c = useColors(), { fontScale } = useWindowDimensions(), when = datedOnly(record) ? "" : timeOf(record.occurred_at, timeZone), stacked = fontScale >= 1.5,
+  const c = useColors(), { fontScale, width } = useWindowDimensions(), when = datedOnly(record) ? "" : timeOf(record.occurred_at, timeZone), stacked = fontScale >= 1.5,
     summary = careSummary(record.kind, record.data, record.occurred_at, now, timeZone, units),
     named = entryLabel(record),
     title = summary || (record.data.label ?? (named || kindName[record.kind])),
@@ -93,15 +94,15 @@ export function TimelineRow({ record, rows, day, timeZone, personalSpace, pendin
   const row = <PressTarget accessibilityRole="button" accessibilityLabel={`${when ? `${when}, ` : ""}${title}${mark ? `. ${mark}` : ""}${detail ? `. ${detail}` : ""}`} accessibilityHint="Opens this entry to change it"
     onPress={wrap ? undefined : () => router.push(href)}
     style={{ flexDirection: stacked ? "column" : "row", alignItems: stacked ? "flex-start" : "center", gap: stacked ? 4 : 10, minHeight: 62, paddingVertical: 9, paddingLeft: 14, paddingRight: 12, backgroundColor: c.surface }}>
-    {!!when && <Text key={`w:${fontScale}`} maxFontSizeMultiplier={0} style={{ width: stacked ? undefined : Math.ceil(66 * Math.min(fontScale, 1.5)), ...typeScale.caption, fontSize: 13, lineHeight: 18, color: c.muted, fontVariant: ["tabular-nums"] }}>{when}</Text>}
+    {!!when && <Text key={`w:${fontScale}`} maxFontSizeMultiplier={wordsLimit(13, width, 56)} style={{ width: stacked ? undefined : Math.ceil(66 * Math.min(fontScale, 1.5)), ...typeScale.caption, fontSize: 13, lineHeight: 18, color: c.muted, fontVariant: ["tabular-nums"] }}>{when}</Text>}
     <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: stacked ? undefined : 1, minWidth: 0, alignSelf: stacked ? "stretch" : undefined }}>
       <View style={{ width: 36, height: 36, borderRadius: 13, alignItems: "center", justifyContent: "center", backgroundColor: c.tile }}>
         <Icon name={recordIcon(record)} size={19} color={c.accentText} />
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text key={`t:${fontScale}`} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, color: c.text, fontVariant: ["tabular-nums"] }}>{dots(title)}</Text>
-        {!!mark && <Text key={`m:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, fontFamily: fonts.semibold, fontSize: 13, lineHeight: 17, color: c.error }}>{mark}</Text>}
-        {!!detail && <Text key={`d:${fontScale}`} numberOfLines={2} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, fontSize: 13, lineHeight: 17, color: c.muted, fontVariant: ["tabular-nums"] }}>{dots(detail)}</Text>}
+        <Text key={`t:${fontScale}`} maxFontSizeMultiplier={wordsLimit(15, width, 56)} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, color: c.text, fontVariant: ["tabular-nums"] }}>{dots(title)}</Text>
+        {!!mark && <Text key={`m:${fontScale}`} maxFontSizeMultiplier={wordsLimit(13, width, 56)} style={{ ...typeScale.caption, fontFamily: fonts.semibold, fontSize: 13, lineHeight: 17, color: c.error }}>{mark}</Text>}
+        {!!detail && <Text key={`d:${fontScale}`} numberOfLines={2} maxFontSizeMultiplier={wordsLimit(13, width, 56)} style={{ ...typeScale.caption, fontSize: 13, lineHeight: 17, color: c.muted, fontVariant: ["tabular-nums"] }}>{dots(detail)}</Text>}
       </View>
       {/* A diaper, concern, moment or milestone keeps this slot whether or not it has a photo, so adding one can't change how the row wraps. */}
       {holdsPhotos(record) && <View style={{ width: 16, alignItems: "center" }}>{!!photos && <Icon name="camera-outline" size={16} color={c.muted} />}</View>}
@@ -113,11 +114,11 @@ export function TimelineRow({ record, rows, day, timeZone, personalSpace, pendin
 
 /** Newest first, or flipped. */
 export function OrderToggle({ newest, onFlip }: { newest: boolean; onFlip: () => void }) {
-  const c = useColors(), { fontScale } = useWindowDimensions();
+  const c = useColors(), { fontScale, width } = useWindowDimensions();
   return <PressTarget accessibilityRole="button" accessibilityLabel={newest ? "Newest first" : "Oldest first"} accessibilityHint="Flips the order" onPress={onFlip}
     style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 4, borderRadius: radii.field }}>
     <Icon name="swap-vertical" size={15} color={c.muted} />
-    <Text key={fontScale} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 13, lineHeight: 18, color: c.muted }}>{newest ? "Newest first" : "Oldest first"}</Text>
+    <Text key={fontScale} maxFontSizeMultiplier={wordsLimit(13, width, 56)} style={{ fontFamily: fonts.semibold, fontSize: 13, lineHeight: 18, color: c.muted }}>{newest ? "Newest first" : "Oldest first"}</Text>
   </PressTarget>;
 }
 
