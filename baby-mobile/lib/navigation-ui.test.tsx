@@ -6,6 +6,8 @@ const mock = vi.hoisted(() => ({
   params: {} as Record<string, string>, stack: [] as any[], baby: null as any, views: [] as any[], picker: null as any, toasts: [] as any[], hidden: [] as string[], childFilter: null as any,
   /** Every search Journal's field and its history were drawn with, render by render. */
   searched: [] as string[], histories: [] as string[],
+  /** What Saved's list has loaded, and whether there's more. */
+  history: {} as any,
 }));
 vi.mock("@/lib/weekly-content", () => import("./weekly-content"));
 vi.mock("@/lib/waiting-shares", () => ({ confirmSignOut: (signOut: () => void) => signOut(), waitingShareCount: async () => 0, removedWarning: () => "" }));
@@ -95,7 +97,7 @@ vi.mock("../components/visit-sections", () => ({ RecordVisit: "RecordVisit" }));
 vi.mock("@/lib/source-title", () => import("./source-title"));
 vi.mock("@/lib/use-library-history", () => ({ useLibraryHistory: (view: { kind: string }, enabled = true) => (enabled && mock.views.push(view), {
   rows: mock.baby.records.filter((record: any) => record.kind === view.kind), loading: false, error: "", more: false,
-  refresh: () => {}, loadMore: async () => {},
+  refresh: () => {}, loadMore: async () => {}, ...(view.kind === "source" ? mock.history : {}),
 }) }));
 vi.mock("@/lib/categories", () => import("./categories"));
 vi.mock("@/components/category-picker", () => ({ CategoryPicker: (props: any) => (mock.picker = props, null) }));
@@ -146,7 +148,7 @@ async function press(label: string) {
 }
 beforeEach(() => {
   vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  mock.params = {}; mock.stack = []; mock.views = []; mock.picker = null; mock.toasts = []; mock.hidden = []; mock.searched = []; mock.histories = [];
+  mock.params = {}; mock.stack = []; mock.views = []; mock.picker = null; mock.toasts = []; mock.hidden = []; mock.searched = []; mock.histories = []; mock.history = {};
   mock.fontScale = 1; mock.width = 390; mock.ask = {}; mock.keyboard = {}; mock.removed = [];
   const records = [row("Journal observation", "journal"), row("Bottle observation", "feeding"), row("Doctor question", "question"), row("Saved source", "source")];
   mock.baby = {
@@ -1242,6 +1244,55 @@ it("hides suggestions on posts with a queued save, drops (new) for a same-name c
   expect(decide.mock.calls[0][0].map((item: { record_id: string }) => item.record_id)).toEqual(["Bag list", "Colostrum"]);
   await act(async () => { finish(); await new Promise(resolve => setTimeout(resolve, 0)); });
   expect(mock.toasts.at(-1)[0]).toBe("Filed 2 posts into 2 categories.");
+});
+describe("the rest of Saved, under its shelves", () => {
+  const post = (id: string, day: number) => ({ ...row(id, "source"), occurred_at: `2026-10-${String(day).padStart(2, "0")}T00:00:00Z` }),
+    folder = { ...row("Hospital bag", "source"), kind: "collection", data: { record_ids: ["a", "b", "c", "d", "older"] } };
+  const newest = [post("a", 20), post("b", 19), post("c", 18), post("d", 17)];
+  const posts = () => renderer!.root.findAllByType("RecordRow" as React.ElementType).map((n) => n.props.record.id);
+  const words = () => renderer!.root.findAllByType("Text" as React.ElementType).map((n) => [n.props.children].flat().join(""));
+  const offers = (title: string) => renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).some((n) => n.props.accessibilityLabel === title);
+  const hold = (records: any[]) => { mock.baby = { ...mock.baby, records, state: { ...mock.baby.state, records } }; };
+  /** The phone crashes on words outside a Text, which these mocks don't. */
+  const bareWords = () => renderer!.root.findAll((n) => typeof n.type === "string" && !["Text", "TextInput"].includes(n.type) && n.children.some((child) => typeof child === "string" && !!child.trim()));
+  it("shows each post once, and moves no shelf when older ones load", async () => {
+    hold([...newest, folder]);
+    mock.history = { rows: newest, more: true };
+    await mount(<Library />);
+    expect(bareWords()).toEqual([]);
+    expect(posts()).toEqual([]);
+    await press("Show more posts");
+    expect(words()).toContain("More posts");
+    expect(posts()).toEqual(["d"]);
+    expect(offers("Show more posts")).toBe(false);
+    // An older post that isn't filed anywhere would start a new shelf; it joins the list instead.
+    const loose = post("loose", 2), shelves = () => words().slice(0, words().indexOf("More posts")), before = shelves();
+    hold([...newest, folder, loose]);
+    mock.history = { rows: [...newest, loose], more: false };
+    await act(async () => renderer!.update(<Library />));
+    expect(shelves()).toEqual(before);
+    expect(posts()).toEqual(["d", "loose"]);
+    expect(bareWords()).toEqual([]);
+  });
+  it("loads them at once when everything here is already on a shelf, and starts over for another child", async () => {
+    hold([newest[0], folder]);
+    const loadMore = vi.fn(async () => {});
+    mock.history = { rows: [newest[0]], more: true, loadMore };
+    await mount(<Library />);
+    await press("Show more posts");
+    expect(loadMore).toHaveBeenCalledOnce();
+    expect(words()).not.toContain("More posts");
+    expect(offers("Load more posts")).toBe(true);
+    mock.baby = { ...mock.baby, state: { ...mock.baby.state, selectedChild: "sister" } };
+    await act(async () => renderer!.update(<Library />));
+    expect(offers("Load more posts")).toBe(false);
+  });
+  it.each([{ loading: true }, { error: "You’re offline." }])("offers nothing when there's nothing to show yet (%o)", async (state) => {
+    hold([newest[0], folder]);
+    mock.history = { rows: [newest[0]], more: true, ...state };
+    await mount(<Library />);
+    expect(offers("Show more posts")).toBe(false);
+  });
 });
 it("offers another category when the suggested one can't be updated, and says plainly when offline", async () => {
   const records = [tip("Pregnancy tea", { suggested_category: labor })];

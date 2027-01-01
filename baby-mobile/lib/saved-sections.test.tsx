@@ -32,10 +32,10 @@ describe("savedSections", () => {
     expect(sections[0].count).toBe(4);
     expect(unsorted.rows.map((r) => r.id)).toEqual(["e"]);
   });
-  it("says when a post is on no shelf, so all of them can be shown, and takes in older ones as they load", () => {
+  it("lists the posts on no shelf, and takes in older ones as they load", () => {
     const shelves = savedSections([...posts, bag], [bag, feed], null);
-    expect(beyondShelves(shelves, posts)).toBe(true); // "a" is the fourth in its category.
-    expect(beyondShelves(shelves, posts.filter((row) => row.id !== "a"))).toBe(false);
+    expect(beyondShelves(shelves, posts).map((row) => row.id)).toEqual(["a"]); // "a" is the fourth in its category.
+    expect(beyondShelves(shelves, posts.filter((row) => row.id !== "a"))).toEqual([]);
     // A category whose posts aren't on this phone gets its shelf once they arrive; this phone's own copy of one wins.
     const old = category("old", "First weeks", ["z"]), mine = post("b", 5, { title: "Changed here" });
     expect(savedSections(posts, [old], null).sections).toEqual([]);

@@ -29,10 +29,10 @@ export function withLoaded(records: readonly BabyRecord[], loaded: readonly Baby
   const held = new Set(records.map((row) => row.id));
   return [...records, ...loaded.filter((row) => !held.has(row.id))];
 }
-/** Whether a post is on no shelf, each of which shows only its newest few. */
+/** The posts on no shelf, each of which shows only its newest few. */
 export function beyondShelves({ sections, unsorted }: ReturnType<typeof savedSections>, rows: readonly BabyRecord[]) {
   const shown = new Set([...sections.flatMap((section) => section.rows), ...unsorted.rows].map((row) => row.id));
-  return rows.some((row) => !shown.has(row.id));
+  return rows.filter((row) => !shown.has(row.id));
 }
 
 /** "For week 37" while pregnant; after birth the age Today shows, "For week 3" then "For month 4". */

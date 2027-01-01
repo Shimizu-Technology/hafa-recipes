@@ -1,7 +1,7 @@
 import type { BabyRecord, Kind, RecordData } from "./models";
 import { kindName } from "./models";
 import { methodWords } from "./care-format";
-import { adultWeightUnit, asCm, asGrams, cmPerInch, metricWeightInputHint, metricWeightNumber, poundsFromGrams, splitPounds, storedCm, temperatureUnit, type DisplayUnits, type WeightUnit } from "./units";
+import { adultWeightUnit, asCm, asGrams, cmPerInch, metricWeightInputHint, metricWeightNumber, poundsFromGrams, splitPounds, storedCm, temperatureUnit, volumeUnit, type DisplayUnits, type WeightUnit } from "./units";
 import { newestFirst } from "./feed-reducer";
 import { trackerById, trackerFor, trackers } from "./trackers";
 
@@ -53,7 +53,7 @@ const text = (value: unknown) => (typeof value === "number" ? String(value) : ""
 /** What a saved entry holds, for its editor. */
 export function formFrom(id: string, data: RecordData, title = "", units?: DisplayUnits): LogForm {
   const d = data as Record<string, any>;
-  if (id === "pumping") return { ...blank, side: d.side ?? "both", amount: text(d.amount), amountUnit: d.unit === "ml" ? "ml" : "oz", minutes: text(d.duration_minutes) };
+  if (id === "pumping") return { ...blank, side: d.side ?? "both", amount: text(d.amount), amountUnit: d.unit === "ml" || d.unit === "oz" ? d.unit : units ? volumeUnit(units) : "oz", minutes: text(d.duration_minutes) };
   if (id === "medicine") return { ...blank, name: d.name ?? "", dose: d.dose ?? "" };
   if (id === "temperature") return { ...blank, value: text(d.value), unit: d.unit === "c" ? "c" : "f", method: d.method ?? "" };
   if (id === "custom") return { ...blank, label: d.label ?? "" };

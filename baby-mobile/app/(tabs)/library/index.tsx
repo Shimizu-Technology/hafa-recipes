@@ -30,8 +30,8 @@ import { acceptMessage, acceptSuggestions, createsCategory, decidable, decisionE
 export default function Library() {
   const b = useBaby();
   // At the largest text the pill becomes an icon, as on Ask, so the word Help, Select and the account fit beside the title on an SE.
-  const large = useWindowDimensions().fontScale >= 1.5;
-  const [q, setQ] = useState(""), [every, setEvery] = useState(false), [view, setView] = useState("all"), [collection, setCollection] = useState("");
+  const { fontScale } = useWindowDimensions(), large = fontScale >= 1.5;
+  const [q, setQ] = useState(""), [opened, setOpened] = useState<{ childId: string | null; ids: Set<string> } | null>(null), [view, setView] = useState("all"), [collection, setCollection] = useState("");
   const [selecting, setSelecting] = useState(false), [selected, setSelected] = useState<string[]>([]);
   const [organizing, setOrganizing] = useState(false), [error, setError] = useState("");
   const [lastChange, setLastChange] = useState<{ record: BabyRecord; added: string[] } | null>(null);
@@ -58,17 +58,19 @@ export default function Library() {
   const categories = useLibraryHistory({ kind: "collection", childId: null, query: "" }),
     knownCategories = [...categories.rows, ...b.records.filter((row) => row.kind === "collection")];
   const category = categories.rows.find((r) => r.id === collection);
-  // What this phone holds, and what Load more has brought since. This phone's own copy wins, as it may have a change still to send.
-  const held = useMemo(() => withLoaded(b.records, history.rows), [b.records, history.rows]),
+  // What this phone holds and the first page. Once More posts is open the shelves keep to the posts they had, so an older
+  // one that loads joins the list at the bottom and nothing above Load more moves (UI-07).
+  const before = opened?.childId === b.state.selectedChild ? opened.ids : null,
+    held = useMemo(() => withLoaded(b.records, history.rows).filter((row) => row.kind !== "source" || !before || before.has(row.id)), [b.records, history.rows, before]),
     grouped = useMemo(() => savedSections(held, categories.rows, b.state.selectedChild), [held, categories.rows, b.state.selectedChild]),
-    // Shelves show the newest few of each; every post is one tap away under them, older ones included.
-    byTopic = shelves && !!grouped.sections.length,
-    offersEvery = byTopic && !every && (history.more || beyondShelves(grouped, history.rows)),
+    // Shelves show the newest few of each; the rest are one tap away under them, older ones included.
+    byTopic = shelves && !!grouped.sections.length, rest = useMemo(() => beyondShelves(grouped, history.rows), [grouped, history.rows]),
+    offersRest = byTopic && !before && (!!rest.length || (history.more && !history.loading && !history.error)),
     pendingIds = new Set(b.state.outbox.flatMap((m) => m.type === "save" ? [m.record.id] : [])), pending = (id: string) => pendingIds.has(id);
   const drafts = Object.entries(b.state.drafts).filter(([, d]) => d.kind === "source" &&
     (d.title.trim() || d.body.trim() || d.data.url || d.files.length));
   function chooseView(value: string) {
-    setView(value); setEvery(false); setCollection(""); setSelected([]); setSelecting(false); setError(""); setChooseFor([]);
+    setView(value); setOpened(null); setCollection(""); setSelected([]); setSelecting(false); setError(""); setChooseFor([]);
   }
   function openCategory(id: string) {
     chooseView("categories"); setCollection(id);
@@ -190,16 +192,19 @@ export default function Library() {
       </View>}
       <SavedSelection.Provider value={selecting ? { selected, toggle } : null}>
       {history.loading && !rows.length ? <Loading label="Loading Saved…" /> : byTopic ? <>
-        // A section's See all and Sort do nothing while she selects, so a stray tap can't drop what she's ticked.
+        {/* A section's See all and Sort do nothing while she selects, so a stray tap can't drop what she's ticked. */}
         <SavedSections sections={grouped.sections} unsorted={grouped.unsorted} pending={pending} onOpenCategory={selecting ? () => undefined : openCategory}
           onSeeUnsorted={selecting ? () => undefined : () => chooseView("inbox")} extra={(record) => decidable(b.state, record) && <SuggestionLine record={record} busy={!!deciding || selecting}
             isNew={createsCategory(record.data.suggested_category!, knownCategories)}
             onAccept={() => void accept([record], record.id)} onDismiss={() => void dismiss(record)} />} />
-        {every && <View style={{ gap: 10 }}>
-          <Copy kind="heading">All posts</Copy>
-          <Grouped separatorInset={94}>{rows.map((record) => <RecordRow key={record.id} record={record} pending={pending(record.id)} />)}</Grouped>
+        {!!before && !!rest.length && <View style={{ gap: 10 }}>
+          <Copy kind="heading">More posts</Copy>
+          <Grouped separatorInset={fontScale >= 2 ? 16 : 94}>{rest.map((record) => <RecordRow key={record.id} record={record} pending={pending(record.id)} />)}</Grouped>
         </View>}
-        {offersEvery && <Button secondary title="Show all posts" onPress={() => setEvery(true)} />}
+        {offersRest && <Button secondary title="Show more posts" onPress={() => {
+          setOpened({ childId: b.state.selectedChild, ids: new Set(held.map((row) => row.id)) });
+          if (!rest.length) void history.loadMore();
+        }} />}
       </> : rows.length ? (
         <Grouped separatorInset={94}>
           {rows.map((record) => <View key={record.id}>
@@ -219,7 +224,7 @@ export default function Library() {
         action={<Button secondary title={view === "inbox" ? "See all Saved" : "Save a post"}
           onPress={() => view === "inbox" ? chooseView("all") : router.push({ pathname: "/edit", params: { kind: "source" } })} />} />}
       </SavedSelection.Provider>
-      {history.more && !history.error && (!byTopic || every) && <Button secondary title="Load more posts" busy={history.loading} onPress={() => void history.loadMore()} />}
+      {history.more && !history.error && (!byTopic || !!before) && <Button secondary title="Load more posts" busy={history.loading} onPress={() => void history.loadMore()} />}
       {selecting && <Copy kind="small" tone="muted">Select up to 100 posts. Your selection stays while you choose a category.</Copy>}
     </>}
     <ImportUpdates />

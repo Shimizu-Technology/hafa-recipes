@@ -101,6 +101,10 @@ describe("what she logs about herself", () => {
 });
 
 describe("what each log saves", () => {
+  it("starts the amount in her units when a pump was saved without one, and keeps the unit it was saved in", () => {
+    expect(formFrom("pumping", { side: "both", duration_minutes: 20 } as never, "", "metric")).toMatchObject({ amountUnit: "ml" });
+    expect(formFrom("pumping", { side: "both", amount: 4, unit: "oz" } as never, "", "metric")).toMatchObject({ amount: "4", amountUnit: "oz" });
+  });
   it("saves pumping in the API's shape", () => {
     expect(dataFrom("pumping", form("pumping", { side: "left", amount: "3.5", amountUnit: "oz" }))).toEqual({ side: "left", amount: 3.5, unit: "oz" });
     expect(() => dataFrom("pumping", form("pumping", { side: "left", amount: "20000", amountUnit: "ml" }))).toThrow();
