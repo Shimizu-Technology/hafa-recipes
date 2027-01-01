@@ -320,12 +320,17 @@ def test_a_typed_recipe_keeps_its_parts_and_the_flat_lists_older_apps_read():
     saved = save_manual({**flat, "components": [
         {"name": " Kelaguen ", "ingredients": [{"name": "chicken", "quantity": "2", "unit": "lb"}], "steps": ["Grill.", "Mix."]},
         {"name": "Titiyas", "ingredients": [{"name": "flour", "quantity": "3", "unit": "cups"}], "steps": ["Roll."], "notes": "Makes 8"},
+        {"name": "  ", "notes": "  ", "steps": [], "ingredients": [{"name": "salt", "estimatedCost": 0.1,
+            "siteSuggestion": {"quantity": "1", "unit": "tsp", "site": "cookingsite.example"}}]},
     ]}).extracted
     assert [(part["name"], [item["name"] for item in part["ingredients"]], part["steps"]) for part in saved["components"]] == [
-        ("Kelaguen", ["chicken"], ["Grill.", "Mix."]), ("Titiyas", ["flour"], ["Roll."]),
+        ("Kelaguen", ["chicken"], ["Grill.", "Mix."]), ("Titiyas", ["flour"], ["Roll."]), ("Main", ["salt"], []),
     ]
+    assert "notes" not in saved["components"][2]
+    assert set(saved["components"][2]["ingredients"][0]) == {"name", "quantity", "unit", "notes"}
     assert saved["components"][1]["notes"] == "Makes 8"
-    assert [(item["name"], item["quantity"], item["unit"]) for item in saved["ingredients"]] == [("chicken", "2", "lb"), ("flour", "3", "cups")]
+    assert [(item["name"], item["quantity"], item["unit"]) for item in saved["ingredients"]] == [
+        ("chicken", "2", "lb"), ("flour", "3", "cups"), ("salt", None, None)]
     assert saved["steps"] == ["Grill.", "Mix.", "Roll."]
 
 

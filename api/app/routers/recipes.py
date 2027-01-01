@@ -933,7 +933,7 @@ async def create_manual_recipe(
                 for ing in part.ingredients
             ],
             "steps": part.steps,
-            **({"notes": part.notes} if part.notes else {}),
+            **({"notes": part.notes.strip()} if part.notes and part.notes.strip() else {}),
         }
         for part in parts
     ]
