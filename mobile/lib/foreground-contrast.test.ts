@@ -11,7 +11,6 @@ import { expect, it } from 'vitest';
 // Theme-filled controls use onTint/onError, including their inactive styles.
 const allowed: Record<string, string[]> = {
   'app/_layout.tsx': ["<Text style={{ color: '#FFFFFF', fontSize: 17, textAlign: 'center' }}>"], // fixed #101411 recovery screen
-  'app/edit-recipe/[id].tsx': ['<Ionicons name="camera" size={24} color="#FFFFFF" />', "color: '#FFFFFF',"], // photo scrim
   'components/recipe-editor/RecipeFields.tsx': ['<Ionicons name="camera" size={20} color="#FFFFFF" />', "overlayText: { color: '#FFFFFF', fontSize: fontSize.sm, fontWeight: fontWeight.medium },"], // photo scrim
   'app/(tabs)/discover/index.tsx': ['<ActivityIndicator size="small" color="#FFFFFF" />', 'color="#FFFFFF"'], // photo save scrim
   'app/settings.tsx': [
