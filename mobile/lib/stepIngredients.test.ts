@@ -280,6 +280,14 @@ describe('what the steps say', () => {
     expect(shortList(['a', 'b', 'c', 'd', 'e', 'f', 'g'])).toBe('a, b, c, d, e and 2 more');
   });
 
+  it('never says a step leaves out what it may be naming by a shorter name', () => {
+    const unsaid = (names: string[], step: string) => unmentionedIngredients([{ step, ingredients: names.map((name) => item(name)) }], names.map((name) => item(name)));
+    expect(unsaid(['soy sauce', 'garlic', 'coarsely ground black pepper', 'vegetable oil', 'smoked paprika'],
+      'Whisk the soy sauce, garlic and pepper with a little oil.')).toEqual(['smoked paprika']);
+    expect(unsaid(['garlic', 'coarsely ground black pepper'], 'Whisk the garlic, pepper and chiles.')).toEqual([]);
+    expect(unsaid(['soy sauce', 'fish sauce'], 'Stir in the soy sauce.')).toEqual(['fish sauce']);
+  });
+
   it('knows a step that states an amount from one with only a time or a temperature', () => {
     for (const step of ['Add 2 cups of rice.', 'Beat two eggs.', 'Stir in ½ cup sugar.']) expect(statesAmount(step)).toBe(true);
     for (const step of ['Rest on the rack for 15 minutes.', 'Grill at 300°F.', 'Simmer 10 to 12 minutes.', 'Add the rice.', 'Use a 9-inch pan.']) expect(statesAmount(step)).toBe(false);

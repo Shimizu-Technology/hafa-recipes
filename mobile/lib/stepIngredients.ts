@@ -348,10 +348,17 @@ export function unmentionedIngredients(steps: StepSource[], ingredients: Ingredi
   const tokens = steps.map(({ step }) => tokenize(step));
   const said = new Set(tokens.flat().map(({ word }) => word));
   if (said.has('ingredient') || said.has('everything')) return [];
-  const names = ingredients.filter((ingredient) => {
-    const { core } = describe(ingredient);
-    const own = core.filter((word) => !GENERAL.has(word) && word !== 'and' && word !== 'or');
-    return core.length > 0 && !(own.length ? own : core).some((word) => said.has(word));
+  const ownWords = (core: string[]) => core.filter((word) => !GENERAL.has(word) && word !== 'and' && word !== 'or');
+  const listed = ingredients.map((ingredient) => describe(ingredient).core);
+  const names = ingredients.filter((_, index) => {
+    const core = listed[index];
+    const own = ownWords(core);
+    if (core.length === 0 || (own.length ? own : core).some((word) => said.has(word))) return false;
+    // "Garlic, pepper and chiles" may well be the black pepper, so saying the steps leave it out would be wrong.
+    // "Soy sauce" says nothing about the fish sauce.
+    const others = new Set(listed.flatMap((other, i) => i === index ? [] : ownWords(other)));
+    return !tokens.some((step) => step.some((token, i) => core.includes(token.word) && GENERAL.has(token.word)
+      && !(i > 0 && !token.breakBefore && others.has(step[i - 1].word))));
   }).map(({ name }) => name.replace(/\([^)]*\)/g, ' ').split(/[,;:–—]| - | to taste/i)[0].replace(/\s+/g, ' ').trim());
   return [...new Set(names)].filter(Boolean);
 }

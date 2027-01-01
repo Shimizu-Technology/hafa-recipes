@@ -7,6 +7,7 @@ import type { DerivedValueMetadata, Nutrition } from '@/types/recipe';
 import {
   nutritionAssumptions, nutritionBases, nutritionProvenance, nutritionStatusMessage,
   selectNutritionBasis, type NutritionBasisId,
+  nutrientNumber,
 } from '@/lib/nutritionPresentation';
 
 export function NutritionPanel({ nutrition, metadata, scaleFactor = 1, isLoading = false, error,
@@ -76,16 +77,16 @@ export function NutritionPanel({ nutrition, metadata, scaleFactor = 1, isLoading
       {!macrosAbove && <View style={styles.primaryGrid}>
         {basis.values.filter((item) => ['calories', 'protein', 'carbs', 'fat'].includes(item.key)).map((item) =>
           <View key={item.key} style={[styles.primaryCell, oneAcross && { flexBasis: '100%' }, { backgroundColor: colors.backgroundSecondary }]}
-            accessible accessibilityLabel={`${item.label}: ${item.value} ${item.unit}`}>
-            <Text style={[styles.value, textStyles.value, { color: colors.text }]}>{item.value} <Text style={textStyles.body}>{item.unit}</Text></Text>
+            accessible accessibilityLabel={`${item.label}: ${nutrientNumber(item.value)} ${item.unit}`}>
+            <Text style={[styles.value, textStyles.value, { color: colors.text }]}>{nutrientNumber(item.value)} <Text style={textStyles.body}>{item.unit}</Text></Text>
             <Text style={[textStyles.body, { color: colors.textSecondary }]}>{item.label}</Text>
           </View>)}
       </View>}
       {basis.values.filter((item) => ['fiber', 'sugar', 'sodium'].includes(item.key)).map((item) =>
         <View key={item.key} style={[styles.nutrientRow, { borderBottomColor: colors.border }]}
-          accessible accessibilityLabel={`${item.label}: ${item.value} ${item.unit}`}>
+          accessible accessibilityLabel={`${item.label}: ${nutrientNumber(item.value)} ${item.unit}`}>
           <Text style={[textStyles.body, { color: colors.textSecondary }]}>{item.label}</Text>
-          <Text style={[textStyles.body, { color: colors.text, fontFamily: fontFamily.semibold, fontWeight: '600' }]}>{item.value} {item.unit}</Text>
+          <Text style={[textStyles.body, { color: colors.text, fontFamily: fontFamily.semibold, fontWeight: '600' }]}>{nutrientNumber(item.value)} {item.unit}</Text>
         </View>)}
     </>}
     <Text style={[textStyles.body, { color: colors.textSecondary }]}>{provenance}</Text>

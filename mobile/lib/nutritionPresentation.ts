@@ -46,6 +46,16 @@ function equalValues(left: NutritionBasis['values'], right: NutritionBasis['valu
     item.key === right[index]?.key && item.value === right[index]?.value);
 }
 
+/** One serving is the same size however much of the recipe is made, so a scaled recipe says so. */
+function perServingDetail(servingsUsed: number | null | undefined, scaleFactor: number) {
+  if (!servingsUsed) return undefined;
+  const size = servingsUsed === 1 ? 'The recipe as written is 1 serving.' : `One of the ${servingsUsed} servings in the recipe as written.`;
+  return scaleFactor === 1 ? size : `${size} Scaling doesn’t change it.`;
+}
+
+/** 14,208 rather than 14208. */
+export const nutrientNumber = (value: number) => value.toLocaleString('en-US');
+
 export function nutritionBases(nutrition: Nutrition | null | undefined, scaleFactor = 1,
   recipeServings?: number | null): NutritionBasis[] {
   const display = nutritionDisplay(nutrition, scaleFactor);
@@ -59,7 +69,7 @@ export function nutritionBases(nutrition: Nutrition | null | undefined, scaleFac
   if (display.perServing.length > 0) {
     bases.push(nutrition?.servingBasis === 'source'
       ? { id: 'source_serving', label: 'Source serving', detail: nutrition.sourceServingSize || 'Portion stated by the source', values: display.perServing }
-      : { id: 'recipe_serving', label: 'Per serving', detail: nutrition?.servingsUsed ? `Based on ${nutrition.servingsUsed} recipe servings` : undefined, values: display.perServing });
+      : { id: 'recipe_serving', label: 'Per serving', detail: perServingDetail(nutrition?.servingsUsed, scaleFactor), values: display.perServing });
   }
   if (display.total.length > 0) bases.push({ id: 'whole_recipe', label: 'Whole recipe',
     detail: wholeDetails,
