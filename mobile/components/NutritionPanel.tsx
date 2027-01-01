@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import Ionicons from '@/components/Icon';
 import { Text, useColors } from '@/components/Themed';
 import { fontFamily, fontSize, radius, spacing } from '@/constants/Colors';
@@ -19,6 +19,7 @@ export function NutritionPanel({ nutrition, metadata, scaleFactor = 1, isLoading
   macrosAbove?: boolean;
 }) {
   const colors = useColors();
+  const oneAcross = useWindowDimensions().fontScale >= 2;
   const scaleFontSize = (size: number) => size; // Shared Text applies the app preference.
   const [localBasisId, setLocalBasisId] = useState<NutritionBasisId>();
   const [detailsExpanded, setDetailsExpanded] = useState(false);
@@ -74,7 +75,7 @@ export function NutritionPanel({ nutrition, metadata, scaleFactor = 1, isLoading
       {basis.detail && <Text style={[textStyles.body, { color: colors.textSecondary }]}>{basis.detail}</Text>}
       {!macrosAbove && <View style={styles.primaryGrid}>
         {basis.values.filter((item) => ['calories', 'protein', 'carbs', 'fat'].includes(item.key)).map((item) =>
-          <View key={item.key} style={[styles.primaryCell, { backgroundColor: colors.backgroundSecondary }]}
+          <View key={item.key} style={[styles.primaryCell, oneAcross && { flexBasis: '100%' }, { backgroundColor: colors.backgroundSecondary }]}
             accessible accessibilityLabel={`${item.label}: ${item.value} ${item.unit}`}>
             <Text style={[styles.value, textStyles.value, { color: colors.text }]}>{item.value} <Text style={textStyles.body}>{item.unit}</Text></Text>
             <Text style={[textStyles.body, { color: colors.textSecondary }]}>{item.label}</Text>

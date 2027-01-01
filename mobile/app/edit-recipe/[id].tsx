@@ -134,7 +134,9 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
   const router = useRouter();
   const { id, focus } = useLocalSearchParams<{ id: string; focus?: string }>();
   // Two boxes side by side, or a button beside its heading, don't fit once the words are this large.
-  const stack = useWindowDimensions().fontScale * useContext(TextScaleContext) >= 1.6;
+  const { fontScale, width } = useWindowDimensions();
+  const stack = fontScale * useContext(TextScaleContext) >= 1.6;
+  const pillWords = width - spacing.md * 2 - 200;
   const scrollRef = useRef<ScrollView>(null), goToEquipment = useRef(focus === 'equipment');
   const colors = useColors();
   const insets = useSafeAreaInsets();
@@ -1021,7 +1023,9 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
               <TextInput
                 style={[styles.input, { backgroundColor: colors.backgroundSecondary, color: colors.text, borderColor: colors.border }]}
                 value={title}
-                onChangeText={value => updateReviewedScalar('title', setTitle, value)}
+                onChangeText={value => updateReviewedScalar('title', setTitle, value.replace(/\s*\n\s*/g, ' '))}
+                multiline
+                submitBehavior="blurAndSubmit"
                 placeholder="Recipe name"
                 placeholderTextColor={colors.textMuted}
                 accessibilityLabel="Recipe title"
@@ -1162,7 +1166,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
                         accessibilityRole="button"
                         accessibilityLabel={`Recipe part: ${componentName(ingredient.componentId)}`}
                       >
-                        <Text style={[styles.componentPillText, { color: colors.textSecondary }]}>
+                        <Text fitWidth={pillWords} style={[styles.componentPillText, { color: colors.textSecondary }]}>
                           {componentName(ingredient.componentId)}
                         </Text>
                         <Ionicons name="chevron-down" size={14} color={colors.textMuted} />
@@ -1318,7 +1322,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
                         accessibilityRole="button"
                         accessibilityLabel={`Recipe part: ${componentName(step.componentId)}`}
                       >
-                        <Text style={[styles.componentPillText, { color: colors.textSecondary }]}>{componentName(step.componentId)}</Text>
+                        <Text fitWidth={pillWords} style={[styles.componentPillText, { color: colors.textSecondary }]}>{componentName(step.componentId)}</Text>
                         <Ionicons name="chevron-down" size={14} color={colors.textMuted} />
                       </TouchableOpacity>
                     </RNView>
