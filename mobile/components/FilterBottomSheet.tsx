@@ -281,7 +281,7 @@ export default function FilterBottomSheet({
             {/* Meal Type Filter */}
             {showMealTypeFilter && (
               <RNView style={styles.section}>
-                <Text style={[styles.sectionTitle, { color: colors.text }]}>Meal Type</Text>
+                <Text style={[styles.sectionTitle, { color: colors.text }]}>Meal type</Text>
                 <RNView style={styles.chipContainer}>
                   {MEAL_TYPE_FILTERS.map((filter) => (
                     <ScalePressable

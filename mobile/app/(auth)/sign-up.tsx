@@ -316,7 +316,7 @@ export default function SignUpScreen() {
             </RNView>
 
             <Button
-              title={isLoading ? 'Verifying...' : 'Verify Email'}
+              title={isLoading ? 'Verifying...' : 'Verify email'}
               onPress={handleVerifyEmail}
               disabled={isLoading || verificationCode.length < 6}
               loading={isLoading}
