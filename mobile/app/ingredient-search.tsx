@@ -60,7 +60,8 @@ function IngredientSearchScreenContent() {
   const router = useRouter();
   const [showChat, setShowChat] = useState(false), [hasOpenedChat, setHasOpenedChat] = useState(false);
   const colors = useColors();
-  const largeText = useWindowDimensions().fontScale >= 1.3;
+  const { fontScale, width } = useWindowDimensions();
+  const largeText = fontScale >= 1.3;
   const insets = useSafeAreaInsets();
   const pillRoom = useTimerPillRoom();
   const { isSignedIn } = useAuth();
@@ -278,7 +279,7 @@ function IngredientSearchScreenContent() {
       </RNView>}
       {!showEditor && <TouchableOpacity onPress={() => setShowEditor(true)} style={[styles.compactEditor, { borderColor: colors.cardBorder, backgroundColor: colors.card }]} accessibilityRole="button" accessibilityLabel="Add or change search ingredients">
         <Ionicons name="add-circle-outline" size={21} color={colors.actionText} />
-        <Text style={{ color: colors.text, flex: 1, fontWeight: fontWeight.semibold }}>{searchIngredients.length ? `${searchIngredients.length} extra ingredient${searchIngredients.length === 1 ? '' : 's'} added` : 'Add extra ingredients'}</Text>
+        <Text fitWidth={width - 130} style={{ color: colors.text, flex: 1, fontWeight: fontWeight.semibold }}>{searchIngredients.length ? `${searchIngredients.length} extra ingredient${searchIngredients.length === 1 ? '' : 's'} added` : 'Add extra ingredients'}</Text>
         <Ionicons name="chevron-down" size={18} color={colors.textMuted} />
       </TouchableOpacity>}
       {showEditor && <>
