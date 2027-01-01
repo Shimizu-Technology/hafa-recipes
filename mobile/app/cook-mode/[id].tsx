@@ -46,7 +46,7 @@ import { plannedLabel, servingsLabel, unscaledSteps } from '@/lib/servingsNote';
 import RecipeChatModal from '@/components/RecipeChatModal';
 import { CookIngredientsList } from '@/components/CookIngredientsList';
 import { RecipeIngredientGroup } from '@/components/RecipeIngredientGroup';
-import { ingredientsByStep, shortList, unmentionedIngredients } from '@/lib/stepIngredients';
+import { ingredientsByStep, shortList, statesAmount, unmentionedIngredients } from '@/lib/stepIngredients';
 import { getIngredientAmount } from '@/lib/recipeTrust';
 import { updatedOn } from '@/lib/shortDate';
 import { lightHaptic, mediumHaptic, successHaptic, heavyHaptic } from '@/utils/haptics';
@@ -699,7 +699,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
             {currentStep.step}
           </Text>
           {/* The list under the step is scaled and the sentence isn't, so both numbers are on screen together. */}
-          {isScaled && recipe.extracted.servings && <Text style={styles.stepServings}>{unscaledSteps(recipe.extracted.servings, 'this step', currentServings, isPlanned)}</Text>}
+          {isScaled && recipe.extracted.servings && statesAmount(currentStep.step) && <Text style={styles.stepServings}>{unscaledSteps(recipe.extracted.servings, 'this step', currentServings, isPlanned)}</Text>}
 
           <CookStepTimers times={detectedTimes} timers={stepTimers}
             note={detectedTimes.length !== 1 ? undefined : currentTimer && currentTimer.remaining > 0 ? [

@@ -334,6 +334,12 @@ export function ingredientsByStep(steps: StepSource[], hasAmount: (ingredient: I
   }));
 }
 
+/** Whether a step says an amount that scaling doesn't change: "add 2 cups", but not "rest 15 minutes" or "at 300°F". */
+export const statesAmount = (step: string) => tokenize(step).some(({ word }, i, all) => {
+  const after = all[i + 1];
+  return isNumber(word) && after !== undefined && !after.breakBefore && !isNumber(after.word) && !NOT_AN_AMOUNT.has(after.word);
+});
+
 /**
  * Names of the ingredients no step mentions at all, such as salt "to taste" that the steps forgot. A list beside the steps
  * that left them out would look complete and not be. Nothing when a step says to use everything.
