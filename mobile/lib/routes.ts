@@ -5,6 +5,14 @@ export const appRoutes = {
     params: { id: collectionId },
   }),
   discover: '/(tabs)/discover' as const,
+  discoverTag: (tag: string) => ({
+    pathname: '/(tabs)/discover' as const,
+    params: { tag: tag.trim() },
+  }),
+  recipesTag: (tag: string) => ({
+    pathname: '/(tabs)/recipes' as const,
+    params: { tag: tag.trim() },
+  }),
   grocery: '/(tabs)/grocery' as const,
   pantry: '/pantry' as const,
   ingredientSearch: '/ingredient-search' as const,

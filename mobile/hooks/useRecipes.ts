@@ -104,6 +104,8 @@ export const recipeKeys = {
   countRoot: () => [...recipeKeys.all, 'count'] as const,
   count: (sourceType?: string) => scopedRecipeKey([...recipeKeys.all, 'count', sourceType]),
   popularTags: (scope: 'user' | 'public') => scopedRecipeKey([...recipeKeys.all, 'popularTags', scope]),
+  availableMealTypes: (scope: 'public' | 'library', sourceType?: string) =>
+    scopedRecipeKey([...recipeKeys.all, 'availableMealTypes', scope, sourceType ?? 'all']),
   // Saved recipes
   saved: () => ['savedRecipes'] as const,
   savedInfinite: () => scopedRecipeKey([...recipeKeys.saved(), 'infinite']),
@@ -1573,6 +1575,60 @@ export function usePublicRecipeCount(sourceType?: string, enabled = true) {
     queryKey: recipeKeys.discoverCount(sourceType),
     queryFn: () => api.getPublicRecipeCount(sourceType),
     enabled,
+  });
+}
+
+export const SURPRISE_MEAL_TYPES = ['breakfast', 'lunch', 'dinner', 'snack', 'dessert'] as const;
+export type SurpriseMealType = (typeof SURPRISE_MEAL_TYPES)[number];
+
+/**
+ * Determine which Surprise meal kinds actually have recipes in the chosen pool,
+ * reusing already-loaded recipes when possible and probing only unconfirmed kinds.
+ */
+export function useAvailableMealTypes(
+  scope: 'public' | 'library',
+  sourceType: string | undefined,
+  loadedRecipes: readonly RecipeListItem[],
+  allLoaded: boolean,
+  enabled = true,
+) {
+  const knownFromLoaded = useMemo(() => {
+    if (scope !== 'public') return new Set<SurpriseMealType>();
+    const found = new Set<SurpriseMealType>();
+    for (const recipe of loadedRecipes) {
+      if (sourceType && recipe.source_type !== sourceType) continue;
+      for (const kind of recipe.meal_types ?? []) {
+        if ((SURPRISE_MEAL_TYPES as readonly string[]).includes(kind)) {
+          found.add(kind as SurpriseMealType);
+        }
+      }
+    }
+    return found;
+  }, [scope, sourceType, loadedRecipes]);
+
+  return useQuery<SurpriseMealType[]>({
+    queryKey: recipeKeys.availableMealTypes(scope, sourceType),
+    queryFn: async ({ signal }) => {
+      if (scope === 'public' && allLoaded) {
+        return SURPRISE_MEAL_TYPES.filter((kind) => knownFromLoaded.has(kind));
+      }
+      const missing = SURPRISE_MEAL_TYPES.filter((kind) => !knownFromLoaded.has(kind));
+      const confirmed = new Set<SurpriseMealType>(knownFromLoaded);
+      const checks = await Promise.all(
+        missing.map(async (kind) => {
+          const result = scope === 'library'
+            ? await api.searchRecipes('', 1, 0, sourceType, undefined, undefined, signal, 'all', kind)
+            : await api.searchPublicRecipes('', 1, 0, sourceType, undefined, undefined, undefined, kind, signal);
+          return { kind, hasAny: result.total > 0 || result.items.length > 0 };
+        }),
+      );
+      for (const check of checks) {
+        if (check.hasAny) confirmed.add(check.kind);
+      }
+      return SURPRISE_MEAL_TYPES.filter((kind) => confirmed.has(kind));
+    },
+    enabled,
+    staleTime: 60_000,
   });
 }
 
