@@ -121,7 +121,9 @@ describe('GrocerySectionHeader', () => {
       expect(find('TouchableOpacity')).toHaveLength(0);
       // The unseen "3 of 3 left" keeps the count's room, so ticking the first one can't wrap the title.
       expect(text()).toBe('Added by hand | 3 of 3 left | 3 left');
-      expect(find('Text')[1].props.style).toContainEqual({ opacity: 0 });
+      expect(find('Text')[1].props.style).toContainEqual({ opacity: 0, paddingHorizontal: 9 });
+      // Both counts use digits of one width, and the room is a little wider, so "2 of 3 left" isn't cut to "2 of 3 le…".
+      for (const count of find('Text').slice(1, 3)) expect(count.props.style[0]).toMatchObject({ fontVariant: ['tabular-nums'], paddingHorizontal: 8 });
       expect(find('Text')[1].props.accessibilityElementsHidden).toBe(true);
       expect(find('Pressable')[0].props.onLongPress).toBeUndefined();
     } finally { await act(async () => renderer.unmount()); }

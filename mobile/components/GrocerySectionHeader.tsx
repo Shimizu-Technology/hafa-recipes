@@ -117,9 +117,10 @@ const styles = StyleSheet.create({
   labelRow: { flex: 1, flexDirection: 'row', alignItems: 'center' },
   labelStacked: { flexDirection: 'column', alignItems: 'flex-start', gap: 4 },
   title: { flexShrink: 1, fontSize: 17, lineHeight: 22, fontWeight: '600' },
-  count: { fontSize: 13, lineHeight: 18, fontWeight: '600', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, overflow: 'hidden' },
+  // Digits of one width, so "2 of 3 left" fits the room "3 of 3 left" holds.
+  count: { fontSize: 13, lineHeight: 18, fontWeight: '600', fontVariant: ['tabular-nums'], paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, overflow: 'hidden' },
   countInline: { marginLeft: 'auto', paddingLeft: 8, flexShrink: 0 },
   countOver: { position: 'absolute', right: 0 },
-  held: { opacity: 0 },
+  held: { opacity: 0, paddingHorizontal: 9 },
   menu: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
 });

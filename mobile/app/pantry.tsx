@@ -187,7 +187,7 @@ function PantryScreenContent() {
         <Text style={{ color: colors.textSecondary }}>Type one item, or paste a list separated by commas or new lines.</Text>
         <RNView style={styles.addRow}>
           <TextInput style={[styles.quickInput, { color: colors.text, backgroundColor: colors.background, borderColor: colors.border }]} value={quickInput} onChangeText={setQuickInput} placeholder="e.g. rice, eggs, tomatoes" placeholderTextColor={colors.textMuted} multiline maxLength={2000} accessibilityLabel="Pantry items to add" />
-          <TouchableOpacity accessibilityRole="button" onPress={quickAdd} disabled={!quickInput.trim() || write.isPending} style={[styles.addButton, { backgroundColor: colors.tint, opacity: !quickInput.trim() ? 0.4 : 1 }]} accessibilityLabel="Add pantry items"><Ionicons name="add" color={colors.onTint} size={26} /></TouchableOpacity>
+          <TouchableOpacity accessibilityRole="button" onPress={quickAdd} disabled={!quickInput.trim() || write.isPending} style={[styles.addButton, { backgroundColor: quickInput.trim() ? colors.tint : colors.border }]} accessibilityLabel="Add pantry items"><Ionicons name="add" color={quickInput.trim() ? colors.onTint : colors.textMuted} size={26} /></TouchableOpacity>
         </RNView>
         <TouchableOpacity accessibilityRole="button" onPress={() => openEditor()} style={styles.textButton}><Text style={{ color: colors.actionText, fontWeight: fontWeight.semibold }}>Add amount, place, or date instead</Text></TouchableOpacity>
       </RNView>
