@@ -124,7 +124,7 @@ export default function AllContributorsModal({
           >
           {/* Header */}
           <RNView style={styles.header}>
-            <Text style={[styles.title, { color: colors.text }]}>All Contributors</Text>
+            <Text style={[styles.title, { color: colors.text }]}>Top contributors</Text>
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close contributors" onPress={onClose} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
               <Ionicons name="close" size={24} color={colors.textMuted} />
             </TouchableOpacity>

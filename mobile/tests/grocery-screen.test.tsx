@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
     items: [] as GroceryItem[] | undefined,
     isLoading: false,
     isError: false,
+    errorUpdateCount: 0,
     isRefetchError: false,
     isRefetching: false,
     serverConfirmedAt: undefined as string | undefined,
@@ -256,6 +257,8 @@ vi.mock('@/hooks/useGrocery', () => ({
       isError: mocks.groceryState.isError,
       isRefetchError: mocks.groceryState.isRefetchError,
       isRefetching: mocks.groceryState.isRefetching,
+      isFetching: mocks.groceryState.isLoading || mocks.groceryState.isRefetching,
+      errorUpdateCount: mocks.groceryState.errorUpdateCount,
       serverConfirmedAt: mocks.groceryState.serverConfirmedAt,
       freshness: mocks.groceryState.freshness,
       refetch: mocks.refetch,
@@ -318,6 +321,7 @@ describe('GroceryScreen shopping views', () => {
     mocks.groceryState.items = [];
     mocks.groceryState.isLoading = false;
     mocks.groceryState.isError = false;
+    mocks.groceryState.errorUpdateCount = 0;
     mocks.groceryState.isRefetchError = false;
     mocks.groceryState.isRefetching = false;
     mocks.refetch.mockReset();
@@ -713,7 +717,8 @@ describe('GroceryScreen shopping views', () => {
       await act(async () => retry!.props.onPress());
       expect(mocks.refetch).toHaveBeenCalledOnce();
 
-      mocks.groceryState.isRefetching = true;
+      // React Query drops a first load's error while it's tried again.
+      Object.assign(mocks.groceryState, { isError: false, isLoading: true, errorUpdateCount: 1 });
       await act(async () => {
         renderer.render(React.createElement(GroceryScreen));
       });

@@ -16,9 +16,9 @@ describe('production App Store copy', () => {
   it('presents AI extraction as a finished feature instead of a beta', () => {
     expect(importScreenSource).not.toMatch(/\bbeta\b/i);
     expect(importHelpSource).not.toMatch(/\bbeta\b/i);
-    expect(importHelpSource).toContain('AI-assisted recipe extraction');
+    expect(importHelpSource).toContain('AI-assisted recipe import');
     expect(importHelpSource).toContain(
-      'Extracted and saved automatically. Any uncertain details will be highlighted.',
+      'Imported and saved automatically. Any uncertain details will be highlighted.',
     );
   });
 });

@@ -35,7 +35,7 @@ export function getImageImportFailurePresentation(
   result: OCRExtractionResult,
 ): ImageImportFailurePresentation {
   const fallback = result.error
-    || 'Could not extract a recipe from these images. Try clearer recipe pages.';
+    || 'Couldn’t read a recipe in these photos. Try clearer recipe pages.';
   switch (result.error_code) {
     case 'IMAGE_DISH_PHOTO':
       return {
@@ -63,7 +63,7 @@ export function getImageImportFailurePresentation(
       };
     default:
       return {
-        title: 'Extraction Failed',
+        title: 'Couldn’t import this recipe',
         message: fallback,
         offersManualEntry: false,
       };

@@ -137,11 +137,11 @@ function OCRReviewContent({ originalOwner }: { originalOwner: string | null }) {
         attemptedSave.current = saveFailed === 'true';
         setFailure(saveFailed === 'true' ? {
           kind: saveErrorKind ?? 'retry', savedRecipeId,
-          message: saveErrorMessage ?? 'Your extracted recipe is still here. Retry saving without importing it again.',
+          message: saveErrorMessage ?? 'Your imported recipe is still here. Retry saving without importing it again.',
         } : null);
       } catch {
         // User-facing alert is sufficient
-        Alert.alert('Error', 'Failed to load recipe data');
+        Alert.alert('Couldn’t load this recipe', 'Please try again.');
         router.back();
       }
     }
@@ -201,7 +201,7 @@ function OCRReviewContent({ originalOwner }: { originalOwner: string | null }) {
   const keepWithoutPages = () => {
     const recipeId = failure?.savedRecipeId;
     if (!recipeId) return;
-    Alert.alert('Continue without original pages?', 'The extracted recipe is already saved. This removes the local original pages for this scan.', [
+    Alert.alert('Continue without original pages?', 'The imported recipe is already saved. This removes the local original pages for this scan.', [
       { text: 'Keep pages here', style: 'cancel' },
       { text: 'Continue without pages', style: 'destructive', onPress: () => {
         void (async () => {
@@ -284,20 +284,20 @@ function OCRReviewContent({ originalOwner }: { originalOwner: string | null }) {
         <RNView style={[styles.successBanner, { backgroundColor: colors.warning + '18' }]}>
           <Ionicons name="alert-circle-outline" size={24} color={colors.warning} />
           <Text style={[styles.successText, { color: colors.text }]}>
-            {failure ? 'Recipe extracted. Save needs attention.' : 'Your recipe is ready to save'}
+            {failure?.kind === 'pages' ? 'Your recipe is saved. Its original pages aren’t.' : failure ? 'Recipe imported. It still needs saving.' : 'Your recipe is ready to save'}
           </Text>
         </RNView>
 
         <RNView style={[styles.reviewNotice, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}>
           <Ionicons name="eye-outline" size={20} color={colors.actionText} />
           <RNView style={styles.reviewNoticeText}>
-            <Text style={[styles.reviewNoticeTitle, { color: colors.text }]}>{failure?.kind === 'invalid' ? 'Edit recipe details' : failure ? 'Saving your recipe' : 'Ready when you are'}</Text>
+            <Text style={[styles.reviewNoticeTitle, { color: colors.text }]}>{failure?.kind === 'invalid' ? 'Edit recipe details' : failure?.kind === 'pages' ? 'Original pages' : failure ? 'Saving your recipe' : 'Ready when you are'}</Text>
             <Text style={[styles.reviewNoticeBody, { color: colors.textMuted }]}>
               {failure
                 ? failure.message
                 : isTextCapture
                 ? 'AI can misunderstand copied formatting or missing context. Håfa Recipes does not store the original pasted text with your saved recipe.'
-                : 'AI can misread amounts, temperatures, or step order. Source screenshots are uploaded for extraction but are not attached to the saved recipe.'}
+                : 'AI can misread amounts, temperatures, or step order. Your screenshots are uploaded to read the recipe but are not attached to the saved recipe.'}
             </Text>
           </RNView>
         </RNView>
@@ -428,7 +428,7 @@ function OCRReviewContent({ originalOwner }: { originalOwner: string | null }) {
           {/* Save Button */}
           {canRetry && <RNView style={styles.saveButtonContainer}>
             <Button
-              title={isSaving ? 'Saving...' : failure ? 'Retry Save' : isPublic ? 'Publish Recipe' : 'Save Private Recipe'}
+              title={isSaving ? 'Saving...' : failure ? 'Retry Save' : isPublic ? 'Publish' : 'Save private'}
               onPress={doSave}
               disabled={isSaving || isCheckingDisclosure}
               loading={isSaving}

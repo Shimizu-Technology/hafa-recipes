@@ -173,7 +173,7 @@ export default function SettingsScreen() {
       setShareAnalytics(next);
     } catch {
       setShareAnalytics(false);
-      Alert.alert('Could Not Save Analytics Setting', 'Please try again.');
+      Alert.alert('Couldn’t save analytics setting', 'Please try again.');
     } finally {
       setSavingAnalytics(false);
     }
@@ -232,7 +232,7 @@ export default function SettingsScreen() {
               await clearAccountOnboarding();
             } catch {
               Alert.alert(
-                'Could Not Sign Out',
+                'Couldn’t sign out',
                 'Håfa Recipes could not securely clear this device session. Please try again.',
               );
               return;
@@ -364,7 +364,7 @@ export default function SettingsScreen() {
                             : 'Your account was deleted, but this device could not finish signing out. Close and reopen Håfa Recipes, or reinstall it if the session remains.',
                         );
                       } else {
-                        Alert.alert('Error', 'Failed to delete account. Please try again.');
+                        Alert.alert('Couldn’t delete your account', 'Please try again.');
                       }
                     } finally {
                       setIsDeleting(false);
@@ -405,7 +405,7 @@ export default function SettingsScreen() {
       setShowProfileModal(false);
       Alert.alert('Success', 'Your profile has been updated! Your name will appear on recipes you share.');
     } catch (error: any) {
-      Alert.alert('Error', 'Failed to update profile. Please try again.');
+      Alert.alert('Couldn’t update your profile', 'Please try again.');
     } finally {
       setIsSavingProfile(false);
     }
@@ -806,7 +806,7 @@ export default function SettingsScreen() {
             </Text>
             <RNView style={styles.techList}>
               <Text style={[styles.techItem, { color: colors.textSecondary }]}>
-                • AI-assisted transcription and recipe extraction
+                • AI-assisted transcription and recipe import
               </Text>
               <Text style={[styles.techItem, { color: colors.textSecondary }]}>
                 • Photo scanning for printed and handwritten recipes

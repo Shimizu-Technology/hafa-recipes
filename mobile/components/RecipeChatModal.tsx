@@ -1,4 +1,5 @@
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
+import { askForAccess } from '@/lib/photoAccess';
 import { assertRecipeScope, recipeScope } from '@/lib/recipeQueryScope';
 /**
  * Recipe Chat Modal - AI-powered recipe assistant.
@@ -33,7 +34,7 @@ import Ionicons from '@/components/Icon';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '@clerk/expo';
 
-import { View, Text, TextScaleContext, useColors } from '@/components/Themed';
+import { Button, View, Text, TextScaleContext, useColors } from '@/components/Themed';
 import ChatComposer from './ChatComposer';
 import { ChatRecipeRefs } from './ChatRecipeRefs';
 import { useRouter } from 'expo-router';
@@ -171,6 +172,11 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
   const wasVisibleRef = useRef(false);
   const [inputText, setInputText] = useState('');
   const [isLoadingHistory, setIsLoadingHistory] = useState(true);
+  /** Try again loads the conversation afresh, as opening the chat does. */
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  // While it's tried again, the message and its button stay where they are.
+  const retryRequested = useRef(false);
+  const [isRetryingHistory, setIsRetryingHistory] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [loadedStorageKey, setLoadedStorageKey] = useState<string | null>(null);
   const [isDelivering, setIsDelivering] = useState(false);
@@ -382,10 +388,13 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
     activeStorageKeyRef.current = null;
     loadedStorageKeyRef.current = null;
     setStorageKey(null);
+    const isRetry = isVisible && retryRequested.current;
+    retryRequested.current = false;
+    setIsRetryingHistory(isRetry);
     if (!isVisible) return;
 
     setIsLoadingHistory(true);
-    setHistoryError(null);
+    if (!isRetry) setHistoryError(null);
     updateLoadedStorageKey(null);
     updateMessages([]);
     updateInputText('');
@@ -394,6 +403,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
     if (!clerkUserId) {
       setHistoryError('Sign in to use Ask Håfa and keep your conversations private.');
       setIsLoadingHistory(false);
+      setIsRetryingHistory(false);
       return;
     }
     void (async () => {
@@ -428,6 +438,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
         updateMessages(normalizeStoredChatMessages(history));
         updateInputText((storedDraft ?? '').slice(0, CHAT_MESSAGE_MAX_CHARS));
         updateLoadedStorageKey(conversationKey);
+        setHistoryError(null);
         void recoverChatImageCleanup(conversationKey, stored !== null)
           .then(() => { assertRecipeScope(authority); return processChatImageCleanup(
             conversationKey,
@@ -441,14 +452,15 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
         ) return;
         updateLoadedStorageKey(null);
         setHistoryError(
-          'We could not load this conversation. Check your connection and reopen chat.',
+          'Couldn’t load this conversation. Check your connection and try again.',
         );
       } finally {
         if (historyLoadGenerationRef.current === generation) {
           if (activeStorageKeyRef.current === null) {
-            setHistoryError('We could not verify this account. Check your connection and reopen chat.');
+            setHistoryError('Couldn’t check your account. Check your connection and try again.');
           }
           setIsLoadingHistory(false);
+          setIsRetryingHistory(false);
         }
       }
     })();
@@ -456,6 +468,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
     cancelVoiceInput,
     clerkUserId,
     isVisible,
+    loadAttempt,
     recipe?.id,
     updateInputText,
     updateLoadedStorageKey,
@@ -537,7 +550,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
               }
             } catch {
               Alert.alert(
-                'Could Not Clear Chat',
+                'Couldn’t clear chat',
                 'Your conversation is still here because this device could not save the cleanup request. Please try again.',
               );
               clearInFlightRef.current = false;
@@ -552,7 +565,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
                 await removeChatImageCleanup(conversationKey, cleanupJobId).catch(() => undefined);
               }
               Alert.alert(
-                'Could Not Clear Chat',
+                'Couldn’t clear chat',
                 'Your conversation is still here because this device could not remove it. Please try again.',
               );
               clearInFlightRef.current = false;
@@ -568,19 +581,19 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
                   await writeChatHistory(conversationKey, JSON.stringify(historySnapshot));
                   await removeChatImageCleanup(conversationKey, cleanupJobId).catch(() => undefined);
                   Alert.alert(
-                    'Could Not Clear Chat',
+                    'Couldn’t clear chat',
                     'Your conversation was restored because its photo cleanup could not be prepared. Please try again.',
                   );
                 } catch {
                   if (activeStorageKeyRef.current === conversationKey) {
                     updateLoadedStorageKey(null);
                     setHistoryError(
-                      'Chat cleanup was interrupted. Reopen chat to recover it safely.',
+                      'Clearing this chat was interrupted. Try again to finish safely.',
                     );
                   }
                   Alert.alert(
-                    'Chat Cleanup Paused',
-                    'Reopen chat to finish cleanup safely. Your photos have not been deleted.',
+                    'Clearing was paused',
+                    'Try again to finish safely. Your photos have not been deleted.',
                   );
                 }
                 clearInFlightRef.current = false;
@@ -639,7 +652,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
       setAttachedImageUri(attachment.uri);
     } catch (error) {
       Alert.alert(
-        'Could Not Attach Photo',
+        'Couldn’t attach photo',
         error instanceof Error ? error.message : 'That photo could not be attached.',
       );
     }
@@ -661,7 +674,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
       }
     } catch (error) {
       Alert.alert(
-        'Could Not Paste',
+        'Couldn’t paste',
         error instanceof Error ? error.message : 'The clipboard content could not be pasted.',
       );
     }
@@ -685,7 +698,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
       }
       Alert.alert('Nothing to Paste', 'Copy text or an image, then try again.');
     } catch {
-      Alert.alert('Could Not Paste', 'Clipboard access was unavailable. Please try again.');
+      Alert.alert('Couldn’t paste', 'Clipboard access was unavailable. Please try again.');
     }
   }, [handleNativePaste]);
 
@@ -697,7 +710,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
       const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (activeStorageKeyRef.current !== conversationKey) return;
       if (status !== 'granted') {
-        Alert.alert('Permission Required', 'Please allow access to your photos to attach images.');
+        askForAccess('photos');
         return;
       }
 
@@ -715,12 +728,12 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
         if (asset.base64) {
           applyImageAttachment(asset.base64, asset.uri);
         } else {
-          Alert.alert('Could Not Attach Photo', 'The selected photo could not be read.');
+          Alert.alert('Couldn’t attach photo', 'The selected photo could not be read.');
         }
       }
     } catch (error) {
       console.log('Image picker error:', error);
-      Alert.alert('Error', 'Failed to pick image');
+      Alert.alert('Couldn’t add that photo', 'Please try again.');
     }
   };
 
@@ -732,7 +745,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
       const { status } = await ImagePicker.requestCameraPermissionsAsync();
       if (activeStorageKeyRef.current !== conversationKey) return;
       if (status !== 'granted') {
-        Alert.alert('Permission Required', 'Please allow access to your camera to take photos.');
+        askForAccess('camera');
         return;
       }
 
@@ -749,12 +762,12 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
         if (asset.base64) {
           applyImageAttachment(asset.base64, asset.uri);
         } else {
-          Alert.alert('Could Not Attach Photo', 'The captured photo could not be read.');
+          Alert.alert('Couldn’t attach photo', 'The captured photo could not be read.');
         }
       }
     } catch (error) {
       console.log('Camera error:', error);
-      Alert.alert('Error', 'Failed to take photo');
+      Alert.alert('Couldn’t take a photo', 'Please try again.');
     }
   };
 
@@ -1001,7 +1014,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
         setCopiedId(null);
       }, 2000);
     } catch {
-      Alert.alert('Error', 'Failed to copy message');
+      Alert.alert('Couldn’t copy that', 'Please try again.');
     }
   };
 
@@ -1028,7 +1041,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
 
   useEffect(() => {
     if (!ttsError) return;
-    Alert.alert('Could Not Read Response', ttsError, [{ text: 'OK' }]);
+    Alert.alert('Couldn’t read response', ttsError, [{ text: 'OK' }]);
     clearTTSError();
   }, [clearTTSError, ttsError]);
 
@@ -1109,7 +1122,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
           keyboardShouldPersistTaps="handled"
         >
           {/* Loading history */}
-          {isLoadingHistory && (
+          {isLoadingHistory && !isRetryingHistory && (
             <RNView style={styles.welcomeContainer}>
               <ActivityIndicator size="large" color={colors.actionText} />
               <Text style={[styles.loadingHistoryText, { color: colors.textSecondary }]}>
@@ -1118,12 +1131,14 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
             </RNView>
           )}
 
-          {!isLoadingHistory && historyError && (
+          {(!isLoadingHistory || isRetryingHistory) && historyError && (
             <RNView style={[styles.historyError, { backgroundColor: colors.backgroundSecondary }]}>
               <Ionicons name="cloud-offline-outline" size={22} color={colors.error} />
               <Text style={[styles.historyErrorText, { color: colors.textSecondary }]}>
                 {historyError}
               </Text>
+              {clerkUserId && <Button title={isRetryingHistory ? 'Trying again…' : 'Try again'} variant="secondary" disabled={isRetryingHistory}
+                onPress={() => { if (retryRequested.current) return; retryRequested.current = true; setLoadAttempt(value => value + 1); }} />}
             </RNView>
           )}
 
@@ -1448,13 +1463,12 @@ const styles = StyleSheet.create({
   historyError: {
     alignItems: 'center',
     borderRadius: radius.md,
-    flexDirection: 'row',
     gap: spacing.sm,
     margin: spacing.lg,
     padding: spacing.md,
   },
   historyErrorText: {
-    flex: 1,
+    textAlign: 'center',
     fontSize: fontSize.sm,
     lineHeight: 20,
   },

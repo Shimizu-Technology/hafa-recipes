@@ -95,7 +95,7 @@ function organizerProps() {
 
 describe('RecipeOrganizer', () => {
   it.each([
-    ['Notes', 'My notes'], ['Collections', 'Collections'], ['Plan', 'Meal plan'],
+    ['Notes', 'Notes'], ['Collections', 'Collections'], ['Plan', 'Plan'],
   ])('opens the %s sheet from a compact detail row', async (label, sheetTitle) => {
     const renderer = createRoot({ textComponentTypes: ['Text'] });
     try {

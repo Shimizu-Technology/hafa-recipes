@@ -703,11 +703,11 @@ export function useAsyncExtractionController() {
           queryClient.invalidateQueries({ queryKey: extractionJobKeys.all });
           setTerminalState(status.status);
           if (status.status === 'cancelled') {
-            setError('This extraction was cancelled. You can start it again whenever you are ready.');
+            setError('This import was cancelled. You can start it again whenever you are ready.');
           } else if (status.status === 'expired') {
-            setError('This extraction expired before it finished. Please start a new extraction.');
+            setError('This import expired before it finished. Please start it again.');
           } else {
-            setError(status.error_message || 'We could not finish this extraction. Please try again.');
+            setError(status.error_message || 'We couldn’t finish this import. Please try again.');
           }
           return;
         }
@@ -722,15 +722,15 @@ export function useAsyncExtractionController() {
           await clearActiveJob();
           if (!isCurrentOwner()) return;
           setTerminalState('failed');
-          setError('We could not find this extraction. It may have expired; please start it again.');
+          setError('We couldn’t find this import. It may have expired; please start it again.');
           return;
         }
 
         const nextFailureCount = consecutiveFailures + 1;
         setConnectionNotice(
           responseStatus === 401
-            ? 'Your session is reconnecting. The extraction is still safe on the server.'
-            : 'Connection is unstable. The extraction is still running and we will keep checking.',
+            ? 'Your session is reconnecting. Your import is still safe.'
+            : 'Connection is unstable. Your import is still running and we’ll keep checking.',
         );
         scheduleNext(poll, transportRetryDelay(nextFailureCount), nextFailureCount);
       } finally {
@@ -772,10 +772,10 @@ export function useAsyncExtractionController() {
       setError(
         status.error_message || (
           status.status === 'expired'
-            ? 'This extraction expired before it finished. Please start a new extraction.'
+            ? 'This import expired before it finished. Please start it again.'
             : status.status === 'cancelled'
-              ? 'This extraction was cancelled. You can start it again whenever you are ready.'
-              : 'We could not finish this extraction. Please try again.'
+              ? 'This import was cancelled. You can start it again whenever you are ready.'
+              : 'We couldn’t finish this import. Please try again.'
         ),
       );
     }
@@ -829,7 +829,7 @@ export function useAsyncExtractionController() {
       }
 
       if (result.status === 'completed' && !result.job_id) {
-        if (!result.recipe_id) throw new Error('The completed extraction did not include a recipe.');
+        if (!result.recipe_id) throw new Error('The finished import did not include a recipe.');
         await clearActiveJob();
         assertCurrentOwner();
         setIsStarting(false);
@@ -852,7 +852,7 @@ export function useAsyncExtractionController() {
         };
       }
 
-      if (!result.job_id) throw new Error('The server did not return an extraction job.');
+      if (!result.job_id) throw new Error('The server didn’t start the import.');
 
       return await acceptJob(result.job_id, result.recipe_id, Boolean(result.is_existing));
     } catch (startError: any) {
@@ -873,7 +873,7 @@ export function useAsyncExtractionController() {
             // Reconnect has no intake promise to notify. Persist the exact claim's
             // rejection before retiring its pointer or allowing a sibling to start.
             await importInbox.rejectSubmission(storedJob.idempotencyKey.slice('share:'.length), storedJob.userId,
-              getApiErrorMessage(startError, 'We could not start this extraction.'));
+              getApiErrorMessage(startError, 'We couldn’t start this import.'));
           }
           assertCurrentOwner();
           await clearActiveJob();
@@ -887,11 +887,11 @@ export function useAsyncExtractionController() {
       setCanRetryStart(!definitivelyRejected);
       setIsStarting(false);
       const message = definitivelyRejected
-        ? getApiErrorMessage(startError, 'We could not start this extraction.')
+        ? getApiErrorMessage(startError, 'We couldn’t start this import.')
         : responseStatus === 401
-          ? 'Your session needs to reconnect. Reconnect to safely check the same extraction request.'
+          ? 'Your session needs to reconnect. Reconnect to safely check the same import.'
           : responseStatus === 429
-            ? 'The extraction service is busy. Reconnect shortly to safely check the same request.'
+            ? 'Importing is busy right now. Reconnect shortly to safely check the same import.'
             : 'We could not confirm the start because the connection dropped. Reconnect to safely check the same request.';
       setTerminalState('failed');
       setError(message);
@@ -909,7 +909,7 @@ export function useAsyncExtractionController() {
       if (!isCurrentOwner()) return;
       if (!raw) {
         setCanRetryStart(false);
-        setError('The pending extraction is no longer available. Please start again.');
+        setError('That import is no longer available. Please start again.');
         return;
       }
       const storedJob = JSON.parse(raw) as StoredExtractionJob;
@@ -1091,12 +1091,12 @@ export function useAsyncExtractionController() {
     if (!durableUserId) {
       throw new Error(clerkUserId
         ? 'Please wait while we verify your recipe library, then try again.'
-        : 'Please sign in before extracting a recipe.');
+        : 'Please sign in before importing a recipe.');
     }
     if (!hasHydratedStoredJob) {
       throw new Error('Please wait while we prepare your recent imports, then try again.');
     }
-    if (isPolling || isStarting || startingRef.current) throw new Error('An extraction is already in progress.');
+    if (isPolling || isStarting || startingRef.current) throw new Error('An import is already running.');
     startingRef.current = true;
     const identityEpoch = identityEpochRef.current;
 
@@ -1123,12 +1123,12 @@ export function useAsyncExtractionController() {
     if (!durableUserId) {
       throw new Error(clerkUserId
         ? 'Please wait while we verify your recipe library, then try again.'
-        : 'Please sign in before re-extracting a recipe.');
+        : 'Please sign in before importing a recipe again.');
     }
     if (!hasHydratedStoredJob) {
       throw new Error('Please wait while we prepare your recent imports, then try again.');
     }
-    if (isPolling || isStarting || startingRef.current) throw new Error('Another extraction is already in progress.');
+    if (isPolling || isStarting || startingRef.current) throw new Error('Another import is already running.');
     startingRef.current = true;
     const identityEpoch = identityEpochRef.current;
 

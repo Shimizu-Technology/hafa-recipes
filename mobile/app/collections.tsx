@@ -1,3 +1,4 @@
+import { loadFailed } from '@/lib/loadFailed';
 import { fontFamily, layout } from '@/constants/Colors';
 import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
@@ -24,12 +25,13 @@ function CollectionsScreenContent() {
   const insets = useSafeAreaInsets();
   const pillRoom = useTimerPillRoom() + (Platform.OS === 'android' ? insets.bottom : 0);
   const [showCreateCollectionModal, setShowCreateCollectionModal] = useState(false);
-  const { data: collections, isLoading: isLoadingCollections, isError: isCollectionsError,
+  const { data: collections, isLoading: isLoadingCollections, isError, errorUpdateCount,
     isFetching: isFetchingCollections, refetch: refetchCollections } = useCollections(Boolean(isSignedIn));
+  const isCollectionsError = loadFailed({ isError, isLoading: isLoadingCollections, errorUpdateCount });
   return <View style={{ flex: 1, backgroundColor: colors.background }}>
     <Stack.Screen options={{ headerLargeTitleEnabled: true, headerLargeTitleStyle: { fontFamily: fontFamily.display, color: colors.text, fontSize: 34 }, title: 'Collections' }} />
     {!isSignedIn ? <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: 16, paddingTop: layout.underHeader, paddingBottom: 16 + pillRoom }}><SignInBanner message="Sign in to open your collections" /></ScrollView> : <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: 16, paddingTop: layout.underHeader, gap: 12, paddingBottom: 40 + pillRoom }}>
-      {isLoadingCollections && <ActivityIndicator accessibilityLabel="Loading collections" />}
+      {isLoadingCollections && !isCollectionsError && <ActivityIndicator accessibilityLabel="Loading collections" />}
       {isCollectionsError && <View>
         <Text accessibilityRole="alert">{collections === undefined
           ? 'Couldn’t load your collections. Check your connection and try again.'

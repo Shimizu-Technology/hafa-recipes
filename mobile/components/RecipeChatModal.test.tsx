@@ -122,7 +122,7 @@ vi.mock('react-native-safe-area-context', () => ({
 }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: 'Ionicons' }));
 vi.mock('@believer/react-native-markdown-display', () => ({ Markdown: 'Text' }));
-vi.mock('@/components/Themed', async () => ({ TextInput: 'TextInput', TextScaleContext: (await import('react')).createContext(1),
+vi.mock('@/components/Themed', async () => ({ Button: 'Button', TextInput: 'TextInput', TextScaleContext: (await import('react')).createContext(1),
   Text: 'Text',
   View: 'View',
   useColors: () => ({
@@ -1185,7 +1185,7 @@ describe('RecipeChatModal conversation isolation', () => {
         (instance) => instance.props.accessibilityLabel === 'Copy message',
       )).toHaveLength(1);
       expect(mocks.alert).toHaveBeenCalledWith(
-        'Could Not Clear Chat',
+        'Couldn’t clear chat',
         expect.stringContaining('could not remove it'),
       );
     } finally {
@@ -1278,7 +1278,7 @@ describe('RecipeChatModal conversation isolation', () => {
         (instance) => instance.type === 'Text',
       ).map((instance) => instance.props.children);
       expect(text).toContain(
-        'We could not load this conversation. Check your connection and reopen chat.',
+        'Couldn’t load this conversation. Check your connection and try again.',
       );
       const input = renderer.container.queryAll(
         (instance) => instance.type === 'TextInput',
@@ -1288,6 +1288,20 @@ describe('RecipeChatModal conversation isolation', () => {
       )[0];
       expect(input.props.editable).toBe(false);
       expect(sendButton.props.disabled).toBe(true);
+
+      mocks.getItem.mockResolvedValue(null);
+      const retry = renderer.container.queryAll(instance => instance.type === 'Button' && instance.props.title === 'Try again')[0];
+      let answer: (value: null) => void = () => {};
+      mocks.getItem.mockReturnValue(new Promise<null>(resolve => { answer = resolve; }));
+      await act(async () => retry.props.onPress());
+      // The button doesn't leave from under the finger while it's trying.
+      const trying = renderer.container.queryAll(instance => instance.type === 'Button' && instance.props.title === 'Trying again…');
+      expect(trying).toHaveLength(1);
+      expect(trying[0].props.disabled).toBe(true);
+      mocks.getItem.mockResolvedValue(null);
+      await act(async () => answer(null));
+      expect(renderer.container.queryAll(instance => instance.type === 'TextInput')[0].props.editable).toBe(true);
+      expect(renderer.container.queryAll(instance => instance.props.title === 'Try again')).toHaveLength(0);
     } finally {
       await act(async () => renderer.unmount());
     }

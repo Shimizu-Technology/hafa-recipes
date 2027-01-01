@@ -180,7 +180,7 @@ describe('AccountAccessGate recovery security step', () => {
     mocks.forgetSignedIn.mockRejectedValue(new Error('keychain locked'));
     const renderer = await signOutFromSecurityStep();
     try {
-      expect(mocks.alert).toHaveBeenLastCalledWith('Could Not Sign Out', 'Please try again.');
+      expect(mocks.alert).toHaveBeenLastCalledWith('Couldn’t sign out', 'Please try again.');
       expect(mocks.markMigrationSignedOut).not.toHaveBeenCalled();
       expect(mocks.clearAllOfflineGroceryData).not.toHaveBeenCalled();
       expect(mocks.signOut).not.toHaveBeenCalled();

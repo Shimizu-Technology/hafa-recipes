@@ -283,6 +283,8 @@ interface ButtonProps {
   size?: 'sm' | 'md' | 'lg';
   /** Always on screen, outside the scroll. */
   pinned?: boolean;
+  /** For a list, where the words on the button don't say which row. */
+  accessibilityLabel?: string;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -294,6 +296,7 @@ export function Button({
   variant = 'primary',
   size = 'md',
   pinned,
+  accessibilityLabel,
   style,
 }: ButtonProps) {
   const colors = useColors();
@@ -344,7 +347,7 @@ export function Button({
       onPress={onPress}
       disabled={disabled || loading}
       accessibilityRole="button"
-      accessibilityLabel={title}
+      accessibilityLabel={accessibilityLabel ?? title}
       accessibilityState={{ disabled: Boolean(disabled || loading), busy: Boolean(loading) }}
       // Off reads from its own quiet colors; dimming them by half left its words at 1.9:1.
       disabledOpacity={disabled ? 0.8 : undefined}

@@ -98,14 +98,14 @@ const counted: Record<string, string> = { onions: 'onion', shallots: 'shallot', 
   drumsticks: 'drumstick', fillets: 'fillet', tortillas: 'tortilla', buns: 'bun', slices: 'slice', cans: 'can' };
 const plurals = Object.fromEntries(Object.entries(counted).map(([many, one]) => [one, many]));
 
-/** "1 onion" and "2 onions", when the amount counts the thing itself. Only names in the list above change, and only their last word before a comma or bracket. */
+/** "1 onion" and "2 onions", when the amount, as it's shown, counts the thing itself. Only names in the list above change, and only their last word before a comma or bracket. */
 export function countedName(name: string, quantity: string | null | undefined, unit?: string | null): string {
   const value = quantity == null || unit?.trim() ? null : parseQuantity(quantity);
   if (value === null || value <= 0) return name;
   return name.replace(/^([^,(]*?)([\p{L}]+)(\s*(?:[,(].*)?)$/su, (all, before: string, word: string, after: string) => {
     // The spice, not the vegetable.
     if (/^peppers?$/i.test(word) && /\b(?:black|white|cayenne|ground|cracked|lemon|sichuan|szechuan)\s+$/i.test(before)) return all;
-    const other = (value < 1.05 ? counted : plurals)[word.toLowerCase()];
+    const other = (value <= 1 ? counted : plurals)[word.toLowerCase()];
     return other ? `${before}${word[0]}${other.slice(1)}${after}` : all;
   });
 }
@@ -126,5 +126,5 @@ export function formatGroceryReviewAmount(quantity: string | null | undefined, u
   const amount = formatIngredientAmount(quantity, unit);
   return formatQuantity(quantity, unit) == null
     ? `Amount varies · ${name.trim()}`
-    : [amount, countedName(name.trim(), quantity, unit)].filter(Boolean).join(' ');
+    : [amount, countedName(name.trim(), formatQuantity(quantity, unit), unit)].filter(Boolean).join(' ');
 }

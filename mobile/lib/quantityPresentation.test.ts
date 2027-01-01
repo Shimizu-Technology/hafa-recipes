@@ -85,6 +85,6 @@ describe('scaled amounts, in measures a cook has', () => {
   it.each([
     ['onions', '1', '', 'onion'], ['yellow onions, diced', '½', null, 'yellow onion, diced'], ['large egg', '2', null, 'large eggs'], ['bay leaves', '1', null, 'bay leaf'], ['green onions (sliced)', '1', null, 'green onion (sliced)'],
     ['onions', '1', 'cup', 'onions'], ['rice', '1', null, 'rice'], ['onions', 'a few', null, 'onions'], ['onions', null, null, 'onions'],
-    ['black pepper', '2', null, 'black pepper'], ['bell pepper', '2', null, 'bell peppers'], ['onions', '1.01', null, 'onion'],
+    ['black pepper', '2', null, 'black pepper'], ['bell pepper', '2', null, 'bell peppers'], ['onions', formatQuantity('1.03'), null, 'onion'], ['onions', formatQuantity('1.031'), null, 'onions'],
   ])('%s with %s %s is %s', (name, quantity, unit, expected) => expect(countedName(name, quantity, unit)).toBe(expected));
 });
