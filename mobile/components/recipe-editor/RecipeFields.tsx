@@ -105,7 +105,7 @@ function SectionRow({ title, children }: { title: string; children: ReactNode })
 function AiPill({ label, accessibilityLabel, busy, disabled, onPress }: { label: string; accessibilityLabel: string; busy: boolean; disabled: boolean; onPress: () => void }) {
   const { colors } = useField();
   return <TouchableOpacity onPress={onPress} disabled={busy || disabled} accessibilityRole="button" accessibilityLabel={accessibilityLabel}
-    accessibilityState={{ disabled: busy || disabled, busy }} style={[styles.pill, { borderColor: colors.border, backgroundColor: colors.backgroundSecondary }]}>
+    accessibilityState={{ disabled: busy || disabled, busy }} style={[styles.pill, { borderColor: colors.border, backgroundColor: disabled && !busy ? 'transparent' : colors.backgroundSecondary }]}>
     <View style={[styles.pillContent, busy && styles.hidden]}>
       <Ionicons name="sparkles" size={14} color={disabled ? colors.textMuted : colors.actionText} />
       <Text style={[styles.pillText, { color: disabled && !busy ? colors.textMuted : colors.text }]}>{label}</Text>

@@ -12,7 +12,7 @@ export function HeaderSave({ title, busy, disabled, onPress }: {
 }) {
   const colors = useColors(), off = busy || !!disabled;
   return <TouchableOpacity accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ busy, disabled: off }} onPress={onPress} disabled={off} style={styles.button}>
-    <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[styles.text, { color: colors.actionText }, busy && styles.hidden]}>{title}</Text>
+    <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[styles.text, { color: disabled && !busy ? colors.textMuted : colors.actionText }, busy && styles.hidden]}>{title}</Text>
     {busy && <View style={styles.spinner}><ActivityIndicator size="small" color={colors.actionText} /></View>}
   </TouchableOpacity>;
 }
