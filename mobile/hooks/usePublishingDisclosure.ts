@@ -6,7 +6,8 @@ import { useFocusEffect } from 'expo-router';
 
 import { api } from '@/lib/api';
 import {
-  PUBLISHING_DISCLOSURE_MESSAGE,
+  formatPublishDisclosure,
+  PUBLISHING_RULES,
   type PublishingDisclosureStatus,
 } from '@/lib/recipePublishing';
 
@@ -70,11 +71,11 @@ export function usePublishingDisclosure() {
       if (!isScreenActive.current) return false;
       if (options?.agreementOnly && !status.requires_acceptance) return true;
       const approved = await confirm(options?.agreementOnly ? {
-        message: [PUBLISHING_DISCLOSURE_MESSAGE, recipePreview || ''].filter(Boolean).join('\n\n'),
+        message: `${recipePreview || formatPublishDisclosure()}\n\n${PUBLISHING_RULES}`,
         label: 'Agree and publish',
         cancelLabel: 'Save private instead',
       } : {
-        message: [status.requires_acceptance ? PUBLISHING_DISCLOSURE_MESSAGE : '', recipePreview || ''].filter(Boolean).join('\n\n'),
+        message: [recipePreview || formatPublishDisclosure(), status.requires_acceptance ? PUBLISHING_RULES : ''].filter(Boolean).join('\n\n'),
         label: status.requires_acceptance ? 'Agree and make public' : 'Make public',
       });
       assertRecipeScope(creationScope);

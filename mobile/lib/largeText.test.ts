@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { largestScale, limitFromBase } from './largeText';
+import { iconSize, largestScale, limitFromBase } from './largeText';
 
 it('lets body text grow freely and headings to about the size iOS gives its own', () => {
   for (const size of [11, 13, 15, 17, 18]) expect(largestScale(size)).toBeUndefined();
@@ -38,4 +38,10 @@ it("counts the app's text size toward a fixed limit, and on top of the large-tex
   expect(limitFromBase(1.1, 1.3)).toBe(1);
   expect(limitFromBase(undefined, 1.3)).toBeUndefined();
   expect(largestScale(28, 1.3)).toBe(largestScale(28, 1));
+});
+
+it('grows an icon with the words beside it, and never past its 44-point target', () => {
+  expect(iconSize(24, 0.8)).toBe(24);
+  expect(iconSize(14, 1.3)).toBe(18);
+  expect(iconSize(24, 3.57)).toBe(38);
 });

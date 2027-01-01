@@ -480,14 +480,7 @@ function ManualRecipeForm() {
     ));
   };
 
-  const publishPreview = () => formatPublishDisclosure({
-    title: title.trim() || 'Untitled recipe',
-    ingredientCount: ingredients.filter(ingredient => ingredient.name.trim()).length,
-    instructionCount: steps.filter(step => step.text.trim()).length,
-    hasPhoto: Boolean(imageUri),
-    hasSourceLink: false,
-    contributorName: 'your contributor name',
-  });
+  const publishPreview = () => formatPublishDisclosure({ hasPhoto: Boolean(imageUri), hasSourceLink: false, contributorName: null });
 
   const isRecoveredIncompleteDraft = importedSource === 'photo'
     && Boolean(recoveredImageUri)

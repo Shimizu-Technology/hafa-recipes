@@ -327,9 +327,9 @@ export default function ChatComposer({
 
 /** Beside the field; at the accessibility text sizes the chat shows it in the scrolling page instead. */
 export function ChatCaution() {
-  const colors = useColors();
+  const colors = useColors(), hugeText = useWindowDimensions().fontScale >= 1.6;
   return <Text style={[styles.aiNote, { color: colors.textMuted }]}>
-    Håfa can make mistakes. Double-check food-safety guidance.
+    {hugeText ? 'Håfa can be wrong. Check food safety.' : 'Håfa can make mistakes. Double-check food-safety guidance.'}
   </Text>;
 }
 

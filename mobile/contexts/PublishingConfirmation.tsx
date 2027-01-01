@@ -77,7 +77,7 @@ export function PublishingConfirmationProvider({ children }: { children: React.R
           </ScrollView>
           <View style={{ gap: 8, paddingHorizontal: 24, paddingTop: 12, paddingBottom: Math.max(insets.bottom, 16), borderTopWidth: 1, borderTopColor: colors.hairline }}>
             <Pressable accessibilityRole="button" onPress={() => finish(true)} style={{ minHeight: 50, paddingHorizontal: 16, paddingVertical: 12, borderRadius: 14, justifyContent: 'center', backgroundColor: colors.tint }}><Text maxFontSizeMultiplier={1.9} style={{ color: colors.onTint, textAlign: 'center', fontSize: 17, fontFamily: fontFamily.semibold }}>{prompt.label}</Text></Pressable>
-            <Pressable accessibilityRole="button" onPress={() => finish(false)} style={{ minHeight: 48, paddingHorizontal: 16, paddingVertical: 12, justifyContent: 'center' }}><Text maxFontSizeMultiplier={1.9} style={{ color: colors.actionText, textAlign: 'center', fontSize: 17, fontFamily: fontFamily.semibold }}>{prompt.cancelLabel ?? 'Cancel · Keep private'}</Text></Pressable>
+            <Pressable accessibilityRole="button" onPress={() => finish(false)} style={{ minHeight: 48, paddingHorizontal: 16, paddingVertical: 12, justifyContent: 'center' }}><Text maxFontSizeMultiplier={1.9} style={{ color: colors.actionText, textAlign: 'center', fontSize: 17, fontFamily: fontFamily.semibold }}>{prompt.cancelLabel ?? 'Keep private'}</Text></Pressable>
           </View>
         </View>
       </View>}

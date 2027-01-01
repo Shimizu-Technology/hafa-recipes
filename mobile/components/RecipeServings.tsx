@@ -2,6 +2,7 @@ import { useContext, useRef } from 'react';
 import { StyleSheet, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import Ionicons from '@/components/Icon';
 import { Text, TextScaleContext, useColors } from '@/components/Themed';
+import { iconSize } from '@/lib/largeText';
 import { plannedLabel, plannedUnscaled, servingsLabel } from '@/lib/servingsNote';
 
 type Props = {
@@ -39,7 +40,7 @@ export function RecipeServings({ servings, written, planned, open, onChange, onR
   const step = (by: number, icon: 'add' | 'remove', name: string) => {
     const off = servings + by < 1;
     return <TouchableOpacity style={styles.step} onPress={() => onChange(servings + by)} disabled={off} accessibilityRole="button" accessibilityLabel={name} accessibilityState={{ disabled: off }}>
-      <Ionicons name={icon} size={24} color={off ? colors.textMuted : colors.actionText} />
+      <Ionicons name={icon} size={iconSize(24, textScale)} color={off ? colors.textMuted : colors.actionText} />
     </TouchableOpacity>;
   };
   const count = <Text style={[styles.count, textScale >= 1.6 && styles.countAlone]} accessibilityLiveRegion="polite">{label}</Text>, stacked = textScale >= 1.6;

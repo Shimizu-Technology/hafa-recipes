@@ -34,7 +34,7 @@ import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import { useSaveCapturedRecipe } from '@/hooks/useRecipes';
 import { usePublishingDisclosure } from '@/hooks/usePublishingDisclosure';
 import { formatPublishDisclosure } from '@/lib/recipePublishing';
-import { getOcrPublishDisclosure } from '@/lib/ocrReview';
+import { OCR_PUBLISH_DISCLOSURE } from '@/lib/ocrReview';
 import { CaptureAccountChangedError, captureSaveFailure } from '@/lib/captureSave';
 
 function OCRReviewScreenContent() {
@@ -112,7 +112,7 @@ function OCRReviewContent({ originalOwner }: { originalOwner: string | null }) {
 
   const publishingConfirmed = useRef(false);
 
-  const publishPreview = () => formatPublishDisclosure(getOcrPublishDisclosure(recipe || {}));
+  const publishPreview = () => formatPublishDisclosure(OCR_PUBLISH_DISCLOSURE);
 
   const handleVisibilityChange = async (visibility: RecipeVisibility) => {
     if (!canEdit || saveInFlight.current) return;

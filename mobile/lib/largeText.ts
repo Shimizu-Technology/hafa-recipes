@@ -38,6 +38,9 @@ export function largestScale(base: number, appScale = 1, fit?: { text: string; w
   return Math.max(1, Math.round(scale * 100) / 100);
 }
 
+/** An icon beside words grows with them as far as a 44-point target has room for. */
+export const iconSize = (size: number, textScale: number) => Math.round(size * Math.min(Math.max(textScale, 1), PINNED_TEXT_SCALE));
+
 /** A caller's own limit is on the designed size, so the app's text size counts toward it. */
 export function limitFromBase(limit: number | null | undefined, appScale: number): number | null | undefined {
   return limit ? Math.max(1, Math.round((limit / appScale) * 100) / 100) : limit;

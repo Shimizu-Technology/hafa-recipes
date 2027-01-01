@@ -1,4 +1,4 @@
-import { PINNED_TEXT_SCALE } from '@/lib/largeText';
+import { iconSize, PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
 import { askForAccess } from '@/lib/photoAccess';
 import { servingsLabel } from '@/lib/servingsNote';
@@ -163,7 +163,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context, cooking, 
   const colors = useColors();
   const textScale = useContext(TextScaleContext);
   // At the accessibility sizes the heading's second line, the scope and the caution scroll with the page.
-  const hugeText = useWindowDimensions().fontScale >= 1.6;
+  const fontScale = useWindowDimensions().fontScale, hugeText = fontScale >= 1.6;
   const router = useRouter();
   const scrollViewRef = useRef<ScrollView>(null);
   
@@ -1350,13 +1350,13 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context, cooking, 
                   <TouchableOpacity
                     onPress={() => handleCopyMessage(msg.content, msg.id)}
                     style={styles.actionBarButton}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    hitSlop={{ top: 11, bottom: 11 }}
                     accessibilityRole="button"
                     accessibilityLabel="Copy message"
                   >
                     <Ionicons
                       name={copiedId === msg.id ? "checkmark" : "copy-outline"}
-                      size={14}
+                      size={iconSize(14, fontScale * textScale)}
                       color={copiedId === msg.id ? colors.actionText : colors.textMuted}
                     />
                   </TouchableOpacity>
@@ -1368,7 +1368,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context, cooking, 
                     onPress={() => handleSpeakPress(msg.content, msg.id)}
                     disabled={ttsLoading && speakingId === msg.id}
                     style={styles.actionBarButton}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    hitSlop={{ top: 11, bottom: 11 }}
                     accessibilityRole="button"
                     accessibilityLabel={speakingId === msg.id && isPlaying
                       ? 'Stop reading response'
@@ -1380,7 +1380,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context, cooking, 
                     ) : (
                       <Ionicons
                         name={speakingId === msg.id && isPlaying ? 'stop' : 'volume-high'}
-                        size={14}
+                        size={iconSize(14, fontScale * textScale)}
                         color={speakingId === msg.id && isPlaying ? colors.error : colors.textMuted}
                       />
                     )}
@@ -1626,17 +1626,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     marginTop: spacing.xs,
-    gap: spacing.sm,
   },
+  // Out by the room around the first icon, so the icon itself lines up with the words.
   actionBarLeft: {
     justifyContent: 'flex-start',
-    paddingLeft: spacing.xs,
+    marginLeft: -7,
   },
   actionBarRight: {
     justifyContent: 'flex-end',
-    paddingRight: spacing.xs,
+    marginRight: -7,
   },
+  // 44 points across, and 44 up and down with the hit slop.
   actionBarButton: {
+    minWidth: 44,
+    alignItems: 'center',
     padding: spacing.xs,
     opacity: 0.6,
   },

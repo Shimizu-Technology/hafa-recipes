@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, IconButton, Text, TextInput, TextScaleContext, View, useColors } from '@/components/Themed';
 import { useSheetTop } from '@/hooks/useSheetTop';
 import { formatDateForApi, formatFullDayLabel, getWeekStart, parseDateFromApi } from '@/hooks/useMealPlan';
+import { iconSize } from '@/lib/largeText';
 import { spokenDays } from '@/lib/planGroceries';
 import { radius, spacing } from '@/constants/Colors';
 import type { MealPlanEntry, MealType } from '@/types/recipe';
@@ -87,10 +88,10 @@ export function PlannedMealSheet({ entry, meals, saving, onSave, onRemove, onClo
         <RNView style={styles.section}>
           <Text style={styles.label}>Servings</Text>
           <RNView style={styles.week}>
-            <IconButton icon="remove" accessibilityLabel="One serving fewer" onPress={() => step(-1)} />
+            <IconButton icon="remove" size={iconSize(22, textScale)} accessibilityLabel="One serving fewer" onPress={() => step(-1)} />
             <TextInput accessibilityLabel="Planned servings" keyboardType="number-pad" value={servings} onChangeText={setServings} maxLength={3}
               style={[styles.servings, { color: colors.text, backgroundColor: colors.surface2 }]} />
-            <IconButton icon="add" accessibilityLabel="One serving more" onPress={() => step(1)} />
+            <IconButton icon="add" size={iconSize(22, textScale)} accessibilityLabel="One serving more" onPress={() => step(1)} />
           </RNView>
         </RNView>
         <RNView style={styles.buttons}>
