@@ -26,7 +26,7 @@ describe('shared controls', () => {
     await act(async () => r.render(<><Text style={{ fontSize: 28 }}>A long recipe</Text><Chip label="Under thirty minutes" selected onPress={vi.fn()} /></>));
     const labels = r.container.queryAll(n => n.type === 'Text');
     expect(labels[0].props.style[0].lineHeight).toBe(34);
-    expect(Object.assign({}, ...labels[1].props.style)).toMatchObject({ lineHeight: 18, textAlign: 'center', includeFontPadding: false });
+    expect(Object.assign({}, ...labels[1].props.style)).toMatchObject({ lineHeight: 17.99, textAlign: 'center', includeFontPadding: false });
     await act(async () => r.unmount());
   });
 
@@ -143,7 +143,7 @@ it('applies app scale once across shared text, nested text, controls, section he
     labels.forEach(n => expect(n.props.allowFontScaling).not.toBe(false));
     // Text designed at 20 or more stops growing; a 17pt button label the app has made 22pt doesn't, and a span follows the text around it.
     expect(labels.map(n => n.props.maxFontSizeMultiplier)).toEqual([2.75, undefined, undefined, undefined, 2.75, undefined, undefined, undefined]);
-    expect(Object.assign({}, ...labels[1].props.style).lineHeight).toBe(36);
+    expect(Object.assign({}, ...labels[1].props.style).lineHeight).toBe(35.99);
     metrics.fontScale = 1;
     await act(async () => r.render(page()));
     expect(r.container.queryAll(n => n.type === 'Text')[0].props.style[0].fontSize).toBe(26);

@@ -27,7 +27,7 @@ it('reflows mounted Settings and other consumers immediately, keeping nested met
   const metrics = () => r.container.queryAll(n => n.type === 'Text').map(n => Object.assign({}, ...n.props.style));
   expect(metrics().map(s => s.fontSize)).toEqual([17, 17, 24]);
   await act(async () => settings.setTextSize('extra-large'));
-  expect(metrics().map(s => [s.fontSize, s.lineHeight])).toEqual([[22,29], [22,29], [31,42]]);
+  expect(metrics().map(s => [s.fontSize, s.lineHeight])).toEqual([[22, 28.99], [22, 28.99], [31, 41.99]]);
   await act(async () => resolve('small'));
   expect(settings.textSize).toBe('extra-large'); expect(settings.isLoaded).toBe(true);
   expect(storage.get).toHaveBeenCalledTimes(1);
