@@ -173,7 +173,7 @@ function RecipeDetailScreenContent() {
   const { data: recipe, isLoading, isFetching, isOffline, error, refetch, thumbnailPending, preview } = useRecipe(id);
   const handleDelete = useRecipeDeletion(id, () => router.back());
   const toggleSharingMutation = useToggleRecipeSharing();
-  const addToGroceryMutation = useAddFromRecipe();
+  const addToGroceryMutation = useAddFromRecipe(), addingToGrocery = useRef(false);
   const extraction = useAsyncExtraction();
   const [showIngredientPicker, setShowIngredientPicker] = useState(false);
   const [showDetailsReview, setShowDetailsReview] = useState(false);
@@ -344,6 +344,9 @@ function RecipeDetailScreenContent() {
       return;
     }
 
+    // A second tap can land before the first has disabled the button.
+    if (addingToGrocery.current) return;
+    addingToGrocery.current = true;
     addToGroceryMutation.mutate(
       {
         recipeId: recipe.id,
@@ -351,6 +354,7 @@ function RecipeDetailScreenContent() {
         ingredients: selectedIngredients,
       },
       {
+        onSettled: () => { addingToGrocery.current = false; },
         onSuccess: () => {
           setShowIngredientPicker(false);
           haptics.success();

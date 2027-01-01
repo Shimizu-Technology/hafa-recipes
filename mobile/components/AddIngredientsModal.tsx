@@ -259,6 +259,7 @@ const styles = StyleSheet.create({
   headerStacked: { flexWrap: 'wrap', rowGap: spacing.xs },
   headerTitleAbove: { flex: 0, width: '100%' },
   headerButton: {
+    maxWidth: '100%',
     minWidth: 80,
     minHeight: 44,
     justifyContent: 'center',
@@ -289,7 +290,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.xs,
     borderBottomWidth: 1,
   },
-  selectAll: { minHeight: 44, justifyContent: 'center' },
+  selectAll: { minHeight: 44, maxWidth: '100%', justifyContent: 'center' },
   selectAllText: {
     fontSize: fontSize.md,
     fontWeight: fontWeight.medium,

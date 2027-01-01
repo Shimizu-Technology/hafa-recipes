@@ -330,7 +330,7 @@ describe('IngredientSearchScreen', () => {
     };
     const ingredients = [{ name: 'Chicken', quantity: '1', unit: 'lb' }, { name: 'Lemon', quantity: '2', unit: null }, { name: 'Green onions', quantity: '3', unit: null }];
     mocks.getRecipe.mockResolvedValue({ id: 'recipe-1', extracted: { title: 'Chicken Kelaguen', components: [{ name: 'Main', ingredients }] } });
-    mocks.addFromRecipeMutate.mockImplementation((_variables: unknown, callbacks: { onSuccess: () => void }) => callbacks.onSuccess());
+    mocks.addFromRecipeMutate.mockImplementation((_variables: unknown, callbacks: { onSuccess: () => void }) => { void Promise.resolve().then(callbacks.onSuccess); });
     const renderer = createRoot({ textComponentTypes: ['ThemedText'] });
 
     try {
@@ -346,7 +346,8 @@ describe('IngredientSearchScreen', () => {
       expect(mocks.addFromRecipeMutate).not.toHaveBeenCalled();
       const picker = () => renderer.container.queryAll((instance) => instance.type === 'AddIngredientsModal');
       expect(picker()[0].props).toMatchObject({ ingredients, ticked: ['lemon', 'green onions'], recipeTitle: 'Chicken Kelaguen' });
-      await act(async () => picker()[0].props.onConfirm(ingredients.slice(1)));
+      await act(async () => { const { onConfirm } = picker()[0].props; onConfirm(ingredients.slice(1)); onConfirm(ingredients.slice(1)); });
+      expect(mocks.addFromRecipeMutate).toHaveBeenCalledOnce();
       expect(mocks.addFromRecipeMutate).toHaveBeenCalledWith({
         recipeId: 'recipe-1', recipeTitle: 'Chicken Kelaguen', ingredients: ingredients.slice(1),
       }, expect.any(Object));

@@ -135,7 +135,7 @@ function IngredientSearchScreenContent() {
   }, [inputText]);
 
   // A second tap can land before the first has disabled the buttons, and a slow answer after this screen has closed.
-  const opening = useRef(false), closed = useRef(false);
+  const opening = useRef(false), adding = useRef(false), closed = useRef(false);
   useEffect(() => { closed.current = false; return () => { closed.current = true; }; }, []);
 
   const handleAddMissing = useCallback(async (result: IngredientMatchResult) => {
@@ -154,9 +154,11 @@ function IngredientSearchScreenContent() {
   }, []);
 
   const handleConfirmMissing = (ingredients: Ingredient[]) => {
-    if (!picking || addFromRecipeMutation.isPending) return;
+    if (!picking || adding.current) return;
+    adding.current = true;
     const { recipe } = picking;
     addFromRecipeMutation.mutate({ recipeId: recipe.id, recipeTitle: recipe.extracted.title, ingredients }, {
+      onSettled: () => { adding.current = false; },
       onSuccess: () => {
         haptics.success();
         setPicking(current => current?.recipe.id === recipe.id ? null : current);
