@@ -69,7 +69,7 @@ export function RecipeCollectionsCard({
               accessibilityLabel={`Open ${collection.name} collection`}
             >
               <Text style={styles.collectionEmoji}>{collection.emoji || '📁'}</Text>
-              <Text style={[styles.collectionName, { color: colors.text }]} numberOfLines={1}>
+              <Text style={[styles.collectionName, { color: colors.text }]} numberOfLines={3}>
                 {collection.name}
               </Text>
               <Ionicons name="chevron-forward" size={15} color={colors.textMuted} />
@@ -110,7 +110,8 @@ const styles = StyleSheet.create({
   manageButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: spacing.sm,
+    minHeight: 44,
+    paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs,
     borderRadius: radius.full,
   },

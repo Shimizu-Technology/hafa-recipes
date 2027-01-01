@@ -38,7 +38,7 @@ import { usePantrySnapshot, useTransferGroceriesToPantry } from '@/hooks/usePant
 import { useGroceryCollapse } from '@/hooks/useGroceryCollapse';
 import { useReduceMotion } from '@/hooks/useReduceMotion';
 
-import { View, Text, Button, LIST_HEADER_TEXT_SCALE, useColors } from '@/components/Themed';
+import { View, Text, Button, LIST_HEADER_TEXT_SCALE, PINNED_TEXT_SCALE, useColors } from '@/components/Themed';
 import { SignInBanner } from '@/components/SignInBanner';
 import EditGroceryItemModal from '@/components/EditGroceryItemModal';
 import GroceryListSettingsModal from '@/components/GroceryListSettingsModal';
@@ -889,7 +889,7 @@ function GroceryScreenContent() {
         {/* It sits below the summary row, never over it: an overlapping line would take Collapse all's
             lower touches on Android, where Text ignores pointerEvents, and cover the summary at large text. */}
         <Text testID="grocery-sync-status" accessibilityLiveRegion="polite" accessibilityElementsHidden={!syncStatus} importantForAccessibility={syncStatus ? 'auto' : 'no-hide-descendants'}
-          numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}
+          numberOfLines={1} adjustsFontSizeToFit minimumFontScale={1 / PINNED_TEXT_SCALE} maxFontSizeMultiplier={PINNED_TEXT_SCALE}
           style={[styles.syncText, { color: colors.textSecondary, marginTop: (groceryItems?.length ?? 0) > 0 ? 0 : spacing.md }]}>
           {syncStatus || '\u00a0'}
         </Text>

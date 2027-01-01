@@ -2,7 +2,7 @@ import { PINNED_TEXT_SCALE, TextInput } from '@/components/Themed';
 import { SegmentedControl as ViewSwitch } from '@/components/chrome/SegmentedControl';
 import { offlineRecipes } from '@/lib/offlineRecipes';
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
-import { canRetainRecipeOnError } from '@/lib/recipeDetailPresentation';
+import { canRetainRecipeOnError, recipeLoadError } from '@/lib/recipeDetailPresentation';
 import { useEffect, useState, useRef, useCallback, useMemo, useContext } from 'react';
 import {
   Alert,
@@ -131,7 +131,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
   const styles = useMemo(() => createStyles(cook), [cook]);
   const insets = useSafeAreaInsets();
   
-  const { data: recipe, isLoading, error, offlineSavedAt, usingOffline } = useRecipe(id);
+  const { data: recipe, isLoading, isFetching, refetch, error, offlineSavedAt, usingOffline } = useRecipe(id);
   
   // Parse scaling params
   const scaleFactor = scaleFactorParam ? parseFloat(scaleFactorParam) : 1;
@@ -594,6 +594,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
   }
 
   if ((error && !canRetainRecipeOnError(error)) || !recipe || steps.length === 0) {
+    const noSteps = Boolean(recipe) && !(error && !canRetainRecipeOnError(error)), problem = recipeLoadError(error), canRetry = !noSteps && problem.canRetry;
     return (
       <View style={styles.container}>
         <Stack.Screen options={{ headerShown: true, title: recipe?.extracted.title || 'Cook', headerShadowVisible: false,
@@ -603,10 +604,13 @@ function CookModeScreenContent({ generation }: { generation: string }) {
         <RNView style={styles.errorContainer}>
           <Ionicons name="alert-circle-outline" size={64} color={cook.actionText} />
           <Text style={styles.errorText}>
-            {steps.length === 0 ? 'No steps found for this recipe' : 'Failed to load recipe'}
+            {noSteps ? 'This recipe doesn’t have any steps yet.' : `${problem.title}. ${problem.message}`}
           </Text>
-          <TouchableOpacity accessibilityRole="button" onPress={handleClose} style={styles.closeErrorButton}>
-            <Text style={styles.closeErrorText}>Go Back</Text>
+          {canRetry && <TouchableOpacity accessibilityRole="button" accessibilityState={{ disabled: isFetching, busy: isFetching }} disabled={isFetching} onPress={() => { void refetch(); }} style={styles.closeErrorButton}>
+            <Text style={styles.closeErrorText}>{isFetching ? 'Trying…' : 'Try again'}</Text>
+          </TouchableOpacity>}
+          <TouchableOpacity accessibilityRole="button" onPress={handleClose} style={canRetry ? styles.quietErrorButton : styles.closeErrorButton}>
+            <Text style={canRetry ? styles.quietErrorText : styles.closeErrorText}>Go back</Text>
           </TouchableOpacity>
         </RNView>
       </View>
@@ -1168,6 +1172,8 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
     fontSize: fontSize.md,
     fontWeight: fontWeight.semibold,
   },
+  quietErrorButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.xl },
+  quietErrorText: { color: cook.actionText, fontSize: fontSize.md, fontWeight: fontWeight.semibold },
   header: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -87,6 +87,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('expo-clipboard', () => ({ getStringAsync: mocks.clipboard }));
+vi.mock('@/components/AssistantFloatingButton', () => ({ AskHafaPill: () => null }));
 vi.mock('@/components/RecipeChatModal', () => ({ default: () => null }));
 vi.mock('expo-crypto', () => ({ randomUUID: mocks.uuid }));
 vi.mock('expo-share-intent', () => ({

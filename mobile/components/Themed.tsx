@@ -275,7 +275,7 @@ export function Input({
 }
 
 // Button component
-/** A bar that stays on screen keeps one line at every text size, so the page under it stays readable. */
+/** A bar that stays on screen stops growing here, so the page under it stays readable. Its words take a second line before they shrink. */
 export const PINNED_TEXT_SCALE = 1.6;
 /** For the controls over a list, so at the largest text the list itself still starts on the first screen. */
 export const LIST_HEADER_TEXT_SCALE = 2;
@@ -376,7 +376,7 @@ export function Button({
     >
       {loading && <ActivityIndicator color={getTextColor()} size="small" />}
       <Text
-        {...(pinned ? { numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.6, maxFontSizeMultiplier: PINNED_TEXT_SCALE } : null)}
+        {...(pinned ? { numberOfLines: 2, maxFontSizeMultiplier: PINNED_TEXT_SCALE } : null)}
         style={{
           color: getTextColor(),
           flexShrink: 1,

@@ -10,7 +10,7 @@ import { useCookTimerRunning } from '@/contexts/CookTimerRunning';
 /** Space between a floating overlay and the chrome below it. */
 export const OVERLAY_GAP = 12;
 /** Height of the timer pill docked above the tab bar. */
-export const DOCKED_TIMER_HEIGHT = 40;
+export const DOCKED_TIMER_HEIGHT = 44;
 
 let tabScreenBottomInset = 0;
 const listeners = new Set<() => void>();

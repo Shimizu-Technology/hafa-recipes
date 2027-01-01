@@ -961,7 +961,7 @@ function PlannerScreenContent() {
           ) : (
             <>
               <Ionicons name="cart-outline" size={20} color={canShop ? colors.onTint : colors.textSecondary} />
-              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.groceryButtonText, { flexShrink: 1, color: canShop ? colors.onTint : colors.textSecondary }]}>
+              <Text numberOfLines={2} maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.groceryButtonText, { flexShrink: 1, textAlign: 'center', color: canShop ? colors.onTint : colors.textSecondary }]}>
                 {dockLabel}
               </Text>
             </>

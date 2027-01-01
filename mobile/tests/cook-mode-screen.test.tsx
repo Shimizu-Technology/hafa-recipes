@@ -91,6 +91,10 @@ vi.mock('react-native', async () => {
     View: host('NativeView'),
   };
 });
+vi.mock('@/components/chrome/HeaderButton', () => ({ HeaderAskButton: 'HeaderAskButton', headerRightOptions: (render: () => unknown) => ({ headerRight: render }) }));
+vi.mock('@clerk/expo', () => ({ useAuth: () => ({ isSignedIn: true }) }));
+vi.mock('@/components/RecipeChatModal', () => ({ default: 'RecipeChatModal' }));
+vi.mock('@/components/RecipeEquipment', () => ({ RecipeEquipmentList: 'RecipeEquipmentList' }));
 vi.mock('@/components/chrome/SegmentedControl', () => ({ SegmentedControl: 'SegmentedControl' }));
 vi.mock('expo-haptics', () => ({
   ImpactFeedbackStyle: { Light: 'Light', Medium: 'Medium', Heavy: 'Heavy' },
