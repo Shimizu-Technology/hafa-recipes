@@ -56,7 +56,7 @@ export function RecipeServings({ servings, written, planned, open, onChange, onR
       {choices.map(({ name, value }) => {
         const on = servings === value;
         return <TouchableOpacity key={name} onPress={() => (value === written ? onReset() : onChange(value))} accessibilityRole="radio" accessibilityState={{ checked: on }}
-          accessibilityLabel={`${name}, ${value} ${value === 1 ? 'serving' : 'servings'}`} style={[styles.choice, { backgroundColor: on ? colors.tint : colors.surface2 }]}>
+          accessibilityLabel={`${name}, ${value} ${value === 1 ? 'serving' : 'servings'}`} style={[styles.choice, { flexBasis: Math.ceil(80 * textScale), backgroundColor: on ? colors.tint : colors.surface2 }]}>
           <Text style={[styles.choiceText, { color: on ? colors.onTint : colors.text }]}>{name}</Text>
         </TouchableOpacity>;
       })}
@@ -77,6 +77,6 @@ const styles = StyleSheet.create({
   count: { flex: 1, textAlign: 'center', fontSize: 17, lineHeight: 22, fontWeight: '600' },
   countAlone: { flex: 0, paddingTop: 8 },
   choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 8 },
-  choice: { flexGrow: 1, flexBasis: 80, minHeight: 44, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  choice: { flexGrow: 1, maxWidth: '100%', minHeight: 44, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   choiceText: { fontSize: 16, lineHeight: 21, fontWeight: '600' },
 });

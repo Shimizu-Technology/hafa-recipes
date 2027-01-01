@@ -109,7 +109,7 @@ export function NutritionPanel({ nutrition, metadata, scaleFactor = 1, isLoading
 const styles = StyleSheet.create({
   container: { gap: spacing.sm, marginBottom: spacing.lg },
   header: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, justifyContent: 'space-between' },
-  title: { fontFamily: fontFamily.semibold, fontWeight: '600', flex: 1, minWidth: 140 },
+  title: { fontFamily: fontFamily.semibold, fontWeight: '600', flexGrow: 1, flexShrink: 1 },
   action: { minHeight: 44, minWidth: 44, paddingHorizontal: spacing.sm, justifyContent: 'center', alignItems: 'center' },
   notice: { borderWidth: 1, borderRadius: radius.md, padding: spacing.sm },
   bases: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
