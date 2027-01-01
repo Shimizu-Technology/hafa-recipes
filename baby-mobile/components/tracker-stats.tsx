@@ -232,7 +232,7 @@ export function TrackerStats({ answer, lately, view, today, childId, on, now, gr
     quiet = stats && logged ? nothingYet(stats, on, blank) : "",
     averages = !single && days.some((day) => !day.partial),
     hasPartial = days.some((day) => day.partial),
-    longest = stats ? longestSleep(stats, single, timezone, rows) : { minutes: 0, clipped: false },
+    longest = stats ? longestSleep(stats, single, timezone, rows) : { minutes: 0, clipped: false, crosses: false },
     // The count of each kind of feed leads; formula against breast milk by bottle is for an API that can't count nursing yet.
     milk = stats && !feedingMix(stats.feeding) ? bottleSplit(stats.feeding) : null,
     fullDays = days.filter((day) => !day.partial),

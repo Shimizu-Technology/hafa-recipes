@@ -213,10 +213,14 @@ describe("a sleep split at midnight", () => {
     const one = withSpans([{ record_id: "juniper-night", from: "2026-11-04T00:00:00Z", to: "2026-11-04T00:26:00Z" }]);
     const stats = answer([one], "custom");
     stats.sleep.longest_minutes = 26;
-    expect(longestSleep(stats, true, zone, [sleep("juniper-night", "2026-11-03T23:06:00Z", "2026-11-04T00:26:00Z")])).toEqual({ minutes: 80, clipped: false });
-    expect(longestSleep(stats, true, zone, [])).toEqual({ minutes: 26, clipped: true });
+    expect(longestSleep(stats, true, zone, [sleep("juniper-night", "2026-11-03T23:06:00Z", "2026-11-04T00:26:00Z")])).toEqual({ minutes: 80, clipped: false, crosses: true });
+    expect(longestSleep(stats, true, zone, [])).toEqual({ minutes: 26, clipped: true, crosses: true });
     // A sleep that starts right at midnight isn't clipped once its record confirms it.
-    expect(longestSleep(stats, true, zone, [sleep("juniper-night", "2026-11-04T00:00:00Z", "2026-11-04T00:26:00Z")])).toEqual({ minutes: 26, clipped: false });
+    expect(longestSleep(stats, true, zone, [sleep("juniper-night", "2026-11-04T00:00:00Z", "2026-11-04T00:26:00Z")])).toEqual({ minutes: 26, clipped: false, crosses: false });
+    // One that runs on past the day's own end counts as crossing too.
+    const late = answer([withSpans([{ record_id: "juniper-late", from: "2026-11-04T22:00:00Z", to: "2026-11-05T00:00:00Z" }])], "custom");
+    late.sleep.longest_minutes = 120;
+    expect(longestSleep(late, true, zone, [sleep("juniper-late", "2026-11-04T22:00:00Z", "2026-11-05T03:00:00Z")])).toEqual({ minutes: 300, clipped: false, crosses: true });
     // An interior nap doesn't hide an unknown midnight-crossing sleep.
     const two = withSpans([
       { record_id: "juniper-night", from: "2026-11-04T00:00:00Z", to: "2026-11-04T00:26:00Z" },
@@ -224,8 +228,14 @@ describe("a sleep split at midnight", () => {
     ]);
     const both = answer([two], "custom");
     both.sleep.longest_minutes = 45;
-    expect(longestSleep(both, true, zone, [sleep("juniper-night", "2026-11-03T23:06:00Z", "2026-11-04T00:26:00Z")])).toEqual({ minutes: 80, clipped: false });
-    expect(longestSleep(both, true, zone, [sleep("juniper-nap", "2026-11-04T09:00:00Z", "2026-11-04T09:45:00Z")])).toEqual({ minutes: 45, clipped: true });
+    expect(longestSleep(both, true, zone, [sleep("juniper-night", "2026-11-03T23:06:00Z", "2026-11-04T00:26:00Z")])).toEqual({ minutes: 80, clipped: false, crosses: true });
+    // The longest stretch is a nap inside the day, though another sleep crossed midnight.
+    both.sleep.longest_minutes = 90;
+    both.days[0].sleep.spans![1].to = "2026-11-04T10:30:00Z";
+    expect(longestSleep(both, true, zone, [sleep("juniper-night", "2026-11-03T23:06:00Z", "2026-11-04T00:26:00Z")])).toEqual({ minutes: 90, clipped: false, crosses: false });
+    both.sleep.longest_minutes = 45;
+    both.days[0].sleep.spans![1].to = "2026-11-04T09:45:00Z";
+    expect(longestSleep(both, true, zone, [sleep("juniper-nap", "2026-11-04T09:00:00Z", "2026-11-04T09:45:00Z")])).toEqual({ minutes: 45, clipped: true, crosses: true });
   });
 });
 

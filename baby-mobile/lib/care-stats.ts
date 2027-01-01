@@ -237,13 +237,14 @@ export function splitAtMidnight(day: StatsDay, timeZone?: string | null, records
 
 /**
  * Longest sleep for a single day: the whole sleep's length when this phone holds every midnight-crossing record,
- * and otherwise the API's clipped length flagged so the label can honestly say "longest today".
+ * and otherwise the API's clipped length flagged so the label can honestly say "longest today". `crosses` says that stretch
+ * ran past either midnight, so it can be longer than the day's own total.
  */
 export function longestSleep(stats: CareStats, single: boolean, timeZone?: string | null, records: readonly { id: string; occurred_at: string; data?: { end_at?: unknown } }[] = []) {
   const reported = stats.sleep.longest_minutes;
-  if (!single || reported <= 0 || !stats.days[0]) return { minutes: reported, clipped: false };
+  if (!single || reported <= 0 || !stats.days[0]) return { minutes: reported, clipped: false, crosses: false };
   const day = stats.days[0], spans = day.sleep.spans ?? [];
-  if (!spans.length) return { minutes: reported, clipped: false };
+  if (!spans.length) return { minutes: reported, clipped: false, crosses: false };
   const { from, to } = dayRange(day.date, timeZone), start = time(from), end = time(to),
     byId = new Map(records.map((row) => [row.id, row])), intervals: [number, number][] = [];
   for (const span of spans) {
@@ -251,7 +252,7 @@ export function longestSleep(stats: CareStats, single: boolean, timeZone?: strin
       row = byId.get(span.record_id), began = row ? time(row.occurred_at) : NaN,
       stop = typeof row?.data?.end_at === "string" ? time(row.data.end_at) : NaN;
     if (row && Number.isFinite(began) && Number.isFinite(stop) && stop > began) intervals.push([began, stop]);
-    else if (edge) return { minutes: reported, clipped: true };
+    else if (edge) return { minutes: reported, clipped: true, crosses: true };
     else if (Number.isFinite(a) && Number.isFinite(b) && b > a) intervals.push([a, b]);
   }
   // Merge overlapping sleeps as the API does so a night logged twice still gives one stretch.
@@ -262,8 +263,8 @@ export function longestSleep(stats: CareStats, single: boolean, timeZone?: strin
     if (last && a <= last[1]) last[1] = Math.max(last[1], b);
     else merged.push([a, b]);
   }
-  const whole = merged.reduce((best, [a, b]) => Math.max(best, (b - a) / 60_000), 0);
-  return { minutes: Math.max(reported, whole), clipped: false };
+  const [a, b] = merged.reduce((best, each) => each[1] - each[0] > best[1] - best[0] ? each : best, [0, 0]), whole = (b - a) / 60_000;
+  return { minutes: Math.max(reported, whole), clipped: false, crosses: whole >= reported && (a < start || b > end) };
 }
 
 /**

@@ -1118,7 +1118,7 @@ describe("one day at a time", () => {
     await mount(stats, { view: todayView, rows: [whole] as never[] });
     const glanceLabels = () => renderer!.root.find((n) => typeof n.type === "function" && n.type.name === "StatsGlance")
       .findAll((n) => String(n.type) === "Pressable").map((n) => String(n.props.accessibilityLabel).replace(/\u00A0/g, " "));
-    expect(glanceLabels()).toContain("Sleep: 26 min. longest 1 h 20 min");
+    expect(glanceLabels()).toContain("Sleep: 26 min. longest 1 h 20 min, across midnight");
     expect(labels().map((text) => text.replace(/\u00A0/g, " "))).toContain("Longest stretch: 1 h 20 min");
     await act(async () => renderer!.unmount());
     await mount(stats, { view: todayView, rows: [] });
