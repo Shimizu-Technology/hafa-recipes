@@ -1,3 +1,4 @@
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
 import { askForAccess } from '@/lib/photoAccess';
 import { servingsLabel } from '@/lib/servingsNote';
@@ -1103,7 +1104,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context, cooking, 
           <RNView style={styles.headerContent}>
             <Ionicons name="sparkles" size={20} color={colors.actionText} />
             <RNView style={styles.headerTextContainer}>
-              <Text style={[styles.headerTitle, { color: colors.text }]}>
+              <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.headerTitle, { color: colors.text }]}>
                 Ask Håfa
               </Text>
               {!hugeText && subheading}
