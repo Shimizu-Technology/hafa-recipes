@@ -267,7 +267,8 @@ def test_capture_save_rejects_unknown_source_types():
     assert response.status_code == 422
 
 
-def test_edited_text_capture_preserves_its_source():
+def save_manual(recipe_data: dict) -> Recipe:
+    """Post a typed recipe and return the row it would save."""
     captured: dict[str, Recipe] = {}
     db = AsyncMock()
 
@@ -293,27 +294,50 @@ def test_edited_text_capture_preserves_its_source():
     test_app.dependency_overrides[get_current_user] = lambda: user
 
     with TestClient(test_app) as client:
-        response = client.post(
-            "/api/recipes/manual",
-            data={
-                "recipe_data": json.dumps(
-                    {
-                        "title": "Edited Red Rice",
-                        "ingredients": [{"name": "rice", "quantity": "2", "unit": "cups"}],
-                        "steps": ["Cook the rice."],
-                        "source_type": "text",
-                        "is_public": False,
-                    }
-                )
-            },
-        )
+        response = client.post("/api/recipes/manual", data={"recipe_data": json.dumps(recipe_data)})
 
-    assert response.status_code == 200
-    saved_recipe = captured["recipe"]
+    assert response.status_code == 200, response.text
+    return captured["recipe"]
+
+
+def test_edited_text_capture_preserves_its_source():
+    saved_recipe = save_manual({
+        "title": "Edited Red Rice",
+        "ingredients": [{"name": "rice", "quantity": "2", "unit": "cups"}],
+        "steps": ["Cook the rice."],
+        "source_type": "text",
+        "is_public": False,
+    })
     assert saved_recipe.source_type == "text"
     assert saved_recipe.source_url == PASTED_TEXT_SOURCE_URL
     assert saved_recipe.extracted["sourceUrl"] == PASTED_TEXT_SOURCE_URL
     assert saved_recipe.extraction_method == "text-ai"
+
+
+def test_a_typed_recipe_keeps_its_parts_and_the_flat_lists_older_apps_read():
+    flat = {"title": "Kelaguen plate", "ingredients": [{"name": "chicken"}, {"name": "flour"}],
+            "steps": ["Grill.", "Mix.", "Roll."], "is_public": False}
+    saved = save_manual({**flat, "components": [
+        {"name": " Kelaguen ", "ingredients": [{"name": "chicken", "quantity": "2", "unit": "lb"}], "steps": ["Grill.", "Mix."]},
+        {"name": "Titiyas", "ingredients": [{"name": "flour", "quantity": "3", "unit": "cups"}], "steps": ["Roll."], "notes": "Makes 8"},
+        {"name": "  ", "notes": "  ", "steps": [], "ingredients": [{"name": "salt", "estimatedCost": 0.1,
+            "siteSuggestion": {"quantity": "1", "unit": "tsp", "site": "cookingsite.example"}}]},
+    ]}).extracted
+    assert [(part["name"], [item["name"] for item in part["ingredients"]], part["steps"]) for part in saved["components"]] == [
+        ("Kelaguen", ["chicken"], ["Grill.", "Mix."]), ("Titiyas", ["flour"], ["Roll."]), ("Main", ["salt"], []),
+    ]
+    assert "notes" not in saved["components"][2]
+    assert set(saved["components"][2]["ingredients"][0]) == {"name", "quantity", "unit", "notes"}
+    assert saved["components"][1]["notes"] == "Makes 8"
+    assert [(item["name"], item["quantity"], item["unit"]) for item in saved["ingredients"]] == [
+        ("chicken", "2", "lb"), ("flour", "3", "cups"), ("salt", None, None)]
+    assert saved["steps"] == ["Grill.", "Mix.", "Roll."]
+
+
+@pytest.mark.parametrize("parts", [{}, {"components": None}, {"components": []}])
+def test_a_typed_recipe_without_parts_saves_as_one_as_apps_on_phones_today_send_it(parts):
+    saved = save_manual({"title": "Rice", "ingredients": [{"name": "rice"}], "steps": ["Cook."], "is_public": False, **parts}).extracted
+    assert saved["components"] == [{"name": "Main", "ingredients": saved["ingredients"], "steps": ["Cook."]}]
 
 
 @pytest.mark.asyncio
