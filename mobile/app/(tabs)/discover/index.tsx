@@ -500,7 +500,8 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
 
   return (
     // No touchable around the page: it would stop a drag that starts between two cards (see TapOutside).
-    <View style={styles.container}>
+    // Not collapsable: iOS only shrinks the large title for a list inside this view, not beside it.
+    <View style={styles.container} collapsable={false}>
       {/* Filter Bottom Sheet */}
       <FilterBottomSheet
         visible={active && showFilterModal}
