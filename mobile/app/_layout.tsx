@@ -407,6 +407,8 @@ function RootLayoutNav() {
                       options={{
                         headerTitle: 'Write your own',
                         presentation: 'modal',
+                        // A clear bar would show the sheet's own white.
+                        headerLargeStyle: { backgroundColor: colors.background },
                       }}
                     />
                     <Stack.Screen
