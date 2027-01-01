@@ -1,5 +1,8 @@
+import { iconSize, PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
 import { askForAccess } from '@/lib/photoAccess';
+import { servingsLabel } from '@/lib/servingsNote';
+import { withCookingPlace, type CookingPlace, type PickedServings } from '@/lib/cookingContext';
 import { assertRecipeScope, recipeScope } from '@/lib/recipeQueryScope';
 /**
  * Recipe Chat Modal - AI-powered recipe assistant.
@@ -26,6 +29,7 @@ import {
   View as RNView,
   Image,
   Linking,
+  useWindowDimensions,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
@@ -35,7 +39,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '@clerk/expo';
 
 import { Button, View, Text, TextScaleContext, useColors } from '@/components/Themed';
-import ChatComposer from './ChatComposer';
+import ChatComposer, { ChatCaution } from './ChatComposer';
 import { ChatRecipeRefs } from './ChatRecipeRefs';
 import { useRouter } from 'expo-router';
 import { parseRecipeRefs } from '@/lib/chatStream';
@@ -98,6 +102,12 @@ interface RecipeChatModalProps {
   isVisible: boolean;
   onClose: () => void;
   recipe?: Recipe;  // Optional - if not provided, it's general cooking mode
+  /** From Cook Mode: the step on screen, which goes along with each question about this recipe. */
+  cooking?: CookingPlace;
+  /** The servings picked on the recipe page, when they aren't the recipe's own. */
+  servings?: PickedServings;
+  /** From Cook Mode: its timers, so none counts down or finishes out of sight. */
+  timers?: React.ReactNode;
 }
 
 // Quick suggestion chips for recipe-specific chat
@@ -107,6 +117,14 @@ const RECIPE_SUGGESTIONS = [
   "Scale for 8 servings",
   "What wine pairs well?",
   "Any tips for this recipe?",
+];
+
+// Mid-recipe the questions are about the pan, not the plan.
+const STEP_SUGGESTIONS = [
+  "How do I know when this step is done?",
+  "I'm missing an ingredient",
+  "Something went wrong. Can I fix it?",
+  "Can I do the next step now?",
 ];
 
 // Quick suggestions for general cooking chat
@@ -132,7 +150,7 @@ export default function RecipeChatModal(props: RecipeChatModalProps) {
     context={<ChatScopeChips scope={focused ? 'recipe' : 'all'} canFocusRecipe={Boolean(props.recipe)} onChange={setScope} />} />;
 }
 
-function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeChatModalProps & { context?: React.ReactNode }) {
+function RecipeChatModalContent({ isVisible, onClose, recipe, context, cooking, servings, timers }: RecipeChatModalProps & { context?: React.ReactNode }) {
   const authority = useRef(recipeScope()).current;
   const writeChatDraft = useCallback((key: string, text: string) => {
     try { assertRecipeScope(authority); } catch (error) { return Promise.reject(error); }
@@ -144,13 +162,16 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
   }, [authority]);
   const colors = useColors();
   const textScale = useContext(TextScaleContext);
+  // At the accessibility sizes the heading's second line, the scope and the caution scroll with the page.
+  const fontScale = useWindowDimensions().fontScale, hugeText = fontScale >= 1.6;
   const router = useRouter();
   const scrollViewRef = useRef<ScrollView>(null);
   
   // Determine mode: recipe-specific or general cooking
   const isGeneralMode = !recipe;
   const chatMode: ChatMode = isGeneralMode ? 'general' : 'recipe';
-  const quickSuggestions = isGeneralMode ? COOKING_SUGGESTIONS : RECIPE_SUGGESTIONS;
+  const place = isGeneralMode ? undefined : cooking;
+  const quickSuggestions = isGeneralMode ? COOKING_SUGGESTIONS : place ? STEP_SUGGESTIONS : RECIPE_SUGGESTIONS;
   const { userId: clerkUserId } = useAuth();
   const [storageKey, setStorageKey] = useState<string | null>(null);
   
@@ -832,9 +853,6 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
         }
       }
 
-      const defaultImageMessage = isGeneralMode
-        ? 'What do you see in this image?'
-        : 'What do you see in this image? How does it relate to this recipe?';
       const requestContent = sendingMessage.request_content || sendingMessage.content;
       // The user bubble is the current request.message. For a retry, history
       // intentionally contains only complete turns that preceded that bubble.
@@ -858,7 +876,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
       };
       const response = isGeneralMode
         ? await cookingChatMutation.mutateAsync({
-            message: requestContent || defaultImageMessage,
+            message: requestContent,
             history: historyForApi,
             imageBase64: imageToSend,
             onDelta,
@@ -866,7 +884,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
           })
         : await recipeChatMutation.mutateAsync({
             recipeId: recipe!.id,
-            message: requestContent || defaultImageMessage,
+            message: requestContent,
             history: historyForApi,
             imageBase64: imageToSend,
             onDelta,
@@ -942,7 +960,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
       content: imageToSend
         ? (messageText ? `Photo: ${messageText}` : '[Photo attached]')
         : messageText,
-      request_content: messageText,
+      request_content: withCookingPlace(messageText || (isGeneralMode ? 'What do you see in this image?' : 'What do you see in this image? How does it relate to this recipe?'), place, isGeneralMode ? undefined : servings),
       image_url: attachedImageUri || undefined,
       has_image: !!imageToSend,
       status: 'sending',
@@ -1045,6 +1063,29 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
     clearTTSError();
   }, [clearTTSError, ttsError]);
 
+  const subheading = <>
+    {!isGeneralMode && recipe && (
+      <TouchableOpacity
+        onPress={handleClose}
+        style={styles.recipeBackLink}
+        hitSlop={10}
+        accessibilityRole="button"
+        accessibilityLabel={place ? `Back to step ${place.step}` : `Back to recipe: ${recipe.extracted.title}`}
+      >
+        <Ionicons name="chevron-back" size={13} color={colors.actionText} />
+        <Text maxFontSizeMultiplier={hugeText ? undefined : PINNED_TEXT_SCALE} style={[styles.recipeBackText, { color: colors.actionText }]} numberOfLines={hugeText ? undefined : 1}>
+          {place ? `Back to step ${place.step} of ${place.total}` : recipe.extracted.title}
+        </Text>
+      </TouchableOpacity>
+    )}
+    {!isGeneralMode && servings && <Text maxFontSizeMultiplier={hugeText ? undefined : PINNED_TEXT_SCALE} style={[styles.headerSubtitle, { color: colors.textSecondary }]}>{`Making ${servingsLabel(servings.making, servings.written)}`}</Text>}
+    {isGeneralMode && !hugeText && (
+      <Text numberOfLines={1} style={[styles.headerSubtitle, { color: colors.textSecondary }]}>
+        Cooking help, whenever you need it
+      </Text>
+    )}
+  </>;
+
   return (
     <Modal
       animationType="slide"
@@ -1062,27 +1103,10 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
           <RNView style={styles.headerContent}>
             <Ionicons name="sparkles" size={20} color={colors.actionText} />
             <RNView style={styles.headerTextContainer}>
-              <Text style={[styles.headerTitle, { color: colors.text }]}>
+              <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.headerTitle, { color: colors.text }]}>
                 Ask Håfa
               </Text>
-              {!isGeneralMode && recipe && (
-                <TouchableOpacity
-                  onPress={handleClose}
-                  style={styles.recipeBackLink}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Back to recipe: ${recipe.extracted.title}`}
-                >
-                  <Ionicons name="chevron-back" size={13} color={colors.actionText} />
-                  <Text style={[styles.recipeBackText, { color: colors.actionText }]} numberOfLines={1}>
-                    {recipe.extracted.title}
-                  </Text>
-                </TouchableOpacity>
-              )}
-              {isGeneralMode && (
-                <Text numberOfLines={1} style={[styles.headerSubtitle, { color: colors.textSecondary }]}>
-                  Cooking help, whenever you need it
-                </Text>
-              )}
+              {!hugeText && subheading}
             </RNView>
           </RNView>
           <RNView style={styles.headerButtons}>
@@ -1114,6 +1138,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
           </RNView>
         </RNView>
 
+        {timers}
         {/* Messages */}
         <ScrollView
           ref={scrollViewRef}
@@ -1121,6 +1146,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
           contentContainerStyle={styles.messagesContent}
           keyboardShouldPersistTaps="handled"
         >
+          {hugeText && <RNView style={styles.pageHeading}>{subheading}{context}</RNView>}
           {/* Loading history */}
           {isLoadingHistory && !isRetryingHistory && (
             <RNView style={styles.welcomeContainer}>
@@ -1148,12 +1174,12 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
               <Text style={[styles.welcomeTitle, { color: colors.text }]}>
                 {isGeneralMode 
                   ? "What are you cooking?"
-                  : "Let’s make this recipe work for you."}
+                  : place ? `What’s happening at step ${place.step}?` : "Let’s make this recipe work for you."}
               </Text>
               <Text style={[styles.welcomeSubtitle, { color: colors.textSecondary }]}>
                 {isGeneralMode
                   ? "Get ideas from what you have, troubleshoot a technique, or ask a food-safety question."
-                  : "Ask about substitutions, scaling, timing, technique, or dietary changes."}
+                  : place ? "Håfa knows the recipe and the step you’re on." : "Ask about substitutions, scaling, timing, technique, or dietary changes."}
               </Text>
               <Text style={[styles.photoPrivacyNotice, { color: colors.textMuted }]}>
                 Photos are sent to our AI provider and stored with this chat. Don&apos;t upload sensitive personal information.
@@ -1275,6 +1301,22 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
                 <ChatRecipeRefs refs={parseRecipeRefs(msg.recipe_refs)} onOpen={openRecipeRef} />
               )}
 
+              {/* Its own lines under the message, so the whole reason can be read. */}
+              {msg.role === 'user' && (msg.status === 'failed' || msg.status === 'cancelled') && (
+                <RNView style={styles.deliveryError}>
+                  <Ionicons
+                    name={msg.status === 'cancelled' ? 'stop-circle-outline' : 'alert-circle-outline'}
+                    size={16}
+                    color={colors.error}
+                  />
+                  <Text style={[styles.deliveryErrorText, { color: colors.error }]}>
+                    {msg.error_message || (msg.status === 'cancelled'
+                      ? 'Response stopped.'
+                      : 'Your message was not sent.')}
+                  </Text>
+                </RNView>
+              )}
+
               {/* Action Bar - Below Bubble */}
               <RNView 
                 style={[
@@ -1289,42 +1331,30 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
                   </RNView>
                 )}
                 {msg.role === 'user' && (msg.status === 'failed' || msg.status === 'cancelled') && (
-                  <RNView style={styles.deliveryState}>
-                    <Ionicons
-                      name={msg.status === 'cancelled' ? 'stop-circle-outline' : 'alert-circle-outline'}
-                      size={14}
-                      color={colors.error}
-                    />
-                    <Text style={[styles.deliveryErrorText, { color: colors.error }]}>
-                      {msg.error_message || (msg.status === 'cancelled'
-                        ? 'Response stopped.'
-                        : 'Your message was not sent.')}
-                    </Text>
-                    <TouchableOpacity
-                      onPress={() => handleRetry(msg)}
-                      disabled={isComposerUnavailable}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      style={styles.retryButton}
-                      accessibilityRole="button"
-                      accessibilityLabel="Retry message"
-                      accessibilityState={{ disabled: isComposerUnavailable }}
-                    >
-                      <Text style={[styles.retryText, { color: colors.actionText }]}>Retry</Text>
-                    </TouchableOpacity>
-                  </RNView>
+                  <TouchableOpacity
+                    onPress={() => handleRetry(msg)}
+                    disabled={isComposerUnavailable}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    style={styles.retryButton}
+                    accessibilityRole="button"
+                    accessibilityLabel="Retry message"
+                    accessibilityState={{ disabled: isComposerUnavailable }}
+                  >
+                    <Text style={[styles.retryText, { color: colors.actionText }]}>Retry</Text>
+                  </TouchableOpacity>
                 )}
                 {/* Copy button */}
                 {msg.status !== 'sending' && (
                   <TouchableOpacity
                     onPress={() => handleCopyMessage(msg.content, msg.id)}
                     style={styles.actionBarButton}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    hitSlop={{ top: 11, bottom: 11 }}
                     accessibilityRole="button"
                     accessibilityLabel="Copy message"
                   >
                     <Ionicons
                       name={copiedId === msg.id ? "checkmark" : "copy-outline"}
-                      size={14}
+                      size={iconSize(14, fontScale * textScale)}
                       color={copiedId === msg.id ? colors.actionText : colors.textMuted}
                     />
                   </TouchableOpacity>
@@ -1336,7 +1366,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
                     onPress={() => handleSpeakPress(msg.content, msg.id)}
                     disabled={ttsLoading && speakingId === msg.id}
                     style={styles.actionBarButton}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    hitSlop={{ top: 11, bottom: 11 }}
                     accessibilityRole="button"
                     accessibilityLabel={speakingId === msg.id && isPlaying
                       ? 'Stop reading response'
@@ -1348,7 +1378,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
                     ) : (
                       <Ionicons
                         name={speakingId === msg.id && isPlaying ? 'stop' : 'volume-high'}
-                        size={14}
+                        size={iconSize(14, fontScale * textScale)}
                         color={speakingId === msg.id && isPlaying ? colors.error : colors.textMuted}
                       />
                     )}
@@ -1367,6 +1397,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
               </Text>
             </RNView>
           )}
+          {hugeText && <RNView style={styles.pageCaution}><ChatCaution /></RNView>}
         </ScrollView>
 
         <ChatComposer
@@ -1484,6 +1515,7 @@ const styles = StyleSheet.create({
     marginBottom: spacing.md,
   },
   previousConvoText: {
+    flexShrink: 1,
     fontFamily: fontFamily.medium, fontWeight: '500',
     fontSize: fontSize.xs,
   },
@@ -1592,17 +1624,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     marginTop: spacing.xs,
-    gap: spacing.sm,
   },
+  // Out by the room around the first icon, so the icon itself lines up with the words.
   actionBarLeft: {
     justifyContent: 'flex-start',
-    paddingLeft: spacing.xs,
+    marginLeft: -7,
   },
   actionBarRight: {
     justifyContent: 'flex-end',
-    paddingRight: spacing.xs,
+    marginRight: -7,
   },
+  // 44 points across, and 44 up and down with the hit slop.
   actionBarButton: {
+    minWidth: 44,
+    alignItems: 'center',
     padding: spacing.xs,
     opacity: 0.6,
   },
@@ -1615,10 +1650,13 @@ const styles = StyleSheet.create({
   deliveryStateText: {
     fontSize: fontSize.xs,
   },
+  deliveryError: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.xs, marginTop: spacing.xs },
   deliveryErrorText: {
-    fontSize: fontSize.xs,
+    fontSize: fontSize.sm,
     flexShrink: 1,
   },
+  pageHeading: { gap: spacing.md, marginBottom: spacing.lg },
+  pageCaution: { marginTop: spacing.md },
   retryText: {
     fontSize: fontSize.sm,
     fontWeight: fontWeight.semibold,

@@ -42,5 +42,5 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 8, marginVertical: -OVERHANG },
   target: { minHeight: MIN_TOUCH, justifyContent: 'center' },
   chip: { minHeight: CHIP_HEIGHT, borderRadius: 8, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 6 },
-  label: { fontSize: 13, lineHeight: 18, fontWeight: '600' },
+  label: { flexShrink: 1, fontSize: 13, lineHeight: 18, fontWeight: '600' },
 });
