@@ -590,7 +590,11 @@ describe('CookModeScreen', () => {
         expect(textOf(r.root)).toContain('More below');
         await act(async () => scroll().onScroll({ nativeEvent: { contentOffset: { y: 400 } } }));
         expect(textOf(r.root)).not.toContain('More below');
+        await act(async () => scroll().onScroll({ nativeEvent: { contentOffset: { y: 0 } } }));
+        expect(textOf(r.root)).toContain('More below');
+        expect(buttonByText(r, 'More below').props.accessibilityElementsHidden).toBe(true);
         await press(r, 'Next step');
+        expect(textOf(r.root)).not.toContain('More below');
         await measure();
         expect(textOf(r.root)).toContain('More below');
       } finally { mocks.fontScale = 1; await act(async () => r.unmount()); }
@@ -606,6 +610,16 @@ describe('CookModeScreen', () => {
       await measure(360);
       expect(textOf(r.root)).toContain('More below');
       await act(async () => r.unmount());
+
+      // No ingredient, so it ends with the timer's own empty line.
+      const plain = await open('Serve warm.');
+      expect(textOf(plain.root)).not.toContain('For this step');
+      const end = plain.root.findAllByType('ScrollView' as any)[0].props;
+      await act(async () => { end.onLayout({ nativeEvent: { layout: { height: 300 } } }); end.onContentSizeChange(320, 352); });
+      expect(textOf(plain.root)).not.toContain('More below');
+      await act(async () => end.onContentSizeChange(320, 380));
+      expect(textOf(plain.root)).toContain('More below');
+      await act(async () => plain.unmount());
     });
   });
 

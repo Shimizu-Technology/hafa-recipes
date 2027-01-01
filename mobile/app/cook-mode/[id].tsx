@@ -171,7 +171,6 @@ function CookModeScreenContent({ generation }: { generation: string }) {
   
   // A step can end exactly above Back and Next with its timer or ingredients out of sight, so say there's more.
   const stepScroll = useRef<ScrollView>(null);
-  const [moreBelow, setMoreBelow] = useState(false);
   const slideAnim = useRef(new Animated.Value(0)).current;
   const fadeAnim = useRef(new Animated.Value(1)).current;
   const reduceMotionRef = useRef(false);
@@ -271,11 +270,16 @@ function CookModeScreenContent({ generation }: { generation: string }) {
   const nextStep = steps[currentStepIndex + 1];
   // Each step scrolls on its own and starts at its top, which no scroll event says.
   const stepSpace = useMemo(() => ({ view: 0, content: 0, y: 0 }), [currentStepIndex, view]);
+  // Remembered with the step it was measured on, so the next one never starts with this one's answer.
+  const [longStep, setLongStep] = useState<typeof stepSpace | null>(null);
+  const moreBelow = longStep === stepSpace;
   const measureStep = (change: Partial<typeof stepSpace>) => {
     const { view: height, content, y } = Object.assign(stepSpace, change);
-    // The empty space a step ends with isn't more to read: the scroll's own and the ingredient card's.
-    const emptyEnd = (largeText ? 4 : 16) + (forThisStep.length > 0 ? 16 : 0);
-    setMoreBelow(height > 0 && content - height - y > emptyEnd + 8);
+    if (!height || !content) return;
+    // The empty space a step ends with isn't more to read: the scroll's own, the last block's margin, and a timer's line with no words on it.
+    const lastTimer = stepTimers[detectedTimes.length === 1 ? 0 : detectedTimes.length];
+    const emptyLine = !largeText && forThisStep.length === 0 && !oneSide && !lastTimer?.remaining ? 20 : 0;
+    setLongStep(content - height - y > (largeText ? 4 : 16) + spacing.md + emptyLine + 8 ? stepSpace : null);
   };
   const stepIngredients = useMemo(() => ingredientsByStep(steps, () => true), [steps]);
   const forThisStep = stepIngredients[currentStepIndex] ?? [];
@@ -630,7 +634,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
   );
 
   const moreBelowButton = (style: StyleProp<ViewStyle>) => moreBelow && <TouchableOpacity onPress={() => stepScroll.current?.scrollTo({ y: stepSpace.y + stepSpace.view * 0.8, animated: !reduceMotionRef.current })}
-    hitSlop={{ top: 12, bottom: 4 }} style={style} accessible={false} importantForAccessibility="no-hide-descendants">
+    style={style} accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
     <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={styles.servingsResetText}>More below</Text>
     <Ionicons name="chevron-down" size={20} color={cook.actionText} />
   </TouchableOpacity>;
@@ -737,7 +741,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
       {timerStrip}
       {alertsRow}
       {/* Until the step is read to its end, its next part matters more than the next step, so it takes this line's place. */}
-      {!largeText && nextStep && <RNView>
+      {!largeText && nextStep && <RNView style={styles.nextStepSpace}>
         <Text style={[styles.nextStep, moreBelow && styles.unseen]} numberOfLines={2} accessibilityLabel={`Next: ${nextStep.step}`}>
           <Text style={[styles.nextStepLabel, moreBelow && styles.unseen]}>Next  </Text>{nextStep.step}
         </Text>
@@ -939,6 +943,8 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
     fontWeight: fontWeight.normal,
     textAlign: 'left',
   },
+  // Two lines tall even when the next step is one, so the button over it is easy to hit.
+  nextStepSpace: { minHeight: 48, justifyContent: 'center' },
   nextStep: {
     color: cook.textSecondary,
     fontSize: 15,
@@ -954,7 +960,7 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
   completeSecond: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 8, paddingHorizontal: 12 },
   completeSecondText: { color: cook.actionText, fontSize: 17, lineHeight: 22, fontWeight: fontWeight.semibold, flexShrink: 1, textAlign: 'center' },
   moreBelow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  moreBelowOverNext: { position: 'absolute', top: spacing.sm, right: 0, bottom: 0, left: 0, minHeight: 0 },
+  moreBelowOverNext: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, paddingTop: spacing.sm },
   unseen: { color: 'transparent' },
   alsoIn: { color: cook.textSecondary, fontSize: 15, lineHeight: 20, marginBottom: 12 },
   getOut: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, marginBottom: 12 },
