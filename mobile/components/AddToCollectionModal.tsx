@@ -15,6 +15,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Keyboard,
+  useWindowDimensions,
 } from 'react-native';
 import Ionicons from '@/components/Icon';
 
@@ -29,6 +30,7 @@ import {
   useCreateCollection,
 } from '@/hooks/useCollections';
 import { Collection } from '@/types/recipe';
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { haptics } from '@/utils/haptics';
 import { SlideUpView, ScalePressable } from '@/components/Animated';
 
@@ -46,6 +48,8 @@ export default function AddToCollectionModal({
   recipeTitle,
 }: AddToCollectionModalProps) {
   const colors = useColors();
+  // What the margins, folder and tick leave for a name, so its longest word never splits.
+  const nameWidth = useWindowDimensions().width - 152;
 
   // Selected collections (local state for optimistic UI)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -248,10 +252,10 @@ export default function AddToCollectionModal({
               {/* Header */}
               <RNView style={styles.header}>
                 <RNView style={styles.headerContent}>
-                  <Text style={[styles.title, { color: colors.text }]}>
+                  <Text accessibilityRole="header" maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.title, { color: colors.text }]}>
                     Add to Collection
                   </Text>
-                  <Text style={[styles.subtitle, { color: colors.textMuted }]} numberOfLines={1}>
+                  <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.subtitle, { color: colors.textMuted }]} numberOfLines={1}>
                     {recipeTitle}
                   </Text>
                 </RNView>
@@ -276,6 +280,7 @@ export default function AddToCollectionModal({
                 </RNView>
               ) : (
                 <ScrollView
+                  keyboardShouldPersistTaps="handled"
                   style={styles.scrollView}
                   showsVerticalScrollIndicator={false}
                 >
@@ -305,7 +310,7 @@ export default function AddToCollectionModal({
                                 <Ionicons name="folder-open-outline" size={20} color={colors.actionText} />
                               </RNView>
                               <RNView style={styles.collectionText}>
-                                <Text style={[styles.collectionName, { color: colors.text }]}>
+                                <Text fitWidth={nameWidth} style={[styles.collectionName, { color: colors.text }]}>
                                   {collection.name}
                                 </Text>
                                 <Text style={[styles.collectionCount, { color: colors.textMuted }]}>
@@ -350,7 +355,8 @@ export default function AddToCollectionModal({
                           <Input
                             value={newCollectionName}
                             onChangeText={(value) => { if (current() && !working.current) { setNewCollectionName(value); setError(null); } }}
-                            placeholder="Collection name..."
+                            placeholder="Collection name"
+                            showClearButton={false}
                             autoFocus
                             style={styles.collectionInput}
                             editable={!isSaving && !justCreated && !createdCollectionId}
@@ -396,6 +402,7 @@ export default function AddToCollectionModal({
               {/* Smart main button - changes based on context */}
               <RNView style={styles.footer}>
                 <Button
+                  pinned
                   title={buttonConfig.title}
                   onPress={handleMainButtonPress}
                   disabled={buttonConfig.disabled}
@@ -454,7 +461,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   scrollView: {
-    maxHeight: 400,
+    // The heading and button keep their room and the list scrolls in what's left.
+    flexShrink: 1,
     paddingHorizontal: spacing.lg,
   },
   collectionRow: {
@@ -518,6 +526,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   createNewText: {
+    flexShrink: 1,
     fontSize: fontSize.md,
     fontWeight: fontWeight.medium,
   },

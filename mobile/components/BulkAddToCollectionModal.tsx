@@ -14,6 +14,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Keyboard,
+  useWindowDimensions,
 } from 'react-native';
 import Ionicons from '@/components/Icon';
 
@@ -26,6 +27,7 @@ import {
   useCreateCollection,
 } from '@/hooks/useCollections';
 import { Collection } from '@/types/recipe';
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { haptics } from '@/utils/haptics';
 
 interface BulkAddToCollectionModalProps {
@@ -42,6 +44,8 @@ export default function BulkAddToCollectionModal({
   onComplete,
 }: BulkAddToCollectionModalProps) {
   const colors = useColors();
+  // What the margins, folder and tick leave for a name, so its longest word never splits.
+  const nameWidth = useWindowDimensions().width - 152;
 
   // Selected collections to add recipes to
   const [selectedCollectionIds, setSelectedCollectionIds] = useState<Set<string>>(new Set());
@@ -155,10 +159,10 @@ export default function BulkAddToCollectionModal({
                 {/* Header */}
                 <RNView style={styles.header}>
                   <RNView style={styles.headerContent}>
-                    <Text style={[styles.title, { color: colors.text }]}>
+                    <Text accessibilityRole="header" maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.title, { color: colors.text }]}>
                       Add to Collection
                     </Text>
-                    <Text style={[styles.subtitle, { color: colors.textMuted }]}>
+                    <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.subtitle, { color: colors.textMuted }]}>
                       {recipeIds.length} recipe{recipeIds.length !== 1 ? 's' : ''} selected
                     </Text>
                   </RNView>
@@ -190,6 +194,7 @@ export default function BulkAddToCollectionModal({
                   </RNView>
                 ) : (
                   <ScrollView
+                    keyboardShouldPersistTaps="handled"
                     style={styles.scrollView}
                     showsVerticalScrollIndicator={false}
                   >
@@ -218,7 +223,7 @@ export default function BulkAddToCollectionModal({
                                   <Ionicons name="folder-open-outline" size={20} color={colors.actionText} />
                                 </RNView>
                                 <RNView style={styles.collectionText}>
-                                  <Text style={[styles.collectionName, { color: colors.text }]}>
+                                  <Text fitWidth={nameWidth} style={[styles.collectionName, { color: colors.text }]}>
                                     {collection.name}
                                   </Text>
                                   <Text style={[styles.collectionCount, { color: colors.textMuted }]}>
@@ -263,7 +268,8 @@ export default function BulkAddToCollectionModal({
                             <Input
                               value={newCollectionName}
                               onChangeText={setNewCollectionName}
-                              placeholder="Collection name..."
+                              placeholder="Collection name"
+                              showClearButton={false}
                               autoFocus
                               style={styles.collectionInput}
                               editable={!isCreating && !isAdding}
@@ -276,6 +282,7 @@ export default function BulkAddToCollectionModal({
                               accessibilityRole="button" accessibilityLabel="Create collection"
                               onPress={handleCreateCollection}
                               disabled={isCreating}
+                              hitSlop={10}
                             >
                               {isCreating ? (
                                 <ActivityIndicator size="small" color={colors.actionText} />
@@ -291,7 +298,7 @@ export default function BulkAddToCollectionModal({
                                 setNewCollectionName('');
                                 Keyboard.dismiss();
                               }}
-                              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                              hitSlop={12}
                             >
                               <Ionicons name="close-circle" size={20} color={colors.textMuted} />
                             </TouchableOpacity>
@@ -317,6 +324,7 @@ export default function BulkAddToCollectionModal({
                 {/* Footer with action button */}
                 <RNView style={styles.footer}>
                   <Button
+                  pinned
                     title={isAdding
                       ? 'Adding...'
                       : `Add to ${selectedCollectionIds.size} Collection${selectedCollectionIds.size !== 1 ? 's' : ''}`
@@ -393,7 +401,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   scrollView: {
-    maxHeight: 400,
+    // The heading and button keep their room and the list scrolls in what's left.
+    flexShrink: 1,
     paddingHorizontal: spacing.lg,
   },
   collectionRow: {
@@ -457,6 +466,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   createNewText: {
+    flexShrink: 1,
     fontSize: fontSize.md,
     fontWeight: fontWeight.medium,
   },

@@ -34,7 +34,7 @@ vi.mock('react-native', () => ({
 vi.mock('expo-linear-gradient', () => ({ LinearGradient: 'LinearGradient' }));
 vi.mock('expo-router', () => ({
   useFocusEffect: vi.fn(),
-  useRouter: () => ({ push: library.push }),
+  useRouter: () => ({ push: library.push, setParams: library.setParams }),
   Stack: { Screen: (props: any) => React.createElement('StackScreen', props, props.options?.headerRight?.()) },
 }));
 vi.mock('react-native-safe-area-context', () => ({
@@ -68,7 +68,7 @@ vi.mock('@/components/Animated', () => ({
 }));
 const library = vi.hoisted(() => ({
   offline: { ids: new Set<string>(), failed: false, disconnected: false },
-  error: null as unknown, loaded: true, push: vi.fn(),
+  error: null as unknown, loaded: true, push: vi.fn(), setParams: vi.fn(),
   filters: {} as Record<string, unknown>,
   search: [] as RecipeListItem[],
   cached: [] as RecipeListItem[],
@@ -712,7 +712,7 @@ describe('Library browse controls', () => {
       expect(header.container.queryAll(n => n.props.accessibilityLabel === 'Clear library filters')).toHaveLength(1);
       expect(header.container.queryAll(n => n.type === 'FilterButton')[0].props.count).toBe(4);
       expect(header.container.queryAll(n => typeof n.props.children === 'string' && n.props.children.startsWith('Showing: '))[0].props.children)
-        .toBe('Showing: Written in Håfa, Under 30 min, dinner, Saved');
+        .toBe('Showing: Written in Håfa, Under 30 min, Dinner, Saved');
       await act(async () => header.container.queryAll(n => n.props.accessibilityLabel === 'Clear library filters')[0].props.onPress());
       expect(sheet().props.initialFilters).toMatchObject({ sourceFilter: 'all', timeFilter: 'all', selectedTags: [], ownershipFilter: 'all' });
     } finally { await act(async () => header.unmount()); await act(async () => renderer.unmount()); }
@@ -787,5 +787,39 @@ describe('Needs a check pagination', () => {
       expect(empty.container.queryAll(n => n.type === 'Text' && n.props.children === 'No recipes match')).toHaveLength(1);
       expect(r.container.queryAll(n => n.type === 'LibraryStatus')[0].props.needsCheck).toBe(0);
     } finally { await act(async () => empty.unmount()); await act(async () => r.unmount()); }
+  });
+});
+
+describe('Library list layout, route tags, and full tag filtering', () => {
+  it('renders list view RecipeCard as a compact horizontal row instead of a full-width square photo card', async () => {
+    const renderer = await renderCard(RecipeCard, 'ready');
+    try {
+      const pressable = renderer.container.queryAll(n => n.type === 'ScalePressable')[0];
+      expect(flatStyle(pressable.props.style).flexDirection).toBe('row');
+    } finally { await act(async () => renderer.unmount()); }
+  });
+
+  it('opens Library filtered by initialTag, merges all recipe tags beyond 10, and gives the switch enough room at large text', async () => {
+    library.cached = [
+      { ...recipe('ready'), id: 'r1', tags: ['chamoru', 'gluten free option'] },
+    ];
+    library.fontScale = 1.35;
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    const header = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      await act(async () => renderer.render(<HistoryScreen initialTag="chamoru" />));
+      expect(library.filters).toMatchObject({ tags: ['chamoru'] });
+      const sheet = renderer.container.queryAll(n => n.type === 'FilterBottomSheet')[0];
+      expect(sheet.props.popularTags.map((t: { tag: string }) => t.tag)).toContain('gluten free option');
+      expect(sheet.props.popularTags.map((t: { tag: string }) => t.tag)).toContain('chamoru');
+      await act(async () => header.render(renderer.container.queryAll(n => n.type === 'FlatList')[0].props.ListHeaderComponent));
+      expect(header.container.queryAll(n => typeof n.props.children === 'string' && n.props.children.includes('CHamoru'))).toHaveLength(1);
+      const switchWrap = header.container.queryAll(n => n.type === 'View' && typeof flatStyle(n.props.style).minWidth === 'number')[0];
+      expect(Number(flatStyle(switchWrap.props.style).minWidth)).toBeGreaterThanOrEqual(270);
+    } finally {
+      library.fontScale = 1;
+      await act(async () => header.unmount());
+      await act(async () => renderer.unmount());
+    }
   });
 });

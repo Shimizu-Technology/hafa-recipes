@@ -50,3 +50,13 @@ it('does not pin into a replacement owner after a pending online read', async ()
   expect(await offlineRecipes.list(offlineRecipes.lease('subject')!)).toEqual([]);
  } finally { await act(async()=>root.unmount()); await offlineRecipes.clear(); readRecipe.mockReset(); }
 });
+
+it('labels the recipe offline switch Keep offline', async () => {
+ await offlineRecipes.bindSubject('subject'); await offlineRecipes.verify('subject','a');
+ const root=createRoot();
+ try {
+  await act(async()=>root.render(<OfflineRecipeControl recipeId="r1" eligible/>));
+  expect(root.container.queryAll(node=>node.type==='Switch')[0].props.accessibilityLabel).toBe('Keep offline');
+  expect(root.container.queryAll(node=>node.type==='Text' && node.props.children==='Keep offline')).toHaveLength(1);
+ } finally { await act(async()=>root.unmount()); await offlineRecipes.clear(); }
+});

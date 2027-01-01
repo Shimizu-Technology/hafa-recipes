@@ -26,7 +26,7 @@ export function OfflineRecipeControl({ recipeId, eligible }: { recipeId: string;
   }, [scope, recipeId, eligible]);
   if (!lease || (!eligible && !row)) return null;
   return <View>
-    <RecipeDetailRow icon="cloud-download-outline" title="Available offline" accessory={<Switch accessibilityLabel="Available offline" value={Boolean(row?.pinned)} disabled={busy}
+    <RecipeDetailRow icon="cloud-download-outline" title="Keep offline" accessory={<Switch accessibilityLabel="Keep offline" value={Boolean(row?.pinned)} disabled={busy}
       onValueChange={() => {
         const current = () => { const authority = offlineRecipes.lease(userId); return authority?.owner === lease.owner && authority.generation === lease.generation && authority.epoch === lease.epoch; };
         if (!current()) return;

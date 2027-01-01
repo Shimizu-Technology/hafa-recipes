@@ -29,6 +29,8 @@ function host(name: string) {
     React.createElement(name, props, props.children as React.ReactNode);
 }
 
+vi.mock('@/components/RecipeChatModal', () => ({ default: 'RecipeChatModal' }));
+vi.mock('@/components/chrome/HeaderButton', () => ({ HeaderAskButton: 'HeaderAskButton', headerRightOptions: (render: () => unknown) => ({ headerRight: render }) }));
 vi.mock('@/components/EmptyState', () => ({ EmptyState: 'EmptyState' }));
 vi.mock('react-native', () => ({
   ActivityIndicator: host('ActivityIndicator'),
@@ -36,15 +38,18 @@ vi.mock('react-native', () => ({
   FlatList: ({
     data,
     renderItem,
+    ListHeaderComponent,
     ListEmptyComponent,
   }: {
     data: unknown[];
     renderItem: (info: { item: unknown; index: number }) => React.ReactNode;
+    ListHeaderComponent?: React.ReactNode;
     ListEmptyComponent: React.ComponentType;
   }) =>
     React.createElement(
       'FlatList',
       null,
+      ListHeaderComponent,
       data.length > 0
         ? data.map((item, index) => React.createElement(
             React.Fragment,
@@ -60,6 +65,7 @@ vi.mock('react-native', () => ({
   StyleSheet: { create: <T,>(styles: T) => styles },
   TextInput: host('TextInput'),
   TouchableOpacity: host('TouchableOpacity'),
+  useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
   View: host('NativeView'),
 }));
 
@@ -72,6 +78,7 @@ vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ b
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: host('Ionicons') }));
 vi.mock('@clerk/expo', () => ({ useAuth: () => ({ isSignedIn: mocks.isSignedIn }) }));
 vi.mock('@/components/Themed', async () => ({ TextInput: 'TextInput', TextScaleContext: (await import('react')).createContext(1),
+  Chip: host('Chip'),
   Text: host('ThemedText'),
   View: host('ThemedView'),
   useColors: () => ({
@@ -112,6 +119,7 @@ vi.mock('@/hooks/usePantry', () => ({
   }),
 }));
 vi.mock('@/constants/Colors', () => ({
+  layout: { margin: 16, gridGap: 16, section: 32, underHeader: 16 },
   fontSize: { xs: 10, sm: 12, md: 14, lg: 18 },
   fontWeight: { medium: '500', semibold: '600' },
   radius: { md: 8, lg: 12, full: 999 },
