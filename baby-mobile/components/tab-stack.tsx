@@ -3,6 +3,7 @@ import { Icon, NativeHeaderContext, PressTarget, TabScreenContext, fonts, typeSc
 import { Platform, Text, View, useWindowDimensions, type ViewProps } from "react-native";
 import type { NativeStackNavigationOptions } from "expo-router/native-stack";
 import { useBaby } from "@/lib/context";
+import { useOpenHelp } from "./over-page";
 
 /**
  * Header actions as one custom item. On iOS 26 this hides the shared Liquid Glass capsule, so
@@ -80,7 +81,12 @@ export function AccountButton() {
  * bar runs out of room its other buttons become icons (Ask's New chat and History).
  */
 export function HelpButton() {
-  return <HeaderPill title="Help" onPress={() => router.push("/help")} />;
+  return <HeaderPill title="Help" onPress={useOpenHelp()} />;
+}
+
+/** One search over everything, in the same place on Today and Tracker. `child` opens its places on that baby. */
+export function SearchButton({ child }: { child?: string }) {
+  return <HeaderIconButton icon="search" label="Search everything" onPress={() => router.push(child ? { pathname: "/search", params: { child } } : "/search")} />;
 }
 
 /** Help on every tab, then a screen's contextual action, then the account circle; Add lives in the tab bar. */

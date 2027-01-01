@@ -1,7 +1,8 @@
 import { HealthNote } from "../components/health-note";
+import { CareActions, headerActions } from "@/components/tab-stack";
 import { View, useWindowDimensions } from "react-native";
 import { useState } from "react";
-import { router, useLocalSearchParams } from "expo-router";
+import { Stack, router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { dayKey, recordDay } from "../lib/tracker";
 import { ageMonths, cdcGrowthSource, chartFromChild, displayChartUnit, growthNotes, lastMonth, latestChange, measurementDay, measureLabel, measuredOn, percentileWords, visibleGrowthNotes, type ChartMeasure, type ChartSex, type GrowthPoint, type GrowthReference } from "../lib/growth-chart";
@@ -116,6 +117,7 @@ function AvailableGrowth() {
       options={[{ value: "girls", label: "Girls" }, { value: "boys", label: "Boys" }]} />
   </Section>;
   return <Screen title="Growth" subtitle={child?.name} back>
+    <Stack.Screen options={headerActions(<CareActions />)} />
     <ChildFilter only={childId ?? undefined} onChoose={params.child ? (id) => router.setParams({ child: id || undefined }) : undefined} />
     {!child || !born ? <Empty icon="trending-up-outline" title="These start after birth" body="Add the birth date in Settings when your baby arrives." /> : <>
       {canSwitch && <Chips label="Age range" value={reference} scroll={fontScale >= 1.3} onChange={(next) => setReference({ childId, reference: next as GrowthReference })}

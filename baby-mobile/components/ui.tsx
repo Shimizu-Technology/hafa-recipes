@@ -286,7 +286,9 @@ export function Copy({
   );
 }
 /** Fixed bar above scrolling content so Back and Close never scroll away. */
-export function TopBar({ back, close, trailing, onClose }: { back: boolean; close: boolean; trailing?: React.ReactNode;
+export function TopBar({ back, close, trailing, help, onClose }: { back: boolean; close: boolean; trailing?: React.ReactNode;
+  /** Before Close, at the top right, where every page has it. */
+  help?: React.ReactNode;
   /** In place of going back, for a sheet that has something to finish first. */
   onClose?: () => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions(),
@@ -306,6 +308,7 @@ export function TopBar({ back, close, trailing, onClose }: { back: boolean; clos
         alignSelf: "center",
       }}
     >
+      {help}
       <PressTarget
         accessibilityRole="button"
         accessibilityLabel={close ? "Close" : "Go back"}

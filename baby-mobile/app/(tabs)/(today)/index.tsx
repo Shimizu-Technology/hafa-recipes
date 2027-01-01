@@ -35,6 +35,7 @@ import { trackerOnForChild } from "../../../lib/trackers";
 import { PregnancyHero, TipSection, WeekDetails } from "@/components/tips";
 import { AgeCard } from "@/components/age-card";
 import { NextEvent } from "@/components/event-row";
+import { SearchButton, TabActions, headerActions } from "@/components/tab-stack";
 import { ageLine, dueLine, pregnancyProgress, profileToday, timingChild, todayStage, trackerStage } from "@/lib/timing";
 import { findBag, isBag, packedLine } from "../../../lib/hospital-bag";
 import { hiddenOnToday, weekPlan } from "../../../lib/this-week";
@@ -152,7 +153,7 @@ export default function Today() {
     gridTiles = timerFirst ? tiles.filter((tracker) => tracker !== timerTile) : tiles;
   if (expecting && child) return (
     <Screen title={titleText}>
-      <Stack.Screen options={{ title: titleText }} />
+      <Stack.Screen options={{ title: titleText, ...headerActions(<TabActions action={<SearchButton />} />) }} />
       {/* From 37 weeks the timer leads, right under the date. */}
       {timerFirst ? <>
         {dateLine}
@@ -231,7 +232,7 @@ export default function Today() {
     <Screen title={titleText} onRefresh={older ? () => setCalendarRefresh((key) => key + 1) : undefined}
       footer={footer} lead={footer ? leading(quickStatus, doctorCard(about?.saying)) : quickStatus} leadKey={footer ? (arrivals ?? 0) + doctor.arrivals : arrivals}
       leadNews={[{ count: arrivals ?? 0, words: about?.words }, ...(footer ? [{ count: doctor.arrivals, words: doctor.words, quiet: !!about?.saying && about.saying === doctor.last }] : [])]}>
-      <Stack.Screen options={{ title: titleText }} />
+      <Stack.Screen options={{ title: titleText, ...headerActions(<TabActions action={<SearchButton />} />) }} />
       <View style={{ gap: 4 }}>
         {dateLine}
         <SyncStatus only="alerts" />

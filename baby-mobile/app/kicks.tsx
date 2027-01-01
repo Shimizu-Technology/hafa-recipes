@@ -1,8 +1,9 @@
 import { HealthNote } from "../components/health-note";
+import { CareActions, headerActions } from "@/components/tab-stack";
 import { useRef } from "react";
 import * as Crypto from "expo-crypto";
 import { Text, View, useWindowDimensions } from "react-native";
-import { router } from "expo-router";
+import { Stack, router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { kickDetail, openSessions, ownSessions, sessionSeconds } from "@/lib/kicks";
 import { secondsWords } from "@/lib/contractions";
@@ -77,6 +78,7 @@ export default function Kicks() {
     });
   };
   return <Screen title="Kick counter" back>
+    <Stack.Screen options={headerActions(<CareActions />)} />
     <Notice>Baby moving less or stopped? Seek medical care immediately. Don’t wait to finish a count.</Notice>
     <Button title="Open Help" onPress={() => router.push("/help")} />
     {/* Nothing above the target or inside it appears with a tap, so a second tap lands where the first did. */}
