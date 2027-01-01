@@ -50,6 +50,12 @@
   force = true
   signed = "RECIPE_PROXY_SECRET"
 
+# The demo recipe at the address our website pictures show.
+[[redirects]]
+  from = "/chicken-kelaguen"
+  to = "/demo/chicken-kelaguen/index.html"
+  status = 200
+
 # Every page is its own file, so any other address gets 404.html. /support/ goes to /support.
 [build.processing.html]
   pretty_urls = true

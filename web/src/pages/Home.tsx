@@ -23,7 +23,7 @@ function Phone({ name, sizes, first = false }: { name: AppPicture; sizes: string
 }
 
 const steps: { name: AppPicture; title: string; text: string }[] = [
-  { name: 'save', title: 'Save it', text: 'Share a video or a website to Håfa, or paste the link.' },
+  { name: 'save', title: 'Save it', text: 'Pasting the link works too. Then tap Import recipe.' },
   { name: 'plan', title: 'Plan it', text: 'Put it on the day you’ll cook it.' },
   { name: 'review', title: 'Shop for it', text: 'Uncheck what you have. Share the list with your household.' },
   { name: 'cook', title: 'Cook it', text: 'Big steps, the amounts you need and timers that keep running.' },
