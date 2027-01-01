@@ -18,6 +18,10 @@ describe("medicine on Today", () => {
     expect(lines[0].last?.id).toBe("new");
     expect(medicineDetail(lines[0], boot(), "me", now, "UTC")).toMatch(/^Last given 3:10\sPM by Leon · 1 dropper$/);
   });
+  it("says yesterday in lower case, mid-sentence", () => {
+    const [line] = medicineLines([dose("a", "2026-12-19T08:12:00.000Z")], "baby", [], now, "UTC");
+    expect(medicineDetail(line, boot(), "me", now, "UTC")).toMatch(/^Last given yesterday 8:12\sAM by Leon · 1 dropper$/);
+  });
   it("says you for your own", () => {
     const [line] = medicineLines([dose("a", "2026-12-20T07:40:00.000Z", "Vitamin D", { created_by: "me" })], "baby", [], now, "UTC");
     expect(medicineDetail(line, boot(), "me", now, "UTC")).toContain("by you");
