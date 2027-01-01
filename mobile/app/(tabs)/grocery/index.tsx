@@ -183,10 +183,10 @@ export default function GroceryScreen() {
 
 function GroceryScreenContent() {
   const { fontScale, width } = useWindowDimensions();
-  // At accessibility text sizes the view switch and Pantry get their own rows
-  // so neither squeezes the other.
-  const textScale = fontScale * useContext(TextScaleContext), stackToolbar = textScale >= 1.35;
-  const shareWord = stackToolbar || width >= 182 + 189 * textScale;
+  // At large text, or a little over normal on the narrowest phone, the view switch, Share and Pantry get their own rows
+  // so none squeezes another.
+  const textScale = fontScale * useContext(TextScaleContext), stackToolbar = textScale >= 1.35 || width < 170 + 140 * textScale;
+  const shareWord = stackToolbar || width >= 194 + 191 * textScale;
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const endPadding = useTabScrollEndPadding(spacing.xl);
@@ -853,14 +853,14 @@ function GroceryScreenContent() {
               options={[{ value: 'toBuy', label: 'To buy' }, { value: 'all', label: 'All' }]} />
           </RNView>}
           {/* Household sharing, here with an empty list too: it often comes before the first item. Only the icon where its word would squeeze the view switch. */}
-          <TouchableOpacity onPress={() => setShowSettings(true)} accessibilityRole="button" accessibilityLabel={listInfo?.is_shared ? 'Household sharing' : 'Share with household'} style={styles.toolbarTarget}>
+          <TouchableOpacity onPress={() => setShowSettings(true)} accessibilityRole="button" accessibilityLabel={listInfo?.is_shared ? 'Household sharing' : 'Share with household'} style={[styles.toolbarTarget, stackToolbar && styles.toolbarTargetStacked]}>
             <RNView style={[styles.toolbarButton, stackToolbar && styles.toolbarButtonStacked, { backgroundColor: colors.surface2 }]}>
               <Ionicons name="people-outline" size={17} color={colors.textSecondary} />
               {shareWord && <Text numberOfLines={1} maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.toolbarLabel, { color: colors.text }]}>{listInfo?.is_shared ? 'Shared' : 'Share'}</Text>}
             </RNView>
           </TouchableOpacity>
           {/* Same height, fill and corners as the view switch beside it. */}
-          <TouchableOpacity onPress={() => router.push(appRoutes.pantry)} accessibilityRole="button" accessibilityLabel="Open my pantry" style={styles.toolbarTarget}>
+          <TouchableOpacity onPress={() => router.push(appRoutes.pantry)} accessibilityRole="button" accessibilityLabel="Open my pantry" style={[styles.toolbarTarget, stackToolbar && styles.toolbarTargetStacked]}>
             <RNView style={[styles.toolbarButton, stackToolbar && styles.toolbarButtonStacked, { backgroundColor: colors.surface2 }]}>
               <Ionicons name="basket-outline" size={17} color={colors.textSecondary} />
               <Text numberOfLines={1} maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.toolbarLabel, { color: colors.text }]}>Pantry</Text>
@@ -1000,6 +1000,8 @@ const styles = StyleSheet.create({
   },
   // 44pt target around the 36pt control, like the segmented track.
   toolbarTarget: { minHeight: 44, marginVertical: -4, justifyContent: 'center' },
+  // On its own row, the row's gap is the whole gap.
+  toolbarTargetStacked: { marginVertical: 0 },
   toolbarButton: { minHeight: 36, borderRadius: 10, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6 },
   viewRowStacked: { flexDirection: 'column', alignItems: 'stretch', gap: 12 },
   toolbarButtonStacked: { justifyContent: 'center', paddingVertical: 6 },
