@@ -163,6 +163,16 @@ describe('recipe picker readiness', () => {
       await act(async () => renderer.unmount());
     }
   });
+
+  it('says each recipe once: its photo has nothing of its own to read', async () => {
+    const renderer = await renderRow('ready');
+    try {
+      expect(renderer.container.queryAll((instance) => / photo$/.test(instance.props.accessibilityLabel ?? ''))).toHaveLength(0);
+      expect(renderer.container.queryAll((instance) => instance.type === 'Text' && instance.props.children === 'Chicken Kelaguen')).toHaveLength(1);
+    } finally {
+      await act(async () => renderer.unmount());
+    }
+  });
 });
 
 describe('planner scoped recipe search', () => {

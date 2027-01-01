@@ -1302,7 +1302,7 @@ describe('GroceryScreen editing', () => {
     }
   });
 
-  it('lets the keyboard go: Return on an empty field, and before the editor opens', async () => {
+  it('lets the keyboard go: Return on an empty field, and before the editor, Pantry or sharing opens', async () => {
     const renderer = createRoot({ textComponentTypes: ['Text'] });
     try {
       await act(async () => renderer.render(<GroceryScreen />));
@@ -1315,6 +1315,12 @@ describe('GroceryScreen editing', () => {
       await act(async () => find(renderer, 'Edit Rice').props.onPress());
       expect(mocks.blurInput).toHaveBeenCalledTimes(2);
       expect(editSheet(renderer).props.item.id).toBe('rice');
+      await act(async () => input().props.onChangeText('Coconut'));
+      await act(async () => find(renderer, 'Open my pantry').props.onPress());
+      expect(mocks.blurInput).toHaveBeenCalledTimes(3);
+      expect(input().props.value).toBe('Coconut');
+      await act(async () => renderer.container.queryAll((node) => ['Household sharing', 'Share with household'].includes(node.props.accessibilityLabel))[0].props.onPress());
+      expect(mocks.blurInput).toHaveBeenCalledTimes(4);
     } finally {
       await act(async () => renderer.unmount());
     }
