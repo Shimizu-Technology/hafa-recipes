@@ -252,7 +252,7 @@ export function RecipeOrganizer({
                 <RNView style={styles.noteHeader}>
                   <RNView style={styles.noteTitleRow}>
                     <Ionicons name="lock-closed-outline" size={18} color={colors.actionText} />
-                    <Text style={[styles.noteTitle, { color: colors.text }]}>Only you can see this</Text>
+                    <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.noteTitle, { color: colors.text }]}>Only you can see this</Text>
                   </RNView>
                   {!isEditingNote && !isNoteLoading && (
                     <TouchableOpacity
