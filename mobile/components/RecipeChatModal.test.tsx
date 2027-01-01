@@ -1383,11 +1383,11 @@ function flattenStyle(style: unknown): Record<string, unknown> {
 it('keeps the general cooking prompt short at every text size', async () => {
   const renderer = createRoot({ textComponentTypes: ['Text'] });
   try {
-    for (const fontScale of [1, 1.4, 2]) {
+    for (const [fontScale, expected] of [[1, 'Ask about cooking…'], [1.4, 'Ask about cooking…'], [2, 'Ask…']] as const) {
       mocks.fontScale = fontScale;
       await act(async () => renderer.render(React.createElement(RecipeChatModal, { isVisible: true, onClose: vi.fn() })));
       expect(renderer.container.queryAll(node => node.type === 'TextInput')[0].props.placeholder)
-        .toBe('Ask about cooking…');
+        .toBe(expected);
     }
   } finally { mocks.fontScale = 1; await act(async () => renderer.unmount()); }
 });

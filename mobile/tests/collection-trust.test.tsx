@@ -30,10 +30,10 @@ vi.mock('react-native', () => ({
   Pressable: 'Pressable',
   ScrollView: 'ScrollView',
   Platform: { OS: 'web' },
-  Keyboard: { dismiss: vi.fn() },
+  Keyboard: { dismiss: vi.fn(), isVisible: () => false },
   Image: 'Image',
   RefreshControl: 'RefreshControl',
-  StyleSheet: { create: (styles: unknown) => styles },
+  StyleSheet: { create: (styles: unknown) => styles, absoluteFill: {} },
   TouchableOpacity: 'TouchableOpacity',
   View: 'View',
   useWindowDimensions: () => ({ width: 393, fontScale: 1 }),
@@ -215,7 +215,10 @@ async function mount(element: React.ReactElement) {
 }
 const text = (renderer: ReturnType<typeof createRoot>, value: string) => renderer.container.queryAll((node) => node.props.children === value);
 const action = (renderer: ReturnType<typeof createRoot>, title: string) => renderer.container.queryAll((node) => node.props.title === title)[0];
-const named = (renderer: ReturnType<typeof createRoot>, label: string) => renderer.container.queryAll((node) => node.props.accessibilityLabel === label)[0];
+const named = (renderer: ReturnType<typeof createRoot>, label: string) => renderer.container.queryAll(
+  (node) => node.props.accessibilityLabel === label
+    || (node.type === 'TouchableOpacity' && node.queryAll((child) => child.type === 'Text' && child.props.children === label).length > 0),
+)[0];
 
 describe('collection recovery', () => {
   it('shows loading only while collection metadata is still being fetched', async () => {
@@ -268,7 +271,7 @@ describe('collection recovery', () => {
     save.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(collection);
     const screen = await mount(<CreateCollectionModal visible onClose={close} editingCollection={editing ? collection : undefined} />);
     try {
-      const input = () => screen.container.queryAll((node) => node.props.placeholder === 'e.g., Weeknight Dinners')[0];
+      const input = () => screen.container.queryAll((node) => node.props.placeholder === 'Collection name')[0];
       await act(async () => input().props.onChangeText('New dinners'));
       await act(async () => action(screen, title).props.onPress());
       expect(close).not.toHaveBeenCalled(); expect(input().props.value).toBe('New dinners');
@@ -283,7 +286,7 @@ describe('collection recovery', () => {
     createCollection.mockResolvedValue(collection);
     const screen = await mount(<React.StrictMode><CreateCollectionModal visible onClose={close} /></React.StrictMode>);
     try {
-      await act(async () => screen.container.queryAll((node) => node.props.placeholder === 'e.g., Weeknight Dinners')[0].props.onChangeText('Dinners'));
+      await act(async () => screen.container.queryAll((node) => node.props.placeholder === 'Collection name')[0].props.onChangeText('Dinners'));
       await act(async () => action(screen, 'Create').props.onPress());
       expect(close).toHaveBeenCalledOnce();
     } finally { await act(async () => screen.unmount()); }
@@ -295,7 +298,7 @@ describe('collection recovery', () => {
       .mockImplementationOnce(() => new Promise(resolve => { second = resolve; }));
     const element = () => <CreateCollectionModal visible onClose={close} />;
     const screen = await mount(element());
-    const typeName = async () => { await act(async () => screen.container.queryAll(node => node.props.placeholder === 'e.g., Weeknight Dinners')[0].props.onChangeText('Dinners')); };
+    const typeName = async () => { await act(async () => screen.container.queryAll(node => node.props.placeholder === 'Collection name')[0].props.onChangeText('Dinners')); };
     try {
       await typeName();
       let old!: Promise<unknown>, current!: Promise<unknown>;
@@ -339,7 +342,7 @@ describe('collection recovery', () => {
     const screen = await mount(<AddToCollectionModal visible onClose={vi.fn()} recipeId="recipe-1" recipeTitle="Dinner" />);
     try {
       await act(async () => named(screen, 'Create new collection').props.onPress());
-      await act(async () => screen.container.queryAll((node) => node.props.placeholder === 'Collection name...')[0].props.onChangeText('Dinners'));
+      await act(async () => screen.container.queryAll((node) => node.props.placeholder === 'Collection name')[0].props.onChangeText('Dinners'));
       await act(async () => action(screen, 'Create Collection').props.onPress());
       expect(text(screen, 'Collection created. Couldn’t confirm the recipe was added. Retry adding it.')).toHaveLength(1);
       await act(async () => action(screen, 'Retry adding recipe').props.onPress());
@@ -393,7 +396,7 @@ describe('collection recovery', () => {
     const element = () => <CreateCollectionModal visible onClose={close} />;
     const screen = await mount(element());
     try {
-      const input = () => screen.container.queryAll(node => node.props.placeholder === 'e.g., Weeknight Dinners')[0];
+      const input = () => screen.container.queryAll(node => node.props.placeholder === 'Collection name')[0];
       await act(async () => input().props.onChangeText('Old name'));
       const oldSave = action(screen, 'Create').props.onPress, oldInput = input().props.onChangeText;
       account.userId = 'owner-b'; await act(async () => screen.render(element()));
@@ -427,7 +430,7 @@ describe('collection recovery', () => {
         await act(async () => named(screen, 'Delete collection').props.onPress());
         await act(async () => { vi.mocked(Alert.alert).mock.calls.at(-1)![2]!.find(option => option.text === 'Delete')!.onPress!(); });
       } else {
-        await act(async () => screen.container.queryAll(node => node.props.placeholder === 'e.g., Weeknight Dinners')[0].props.onChangeText('Queued name'));
+        await act(async () => screen.container.queryAll(node => node.props.placeholder === 'Collection name')[0].props.onChangeText('Queued name'));
         await act(async () => { action(screen, kind === 'create' ? 'Create' : 'Save').props.onPress(); });
       }
       expect(resume).toBeTypeOf('function');
@@ -450,7 +453,7 @@ describe('collection recovery', () => {
     const screen = await mount(element('recipe-1'));
     try {
       await act(async () => named(screen, 'Create new collection').props.onPress());
-      await act(async () => screen.container.queryAll(node => node.props.placeholder === 'Collection name...')[0].props.onChangeText('Queued dinner'));
+      await act(async () => screen.container.queryAll(node => node.props.placeholder === 'Collection name')[0].props.onChangeText('Queued dinner'));
       await act(async () => { action(screen, 'Create Collection').props.onPress(); });
       expect(resume).toBeTypeOf('function'); expect(collectionApi.createCollection).toHaveBeenCalledOnce();
       await act(async () => screen.render(element('recipe-2')));

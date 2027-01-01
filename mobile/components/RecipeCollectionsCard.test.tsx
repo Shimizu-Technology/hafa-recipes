@@ -16,6 +16,7 @@ vi.mock('react-native', () => ({
 }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: 'Ionicons' }));
 vi.mock('@/components/Themed', () => ({
+  Button: 'Button',
   Text: 'Text',
   useColors: () => ({
     backgroundSecondary: '#fff',
@@ -66,7 +67,7 @@ describe('RecipeCollectionsCard', () => {
       });
 
       const buttons = renderer.container.queryAll(
-        (instance) => instance.type === 'TouchableOpacity',
+        (instance) => instance.type === 'TouchableOpacity' || instance.type === 'Button',
       );
       await act(async () => buttons.find(
         (button) => button.props.accessibilityLabel === 'Open Favorites collection',
@@ -97,7 +98,7 @@ describe('RecipeCollectionsCard', () => {
       });
 
       const addButton = renderer.container.queryAll(
-        (instance) => instance.type === 'TouchableOpacity',
+        (instance) => instance.type === 'Button',
       ).find((button) => button.props.accessibilityLabel === 'Add recipe to a collection');
       await act(async () => addButton!.props.onPress());
 

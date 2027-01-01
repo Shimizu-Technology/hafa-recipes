@@ -814,8 +814,8 @@ describe('Library list layout, route tags, and full tag filtering', () => {
       expect(sheet.props.popularTags.map((t: { tag: string }) => t.tag)).toContain('chamoru');
       await act(async () => header.render(renderer.container.queryAll(n => n.type === 'FlatList')[0].props.ListHeaderComponent));
       expect(header.container.queryAll(n => typeof n.props.children === 'string' && n.props.children.includes('CHamoru'))).toHaveLength(1);
-      const switchWrap = header.container.queryAll(n => n.type === 'View' && typeof flatStyle(n.props.style).flexBasis === 'number')[0];
-      expect(Number(flatStyle(switchWrap.props.style).flexBasis)).toBeGreaterThanOrEqual(270);
+      const switchWrap = header.container.queryAll(n => n.type === 'View' && typeof flatStyle(n.props.style).minWidth === 'number')[0];
+      expect(Number(flatStyle(switchWrap.props.style).minWidth)).toBeGreaterThanOrEqual(270);
     } finally {
       library.fontScale = 1;
       await act(async () => header.unmount());

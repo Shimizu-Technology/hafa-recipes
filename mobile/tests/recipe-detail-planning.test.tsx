@@ -11,7 +11,7 @@ import { createRoot } from 'test-renderer';
 import { expect, it, vi } from 'vitest';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-const m = vi.hoisted(() => ({ deleteNote: vi.fn(), userId: 'owner' as string | null, tags: [] as string[], times: {} as Record<string, string>, isPublic: false, moderationStatus: null as string | null, isOwner: true, saved: false, savedLoading: false, saveBusy: false, save: vi.fn(), unsave: vi.fn(), unavailable: false, revision: 1, servings: null as number | null, scaled: 1, theme: 'dark' as 'light' | 'dark', activeTab: 'ingredients', totalEstimatedCost: 12, push: vi.fn(), dismissTo: vi.fn(), sharedCopy: null as null | { sharedBy: string | null }, setStringAsync: vi.fn().mockResolvedValue(true) }));
+const m = vi.hoisted(() => ({ deleteNote: vi.fn(), userId: 'owner' as string | null, tags: [] as string[], times: {} as Record<string, string>, isPublic: false, moderationStatus: null as string | null, isOwner: true, saved: false, savedLoading: false, saveBusy: false, save: vi.fn(), unsave: vi.fn(), unavailable: false, revision: 1, servings: null as number | null, scaled: 1, theme: 'dark' as 'light' | 'dark', activeTab: 'ingredients', totalEstimatedCost: 12, nutrition: undefined as any, push: vi.fn(), dismissTo: vi.fn(), sharedCopy: null as null | { sharedBy: string | null }, setStringAsync: vi.fn().mockResolvedValue(true) }));
 function host(name: string) { return (props: any) => React.createElement(name, props, props.children); }
 vi.mock('react-native', () => ({
   useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }),
@@ -66,7 +66,7 @@ vi.mock('@/utils/haptics', () => ({ haptics: { selection: vi.fn(), success: vi.f
 vi.mock('@/hooks/useRecipes', () => ({
   useRecipe: () => ({ data: m.unavailable ? undefined : { id: 'recipe-id', source_type: 'manual', source_url: 'manual:recipe',
     is_owner: m.isOwner, is_public: m.isPublic, moderation_status: m.moderationStatus, review_state: 'ready', content_revision: m.revision,
-    extracted: { title: 'Rice', servings: m.servings, totalEstimatedCost: m.totalEstimatedCost, tags: m.tags, times: m.times, sharedCopy: m.sharedCopy,
+    extracted: { title: 'Rice', servings: m.servings, totalEstimatedCost: m.totalEstimatedCost, nutrition: m.nutrition, tags: m.tags, times: m.times, sharedCopy: m.sharedCopy,
       components: [{ name: 'Main', ingredients: [{ name: 'rice', quantity: '1', unit: 'cup' }], steps: ['Cook'] }] } } }),
   useToggleRecipeSharing: () => ({}), useIsRecipeSaved: () => ({ data: m.savedLoading ? undefined : { is_saved: m.saved }, isLoading: m.savedLoading }), useSaveRecipe: () => ({ mutate: m.save, isPending: m.saveBusy }),
   useUnsaveRecipe: () => ({ mutate: m.unsave, isPending: false }), useRecipeNote: () => ({}), useUpdateRecipeNote: () => ({}), useDeleteRecipeNote: () => ({ mutateAsync: m.deleteNote }), useSimilarRecipes: () => ({ data: [] }),
@@ -150,24 +150,26 @@ it('checks ingredients independently and keeps the main Plan action scaled', asy
 
 
 it('unmounts collapsed nutrition while retaining the chosen basis across reopening', async () => {
+  m.nutrition = { perServing: { calories: 200, protein: 4, carbs: 44, fat: 1 } };
   const root = createRoot();
   try {
     await act(async () => root.render(<RecipeDetailScreen />));
     const panels = () => root.container.queryAll(node => node.type === 'NutritionPanel');
-    const toggle = () => root.container.queryAll(node => node.type === 'TouchableOpacity' &&
-      node.props.accessibilityLabel === 'Nutrition')[0];
+    const toggle = () => root.container.queryAll(node => node.type === 'Pressable' &&
+      String(node.props.accessibilityLabel).startsWith('Nutrition,'))[0];
     expect(panels()).toHaveLength(0);
     await act(async () => toggle().props.onPress());
     expect(panels()).toHaveLength(1);
     const order = root.container.queryAll(node => node.type === 'NutritionPanel' ||
-      node.type === 'TouchableOpacity' && ['Nutrition', 'Estimated cost'].includes(node.props.accessibilityLabel));
-    expect(order.map(node => node.type === 'NutritionPanel' ? 'panel' : node.props.accessibilityLabel)).toEqual(['Nutrition', 'panel', 'Estimated cost']);
+      (node.type === 'Pressable' && String(node.props.accessibilityLabel).startsWith('Nutrition,')) ||
+      (node.type === 'TouchableOpacity' && node.props.accessibilityLabel === 'Estimated cost'));
+    expect(order.map(node => node.type === 'NutritionPanel' ? 'panel' : String(node.props.accessibilityLabel).startsWith('Nutrition,') ? 'Nutrition' : node.props.accessibilityLabel)).toEqual(['Nutrition', 'panel', 'Estimated cost']);
     await act(async () => panels()[0].props.onBasisChange('whole-recipe'));
     await act(async () => toggle().props.onPress());
     expect(panels()).toHaveLength(0);
     await act(async () => toggle().props.onPress());
     expect(panels()[0].props.selectedBasisId).toBe('whole-recipe');
-  } finally { await act(async () => root.unmount()); }
+  } finally { m.nutrition = undefined; await act(async () => root.unmount()); }
 });
 
 
@@ -247,14 +249,14 @@ it('shows only known facts, readable tags, and Scale only when servings are know
   } finally { await act(async () => root.unmount()); m.tags = []; m.times = {}; }
 });
 
-it('opens recipe-scoped chat from the Ask about this pill', async () => {
+it('opens recipe-scoped chat from Ask in the pinned bar', async () => {
   const root = createRoot();
   try {
     await act(async () => root.render(<RecipeDetailScreen />));
-    const pill = root.container.queryAll(node => node.type === 'AskHafaPill')[0];
-    expect(pill.props.label).toBe('Ask about this');
+    const bar = root.container.queryAll(node => node.type === 'RecipeCookBar')[0];
+    expect(root.container.queryAll(node => node.type === 'AskHafaPill')).toHaveLength(0);
     expect(root.container.queryAll(node => node.type === 'RecipeChatModal')[0].props.isVisible).toBe(false);
-    await act(async () => pill.props.onPress());
+    await act(async () => bar.props.onAsk());
     const chat = root.container.queryAll(node => node.type === 'RecipeChatModal')[0];
     expect(chat.props.isVisible).toBe(true);
     expect(chat.props.recipe.id).toBe('recipe-id');
@@ -266,10 +268,10 @@ it('keeps one Ask entry for guests and preserves the recipe chat intent through 
   const root = createRoot();
   try {
     await act(async () => root.render(<RecipeDetailScreen />));
-    const pills = root.container.queryAll(node => node.type === 'AskHafaPill');
-    expect(pills).toHaveLength(1);
-    expect(root.container.queryAll(node => node.props.accessibilityLabel === 'Ask Håfa about this recipe')).toHaveLength(0);
-    await act(async () => pills[0].props.onPress());
+    expect(root.container.queryAll(node => node.type === 'AskHafaPill')).toHaveLength(0);
+    const bars = root.container.queryAll(node => node.type === 'RecipeCookBar');
+    expect(bars).toHaveLength(1);
+    await act(async () => bars[0].props.onAsk());
     expect(m.push).toHaveBeenCalledWith('/(auth)/sign-in');
     expect(root.container.queryAll(node => node.type === 'RecipeChatModal')[0].props.isVisible).toBe(false);
     expect(guestRecipeIntent.bind(null)).toMatchObject({ recipeId: 'recipe-id', action: 'chat' });
@@ -316,22 +318,25 @@ it('copies ingredients and steps from recipe detail and keeps detail text select
   } finally { await act(async () => root.unmount()); }
 });
 
-it('keeps the servings stepper the same shape before and after the first change (UI-07)', async () => {
-  const stepper = (root: ReturnType<typeof createRoot>) => root.container.queryAll(node => node.type === 'TouchableOpacity' &&
-    ['Decrease servings', 'Increase servings', 'Reset to original servings'].includes(node.props.accessibilityLabel));
+it('keeps the servings controls the same shape before and after the first change (UI-07)', async () => {
+  const controls = (root: ReturnType<typeof createRoot>) => root.container.queryAll(node => node.type === 'TouchableOpacity' &&
+    ['Decrease servings', 'Increase servings', 'Half, 2 servings', 'Original, 4 servings', 'Double, 8 servings'].includes(node.props.accessibilityLabel));
   m.servings = 4; m.scaled = 4;
   const root = createRoot();
   try {
     await act(async () => root.render(<RecipeDetailScreen />));
     const scale = root.container.queryAll(node => node.type === 'Pressable' && node.props.accessibilityLabel === 'Scale')[0];
     await act(async () => scale.props.onPress());
-    // Reset already holds its slot, so + stays put when the first tap scales the recipe.
-    expect(stepper(root).map(node => node.props.accessibilityLabel)).toEqual(['Decrease servings', 'Increase servings', 'Reset to original servings']);
-    expect(stepper(root)[2].props.disabled).toBe(true);
+    expect(controls(root).map(node => node.props.accessibilityLabel)).toEqual([
+      'Decrease servings', 'Increase servings', 'Half, 2 servings', 'Original, 4 servings', 'Double, 8 servings',
+    ]);
+    expect(controls(root)[3].props.accessibilityState.checked).toBe(true);
     m.scaled = 5;
     await act(async () => root.render(<RecipeDetailScreen />));
-    expect(stepper(root).map(node => node.props.accessibilityLabel)).toEqual(['Decrease servings', 'Increase servings', 'Reset to original servings']);
-    expect(stepper(root)[2].props.disabled).toBe(false);
+    expect(controls(root).map(node => node.props.accessibilityLabel)).toEqual([
+      'Decrease servings', 'Increase servings', 'Half, 2 servings', 'Original, 4 servings', 'Double, 8 servings',
+    ]);
+    expect(controls(root)[3].props.accessibilityState.checked).toBe(false);
   } finally { await act(async () => root.unmount()); m.servings = null; m.scaled = 1; }
 });
 

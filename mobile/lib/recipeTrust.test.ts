@@ -54,9 +54,9 @@ describe('ingredient estimate provenance', () => {
   const estimate = { quantity: '0.5', unit: 'cup', reason: 'Based on the stated flour amount.' };
   it('uses an estimate without changing source quantities and always prefers a stated amount', () => {
     const ingredient = { name: 'Milk', quantity: null, unit: null, quantityEstimate: estimate };
-    expect(getIngredientAmount(ingredient)).toEqual({ quantity: '0.5', unit: 'cup', reason: estimate.reason, isEstimate: true });
+    expect(getIngredientAmount(ingredient)).toEqual({ quantity: '0.5', unit: 'cup', reason: estimate.reason, isEstimate: true, isSaid: false });
     expect(ingredient.quantity).toBeNull();
-    expect(getIngredientAmount({ ...ingredient, quantity: '2', unit: 'tbsp' })).toEqual({ quantity: '2', unit: 'tbsp', isEstimate: false, reason: null });
+    expect(getIngredientAmount({ ...ingredient, quantity: '2', unit: 'tbsp' })).toEqual({ quantity: '2', unit: 'tbsp', isEstimate: false, reason: null, isSaid: false });
     expect(getIngredientAmount({ ...ingredient, quantityEstimate: { ...estimate, quantity: 'null' } }).isEstimate).toBe(false);
   });
   it('carries the amount and an explicit AI label into grocery notes', () => {

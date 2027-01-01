@@ -202,6 +202,7 @@ describe('planner loading recovery', () => {
     vi.mocked(planHooks.getWeekEnd).mockImplementation((date) => date);
     vi.mocked(planHooks.formatDateForApi).mockImplementation(localDate);
     vi.mocked(planHooks.formatDayLabel).mockReturnValue({ day: 'Wed', number: '14' });
+    vi.mocked(planHooks.formatFullDayLabel).mockReturnValue('Wednesday, Oct 14');
     vi.mocked(useRecipe).mockReturnValue({} as any);
     for (const hook of [planHooks.useAddMeal, planHooks.useDeleteMeal, planHooks.useAddPlanToGrocery]) {
       vi.mocked(hook).mockReturnValue({ isPending: false } as any);
@@ -527,8 +528,11 @@ describe('planner loading recovery', () => {
       await press(node => node.props.accessibilityLabel === 'Finish adding, Friday to Sunday');
       await press(node => node.props.title === 'Add 1 item');
       expect(reviewMocks.add.mock.calls[1][0]).toEqual(reviewMocks.add.mock.calls[0][0]);
-      // Done: a week that has ended has nothing to shop for, so its bar goes away.
-      expect(root.container.queryAll(node => node.props.testID === 'plan-dock')).toHaveLength(0);
+      // Done: a week that has ended has nothing to shop for, so the grocery action goes away and only Ask stays in the bar.
+      const dock = root.container.queryAll(node => node.props.testID === 'plan-dock');
+      expect(dock).toHaveLength(1);
+      expect(dock[0].queryAll(node => /^(Add groceries|Finish adding|No meals to shop for)/.test(String(node.props.accessibilityLabel ?? '')))).toHaveLength(0);
+      expect(dock[0].queryAll(node => node.props.accessibilityLabel === 'Ask Håfa')).toHaveLength(1);
     } finally { reviewMocks.state = {}; await act(async () => root.unmount()); }
   });
   it('retains the exact reviewed request after a lost response and changed review data', async () => {

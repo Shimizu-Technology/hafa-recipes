@@ -10,11 +10,12 @@ vi.mock('react-native', () => ({
   useWindowDimensions: () => ({ fontScale: 1 }),
   ActivityIndicator: 'ActivityIndicator',
   Alert: { alert: vi.fn() },
-  Keyboard: { addListener: () => ({ remove: () => undefined }), scheduleLayoutAnimation: () => undefined },
+  Keyboard: { addListener: () => ({ remove: () => undefined }), scheduleLayoutAnimation: () => undefined, isVisible: () => false, dismiss: vi.fn() },
   Modal: 'Modal',
   Platform: { OS: 'ios' },
+  Pressable: 'Pressable',
   ScrollView: 'ScrollView',
-  StyleSheet: { create: (styles: unknown) => styles },
+  StyleSheet: { create: (styles: unknown) => styles, absoluteFill: {} },
   TextInput: 'TextInput',
   TouchableOpacity: 'TouchableOpacity',
   View: 'View',
@@ -24,6 +25,7 @@ vi.mock('react-native-safe-area-context', () => ({
 }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: 'Ionicons' }));
 vi.mock('@/components/Themed', async () => ({ TextInput: 'TextInput', TextScaleContext: (await import('react')).createContext(1),
+  IconButton: 'IconButton',
   Text: 'Text',
   View: 'ThemedView',
   useColors: () => ({
@@ -96,7 +98,7 @@ function organizerProps() {
 
 describe('RecipeOrganizer', () => {
   it.each([
-    ['Notes', 'Notes'], ['Collections', 'Collections'], ['Plan', 'Plan'],
+    ['Private note', 'Private note'], ['Collections', 'Collections'], ['Plan', 'Plan'],
   ])('opens the %s sheet from a compact detail row', async (label, sheetTitle) => {
     const renderer = createRoot({ textComponentTypes: ['Text'] });
     try {
@@ -104,8 +106,9 @@ describe('RecipeOrganizer', () => {
       const row = renderer.container.queryAll(node => node.type === 'TouchableOpacity'
         && String(node.props.accessibilityLabel).startsWith(`Open ${label}.`))[0];
       await act(async () => row.props.onPress());
-      expect(renderer.container.queryAll(node => node.type === 'Modal' && node.props.visible)).toHaveLength(1);
-      expect(renderer.container.queryAll(node => node.type === 'Text' && node.props.children === sheetTitle).length).toBeGreaterThan(0);
+      const openModals = renderer.container.queryAll(node => node.type === 'Modal' && node.props.visible);
+      expect(openModals).toHaveLength(1);
+      expect(openModals[0].queryAll(node => node.type === 'Text' && node.props.children === sheetTitle).length).toBeGreaterThan(0);
     } finally { await act(async () => renderer.unmount()); }
   });
 
@@ -154,8 +157,7 @@ describe('RecipeOrganizer', () => {
         )).toHaveLength(1);
       }
       expect(renderer.container.queryAll(
-        (instance) => instance.type === 'RecipeCollectionsCard'
-          || instance.type === 'RecipeMealPlanCard',
+        (instance) => instance.type === 'Modal' && instance.props.visible,
       )).toHaveLength(0);
     } finally {
       await act(async () => renderer.unmount());
@@ -178,7 +180,7 @@ describe('RecipeOrganizer', () => {
       )[0];
       await act(async () => card.props.onOpenCollection('favorites'));
       expect(props.onOpenCollection).toHaveBeenCalledWith('favorites');
-      expect(renderer.container.queryAll((instance) => instance.type === 'Modal')[0].props.visible).toBe(false);
+      expect(renderer.container.queryAll((instance) => instance.type === 'Modal' && instance.props.visible)).toHaveLength(0);
     } finally {
       await act(async () => renderer.unmount());
     }
@@ -258,9 +260,10 @@ describe('RecipeOrganizer', () => {
     try {
       await draw('Add more lemon next time.');
       await act(async () => renderer.container.queryAll(node => String(node.props.accessibilityLabel).startsWith('Open Private note.'))[0].props.onPress());
+      alert.mockClear();
       await act(async () => remove()[0].props.onPress());
       expect(onDeleteNote).not.toHaveBeenCalled();
-      await act(async () => alert.mock.calls[0][2]!.find(one => one.text === 'Delete note')!.onPress!());
+      await act(async () => alert.mock.lastCall![2]!.find(one => one.text === 'Delete note')!.onPress!());
       expect(onDeleteNote).toHaveBeenCalledOnce();
       await draw('');
       expect(remove()).toHaveLength(0);

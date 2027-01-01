@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   headerTitleStyle: undefined as any,
   params: { id: 'recipe-1' } as Record<string, string>,
   replace: vi.fn(),
+  dismissTo: vi.fn(),
+  routes: [{ name: 'recipe/[id]', params: { id: 'recipe-1' } }, { name: 'cook-mode/[id]', params: { id: 'recipe-1' } }] as Array<{ name: string; params?: Record<string, unknown> }>,
   pauseAlert: vi.fn(async () => undefined),
   storage: new Map<string, string>(),
   appStateListeners: [] as ((state: string) => void)[],
@@ -80,11 +82,12 @@ vi.mock('react-native', async () => {
     Dimensions: { get: () => ({ width: 400, height: 800 }) },
     useWindowDimensions: () => ({ width: 400, height: 800, fontScale: mocks.fontScale }),
     KeyboardAvoidingView: host('KeyboardAvoidingView'),
-    Modal: host('Modal'),
+    Modal: (props: Record<string, unknown>) => (props.visible ? ReactModule.createElement('Modal', props, props.children as React.ReactNode) : null),
     Platform: { OS: 'ios' },
+    Pressable: host('Pressable'),
     ScrollView: host('ScrollView'),
     StatusBar: host('StatusBar'),
-    StyleSheet: { create: <T,>(styles: T) => styles },
+    StyleSheet: { create: <T,>(styles: T) => styles, absoluteFill: {}, hairlineWidth: 0.5 },
     TextInput: host('TextInput'),
     TouchableOpacity: host('TouchableOpacity'),
     Vibration: { vibrate: mocks.vibrate },
@@ -132,7 +135,7 @@ vi.mock('@/components/Themed', async () => {
   const ReactModule = await import('react');
   const host = (name: string) => (props: Record<string, unknown>) =>
     ReactModule.createElement(name, props, props.children as React.ReactNode);
-  return { PINNED_TEXT_SCALE: 1.6, TextInput: 'TextInput', TextScaleContext: (await import('react')).createContext(1),  Text: host('ThemedText'), View: host('ThemedView'), Card: host('ThemedCard'), useColors: () => ({ warning: '#f90' }) };
+  return { Button: host('Button'), PINNED_TEXT_SCALE: 1.6, TextInput: 'TextInput', TextScaleContext: (await import('react')).createContext(1),  Text: host('ThemedText'), View: host('ThemedView'), Card: host('ThemedCard'), useColors: () => ({ warning: '#f90' }) };
 });
 vi.mock('@/constants/Colors', () => ({ layout: { margin: 20, gridGap: 16, section: 32 }, fontFamily: { recipeTitle: 'Fraunces_500Medium' },
   default: {
@@ -266,6 +269,8 @@ describe('CookModeScreen', () => {
     vi.useFakeTimers({ now: new Date('2026-01-01T12:00:00Z') });
     mocks.params = { id: 'recipe-1' };
     mocks.replace.mockClear();
+    mocks.dismissTo.mockClear();
+    mocks.routes = [{ name: 'recipe/[id]', params: { id: 'recipe-1' } }, { name: 'cook-mode/[id]', params: { id: 'recipe-1' } }];
     mocks.storage.clear();
     mocks.permission = true; mocks.alertFailure = false; mocks.openSettings.mockClear();
     mocks.appStateListeners = [];
@@ -338,7 +343,7 @@ describe('CookModeScreen', () => {
     const all = textOf(r.root);
     expect(all.indexOf('Simmer for 1 minute.')).toBeLessThan(all.indexOf('Start 1 min timer'));
     expect(all.indexOf('Start 1 min timer')).toBeLessThan(all.indexOf('Next  Rest the rice.'));
-    const height = () => r.root.findAll((node) => [node.props.style].flat(3).some((style: any) => style?.minHeight === 100)).length;
+    const height = () => r.root.findAll((node) => [node.props.style].flat(3).some((style: any) => style?.minHeight === 60)).length;
     expect(height()).toBeGreaterThan(0);
     await act(async () => buttonByText(r, 'Start 1 min timer').props.onPress());
     expect(height()).toBeGreaterThan(0);
@@ -373,7 +378,8 @@ describe('CookModeScreen', () => {
     expect(textOf(r.root)).not.toContain('chopped For');
     expect(textOf(r.root)).toContain('Times one side. Restart it when you turn.');
     expect(textOf(r.root)).not.toContain('Amount not stated');
-    expect(textOf(r.root)).not.toContain('to taste');
+    expect(textOf(r.root)).toContain('salt, to taste');
+    expect(textOf(r.root)).not.toContain('to taste salt');
     await act(async () => buttonByText(r, 'Start 2 min timer').props.onPress());
     expect(textOf(r.root)).toContain('Times one side · ');
     await act(async () => buttonByLabel(r, 'Stop timer').props.onPress());
@@ -413,7 +419,7 @@ describe('CookModeScreen', () => {
     mocks.params = { id: 'recipe-1', scaleFactor: '2', servings: '8' };
     const renderer = await renderOnTimedStep();
     await act(async () => renderer.root.findByType('SegmentedControl' as any).props.onChange('ingredients'));
-    expect(textOf(renderer.root)).toContain('8 servings (scaled)');
+    expect(textOf(renderer.root)).toContain('8 servings, up from 4');
     expect([...timerContext.timers.values()]).toMatchObject([{ recipeId: 'recipe-1', recipeTitle: 'Red Rice', scaleFactor: 2, servings: 8 }]);
     await act(async () => renderer.unmount());
   });
@@ -447,7 +453,7 @@ describe('CookModeScreen', () => {
       expect(textOf(r.root)).toContain('0:40');
       expect(buttonByText(r, 'Start 1 min timer')).toBeUndefined();
       await advance(40_000);
-      expect(textOf(r.root)).toContain('Timer Done!');
+      expect(textOf(r.root)).toContain('Timer done');
       await act(async () => r.unmount());
     });
 
@@ -457,7 +463,8 @@ describe('CookModeScreen', () => {
       await advance(60_000);
       await flush();
       expect(mocks.vibrate).toHaveBeenCalledOnce();
-      await act(async () => buttonByLabel(r, 'Step 2 timer done').props.onPress());
+      expect(buttonByLabel(r, 'Step 2, 1 min timer done')).toBeDefined();
+      await act(async () => buttonByLabel(r, 'Put Step 2 timer away').props.onPress());
       expect(timerContext.timers.size).toBe(0);
       await act(async () => r.unmount());
     });
@@ -469,7 +476,15 @@ describe('CookModeScreen', () => {
       await act(async () => timerContext.setTimer({ recipeId: 'recipe-2', recipeTitle: 'Kelaguen', stepIndex: 1, stepText: 'Rest', sound: 'default',
         remaining: 30, total: 30, isPaused: false, endTime: Date.now() + 30_000, scaleFactor: 2, servings: 8 }));
       await act(async () => buttonByLabel(r, 'Step 2, Kelaguen timer, 0:30 left').props.onPress());
-      expect(mocks.replace).toHaveBeenCalledWith({ pathname: '/cook-mode/[id]', params: { id: 'recipe-2', scaleFactor: '2', servings: '8' } });
+      expect(mocks.replace).toHaveBeenCalledWith({
+        pathname: '/cook-mode/[id]',
+        params: {
+          id: 'recipe-2',
+          scaleFactor: '2',
+          servings: '8',
+          from: JSON.stringify({ title: 'Red Rice', params: { id: 'recipe-1' } }),
+        },
+      });
       // Expo Router reuses the screen; it must not carry over the Ingredients view or the old step.
       mocks.params = { id: 'recipe-2' };
       await act(async () => r.update(<TimerProvider><TimerProbe /><CookModeScreen /></TimerProvider>));
@@ -497,7 +512,7 @@ describe('CookModeScreen', () => {
       await act(async () => buttonByLabel(r, 'Next step').props.onPress());
       await act(async () => buttonByLabel(r, 'Finish recipe').props.onPress());
       expect(textOf(r.root)).toContain('1 timer is still running.');
-      await act(async () => buttonByText(r, 'Done Cooking').props.onPress());
+      await act(async () => buttonByText(r, 'Done cooking').props.onPress());
       expect(timerContext.timers.size).toBe(1);
       await act(async () => r.unmount());
     });
@@ -512,7 +527,7 @@ describe('CookModeScreen', () => {
 
       await advance(1_000);
       await flush();
-      expect(textOf(renderer.root)).toContain('Timer Done!');
+      expect(textOf(renderer.root)).toContain('Timer done');
       expect(completionHaptics()).toBe(1);
       expect(mocks.vibrate).toHaveBeenCalledOnce();
       expect(mocks.vibrate).toHaveBeenCalledWith([0, 500, 200, 500, 200, 500]);
@@ -534,7 +549,7 @@ describe('CookModeScreen', () => {
         mocks.pathname = '/';
         await advance(60_000);
         await flush();
-        expect(textOf(renderer.root)).toContain('Timer Done!');
+        expect(textOf(renderer.root)).toContain('Timer done');
         expect(mocks.vibrate).not.toHaveBeenCalled();
         expect(mocks.play).not.toHaveBeenCalled();
       } finally { mocks.pathname = '/cook-mode/recipe-1'; }
@@ -684,6 +699,9 @@ describe('CookModeScreen', () => {
 
       await act(async () => buttonByLabel(renderer, 'Exit cook mode').props.onPress());
       expect(mocks.back).toHaveBeenCalledOnce();
+      mocks.routes = [];
+      await act(async () => buttonByLabel(renderer, 'Exit cook mode').props.onPress());
+      expect(mocks.dismissTo).toHaveBeenCalledWith({ pathname: '/recipe/[id]', params: { id: 'recipe-1' } });
     });
 
     it('enables Previous after the first step and labels the last step action as Finish', async () => {
@@ -697,7 +715,7 @@ describe('CookModeScreen', () => {
       expect(finish.props.accessibilityRole).toBe('button');
 
       await act(async () => finish.props.onPress());
-      const done = buttonByText(renderer, 'Done Cooking');
+      const done = buttonByText(renderer, 'Done cooking');
       expect(done.props.accessibilityRole).toBe('button');
     });
 
