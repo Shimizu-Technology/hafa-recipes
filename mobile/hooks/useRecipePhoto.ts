@@ -19,7 +19,7 @@ export function useRecipePhoto({ ownerId, onPick, onRemove, removeLabel = 'Remov
   useEffect(() => { current.current.mounted = true; return () => { current.current.mounted = false; }; }, []);
   const get = async (from: 'camera' | 'photos') => {
     const isHere = () => current.current.mounted && !!ownerId && current.current.ownerId === ownerId;
-    if (!ownerId) return;
+    if (!ownerId) { Alert.alert('One moment', 'Your drafts are still loading. Try again.'); return; }
     try {
       const lease = privateRecipeDrafts.lease(ownerId);
       const guard = () => { if (!isHere()) throw new Error('Account changed'); privateRecipeDrafts.assert(lease); };

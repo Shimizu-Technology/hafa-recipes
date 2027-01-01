@@ -234,10 +234,16 @@ export function componentsToSave({ parts, ingredients, steps }: RecipeLists) {
   })).filter(part => part.ingredients.length > 0 || part.steps.length > 0);
 }
 
-/** Puts back an item that was just removed, where it was, or in the first part if its own has gone since. */
-export function restoreItem<T extends Item>(items: T[], item: T, at: number, parts: EditorPart[]): T[] {
+/**
+ * Puts back an item that was just removed: beside the ones it was between (`order` is its part's, with it in), whatever has
+ * moved since. If its part has gone, it ends the first one.
+ */
+export function restoreItem<T extends Item>(items: T[], item: T, order: string[], parts: EditorPart[]): T[] {
   if (items.some(one => one.id === item.id)) return items;
   const home = parts.some(part => part.id === item.componentId) ? item : { ...item, componentId: parts[0].id };
+  const was = order.indexOf(item.id), find = (ids: string[]) => ids.map(id => items.findIndex(one => one.id === id && one.componentId === home.componentId)).find(at => at >= 0);
+  const next = find(order.slice(was + 1)), previous = find(order.slice(0, was).reverse());
+  const at = next ?? (previous === undefined ? items.length : previous + 1);
   return [...items.slice(0, at), home, ...items.slice(at)];
 }
 
@@ -252,13 +258,12 @@ export function withoutBlankLines(lists: RecipeLists, except?: string | null): R
 
 /** What the lists say, without the ids and the blank lines, for knowing whether anything changed. */
 export function listsContent({ parts, ingredients, steps }: RecipeLists, withReview: boolean) {
-  const at = (id: string) => parts.findIndex(part => part.id === id);
-  return JSON.stringify([
-    parts.map(part => [part.name, part.notes]),
-    ingredients.filter(item => !isBlankIngredient(item)).map(item => [at(item.componentId), item.name, item.quantity, item.unit, item.notes,
+  return JSON.stringify(parts.map(part => [
+    part.name, part.notes,
+    inPart(ingredients, part.id).filter(item => !isBlankIngredient(item)).map(item => [item.name, item.quantity, item.unit, item.notes,
       item.quantityEstimate ?? null, item.siteSuggestion ?? null, withReview && [item.reviewedFields, !!item.confirmedNoAmount]]),
-    steps.filter(step => step.text.trim()).map(step => [at(step.componentId), step.text, withReview && step.reviewed]),
-  ]);
+    inPart(steps, part.id).filter(step => step.text.trim()).map(step => [step.text, withReview && step.reviewed]),
+  ]));
 }
 
 /** The amounts a nutrition estimate is worked out from. Their order and blank lines don't change it. */
