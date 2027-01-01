@@ -580,8 +580,8 @@ describe('CookModeScreen', () => {
       await act(async () => r.unmount());
     });
 
-    it('says there is more below on a long step, wherever the last one was scrolled to', async () => {
-      mocks.fontScale = 2;
+    it.each([1, 2])('says there is more below on a long step at text scale %s, wherever the last one was scrolled to', async (fontScale) => {
+      mocks.fontScale = fontScale;
       const r = await open('Simmer for 1 minute.', 'Rest for 2 minutes.');
       const scroll = () => r.root.findAllByType('ScrollView' as any)[0].props;
       const measure = () => act(async () => { scroll().onLayout({ nativeEvent: { layout: { height: 300 } } }); scroll().onContentSizeChange(320, 700); });

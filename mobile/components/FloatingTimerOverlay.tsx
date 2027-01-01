@@ -173,6 +173,7 @@ const styles = StyleSheet.create({
     color: 'rgba(255,255,255,0.75)',
     fontSize: fontSize.xs,
     fontWeight: fontWeight.medium,
+    flexShrink: 1,
   },
   separator: {
     width: 1,

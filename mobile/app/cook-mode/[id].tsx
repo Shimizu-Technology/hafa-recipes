@@ -21,6 +21,8 @@ import {
   Vibration,
   AppState,
   AppStateStatus,
+  type StyleProp,
+  type ViewStyle,
 } from 'react-native';
 import { useAuth } from '@clerk/expo';
 import { useLocalSearchParams, useNavigation, useRouter, Stack } from 'expo-router';
@@ -167,7 +169,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
   const [gestureX, setGestureX] = useState(0);
   const [isSwiping, setIsSwiping] = useState(false);
   
-  // At the largest sizes a step can end exactly above Back and Next with its timer out of sight, so say there's more.
+  // A step can end exactly above Back and Next with its timer or ingredients out of sight, so say there's more.
   const stepScroll = useRef<ScrollView>(null);
   const [moreBelow, setMoreBelow] = useState(false);
   const slideAnim = useRef(new Animated.Value(0)).current;
@@ -625,6 +627,12 @@ function CookModeScreenContent({ generation }: { generation: string }) {
     </RNView>
   );
 
+  const moreBelowButton = (style: StyleProp<ViewStyle>) => moreBelow && <TouchableOpacity onPress={() => stepScroll.current?.scrollTo({ y: stepSpace.y + stepSpace.view * 0.8, animated: !reduceMotionRef.current })}
+    hitSlop={{ top: 12, bottom: 4 }} style={style} accessible={false} importantForAccessibility="no-hide-descendants">
+    <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={styles.servingsResetText}>More below</Text>
+    <Ionicons name="chevron-down" size={20} color={cook.actionText} />
+  </TouchableOpacity>;
+
   return (
     <View style={styles.container}>
       <Stack.Screen options={{ headerShown: true, title: recipe?.extracted.title || 'Cook', headerShadowVisible: false,
@@ -723,16 +731,16 @@ function CookModeScreenContent({ generation }: { generation: string }) {
         </ScrollView>
       </Animated.View>
 
-      {largeText && moreBelow && <TouchableOpacity onPress={() => stepScroll.current?.scrollTo({ y: stepSpace.y + stepSpace.view * 0.8, animated: !reduceMotionRef.current })}
-        style={styles.moreBelow} accessible={false} importantForAccessibility="no-hide-descendants">
-        <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={styles.servingsResetText}>More below</Text>
-        <Ionicons name="chevron-down" size={20} color={cook.actionText} />
-      </TouchableOpacity>}
+      {(largeText || !nextStep) && moreBelowButton(styles.moreBelow)}
       {timerStrip}
       {alertsRow}
-      {!largeText && nextStep && <Text style={styles.nextStep} numberOfLines={2} accessibilityLabel={`Next: ${nextStep.step}`}>
-        <Text style={styles.nextStepLabel}>Next  </Text>{nextStep.step}
-      </Text>}
+      {/* Until the step is read to its end, its next part matters more than the next step, so it takes this line's place. */}
+      {!largeText && nextStep && <RNView>
+        <Text style={[styles.nextStep, moreBelow && styles.unseen]} numberOfLines={2} accessibilityLabel={`Next: ${nextStep.step}`}>
+          <Text style={[styles.nextStepLabel, moreBelow && styles.unseen]}>Next  </Text>{nextStep.step}
+        </Text>
+        {moreBelowButton([styles.moreBelow, styles.moreBelowOverNext])}
+      </RNView>}
       {/* Navigation */}
       <RNView style={[styles.navigation, largeText && { paddingTop: 4 }, { paddingBottom: insets.bottom + spacing.sm }]}>
         <TouchableOpacity
@@ -944,6 +952,8 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
   completeSecond: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 8, paddingHorizontal: 12 },
   completeSecondText: { color: cook.actionText, fontSize: 17, lineHeight: 22, fontWeight: fontWeight.semibold, flexShrink: 1, textAlign: 'center' },
   moreBelow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  moreBelowOverNext: { position: 'absolute', top: spacing.sm, right: 0, bottom: 0, left: 0, minHeight: 0 },
+  unseen: { color: 'transparent' },
   alsoIn: { color: cook.textSecondary, fontSize: 15, lineHeight: 20, marginBottom: 12 },
   getOut: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, marginBottom: 12 },
   getOutText: { flex: 1, color: cook.textSecondary, fontSize: 15, lineHeight: 20 },

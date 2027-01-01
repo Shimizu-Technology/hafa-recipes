@@ -84,6 +84,7 @@ import {
   OTHER_GROCERY_SECTION_TITLE,
 } from '@/lib/grocerySections';
 import { appRoutes } from '@/lib/routes';
+import { searchBarColors } from '@/lib/searchBarColors';
 import { filterGroceryItems } from '@/lib/groceryFilters';
 import {
   hasStatedIngredientAmount,
@@ -871,12 +872,9 @@ function GroceryScreenContent() {
   const countText = isSearching ? `${rowCount} match${rowCount === 1 ? '' : 'es'}` : counts.unchecked === 1 ? '1 item left' : `${counts.unchecked} items left`;
   const summaryText = !isSearching && listInfo?.is_shared ? `Shared · ${countText}` : countText;
 
-  // iOS lays its own cool gray over the field's color, so in the dark it starts from one that ends up as the filter buttons' brown.
-  const searchBarColors = { barTintColor: Platform.OS === 'ios' ? colors.searchFieldUnderGray : colors.surface2, textColor: colors.text, hintTextColor: colors.textSecondary, headerIconColor: colors.textSecondary, tintColor: colors.actionText };
-
   return (
     <>
-      <Stack.Screen options={{ title: 'Grocery', headerLargeTitleStyle: { fontFamily: fontFamily.display, fontSize: 34, color: colors.text }, headerTitleStyle: { fontFamily: fontFamily.semibold, color: colors.text }, headerSearchBarOptions: { placement: 'stacked', placeholder: 'Search grocery list', ...searchBarColors, onChangeText: event => setSearchQuery(event.nativeEvent.text), onCancelButtonPress: () => setSearchQuery('') }, ...headerRightOptions(() => <>{isAuthenticated && <HeaderAskButton onPress={openAskHafa} />}{isAuthenticated && <HeaderIconButton icon="ellipsis-horizontal" accessibilityLabel="More grocery list actions" onPress={handleShowOverflowMenu} />}<AccountHeaderButton /></>) }} />
+      <Stack.Screen options={{ title: 'Grocery', headerLargeTitleStyle: { fontFamily: fontFamily.display, fontSize: 34, color: colors.text }, headerTitleStyle: { fontFamily: fontFamily.semibold, color: colors.text }, headerSearchBarOptions: { placement: 'stacked', placeholder: 'Search grocery list', ...searchBarColors(colors), onChangeText: event => setSearchQuery(event.nativeEvent.text), onCancelButtonPress: () => setSearchQuery('') }, ...headerRightOptions(() => <>{isAuthenticated && <HeaderAskButton onPress={openAskHafa} />}{isAuthenticated && <HeaderIconButton icon="ellipsis-horizontal" accessibilityLabel="More grocery list actions" onPress={handleShowOverflowMenu} />}<AccountHeaderButton /></>) }} />
       <SectionList
         ref={listRef}
         {...tabScroll}
