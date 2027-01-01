@@ -1,25 +1,20 @@
 import { useEffect, useLayoutEffect, type ReactNode } from 'react';
-import { useLocation } from 'react-router-dom';
 import { capturePageView, initPostHog } from '../lib/posthog';
 
+/** Starts analytics, then records one page view. Every link is a full page load, so each page records its own. */
 export function PostHogProvider({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     initPostHog();
   }, []);
 
-  return <>{children}</>;
-}
-
-export function PostHogPageView() {
-  const location = useLocation();
-
   useEffect(() => {
-    const url = new URL(
-      `${location.pathname}${location.search}${location.hash}`,
-      window.location.origin,
-    ).toString();
-    capturePageView(url);
-  }, [location.pathname, location.search, location.hash]);
+    const capture = () => capturePageView(window.location.href);
+    // The Back button can bring a page back without loading it again.
+    const captureRestored = (event: PageTransitionEvent) => { if (event.persisted) capture(); };
+    capture();
+    window.addEventListener('pageshow', captureRestored);
+    return () => window.removeEventListener('pageshow', captureRestored);
+  }, []);
 
-  return null;
+  return <>{children}</>;
 }
