@@ -7,12 +7,12 @@ import type { Child, EventOccurrence } from "./models";
 const m = vi.hoisted(() => ({ push: vi.fn(), items: [] as EventOccurrence[], role: "parent", fontScale: 1, failed: false, ask: false }));
 vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: m.fontScale }) }));
 vi.mock("expo-router", () => ({ router: { push: m.push } }));
-vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: { profile: { timezone: "Pacific/Guam" },
+vi.mock("@/lib/context", () => ({ useBaby: () => ({ current: () => true, state: { bootstrap: { profile: { timezone: "Pacific/Guam" },
   spaces: [{ id: "family", kind: "family", role: m.role }] } } }) }));
 vi.mock("@/lib/use-events", () => ({ useUpcomingEvents: () => ({ items: m.items, failed: m.failed }) }));
 vi.mock("@/lib/events", () => import("./events"));
 vi.mock("../components/visit-sections", () => ({ useVisitAsk: () => m.ask ? { row: React.createElement("Row", { title: "Questions for the doctor" }) } : {} }));
-vi.mock("../components/ui", () => ({ Row: "Row", Copy: "Copy", Grouped: "Grouped" }));
+vi.mock("../components/ui", () => ({ Row: "Row", Copy: "Copy", Grouped: "Grouped", useToast: () => vi.fn() }));
 import { NextEvent, UpcomingChildVisit } from "../components/event-row";
 
 const child: Child = { id: "juniper", name: "Juniper", birth_date: "2019-10-01", revision: 1, space_id: "family" };
@@ -103,19 +103,38 @@ it("shows the checkup in Next up behind something sooner, once each, with its qu
   const titles = () => view!.root.findAllByType("Grouped" as never)[0].findAllByType("Row" as never).map((node) => node.props.title);
   m.items = [family, checkup];
   await act(async () => { view = create(<NextEvent childId={child.id} today={today} now={now} quiet />); });
-  expect(titles()).toEqual(["Grandparents", "2-month checkup", "Questions for the doctor"]);
+  expect(titles()).toEqual(["Grandparents", "2-month checkup", "Doctor summary", "Questions for the doctor"]);
   await act(async () => view!.unmount());
   m.items = [checkup, family];
   await act(async () => { view = create(<NextEvent childId={child.id} today={today} now={now} quiet />); });
-  expect(titles()).toEqual(["2-month checkup", "Questions for the doctor"]);
+  expect(titles()).toEqual(["2-month checkup", "Doctor summary", "Questions for the doctor"]);
   // An older child's own visit row has it already.
   await act(async () => view!.unmount());
   await act(async () => { view = create(<NextEvent childId={child.id} visitChild={child} today={today} now={now} />); });
-  expect(titles()).toEqual(["Questions for the doctor"]);
+  expect(titles()).toEqual(["Doctor summary", "Questions for the doctor"]);
   // With something else sooner, they stay under her visit, never under the other event.
   await act(async () => view!.unmount());
   m.items = [family, { ...checkup, child_id: child.id }];
   await act(async () => { view = create(<NextEvent childId={child.id} visitChild={child} today={today} now={now} />); });
   const groups = view!.root.findAllByType("Grouped" as never).map((group) => group.findAllByType("Row" as never).map((node) => node.props.title));
-  expect(groups).toEqual([["Questions for the doctor"], ["Grandparents"]]);
+  expect(groups).toEqual([["Doctor summary", "Questions for the doctor"], ["Grandparents"]]);
+});
+
+it.each(["parent", "caregiver"])("adds the summary in the same render as the appointment for a %s", async (role) => {
+  m.role = role;
+  await act(async () => { view = create(visitSection("Today")); });
+  const summary = () => view!.root.findAllByType("Row" as never).find(node => node.props.title === "Doctor summary" && node.props.onPress);
+  expect(summary()).toBeUndefined();
+  const visit = appointment("checkup", child.id, "2026-12-28", "Juniper’s checkup");
+  m.items = [visit];
+  await act(async () => view!.update(visitSection("Today")));
+  expect(row()!.props.detail).toContain(visit.title);
+  if (role === "caregiver") {
+    expect(summary()).toBeUndefined();
+  } else {
+    await act(async () => summary()!.props.onPress());
+    expect(m.push).toHaveBeenCalledWith({ pathname: "/doctor-summary", params: expect.objectContaining({
+      child: child.id, visit: visit.event_id, at: visit.occurrence_start, visitAt: visit.original_start,
+    }) });
+  }
 });

@@ -708,7 +708,7 @@ function SummaryReport() {
       {/* Beside the button, since she may have scrolled a long way down to reach it. */}
       {!!outcome && <Notice>{outcome}</Notice>}
       {!!error && <Notice error>{error}</Notice>}
-      {!visitOnly && !mePage && <Button title="Share PDF" busy={busy === "full"} disabled={!ready || !!busy} onPress={() => void share()} />}
+      {!visitOnly && !mePage && <Button title="Preview" busy={busy === "full"} disabled={!ready || !!busy} onPress={() => void share()} />}
       {!clinicOnly && <Button secondary title="Share questions and notes" busy={busy === "picked"} disabled={!hasPickedContent || !!busy} onPress={() => void sharePicked()} />}
     </View>,
     activeButtons = previewOpen ? previewButtons : editButtons;

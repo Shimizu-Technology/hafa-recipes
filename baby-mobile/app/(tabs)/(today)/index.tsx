@@ -200,6 +200,8 @@ export default function Today() {
         {pregnant && (pregnancyProgress(child.due_date!, today)?.week ?? 0) >= 28 && (hiddenOnToday(b.state.hiddenToday, "this_week")
           || !weekPlan(pregnancyProgress(child.due_date!, today)?.week ?? 0)) && <Row key="bag" numericDetail title="Hospital bag"
           detail={bag ? packedLine(bag) : "A starter list to pack from"} icon="bag-handle-outline" onPress={() => router.push("/hospital-bag")} />}
+        <Row title="Well visits & shots" icon={kindIcon.custom}
+          onPress={() => router.push({ pathname: "/well-visits", params: { child: child.id } })} />
         {keptRows}
         {/* Last, so the rows above stay where they were. */}
         {albumPlace}

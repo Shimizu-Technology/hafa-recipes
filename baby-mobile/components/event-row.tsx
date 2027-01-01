@@ -1,14 +1,15 @@
+import { useRef } from "react";
 import { Text, View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { comingUpEvents, eventClock, eventKindName, eventWhen, nextEvent } from "@/lib/events";
-import type { Child, EventCategory, EventOccurrence } from "@/lib/models";
+import { messageFor, type Child, type EventCategory, type EventOccurrence } from "../lib/models";
 import { useUpcomingEvents } from "@/lib/use-events";
-import { nextAppointment } from "../lib/visits";
-import { canChangeBaby } from "../lib/spaces";
+import { nextAppointment, visitMember } from "../lib/visits";
+import { canChangeBaby, isCaregiver } from "../lib/spaces";
 import { dots } from "../lib/care-format";
 import { useVisitAsk } from "./visit-sections";
-import { Copy, Grouped, Icon, PressTarget, Row, fonts, typeScale, useColors, type IconName } from "./ui";
+import { Copy, Grouped, Icon, PressTarget, Row, fonts, typeScale, useColors, useToast, type IconName } from "./ui";
 import { wordsLimit } from "../lib/text-limit";
 
 const categoryIcon: Record<EventCategory, IconName> = { appointment: "medkit-outline", family: "people-outline", celebration: "gift-outline",
@@ -80,13 +81,37 @@ export function NextEvent({ childId, today, now, quiet, visitChild, refreshKey }
   refreshKey?: number;
   /** With nothing coming up, say nothing: Add has the calendar. */
   quiet?: boolean }) {
-  const b = useBaby(), timeZone = b.state.bootstrap?.profile.timezone, { items, failed } = useUpcomingEvents(childId, today, refreshKey), next = nextEvent(items, now, timeZone);
+  const b = useBaby(), toast = useToast(), opening = useRef(false), timeZone = b.state.bootstrap?.profile.timezone, { items, failed } = useUpcomingEvents(childId, today, refreshKey), next = nextEvent(items, now, timeZone);
   // The visit to get ready for shows even when something else comes first.
   const visit = visitChild && childVisit(items, visitChild, now, timeZone), appointment = nextAppointment(items, now, timeZone),
     questions = useVisitAsk(items, now),
     coming = [next, appointment].filter((item, at, all): item is EventOccurrence => !!item && item !== visit && all.indexOf(item) === at),
     // The questions go under the visit they're for: the child's own row above, or the checkup in the list.
     ownVisit = !!visit && visit === appointment;
+  async function openSummary(item: EventOccurrence) {
+    if (opening.current) return;
+    opening.current = true;
+    try {
+      // Only an unlinked visit needs its record to tell whose appointment it is.
+      const event = item.child_id ? null : b.records.find(row => row.id === item.event_id) ?? await b.api.record(item.event_id);
+      if (!b.current() || isCaregiver((b.latest?.() ?? b.state).bootstrap)) return;
+      router.push({ pathname: "/doctor-summary", params: {
+        child: item.child_id ?? undefined, visit: item.event_id, visitTitle: item.title,
+        at: item.occurrence_start, visitAt: item.original_start, eventZone: item.timezone,
+        series: item.repeats ? "1" : undefined, allDay: item.all_day ? "1" : undefined,
+        completedTest: item.completed_test ? "1" : undefined,
+        visitOnly: event && visitMember(event, b.owner) !== b.owner ? "1" : undefined,
+      } });
+    } catch (e) { if (b.current()) toast(messageFor(e)); }
+    finally { opening.current = false; }
+  }
+  // The same occurrence drives both rows, even before questions have loaded.
+  const canSeeSummary = !isCaregiver(b.state.bootstrap);
+  const summary = <Row title="Doctor summary" wrap icon="document-text-outline"
+    onPress={appointment ? () => void openSummary(appointment) : undefined}
+    trailing={appointment ? undefined : <View style={{ width: 17, height: 17 }} />} />;
+  // Match the rendered row's height even when the older child's visit slot is empty.
+  const reserveSummary = !!visitChild && canSeeSummary && !appointment;
   if (!next && !visitChild) {
     if (quiet) return null;
     return <Row title="Add to the calendar" detail="A visit, a birthday, anything with a date" icon="calendar-outline"
@@ -94,10 +119,15 @@ export function NextEvent({ childId, today, now, quiet, visitChild, refreshKey }
   }
   return <View style={{ gap: 8 }}>
     {visitChild && <ChildVisitRow child={visitChild} visit={visit} today={today} failed={failed} />}
-    {ownVisit && !!questions.row && <Grouped>{questions.row}</Grouped>}
+    {(reserveSummary || (ownVisit && (canSeeSummary || !!questions.row))) &&
+      <View accessibilityElementsHidden={reserveSummary} importantForAccessibility={reserveSummary ? "no-hide-descendants" : "auto"}
+        pointerEvents={reserveSummary ? "none" : "auto"} style={reserveSummary ? { opacity: 0 } : undefined}>
+        <Grouped>{canSeeSummary && summary}{ownVisit && questions.row}</Grouped>
+      </View>}
     {coming.length > 0 && <Copy kind="label" tone="muted">Next up</Copy>}
     {(coming.length > 0 || (!ownVisit && !!questions.row)) && <Grouped>
       {coming.map((item) => <EventListRow key={`${item.event_id}:${item.original_start}`} item={item} today={today} timeZone={timeZone} />)}
+      {!ownVisit && appointment && canSeeSummary && summary}
       {!ownVisit && questions.row}
     </Grouped>}
     {questions.retry}

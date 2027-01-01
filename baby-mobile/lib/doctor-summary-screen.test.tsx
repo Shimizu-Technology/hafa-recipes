@@ -64,7 +64,7 @@ const choices = () => renderer!.root.findAll((n) => String(n.type) === "Choice")
 const button = (title: string) => renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.title === title);
 const totals = () => renderer!.root.findAll((n) => String(n.type) === "Section").find((n) => n.props.title === "Totals");
 const rangeChips = () => renderer!.root.findAll((n) => String(n.type) === "Chips").find((n) => n.props.label === "Summary range")!;
-const footerButton = () => button("Share PDF")!;
+const footerButton = () => button("Preview")!;
 const confirmButton = () => button("Confirm & share PDF");
 const notices = () => renderer!.root.findAll((n) => String(n.type) === "Notice").map((n) => n.props.children);
 async function mount() { await act(async () => { renderer = create(<DoctorSummary />); await new Promise((resolve) => setTimeout(resolve, 5)); }); }
@@ -266,7 +266,7 @@ describe("her own logs", () => {
     await act(async () => whose()!.props.onChange("me"));
     await settle();
     expect(mock.readChoice).toBeNull();
-    expect(button("Share PDF")).toBeUndefined();
+    expect(button("Preview")).toBeUndefined();
     expect(sections()).toContain("Your own logs");
     expect(JSON.stringify(renderer!.toJSON())).not.toContain("Only Mia’s entries.");
     await sharePicked();
@@ -411,7 +411,7 @@ describe("her own logs", () => {
     await mount();
     expect(whose()).toBeUndefined();
     expect(mock.readChoice).toBeNull();
-    expect(button("Share PDF")).toBeUndefined();
+    expect(button("Preview")).toBeUndefined();
     expect(sections()).not.toContain("Your own logs");
     await sharePicked();
     expect(mock.shared[0]).toContain("Shared visit question");
@@ -433,7 +433,7 @@ describe("her own logs", () => {
     await mount();
     expect(whose()!.props.value).toBe("me");
     expect(mock.readChoice).toBeNull();
-    expect(button("Share PDF")).toBeUndefined();
+    expect(button("Preview")).toBeUndefined();
     await sharePicked();
     expect(mock.shared[0]).toContain("Parent follow-up");
     expect(mock.shared[0]).not.toContain("Mia");
@@ -490,7 +490,7 @@ describe("her own logs", () => {
     expect(mock.readChoice).toBeNull();
     expect(mock.baby.api.records).not.toHaveBeenCalled();
     expect(JSON.stringify(renderer!.toJSON())).toContain("This summary is no longer available");
-    expect(button("Share PDF")).toBeUndefined();
+    expect(button("Preview")).toBeUndefined();
     expect(button("Share questions and notes")).toBeUndefined();
   });
   it("aren't offered as a page to a caregiver", async () => {
@@ -1295,7 +1295,7 @@ describe("hospital details opt-in and exact preview (#1112)", () => {
     expect(hospitalChoices.map((n) => n.props.label).join(" ")).not.toContain("5 cm");
     expect(hospitalChoices.map((n) => n.props.label).join(" ")).not.toContain("Water");
 
-    // Tapping Share PDF opens exact preview without calling system share yet.
+    // Tapping Preview opens exact preview without calling system share yet.
     await act(async () => { await footerButton().props.onPress(); });
     expect(mock.shared).toEqual([]);
     expect(section("Exact preview")).toBeDefined();
@@ -1549,7 +1549,7 @@ describe("hospital details opt-in and exact preview (#1112)", () => {
   });
 });
 
-it.each(["Share PDF", "Share questions and notes"])("blocks a completed checkup whose child link changes before confirming %s", async action => {
+it.each(["Preview", "Share questions and notes"])("blocks a completed checkup whose child link changes before confirming %s", async action => {
   const visit = { ...row("visit", "event", ""), data: { completed_test: true, timezone: "Pacific/Guam" } };
   mock.params = { child: "baby", visit: visit.id, visitTitle: "Screening", completedTest: "1",
     eventZone: visit.data.timezone, at: visit.occurred_at };
@@ -1560,7 +1560,7 @@ it.each(["Share PDF", "Share questions and notes"])("blocks a completed checkup 
   await mount();
   await act(async () => { await button(action)!.props.onPress(); });
   expect(confirmButton()).toBeDefined();
-  mock.baby.api.record.mockResolvedValue({ ...visit, child_id: action === "Share PDF" ? "sibling" : null, revision: 2 });
+  mock.baby.api.record.mockResolvedValue({ ...visit, child_id: action === "Preview" ? "sibling" : null, revision: 2 });
   await act(async () => { await confirmButton()!.props.onPress(); });
   expect(mock.shared).toEqual([]);
   expect(confirmButton()).toBeUndefined();
