@@ -8,7 +8,7 @@ import { eventWhen } from "@/lib/events";
 import { messageFor, type BabyRecord, type EventOccurrence, type RecordWrite } from "@/lib/models";
 import { useUpcomingEvents } from "@/lib/use-events";
 import { useVisitEvent, useVisitRecords } from "@/lib/use-visit";
-import { looseQuestions, nextAppointment, nextFitting, withoutVisitWords, onVisit, questionDefault, questionFits, questionVisits, questionWords, visitNotes, visitQuestions, visitCapture, checkupZone, visitBaby, visitDayOf, visitIsSeries, visitMember, visitReturn, visitStage } from "@/lib/visits";
+import { looseQuestions, nextAppointment, nextFitting, withoutVisitWords, onVisit, questionDefault, questionFits, questionVisits, questionWords, visitNotes, visitQuestions, visitCapture, checkupZone, visitBaby, visitDayOf, visitIsSeries, visitMember, visitReturn, visitStage, visitSummary } from "@/lib/visits";
 import { dayKey, keyDate } from "@/lib/tracker";
 import { olderChild } from "../lib/child-home";
 import { profileToday } from "@/lib/timing";
@@ -203,7 +203,8 @@ export function VisitSections({ visit, detached = false, children: nextSteps }: 
   const visitOnly = !detached && !visit.child_id && visitMember(visit, b.owner) !== b.owner;
   // Growth only for the born baby this visit is for, in the visit's own family: never a detached visit's or a sibling's.
   const baby = detached ? undefined : visitBaby(children, visit, today);
-  const summary = (child?: string) => router.push({ pathname: "/doctor-summary", params: { child, ...(detached ? { detached: "1" } : {}), ...(visitOnly ? { visitOnly: "1" } : {}), visit: visit.id, visitTitle: visit.title, at: visit.occurred_at, visitAt: returnAt, series: visit.data?.recurrence ? "1" : undefined, allDay: visit.data?.all_day ? "1" : undefined, ...(visit.data?.completed_test ? { completedTest: "1" } : {}), eventZone: visit.data?.timezone } });
+  const summary = (child?: string) => router.push(visitSummary({ id: visit.id, title: visit.title, at: visit.occurred_at, returnAt, zone: visit.data?.timezone,
+    repeats: !!visit.data?.recurrence, allDay: visit.data?.all_day, completedTest: visit.data?.completed_test }, { child, detached, visitOnly }));
   // A long list of saved questions waits behind one row, so it never buries what comes after it.
   const shownLoose = allSaved ? loose : loose.slice(0, 3);
   const questions = <Fragment key="questions">

@@ -319,7 +319,7 @@ it("leads with the pregnancy and saved tips while pregnant, then switches to car
   for (const label of ["Save a link", "Doctor question"]) expect(find("Pressable", p => p.accessibilityLabel === label)).toHaveLength(0);
   // Under the tiles, above everything else, so she needn't scroll for it in labour.
   // This week leads with the bag, so the bag's own row is only for when that card is hidden.
-  expect(find("Row", () => true).map((n) => n.props.title)).toEqual(["Baby’s here?", "Lists & routines", "Journal", "Photos & papers"]);
+  expect(find("Row", () => true).map((n) => n.props.title)).toEqual(["Baby’s here?", "Well visits & shots", "Lists & routines", "Journal", "Photos & papers"]);
   expect(find("ThisWeek", () => true)).toHaveLength(1);
   scope.push.mockClear();
   await act(async () => (find("Row", p => p.title === "Journal")[0].props.onPress as () => void)());
@@ -670,6 +670,14 @@ describe("Today follows the trackers", () => {
     const seen = renderer!.root.findAll((n) => ["PregnancyHero", "WeekDetails", "NextEvent", "TipSection"].includes(String(n.type)) || (String(n.type) === "Pressable" && !!n.props.accessibilityLabel))
       .map((n) => n.props.accessibilityLabel ?? String(n.type));
     expect(seen).toEqual(["PregnancyHero", "Kick counter", "Contraction timer", "How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine", "WeekDetails", "NextEvent", "TipSection"]);
+  });
+  it("opens Well visits from expecting Today for the selected baby", async () => {
+    expecting();
+    await render();
+    const visits = find("Row", props => props.title === "Well visits & shots");
+    expect(visits).toHaveLength(1);
+    await act(async () => visits[0].props.onPress());
+    expect(scope.push).toHaveBeenLastCalledWith({ pathname: "/well-visits", params: { child: "baby" } });
   });
   it("takes a tracker off expecting Today when it's off, and adds one when it's on", async () => {
     expecting({ tracking: { expecting_my_weight: false, expecting_diaper: true } });

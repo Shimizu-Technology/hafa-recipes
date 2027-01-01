@@ -13,6 +13,17 @@ import { assignmentLabel } from "../lib/spaces";
 import { SyncStatus } from "@/components/sync-status";
 import { CareActions, headerActions } from "@/components/tab-stack";
 
+const extraChips = [
+  { label: "Medicine", value: "medicine" },
+  { label: "Temperature", value: "temperature" },
+  { label: "Pumping", value: "pumping" },
+];
+const extraEmpty: Record<string, [string, string]> = {
+  medicine: ["No medicine logged yet", "Use Medicine in Add to log it."],
+  temperature: ["No temperatures logged yet", "Use Temperature in Add to log it."],
+  pumping: ["No pumping logged yet", "Use Pumping in Add to log it."],
+};
+
 const empty: Record<string, string> = {
   feeding: "No feeds logged yet", spit_up: "No spit-ups logged yet", diaper: "No diapers logged yet", sleep: "No sleep logged yet", contraction: "No contractions logged yet",
 };
@@ -60,6 +71,7 @@ function AvailableCareLogs({ scoped, filter: requested }: { scoped?: string | nu
           { label: "Diapers", value: "diaper" },
           { label: "Sleep", value: "sleep" },
           { label: "Contractions", value: "contraction" },
+          ...extraChips.filter(({ value }) => value === filter || b.records.some(row => row.kind === value)),
         ]}
         onChange={setFilter}
       />
@@ -78,8 +90,8 @@ function AvailableCareLogs({ scoped, filter: requested }: { scoped?: string | nu
       ) : (
         <Empty
           icon="time-outline"
-          title={q.trim() ? "No matching logs" : empty[filter] ?? "No care logged yet"}
-          body={q.trim() ? "Try a different phrase or clear your search." : filter === "spit_up" ? "Use Spit-up in Add or open a feed to log what happened." : "Log a feed, sleep or diaper from Today. Your care logs will be here."}
+          title={q.trim() ? "No matching logs" : extraEmpty[filter]?.[0] ?? empty[filter] ?? "No care logged yet"}
+          body={q.trim() ? "Try a different phrase or clear your search." : filter === "spit_up" ? "Use Spit-up in Add or open a feed to log what happened." : extraEmpty[filter]?.[1] ?? "Log a feed, sleep or diaper from Today. Your care logs will be here."}
           action={q.trim() ? <Button secondary title="Clear search" onPress={() => setQ("")} />
             : filter !== "care" ? <Button secondary title="Show all care" onPress={() => setFilter("care")} /> : undefined}
         />

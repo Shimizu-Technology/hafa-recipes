@@ -26,7 +26,10 @@ vi.mock("@/lib/quick-care", () => import("./quick-care"));
 vi.mock("@/lib/files", () => ({ preserveFile: vi.fn(), removeLocal: vi.fn() }));
 vi.mock("@/lib/reminders", () => ({ requestReminders: vi.fn() }));
 vi.mock("@/components/collection-sources", () => ({ CollectionSources: "CollectionSources" }));
-vi.mock("../components/journal-composer", () => ({ JournalComposer: "JournalComposer", ComposerOpening: "ComposerOpening" }));
+vi.mock("../components/journal-composer", () => ({
+  JournalComposer: (props: { deleteButton?: React.ReactNode }) => React.createElement("JournalComposer", props, props.deleteButton),
+  ComposerOpening: "ComposerOpening",
+}));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/event-row", () => ({ CategoryTile: "CategoryTile", openEvent: vi.fn() }));
 vi.mock("@/components/visit-sections", () => ({ VisitSections: "VisitSections", VisitLinks: "VisitLinks", EventNotes: "EventNotes", QuestionVisit: "QuestionVisit" }));
@@ -207,7 +210,7 @@ describe("Delete, at the bottom of the editor (#1054)", () => {
     b.state = { ...b.state, drafts: { "record:j": { ...j, body: "We walked far", files: [], existing: true } } };
     mock.params = { draft: "record:j" };
     await mount(Edit);
-    expect(found("JournalComposer", () => true).props.deleting).toEqual({ title: "Delete journal entry", onPress: expect.any(Function) });
+    expect(found("Button", (p) => p.title === "Delete journal entry").props.onPress).toBeTypeOf("function");
   });
   it("on a reopened draft of one date of a repeating event, takes that date off (#1056)", async () => {
     const b = setup([event()]);
@@ -274,7 +277,7 @@ describe("Delete, at the bottom of the editor (#1054)", () => {
     const j = optimisticRecord({ id: "j", kind: "journal", title: "Walk", body: "We walked", child_id: null, occurred_at: "2026-11-02T00:00:00.000Z", data: {} }), b = setup([j]);
     mock.params = { id: "j", kind: "journal" };
     await mount(Edit);
-    await act(async () => { found("JournalComposer", () => true).props.deleting.onPress(); });
+    await press("Button", "Delete journal entry");
     await confirmDelete();
     expect(b.state.outbox).toEqual([expect.objectContaining({ type: "delete" })]);
     // Still on screen for a moment as it leaves, with Save back on.
@@ -293,15 +296,15 @@ describe("Delete, at the bottom of the editor (#1054)", () => {
     await act(async () => { stored(); });
     expect(mock.back).toHaveBeenCalledOnce();
   });
-  it("is in a saved journal entry's details, and not in a new one's", async () => {
+  it("is on a saved journal entry's page, and not on a new one's", async () => {
     setup([optimisticRecord({ id: "j", kind: "journal", title: "Walk", body: "We walked", child_id: null, occurred_at: "2026-11-02T00:00:00.000Z", data: {} })]);
     mock.params = { id: "j", kind: "journal" };
     await mount(Edit);
-    expect(found("JournalComposer", () => true).props.deleting).toEqual({ title: "Delete journal entry", onPress: expect.any(Function) });
+    expect(found("Button", (p) => p.title === "Delete journal entry").props.onPress).toBeTypeOf("function");
     await act(async () => renderer!.unmount());
     mock.params = { kind: "journal" };
     await mount(Edit);
-    expect(found("JournalComposer", () => true).props.deleting).toBeUndefined();
+    expect(found("Button", (p) => p.title === "Delete journal entry")).toBeUndefined();
   });
 });
 it("takes one date off, keeping everything else the event holds, through the outbox", async () => {

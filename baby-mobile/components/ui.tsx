@@ -27,6 +27,9 @@ import {
   type ViewStyle,
   type ColorValue,
   type HostInstance,
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from "react-native";
 import { dots } from "../lib/care-format";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
@@ -1037,21 +1040,7 @@ export function Chips({
   /** How far the labels grow with text size. By default as far as the page's own words. */
   limit?: number;
 }) {
-  const c = useColors(), { fontScale, width } = useWindowDimensions(), scroller = useRef<ScrollView>(null),
-    frames = useRef<Record<string, Frame>>({}), view = useRef({ x: 0, width: 0 }), revealed = useRef<string | null>(null);
-  // A sideways row shows the chosen chip: at once when it first lays out, so a long name that's chosen never opens half
-  // off the edge, and gliding to one chosen later, even one that arrives with its choice and lays out after it. Visible
-  // ones stay still. `revealed` is the choice last shown, null until the row has first laid out.
-  const reveal = (animated: boolean) => {
-    const to = chipScroll(frames.current[value], view.current, 0, 0);
-    if (to === undefined) return;
-    revealed.current = value;
-    if (to !== null) scrollChips(scroller, to, animated);
-  };
-  const laidOut = () => { if (scroll && revealed.current !== value) reveal(revealed.current !== null); };
-  useEffect(() => { if (scroll && revealed.current !== null) reveal(true); }, [value]);
-  // Large text turns the row sideways and back; a new row starts over rather than scroll to the old one's place.
-  useEffect(() => { if (!scroll) { revealed.current = null; view.current = { x: 0, width: 0 }; frames.current = {}; } }, [scroll]);
+  const c = useColors(), { fontScale, width } = useWindowDimensions(), row = useChosenChip(value, scroll);
   const choices = (
     <View accessibilityRole="radiogroup" accessibilityLabel={label} style={{ flexDirection: "row", flexWrap: scroll ? "nowrap" : "wrap", gap: 8 }}>
       {options.map((o) => {
@@ -1059,7 +1048,7 @@ export function Chips({
         return (
           <PressTarget
             key={o.value}
-            onLayout={scroll ? (event) => { const { x, width } = event.nativeEvent.layout; frames.current[o.value] = { x, width }; laidOut(); } : undefined}
+            onLayout={scroll ? row.chip(o.value) : undefined}
             accessibilityRole="radio"
             accessibilityLabel={o.label}
             accessibilityState={{ selected: on, checked: on, ...(disabled ? { disabled } : {}) }}
@@ -1097,9 +1086,7 @@ export function Chips({
       })}
     </View>
   );
-  return scroll ? <ScrollView ref={scroller} horizontal showsHorizontalScrollIndicator={false}
-    onLayout={(event) => { view.current.width = event.nativeEvent.layout.width; laidOut(); }} scrollEventThrottle={64}
-    onScroll={(event) => { view.current.x = event.nativeEvent.contentOffset.x; }}
+  return scroll ? <ScrollView {...row.scroller} horizontal showsHorizontalScrollIndicator={false}
     contentContainerStyle={{ paddingBottom: 2 }} keyboardShouldPersistTaps="handled">{choices}</ScrollView> : choices;
 }
 type Frame = { x: number; width: number };
@@ -1123,6 +1110,30 @@ function scrollChips(scroller: RefObject<ScrollView | null>, x: number, animated
   void AccessibilityInfo.isReduceMotionEnabled().catch(() => false)
     .then((reduced) => scroller.current?.scrollTo({ x, animated: !reduced }));
 }
+/**
+ * A sideways row shows the chosen chip: at once when it first lays out, so a choice that's already made never opens off
+ * the edge, and gliding to one chosen later, even one that arrives with its choice and lays out after it. Visible ones
+ * stay still. `revealed` is the choice last shown, null until the row has first laid out.
+ */
+function useChosenChip(value: string, scrolls = true, inset = 0, fade = 0) {
+  const scroller = useRef<ScrollView>(null), frames = useRef<Record<string, Frame>>({}), view = useRef({ x: 0, width: 0 }), revealed = useRef<string | null>(null);
+  const reveal = (animated: boolean) => {
+    const to = chipScroll(frames.current[value], view.current, inset, fade);
+    if (to === undefined) return;
+    revealed.current = value;
+    if (to !== null) scrollChips(scroller, to, animated);
+  };
+  const laidOut = () => { if (scrolls && revealed.current !== value) reveal(revealed.current !== null); };
+  useEffect(() => { if (scrolls && revealed.current !== null) reveal(true); }, [value]);
+  // Large text turns the row sideways and back; a new row starts over rather than scroll to the old one's place.
+  useEffect(() => { if (!scrolls) { revealed.current = null; view.current = { x: 0, width: 0 }; frames.current = {}; } }, [scrolls]);
+  return {
+    chip: (option: string) => (event: LayoutChangeEvent) => { const { x, width } = event.nativeEvent.layout; frames.current[option] = { x, width }; laidOut(); },
+    scroller: { ref: scroller, scrollEventThrottle: 64,
+      onLayout: (event: LayoutChangeEvent) => { view.current.width = event.nativeEvent.layout.width; laidOut(); },
+      onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => { view.current.x = event.nativeEvent.contentOffset.x; } },
+  };
+}
 export interface FilterChip { label: string; value: string; icon?: IconName; dot?: ColorValue }
 /**
  * The sub-navigation chip row at the top of a list: 34pt pills that scroll edge to edge and fade
@@ -1135,19 +1146,13 @@ export function FilterChips({ options, value, onChange, label, wrap = false, max
   wrap?: boolean;
   /** Caps how far the labels grow with the text size, for a switch that must stay compact. By default as far as the page's own words. */
   maxFontSizeMultiplier?: number }) {
-  const c = useColors(), { fontScale, width } = useWindowDimensions(), scroller = useRef<ScrollView>(null),
-    frames = useRef<Record<string, Frame>>({}), view = useRef({ x: 0, width: 0 });
-  // Bring a chip chosen elsewhere (Today's "See all", a category row) into view; leave visible ones still.
-  useEffect(() => {
-    // Chip x is inside the 16pt content padding, and the trailing fade covers the last 32pt.
-    const to = chipScroll(frames.current[value], view.current, 16, 32);
-    if (typeof to === "number") scrollChips(scroller, to, true);
-  }, [value]);
+  // Chip x is inside the 16pt content padding, and the trailing fade covers the last 32pt.
+  const c = useColors(), { fontScale, width } = useWindowDimensions(), row = useChosenChip(value, !wrap, 16, 32);
   const chips = options.map((option) => {
     const on = value === option.value, ink = on ? c.onAction : c.text;
     return <PressTarget key={option.value} accessibilityRole="radio" accessibilityLabel={option.label}
       accessibilityState={{ selected: on, checked: on, ...(disabled ? { disabled } : {}) }} {...(disabled ? { disabled } : {})}
-      onLayout={(event) => { const { x, width } = event.nativeEvent.layout; frames.current[option.value] = { x, width }; }}
+      onLayout={row.chip(option.value)}
       onPress={() => { if (disabled) return; if (!on) tap(); onChange(option.value); }}
       // A 44×44 minimum target around the 34pt pill, so even a one-word chip is easy to hit. The 4pt above and below keep
       // the lines of a wrapped row apart once large text makes a pill taller than that.
@@ -1163,9 +1168,7 @@ export function FilterChips({ options, value, onChange, label, wrap = false, max
   });
   if (wrap) return <View accessibilityRole="radiogroup" accessibilityLabel={label} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8 }}>{chips}</View>;
   return <View style={{ marginHorizontal: -16 }}>
-    <ScrollView ref={scroller} horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
-      onLayout={(event) => { view.current.width = event.nativeEvent.layout.width; }} scrollEventThrottle={64}
-      onScroll={(event) => { view.current.x = event.nativeEvent.contentOffset.x; }}
+    <ScrollView {...row.scroller} horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
       contentContainerStyle={{ paddingHorizontal: 16, paddingRight: 40 }}>
       <View accessibilityRole="radiogroup" accessibilityLabel={label} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         {chips}

@@ -1643,7 +1643,7 @@ export default function Edit() {
       onAttach={(type) => void choose(type)}
       onRemoveFile={removeFile}
       onRemoveSaved={(id) => change({ data: { ...latest.current!.data, attachment_ids: latest.current!.data.attachment_ids?.filter((value) => value !== id) } })}
-      onSave={() => void save()} onDiscard={discard} deleting={deleteEntry ? { title: deleteEntry.title, onPress: deleteEntry.ask } : undefined}
+      onSave={() => void save()} onDiscard={discard} deleteButton={deleteButton}
       details={<>
         {/* A Photo and a Note say these on the page. */}
         {!mode && babies.length > 0 && <View style={{ gap: 8 }}><Copy kind="small">Who is this for?</Copy>{whoFor}</View>}

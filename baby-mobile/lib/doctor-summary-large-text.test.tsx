@@ -25,7 +25,7 @@ vi.mock("@/components/ui", () => ({ PressTarget: "PressTarget", QuietRow: "Quiet
 import DoctorSummary from "../app/doctor-summary";
 
 let renderer: ReactTestRenderer | undefined;
-const share = () => renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.title === "Share PDF");
+const share = () => renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.title === "Preview");
 const mount = () => act(async () => { renderer = create(<DoctorSummary />); await new Promise((resolve) => setTimeout(resolve, 5)); });
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

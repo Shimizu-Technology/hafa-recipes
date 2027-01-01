@@ -6,7 +6,7 @@ import type { BabyRecord } from "@/lib/models";
 import { profileToday } from "@/lib/timing";
 import { dayKey } from "@/lib/tracker";
 import { checkupZone, visitDayOf, visitParts, visitStage, type Visit, type VisitPart, type VisitStage } from "@/lib/visits";
-import { ActionSheet } from "./detail-chrome";
+import { PaperPickerSheet } from "./paper-picker-sheet";
 import { Button, Copy, Notice, type IconName } from "./ui";
 import { useVisitPapers } from "./visit-papers";
 
@@ -35,8 +35,7 @@ const stageLine = (stage: VisitStage, ahead: boolean, measurementsWait: boolean,
  * text. Which ones show depends on whom the visit is for, never on what's saved, so a save never moves them; what's
  * saved is listed below. A baby's checkup still to come shows Measurements and Shots in their place, turned off, and
  * the line over the grid says they open on the visit day, so she can see what's coming and nothing moves when it does.
- * Her own visit has her Numbers, on her phone only. Photo of a paper opens the camera; without a photo from it, photos
- * and files are offered. A caregiver gets none.
+ * Her own visit has her Numbers, on her phone only. A caregiver gets none.
  */
 export function VisitActions({ visit, event, at }: { visit: Visit; event: BabyRecord; at?: string }) {
   const b = useBaby(), { width, fontScale } = useWindowDimensions(), [sheet, setSheet] = useState(false), papers = useVisitPapers(event),
@@ -54,7 +53,7 @@ export function VisitActions({ visit, event, at }: { visit: Visit; event: BabyRe
     {pair.map((part) => <View key={part} style={stacked ? undefined : { flex: 1 }}>
       <Button secondary size="lg" icon={buttons[part].icon} title={buttons[part].title} busy={part === "paper" && papers.busy} disabled={waits(part)}
         accessibilityLabel={waits(part) ? `${buttons[part].title}, opens on the visit day` : undefined}
-        onPress={() => part === "paper" ? papers.add("camera", undefined, () => setSheet(true)) : openVisitSheet(part, visit, at)} />
+        onPress={() => part === "paper" ? setSheet(true) : openVisitSheet(part, visit, at)} />
     </View>)}
   </View>;
   return <View style={{ gap: 10 }}>
@@ -62,9 +61,7 @@ export function VisitActions({ visit, event, at }: { visit: Visit; event: BabyRe
     {[parts.slice(0, 2), parts.slice(2)].filter((pair) => pair.length).map((pair) => <View key={pair.join()}>{row(pair)}</View>)}
     {/* Under the grid, so no button moves when it shows or goes. */}
     {!!papers.error && <Notice error>{papers.error}</Notice>}
-    <ActionSheet visible={sheet} title="Add a paper" message="A summary, handout or the vaccine card. It goes with this visit." onClose={() => setSheet(false)} actions={[
-      { title: "Choose from photos", icon: "images-outline", onPress: () => papers.add("photo") },
-      { title: "Choose a file", icon: "document-outline", detail: "A PDF from the clinic", onPress: () => papers.add("document") },
-    ]} />
+    <PaperPickerSheet visible={sheet} title="Add a paper" message="A summary, handout or the vaccine card. It goes with this visit."
+      onClose={() => setSheet(false)} fileDetail="A PDF from the clinic" add={papers.add} />
   </View>;
 }

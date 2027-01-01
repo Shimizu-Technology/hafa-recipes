@@ -223,7 +223,7 @@ it("names a visit this phone no longer holds, read once by its id", async () => 
   m.rows = [{ id: "s1", kind: "custom", title: "DTaP", body: "", child_id: "kid", occurred_at: "2027-03-01T02:00:00Z", data: { label: "Shot", event_id: "old" } }];
   await mount();
   expect(m.read).toHaveBeenCalledWith("old");
-  expect(renderer!.root.findAll((n) => String(n.type) === "Row").map((n) => n.props.detail)).toEqual(["March 1, 2027 · 4 month checkup"]);
+  expect(renderer!.root.findAll((n) => String(n.type) === "Row").filter((n) => n.props.icon === "medkit-outline").map((n) => n.props.detail)).toEqual(["March 1, 2027 · 4 month checkup"]);
 });
 
 it("opens the baby a page names, whoever Today shows, and keeps a switch to this screen (D7)", async () => {
@@ -304,32 +304,23 @@ describe("the visits on this baby's calendar (#909 Q4)", () => {
     expect(text).toContain("Visits from before today show up here, with their measurements.");
   });
 
-  it("puts the lists last on the page, so a visit added from an age lands below the button (UI-07)", async () => {
+  it("puts booked visits above the age list", async () => {
     await mount();
     const titles = renderer!.root.findAll((n) => String(n.type) === "Section").map((n) => n.props.title);
-    expect(titles).toEqual(["Well visits", "Shots", "Vaccine schedules", "Booked visits", "Past visits"]);
+    expect(titles).toEqual(["Booked visits", "Well visits", "Shots", "Vaccine schedules", "Past visits"]);
   });
 
-  it("reads every event first, with the lists waiting, then they and the measurements come in without moving anything she might tap (UI-07)", async () => {
+  it("shows cached bookings before the read ends and reserves one row without them", async () => {
     let done!: () => void;
     m.keep = new Promise<void>((resolve) => { done = resolve; });
-    m.careRead = false; m.care = [];
-    m.rows = [visit("two-week", "2-week checkup", "2027-02-03T23:00:00Z"),
-      { id: "g1", kind: "growth", title: "", body: "", child_id: "kid", occurred_at: "2027-02-04T00:00:00Z", data: { weight: 9.5, weight_unit: "lb", event_id: "two-week" } }];
+    m.rows = [visit("booked", "Juniper’s visit", "2027-03-20T23:00:00Z")];
     await mount();
-    expect(renderer!.root.findAll((n) => String(n.type) === "Loading")).toHaveLength(1);
-    expect(section("Past visits")).toBeUndefined();
-    const shotButton = (root: ReactTestInstance) => root.findAll((n) => String(n.type) === "Button").find((n) => n.props.title === "Record a shot");
-    const schedule = (root: ReactTestInstance) => root.findAll((n) => String(n.type) === "MedicalSource").at(-1);
-    for (const find of [shotButton, schedule]) await expectNothingAboveMoves(renderer!, find, async () => {
-      done();
-      await m.keep;
-      renderer!.update(<WellVisits />);
-    });
-    // Before the read answers, a past visit shows its date alone, never a "No measurements yet" that isn't so.
-    expect(rows("Past visits")).toEqual([["2-week checkup", expect.stringMatching(/Feb 4$/)]]);
-    await expectNothingAboveMoves(renderer!, schedule, async () => { m.careRead = true; m.care = undefined; renderer!.update(<WellVisits />); });
-    expect(rows("Past visits")).toEqual([["2-week checkup", expect.stringMatching(/Feb 4 · 9 lb 8 oz$/)]]);
+    expect(rows("Booked visits").map(([title]) => title)).toEqual(["Juniper’s visit"]);
+    m.rows = [];
+    await act(async () => renderer!.update(<WellVisits />));
+    expect(rows("Booked visits").map(([title]) => title)).toEqual(["Looking for booked visits…"]);
+    await act(async () => { done(); await m.keep; });
+    expect(rows("Booked visits").map(([title]) => title)).toEqual(["No visits booked"]);
   });
 
   it("says No measurements yet only once a whole read finds none", async () => {
@@ -429,12 +420,14 @@ describe("the visits on this baby's calendar (#909 Q4)", () => {
     if (result === false) expect(section("Past appointments")).toBeUndefined();
   });
 
-  it("lists the pregnancy's past visits before the birth too, under its note", async () => {
+  it("lists booked and past appointments before the after-birth note", async () => {
     m.child = { id: "kid", name: "Isla", birth_date: null, due_date: "2027-04-01" };
     m.rows = [visit("done", "28-week visit", "2027-02-01T23:00:00Z", { due_date_snapshot: "2027-04-01" }), visit("next", "32-week visit", "2027-03-20T23:00:00Z")];
     await mount();
     expect(words()).toContain("These start after birth");
+    expect(rows("Booked visits").map(([title]) => title)).toEqual(["32-week visit"]);
     expect(rows("Past appointments").map(([title]) => title)).toEqual(["28-week visit"]);
+    expect(words().indexOf("28-week visit")).toBeLessThan(words().indexOf("These start after birth"));
     expect(section("Pregnancy visits")).toBeUndefined();
   });
 

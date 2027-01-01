@@ -260,3 +260,7 @@ it("keeps the Journal's written timeline separate from the pushed care history",
   expect(historyRows(state, { ...view, filter: "writing" }, null).map(r => r.id)).toEqual(["note", "question"]);
   expect(historyRows(state, { ...view, filter: "diaper" }, null).map(r => r.id)).toEqual(["wet"]);
 });
+
+it.each(["medicine", "temperature", "pumping"])("loads only %s when opened on that filter", (kind) => {
+  expect(historyKinds(kind)).toEqual([kind]);
+});

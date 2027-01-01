@@ -69,7 +69,9 @@ function AvailableJournal({ scoped }: { scoped?: string | null }) {
       router.push({ pathname: "/edit", params: { draft, kind } });
     } catch (e) { toast(messageFor(e)); }
   }
-  const large = useWindowDimensions().fontScale >= 1.5,
+  const expecting = (shownBaby ? [shownBaby] : babies).some(child => child.due_date && !child.birth_date),
+    importNotes = <Row title="Bring in pregnancy notes" detail="Paste, review, then save" icon="document-text-outline" onPress={() => router.push("/paste-visits")} />,
+    large = useWindowDimensions().fontScale >= 1.5,
     openWrite = () => router.push({ pathname: "/edit", params: { ...writing() } }),
     // A pushed screen has no tab bar, so Add isn't there to write from; fold to a circle at large text beside Help.
     write = large ? <HeaderIconButton icon="create-outline" label="Write" onPress={openWrite} /> : <HeaderPill title="Write" onPress={openWrite} />;
@@ -94,7 +96,7 @@ function AvailableJournal({ scoped }: { scoped?: string | null }) {
         ]}
         onChange={chooseFilter}
       />
-      <Row title="Bring in pregnancy notes" detail="Paste, review, then save" icon="document-text-outline" onPress={() => router.push("/paste-visits")} />
+      {expecting && importNotes}
       {/* A baby's page here still holds what she wrote for no baby in particular, and that's easy to miss. Always there with several, so a chip moves nothing. */}
       {several && <Copy kind="small" tone="muted">{whose}</Copy>}
       {filter === "question" && <Row title="Doctor summary" detail="One page with your questions, notes and daily totals"
@@ -143,6 +145,7 @@ function AvailableJournal({ scoped }: { scoped?: string | null }) {
         />
       )}
       {more && <Button secondary title={q.trim() ? "Load more matches" : "Load older entries"} busy={loading} onPress={loadMore} />}
+      {!expecting && importNotes}
       <View style={{ height: 55 }} />
     </Screen>
   );
