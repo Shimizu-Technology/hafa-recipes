@@ -6,6 +6,7 @@ import * as Clipboard from 'expo-clipboard';
 import Ionicons from '@/components/Icon';
 
 import { Button, Text, TextScaleContext, useColors } from '@/components/Themed';
+import { TapOutside } from '@/components/TapOutside';
 import { RecipeDetailRow } from '@/components/RecipeDetailRow';
 import { RecipeThumbnail } from '@/components/RecipeThumbnail';
 import { ToastHost } from '@/components/Toast';
@@ -184,8 +185,9 @@ export function ShareRecipeSheet({ recipe, isOwner, visible, onClose, scaledServ
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={confirm ? backFromConfirm : leave}>
-      <Pressable style={styles.overlay} onPress={leave} accessible={false}>
-        <Pressable accessible={false} onPress={event => event.stopPropagation()}
+      <RNView style={styles.overlay}>
+        <TapOutside onPress={leave} />
+        <RNView
           style={[styles.sheet, { backgroundColor: colors.background, borderColor: colors.hairline, paddingBottom: insets.bottom + spacing.md }]}>
           <RNView style={styles.grabberRow}><RNView style={[styles.grabber, { backgroundColor: colors.border }]} /></RNView>
           <RNView style={styles.header}>
@@ -269,8 +271,8 @@ export function ShareRecipeSheet({ recipe, isOwner, visible, onClose, scaledServ
               </>
             )}
           </ScrollView>
-        </Pressable>
-      </Pressable>
+        </RNView>
+      </RNView>
       {/* The Modal draws above the app's toast host, so "Link copied" and errors need one here. */}
       <ToastHost announce={false} />
     </Modal>

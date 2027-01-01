@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@/components/Icon';
 
 import { Text, View, useColors } from '@/components/Themed';
+import { TapOutside } from '@/components/TapOutside';
 import { ScalePressable } from '@/components/Animated';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 
@@ -159,8 +160,9 @@ export default function FilterBottomSheet({
       transparent
       onRequestClose={onClose}
     >
-      <Pressable style={styles.overlay} onPress={onClose} accessible={false}>
-        <Pressable 
+      <RNView style={styles.overlay}>
+        <TapOutside onPress={onClose} />
+        <RNView
           style={[
             styles.sheet, 
             { 
@@ -168,9 +170,6 @@ export default function FilterBottomSheet({
               paddingBottom: insets.bottom + spacing.md,
             }
           ]}
-          onPress={(e) => e.stopPropagation()}
-          // Containers only: keep the sheet's own controls reachable by screen readers.
-          accessible={false}
         >
           {/* Handle bar */}
           <RNView style={styles.handleContainer}>
@@ -488,8 +487,8 @@ export default function FilterBottomSheet({
               </Text>
             </ScalePressable>
           </RNView>
-        </Pressable>
-      </Pressable>
+        </RNView>
+      </RNView>
     </Modal>
   );
 }

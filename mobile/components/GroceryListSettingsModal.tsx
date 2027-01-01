@@ -10,7 +10,6 @@ import {
   Modal,
   StyleSheet,
   TouchableOpacity,
-  TouchableWithoutFeedback,
   View as RNView,
   Share,
   Alert,
@@ -26,6 +25,7 @@ import Ionicons from '@/components/Icon';
 import * as Clipboard from 'expo-clipboard';
 
 import { View, Text, useColors } from '@/components/Themed';
+import { TapOutside } from '@/components/TapOutside';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 import { haptics } from '@/utils/haptics';
 import {
@@ -170,9 +170,8 @@ export default function GroceryListSettingsModal({
       transparent={true}
       onRequestClose={handleClose}
     >
-      <TouchableWithoutFeedback accessible={false} onPress={handleClose}>
         <RNView style={styles.overlay}>
-          <TouchableWithoutFeedback accessible={false} onPress={(e) => e.stopPropagation()}>
+          <TapOutside onPress={handleClose} />
             <KeyboardAvoidingView
               behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
               style={[
@@ -363,9 +362,7 @@ export default function GroceryListSettingsModal({
             )}
               </ScrollView>
             </KeyboardAvoidingView>
-          </TouchableWithoutFeedback>
         </RNView>
-      </TouchableWithoutFeedback>
     </Modal>
   );
 }

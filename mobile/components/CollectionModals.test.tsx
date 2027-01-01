@@ -6,7 +6,7 @@ import { expect, it, vi } from 'vitest';
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 vi.mock('react-native', () => ({
-  Modal: 'Modal', ScrollView: 'ScrollView', TouchableOpacity: 'TouchableOpacity', TouchableWithoutFeedback: 'TouchableWithoutFeedback',
+  Modal: 'Modal', ScrollView: 'ScrollView', TouchableOpacity: 'TouchableOpacity', Pressable: 'Pressable',
   View: 'View', ActivityIndicator: 'ActivityIndicator', KeyboardAvoidingView: 'KeyboardAvoidingView',
   Platform: { OS: 'ios' }, Keyboard: { dismiss: vi.fn() }, StyleSheet: { create: (styles: unknown) => styles },
 }));
@@ -35,10 +35,12 @@ it.each([
 ])('lets VoiceOver reach the collections and says which are ticked (%s)', async (_name, modal) => {
   const renderer = createRoot({ textComponentTypes: ['Text'] });
   await act(async () => renderer.render(modal));
-  // A touchable around the whole sheet hides everything inside it unless it opts out.
-  const wrappers = renderer.container.queryAll((node) => node.type === 'TouchableWithoutFeedback');
-  expect(wrappers).toHaveLength(2);
-  expect(wrappers.every((node) => node.props.accessible === false)).toBe(true);
+  // A touchable around the whole sheet hides everything inside it from VoiceOver and, on iOS, stops
+  // its list scrolling when the drag starts on a blank spot. The area that closes it sits beside it.
+  const outside = renderer.container.queryAll((node) => node.props.testID === 'tap-outside');
+  expect(outside).toHaveLength(1);
+  expect(outside[0].props.accessible).toBe(false);
+  expect(outside[0].children).toHaveLength(0);
   const weeknight = () => renderer.container.queryAll((node) => node.props.accessibilityRole === 'checkbox')[1].props;
   expect(weeknight().accessibilityState.checked).toBe(false);
   await act(async () => weeknight().onPress());

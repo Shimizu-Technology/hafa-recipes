@@ -8,7 +8,7 @@ import { useCollections } from '@/hooks/useCollections';
 import Ionicons from '@/components/Icon';
 import { Redirect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Keyboard, RefreshControl, ScrollView, View as RNView, StyleSheet, TouchableOpacity, TouchableWithoutFeedback, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, FlatList, Keyboard, RefreshControl, ScrollView, View as RNView, StyleSheet, TouchableOpacity, useWindowDimensions } from 'react-native';
 
 import { AnimatedListItem, useInitialListEntrance } from '@/components/Animated';
 import BulkAddToCollectionModal from '@/components/BulkAddToCollectionModal';
@@ -600,7 +600,7 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
   const canLookForChecks = hasMoreServer && !isLoading && !hasPrimaryLoadError && !offline.disconnected && !needsCheckRecipes?.length && !needsCheckOnly;
 
   return (
-    <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
+    // No touchable around the page: it would stop a drag that starts between two cards (see TapOutside).
     <View style={styles.container}>
       {/* Filter Bottom Sheet */}
       <FilterBottomSheet
@@ -728,7 +728,6 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
       )}
 
     </View>
-    </TouchableWithoutFeedback>
   );
 }
 

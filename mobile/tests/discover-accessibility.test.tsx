@@ -35,7 +35,6 @@ vi.mock('react-native', async () => {
     ScrollView: host('ScrollView'),
     StyleSheet: { create: <T,>(styles: T) => styles },
     TouchableOpacity: host('TouchableOpacity'),
-    TouchableWithoutFeedback: host('TouchableWithoutFeedback'),
     View: host('NativeView'),
   };
 });

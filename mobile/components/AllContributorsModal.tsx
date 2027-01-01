@@ -20,6 +20,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@/components/Icon';
 
 import { Text, useColors } from '@/components/Themed';
+import { TapOutside } from '@/components/TapOutside';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 import { useAllContributors, Contributor } from '@/hooks/useRecipes';
 
@@ -110,9 +111,9 @@ export default function AllContributorsModal({
         style={styles.keyboardAvoid}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
-        <Pressable accessible={false} style={styles.overlay} onPress={onClose}>
-          <Pressable
-            accessible={false}
+        <RNView style={styles.overlay}>
+          <TapOutside onPress={onClose} />
+          <RNView
             style={[
               styles.sheet, 
               { 
@@ -121,7 +122,6 @@ export default function AllContributorsModal({
                 paddingBottom: insets.bottom + spacing.md,
               }
             ]}
-            onPress={(e) => e.stopPropagation()}
           >
           {/* Header */}
           <RNView style={styles.header}>
@@ -175,8 +175,8 @@ export default function AllContributorsModal({
               keyboardShouldPersistTaps="handled"
             />
           )}
-          </Pressable>
-        </Pressable>
+          </RNView>
+        </RNView>
       </KeyboardAvoidingView>
     </Modal>
   );

@@ -23,6 +23,7 @@ vi.mock('react-native', () => ({
   Modal: 'Modal',
   KeyboardAvoidingView: 'KeyboardAvoidingView',
   TouchableWithoutFeedback: 'TouchableWithoutFeedback',
+  Pressable: 'Pressable',
   ScrollView: 'ScrollView',
   Platform: { OS: 'web' },
   Keyboard: { dismiss: vi.fn() },

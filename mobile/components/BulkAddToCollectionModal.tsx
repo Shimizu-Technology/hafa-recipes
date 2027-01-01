@@ -8,7 +8,6 @@ import {
   Modal,
   StyleSheet,
   TouchableOpacity,
-  TouchableWithoutFeedback,
   View as RNView,
   ScrollView,
   ActivityIndicator,
@@ -19,6 +18,7 @@ import {
 import Ionicons from '@/components/Icon';
 
 import { View, Text, Button, Input, useColors } from '@/components/Themed';
+import { TapOutside } from '@/components/TapOutside';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 import {
   useCollections,
@@ -149,9 +149,8 @@ export default function BulkAddToCollectionModal({
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.keyboardView}
       >
-        <TouchableWithoutFeedback onPress={onClose} accessible={false}>
           <RNView style={styles.overlay}>
-            <TouchableWithoutFeedback accessible={false}>
+            <TapOutside onPress={onClose} />
               <RNView style={[styles.modal, { backgroundColor: colors.background }]}>
                 {/* Header */}
                 <RNView style={styles.header}>
@@ -329,9 +328,7 @@ export default function BulkAddToCollectionModal({
                   />
                 </RNView>
               </RNView>
-            </TouchableWithoutFeedback>
           </RNView>
-        </TouchableWithoutFeedback>
       </KeyboardAvoidingView>
     </Modal>
   );
