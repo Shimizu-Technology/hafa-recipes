@@ -24,6 +24,17 @@ export function savedSections(records: readonly BabyRecord[], categories: readon
   return { sections, unsorted: { count: loose.length, rows: loose.slice(0, limit) } };
 }
 
+/** What this phone holds and what Load more has brought. This phone's own copy wins, as it may have a change still to send. */
+export function withLoaded(records: readonly BabyRecord[], loaded: readonly BabyRecord[]) {
+  const held = new Set(records.map((row) => row.id));
+  return [...records, ...loaded.filter((row) => !held.has(row.id))];
+}
+/** Whether a post is on no shelf, each of which shows only its newest few. */
+export function beyondShelves({ sections, unsorted }: ReturnType<typeof savedSections>, rows: readonly BabyRecord[]) {
+  const shown = new Set([...sections.flatMap((section) => section.rows), ...unsorted.rows].map((row) => row.id));
+  return rows.some((row) => !shown.has(row.id));
+}
+
 /** "For week 37" while pregnant; after birth the age Today shows, "For week 3" then "For month 4". */
 export function nowShelfTitle(context: TimingContext | null, child: Pick<Child, "birth_date"> | null | undefined, now = new Date()) {
   if (!context) return "";

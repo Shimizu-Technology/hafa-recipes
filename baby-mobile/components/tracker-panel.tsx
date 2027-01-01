@@ -10,6 +10,7 @@ import { Text, TextInput, View, useWindowDimensions } from "react-native";
 import { useBaby } from "@/lib/context";
 import { pendingRecords } from "../lib/outbox";
 import { careWrite, lastAmountUnit, logCare, pumpStart, pumpStep, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
+import { volumeUnit } from "../lib/units";
 import { friendlyTime, timeAgo } from "@/lib/care-format";
 import { dataFrom, feelingWords, lastDose, lastLog, logTitle, noteLabel, recentCustomLabels, recentMedicines, recentVitamins, startForm, type LogForm } from "@/lib/more-logs";
 import type { Tracker } from "@/lib/trackers";
@@ -226,7 +227,7 @@ function PanelFor({ tracker, child, now, pastDay, flow }: TrackerPanelProps) {
       <Button secondary title="Open Help" onPress={() => router.push("/help")} />
     </>}
     {(id === "medicine" || id === "vitamins") && <Copy kind="small" tone="muted">Past entries are records, not instructions. Check the current medicine and dose with your doctor or pharmacist.</Copy>}
-    {id === "pumping" ? <PumpPanel start={pumpStart(rows, childId, lastAmountUnit(pendingRecords(b.state)))} detail={who} panelProps={panelProps} onSave={(side, amount) =>
+    {id === "pumping" ? <PumpPanel start={pumpStart(rows, childId, lastAmountUnit(pendingRecords(b.state)) ?? volumeUnit(b.units))} detail={who} panelProps={panelProps} onSave={(side, amount) =>
       void log({ side, amount: amount.amount, unit: amount.unit }, "Pumping", `Pumping, ${sideWords[side]}, ${amount.amount} ${amount.unit === "oz" ? "oz" : "mL"}`)} />
     : id === "note" ? <NotePanel detail={who} where={child ? noteWhere(child, b.state.bootstrap) : ""} panelProps={panelProps} onSave={(text) => void log({ label: noteLabel }, noteLabel, noteLabel, text)} />
     : id === "feeling" ? <Panel title={tracker.label} {...panelProps}>

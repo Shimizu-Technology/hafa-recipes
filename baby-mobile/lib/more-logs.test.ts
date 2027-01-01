@@ -155,6 +155,10 @@ describe("starting from the last one", () => {
     expect(startForm("temperature", rows, "baby")).toMatchObject({ unit: "c", value: "" });
     expect(startForm("growth", rows, "baby")).toMatchObject({ weightUnit: "kg", lengthUnit: "cm", kg: "" });
     expect(startForm("temperature", rows, "other")).toMatchObject({ unit: "f" });
+    // With nothing logged yet, the units chosen in Settings; after that, the one last used, so a unit tapped once stays.
+    expect(startForm("temperature", rows, "other", "metric")).toMatchObject({ unit: "c" });
+    expect(startForm("temperature", rows, "other", "us")).toMatchObject({ unit: "f" });
+    expect(startForm("temperature", rows, "baby", "us")).toMatchObject({ unit: "c" });
   });
   it("offers the last few medicines once each, newest first, for this baby only", () => {
     const rows = [

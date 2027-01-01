@@ -10,6 +10,7 @@ import { messageFor, type BabyRecord, type Child } from "@/lib/models";
 import { feedTotals, retimedActions, runningFeed, runningLimit, touchedRecently, withFeedAction, type RunningFeed } from "@/lib/feed-reducer";
 import { careGlance, nextSide } from "@/lib/care-glance";
 import { amendCare, bottleStart, careWrite, changeUnit, holdLonger, lastAmountUnit, logCare, queueSleepEnds, sleepsChanged, stepAmount, takeBack, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
+import { volumeUnit } from "../lib/units";
 import { nbsp, dots, careSummary, contentWords, diaperColorSwatches, duration, friendlyTime, hasPoo, textureNoteLimit, textureOptions, withDiaperTexture, type PoopColor } from "@/lib/care-format";
 import { activeTimer, clockText, type FeedSide } from "@/lib/feed-timer";
 import { feedWrite, queueFeedTap, startFeed, type FeedControl, undoGrace, undoShown } from "@/lib/running-feed";
@@ -1127,7 +1128,7 @@ export function QuickPanels({ quick, keepsPlace, section = "all", pageSays, twoC
           detail={`Still feeding since ${friendlyTime(at, now, timeZone)}`} twoColumns onPress={() => void side(choice, true)} />)}
       </View> : <Option capped={twoColumns} label="Log a finished feed" detail="Start time and duration or end time" height={quickTarget} onPress={finish} />)}
     </Panel>}
-    {panel === "bottle" && <BottlePanel start={bottleStart(rows, child.id, lastAmountUnit(pendingRecords(b.state)))} usual={child.details?.bottle && bottleFits(child.details.bottle) ? child.details.bottle : null}
+    {panel === "bottle" && <BottlePanel start={bottleStart(rows, child.id, lastAmountUnit(pendingRecords(b.state)) ?? volumeUnit(b.units))} usual={child.details?.bottle && bottleFits(child.details.bottle) ? child.details.bottle : null}
       rows={quick.bottleRows} childId={child.id} detail={whose} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change} onSave={(choice) => void bottle(choice)} twoColumns={twoColumns} />}
     {panel === "diaper" && <Panel title="Diaper" detail={whose} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>

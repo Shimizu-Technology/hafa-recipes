@@ -76,7 +76,7 @@ const child = { id: "baby", name: "Mia", revision: 1, birth_date: "2026-11-01" }
 let renderer: ReactTestRenderer | undefined;
 function setup(change: (state: DeviceState) => DeviceState = (state) => state) {
   const b = {
-    get records() { return pendingRecords(b.state); },
+    units: "us" as const, get records() { return pendingRecords(b.state); },
     state: change({ ...emptyState(), bootstrap: { generation: 2, active: true, ai_available: false, children: [child], profile: { display_name: "K", timezone: "Pacific/Guam", ai_consent: false } } }) as DeviceState,
     commit: vi.fn(async (next: (state: DeviceState) => DeviceState) => { b.state = next(b.state); }),
     queue: vi.fn(async (m: Mutation) => { b.state = { ...b.state, outbox: [...b.state.outbox, m] }; }),
