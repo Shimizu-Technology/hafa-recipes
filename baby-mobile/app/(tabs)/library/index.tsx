@@ -22,7 +22,7 @@ import { HeaderIconButton, HeaderPill, TabActions, headerActions } from "@/compo
 import { Disclosure } from "@/components/disclosure";
 import { SuggestionLine } from "@/components/tips";
 import { byStart, profileToday, timingChild, timingContext } from "@/lib/timing";
-import { beyondShelves, nowShelfTitle, savedSections, withLoaded } from "../../../lib/saved-sections";
+import { beyondShelves, nowShelfTitle, savedSections, withLoaded, withSynced } from "../../../lib/saved-sections";
 import { NowShelf, SavedSections } from "../../../components/saved-sections";
 import { acceptMessage, acceptSuggestions, createsCategory, decidable, decisionError, dismissMessage, dismissSuggestion, needsAnotherCategory,
   restoreSuggestion, undoAccepted, undoMessage, type AcceptOutcome } from "@/lib/suggestions";
@@ -62,10 +62,12 @@ export default function Library() {
   // What this phone holds and the first page. Once More posts is open, an older post that loads joins the list at the
   // bottom and no shelf, so nothing above Load more moves (UI-07). New and synced posts still go to their shelf.
   const before = opened?.childId === b.state.selectedChild ? opened : null, everything = useMemo(() => withLoaded(b.records, history.rows), [b.records, history.rows]),
-    held = useMemo(() => before ? everything.filter((row) => row.kind !== "source" || before.ids.has(row.id) || row.occurred_at >= before.from) : everything, [everything, before]),
+    held = useMemo(() => before ? everything.filter((row) => row.kind !== "source" || before.ids.has(row.id) || row.occurred_at > before.from) : everything, [everything, before]),
     grouped = useMemo(() => savedSections(held, categories.rows, b.state.selectedChild), [held, categories.rows, b.state.selectedChild]),
     // Shelves show the newest few of each; the rest are one tap away under them, older ones included.
-    byTopic = shelves && !!grouped.sections.length, rest = useMemo(() => beyondShelves(grouped, history.rows), [grouped, history.rows]),
+    byTopic = shelves && !!grouped.sections.length, oldest = history.rows.reduce((end, row) => row.occurred_at < end ? row.occurred_at : end, history.rows[0]?.occurred_at ?? ""),
+    listed = useMemo(() => withSynced(history.rows, everything, b.state.selectedChild, before?.from ?? oldest), [history.rows, everything, b.state.selectedChild, before?.from, oldest]),
+    rest = useMemo(() => beyondShelves(grouped, listed), [grouped, listed]),
     offersRest = byTopic && !before && (!!rest.length || (history.more && !history.loading && !history.error)),
     pendingIds = new Set(b.state.outbox.flatMap((m) => m.type === "save" ? [m.record.id] : [])), pending = (id: string) => pendingIds.has(id);
   const drafts = Object.entries(b.state.drafts).filter(([, d]) => d.kind === "source" &&
@@ -74,8 +76,7 @@ export default function Library() {
     setView(value); setOpened(null); setCollection(""); setSelected([]); setSelecting(false); setError(""); setChooseFor([]);
   }
   /** The shelves as they are now, with everything loaded so far. */
-  const shelvesNow = () => ({ childId: b.state.selectedChild, ids: new Set(everything.map((row) => row.id)),
-    from: history.rows.reduce((oldest, row) => row.occurred_at < oldest ? row.occurred_at : oldest, history.rows[0]?.occurred_at ?? "") });
+  const shelvesNow = () => ({ childId: b.state.selectedChild, ids: new Set(everything.map((row) => row.id)), from: oldest });
   function openCategory(id: string) {
     chooseView("categories"); setCollection(id);
   }

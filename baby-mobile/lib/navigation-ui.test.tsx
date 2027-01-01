@@ -1282,6 +1282,20 @@ describe("the rest of Saved, under its shelves", () => {
     expect(offers("Add “fresh” to Labor prep")).toBe(true);
     expect(posts()).toEqual(["d", "loose"]);
   });
+  it("lists every post that synced while it was open, and keeps one dated with the last page's end off the shelves", async () => {
+    hold([...newest, folder]);
+    mock.history = { rows: newest, more: true };
+    await mount(<Library />);
+    await press("Show more posts");
+    // Background sync reaches the phone's own copy, not the page that's open. The shelf has room for three.
+    const synced = [24, 23, 22, 21].map((day) => post(`synced-${day}`, day));
+    hold([...synced, ...newest, folder, post("tie", 17)]);
+    await act(async () => renderer!.update(<Library />));
+    expect(posts()).toEqual(["synced-21", "d"]);
+    mock.history = { rows: [...newest, post("tie", 17)], more: false };
+    await act(async () => renderer!.update(<Library />));
+    expect(posts()).toEqual(["synced-21", "d", "tie"]);
+  });
   it("puts an older post on its shelf once it's filed", async () => {
     const old = post("old", 2), shelf = { ...folder, id: "first-weeks", title: "First weeks", data: { record_ids: ["old"] } };
     hold([...newest, folder]);
