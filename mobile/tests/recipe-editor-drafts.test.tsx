@@ -3,18 +3,18 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Recipe } from '@/types/recipe';
 
-/** The editor with the real draft hook over a pretend phone's storage: what's typed is kept, offered again, and gone once saved. */
+/** Both editors with the real draft hook over a pretend phone's storage: what's typed is kept, offered again, and gone once saved. */
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const phone = vi.hoisted(() => ({ storage: new Map<string, string>(), appState: null as null | ((state: string) => void),
   /** A slow phone: what storage waits for before it answers. */
   writing: null as Promise<void> | null, reading: null as Promise<void> | null }));
 const mocks = vi.hoisted(() => ({
-  recipe: null as Recipe | null, params: {} as Record<string, string>, alert: vi.fn(), back: vi.fn(), replace: vi.fn(), dispatch: vi.fn(),
+  recipe: null as Recipe | null, ownerId: 'stable-a' as string | null, params: {} as Record<string, string>, alert: vi.fn(), back: vi.fn(), replace: vi.fn(), dispatch: vi.fn(),
   editRecipe: vi.fn(async (_id: string, _data: any, _photo: string | null) => ({ id: 'r1' })), createManualRecipe: vi.fn(async (_data: any, _photo: string | null) => ({ id: 'new' })),
   guards: new Map<object, any>(),
 }));
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: {
-  getItem: async (key: string) => { const value = phone.storage.get(key) ?? null; await phone.reading; return value; }, setItem: async (key: string, value: string) => { await phone.writing; phone.storage.set(key, value); },
+  getItem: async (key: string) => { const value = phone.storage.get(key) ?? null; if (key.includes(':edit:')) await phone.reading; return value; }, setItem: async (key: string, value: string) => { await phone.writing; phone.storage.set(key, value); },
   removeItem: async (key: string) => { phone.storage.delete(key); }, getAllKeys: async () => [...phone.storage.keys()],
   multiRemove: async (keys: string[]) => { keys.forEach(key => phone.storage.delete(key)); }, multiGet: async (keys: string[]) => keys.map(key => [key, phone.storage.get(key) ?? null]),
 } }));
@@ -50,8 +50,9 @@ vi.mock('@/hooks/useRecipeQuery', () => ({
   useRecipeMutation: (options: any) => ({ isPending: false, mutate: (input: unknown) => { void Promise.resolve().then(() => options.mutationFn(input)).then(options.onSuccess, (error: Error) => options.onError(error, input)); } }),
   useRecipeQueryClient: () => ({ cancelQueries: async () => undefined, setQueriesData: vi.fn(), invalidateQueries: vi.fn() }),
 }));
+vi.mock('@/hooks/useOfflineLease', () => ({ useRecipeOwnerGeneration: () => JSON.stringify(['subject', mocks.ownerId, 'fixture', 0]) }));
 vi.mock('@/hooks/useRecipes', () => ({ invalidateCreatedRecipeQueries: vi.fn() }));
-vi.mock('@/hooks/useImportInbox', () => ({ useImportInbox: () => ({ ownerId: 'stable-a', entries: [] }) }));
+vi.mock('@/hooks/useImportInbox', () => ({ useImportInbox: () => ({ ownerId: mocks.ownerId, entries: [] }) }));
 vi.mock('@/hooks/useImportPreferences', () => ({ useImportPreferences: () => ({ ready: true, isPublic: false }) }));
 vi.mock('@/hooks/useScaledServings', () => ({ useScaledServings: () => ({ isScaled: false, currentServings: 4 }) }));
 vi.mock('@/hooks/usePublishingDisclosure', () => ({ usePublishingDisclosure: () => ({ requestPublishing: async () => true, didChoosePrivate: () => false, isCheckingDisclosure: false }) }));
@@ -71,9 +72,10 @@ vi.mock('@/lib/quantityPresentation', async (original) => {
   const real = await original<typeof import('@/lib/quantityPresentation')>();
   return { ...real, spokenQuantity: (text: string) => { rowDraws.count += 1; return real.spokenQuantity(text); } };
 });
+import AddRecipeScreen from '../app/add-recipe';
 import EditRecipeScreen from '../app/edit-recipe/[id]';
 
-const EDIT = 'hafa_private_recipe_draft_v1:stable-a:edit:r1';
+const EDIT = 'hafa_private_recipe_draft_v1:stable-a:edit:r1', WRITE = 'hafa_private_recipe_draft_v1:stable-a:manual';
 const saved = { id: 'r1', content_revision: 5, is_public: false, review_state: 'ready', extracted: { title: 'Rice', servings: 4, times: {}, tags: [],
   components: [{ name: 'Main', steps: ['Combine.', 'Cook.'], ingredients: [{ name: 'Rice', quantity: '2', unit: 'cups' }, { name: 'Water', quantity: '3', unit: 'cups' }] }] } } as unknown as Recipe;
 
@@ -95,7 +97,7 @@ const leaveApp = async () => { await act(async () => phone.appState?.('inactive'
 const slow = (what: 'writing' | 'reading') => { let go!: () => void; phone[what] = new Promise<void>(resolve => { go = resolve; }); return async () => { phone[what] = null; go(); await settle(); }; };
 const answer = async (choice: string) => { await act(async () => mocks.alert.mock.calls.at(-1)![2].find((button: any) => button.text === choice).onPress()); await settle(); };
 
-beforeEach(() => { vi.clearAllMocks(); phone.storage.clear(); mocks.guards.clear(); phone.appState = null; phone.writing = phone.reading = null; mocks.recipe = structuredClone(saved); mocks.params = { id: 'r1' }; });
+beforeEach(() => { vi.clearAllMocks(); phone.storage.clear(); mocks.guards.clear(); phone.appState = null; phone.writing = phone.reading = null; mocks.ownerId = 'stable-a'; mocks.recipe = structuredClone(saved); mocks.params = { id: 'r1' }; });
 
 describe('Edit recipe', () => {
   it('keeps what was typed when the app is closed, offers it next time, and lets it go once it’s saved', async () => {
@@ -258,6 +260,91 @@ describe('Edit recipe', () => {
     await act(async () => find(tree, 'TouchableOpacity', /^Ingredient 20,/)[0].props.onAccessibilityAction({ nativeEvent: { actionName: 'moveUp' } }));
     expect(rowDraws.count).toBe(2);
     expect(find(tree, 'TouchableOpacity', /^Ingredient 19, 1 cup thing 20/)).toHaveLength(1);
+    await act(async () => tree.unmount());
+  });
+});
+
+describe('Write your own', () => {
+  // As released 3.2.2 (commit aaeae655a) stored it: two flat lists, "1" or a time for ids, no parts, and its own way of naming what an estimate was for.
+  const released = JSON.stringify({ title: 'Estufao', servings: '6', prepTime: '', cookTime: '1 hr', totalTime: '', notes: 'Mom’s', tags: 'dinner', isPublic: false, imageUri: null,
+    ingredients: [{ id: '1', name: 'chicken thighs', quantity: '2', unit: 'lb', notes: 'bone in' }, { id: '1767000000001', name: 'garlic', quantity: '', unit: '', notes: '' }],
+    steps: [{ id: '1', text: 'Brown the chicken.' }, { id: '1767000000002', text: 'Simmer until tender.' }],
+    sourceNutrition: null, estimatedNutrition: { calories: 410 }, estimatedNutritionTotal: null, nutritionBasis: 'recipe_servings', nutritionAssumptions: [],
+    nutritionFingerprint: JSON.stringify({ ingredients: [{ name: 'chicken thighs', quantity: '2', unit: 'lb', notes: 'bone in' }, { name: 'garlic', quantity: '', unit: '', notes: '' }], servings: '6' }) });
+
+  const savePrivate = async (tree: ReactTestRenderer) => {
+    const save = tree.root.findAll(node => node.type === 'TouchableOpacity' as any && node.findAll(child => child.type === 'Text' as any && child.props.children === 'Save private').length > 0).at(-1)!;
+    await act(async () => save.props.onPress());
+    await settle();
+  };
+
+  it('opens a draft from the version on phones today, and saves every word of it', async () => {
+    phone.storage.set(WRITE, released);
+    mocks.params = {};
+    const tree = await openScreen(<AddRecipeScreen />);
+    expect(words(tree)).toContain('Draft: Estufao');
+    await press(tree, 'Resume draft');
+    expect(find(tree, 'TouchableOpacity', /^Ingredient 1, 2 lb chicken thighs, bone in/)).toHaveLength(1);
+    expect(find(tree, 'TouchableOpacity', 'Step 2, Simmer until tender.')).toHaveLength(1);
+    // The estimate still counts: nothing it was worked out from has changed.
+    expect(tree.root.findAll(node => node.type === 'NutritionPanel' as any)[0].props.nutrition.perServing).toMatchObject({ calories: 410 });
+    await savePrivate(tree);
+    expect(mocks.createManualRecipe.mock.calls[0][0]).toMatchObject({ title: 'Estufao', servings: 6, cook_time: '1 hr', notes: 'Mom’s', tags: ['dinner'], nutrition: { calories: 410 },
+      ingredients: [{ name: 'chicken thighs', quantity: '2', unit: 'lb', notes: 'bone in' }, { name: 'garlic', quantity: null }], steps: ['Brown the chicken.', 'Simmer until tender.'] });
+    expect(phone.storage.has(WRITE)).toBe(false);
+    await act(async () => tree.unmount());
+  });
+
+  it('doesn’t give an older draft the equipment typed before it was opened', async () => {
+    phone.storage.set(WRITE, released);
+    mocks.params = {};
+    const tree = await openScreen(<AddRecipeScreen />);
+    await type(tree, 'Equipment, one item per line', 'Cast iron skillet');
+    await press(tree, 'Resume draft'); await answer('Resume draft');
+    await savePrivate(tree);
+    expect(mocks.createManualRecipe.mock.calls[0][0]).toMatchObject({ title: 'Estufao', equipment: [] });
+    await act(async () => tree.unmount());
+  });
+
+  it('keeps an estimated amount with the draft while the recipe it was for hasn’t changed', async () => {
+    const estimate = { quantity: '2', unit: 'cups', reason: 'For 4 servings.' };
+    const read = { initialData: JSON.stringify({ title: 'Rice', servings: 4, ingredients: [{ name: 'rice', quantity: null, unit: null, quantityEstimate: estimate }], steps: ['Cook.'] }), captureSource: 'text', isPublic: 'false' };
+    for (const servings of [null, '8']) {
+      mocks.createManualRecipe.mockClear(); phone.storage.clear();
+      mocks.params = read;
+      let tree = await openScreen(<AddRecipeScreen />);
+      if (servings) await type(tree, 'Servings', servings);
+      await leaveApp(); await act(async () => tree.unmount());
+      mocks.params = {};
+      tree = await openScreen(<AddRecipeScreen />);
+      await press(tree, 'Resume draft');
+      await savePrivate(tree);
+      expect(mocks.createManualRecipe.mock.calls[0][0].ingredients[0].quantityEstimate).toEqual(servings ? null : estimate);
+      await act(async () => tree.unmount());
+    }
+  });
+
+  it('asks before leaving while the account’s drafts can’t be reached yet', async () => {
+    mocks.params = {}; mocks.ownerId = null;
+    const tree = await openScreen(<AddRecipeScreen />);
+    expect(mocks.guards.size).toBe(0);
+    await type(tree, 'Recipe title', 'Chicken kelaguen');
+    expect(mocks.guards.size).toBe(1);
+    await act(async () => tree.unmount());
+  });
+
+  it('keeps a renamed first part after the second is taken away', async () => {
+    mocks.params = {};
+    const tree = await openScreen(<AddRecipeScreen />);
+    await press(tree, /^Add a part/);
+    await press(tree, /^Done with part 2/);
+    await press(tree, 'Part 1, Main');
+    await type(tree, 'Name for recipe part 1', 'Kelaguen');
+    await press(tree, /^Done with part 1/);
+    await press(tree, /^Part 2,/);
+    await press(tree, /^Remove part 2/);
+    expect(find(tree, 'TouchableOpacity', 'Part 1, Kelaguen')).toHaveLength(1);
+    expect(mocks.guards.size).toBe(1);
     await act(async () => tree.unmount());
   });
 });
