@@ -25,7 +25,6 @@ import {
   KeyboardAvoidingView,
   Keyboard,
   Modal,
-  Pressable,
   useWindowDimensions,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -34,6 +33,7 @@ import Ionicons from '@/components/Icon';
 import { spokenQuantity } from '@/lib/quantityPresentation';
 
 import { Button, Text, View, Card, Divider, useColors } from '@/components/Themed';
+import { TapOutside } from '@/components/TapOutside';
 import { RecipeDetailsReview } from '@/components/RecipeDetailsReview';
 import AddIngredientsModal from '@/components/AddIngredientsModal';
 import RecipeChatModal from '@/components/RecipeChatModal';
@@ -1200,13 +1200,9 @@ function RecipeDetailScreenContent() {
         animationType="fade"
         onRequestClose={() => setAndroidMenuActions(null)}
       >
-        <Pressable
-          accessible={false}
-          style={styles.optionsBackdrop}
-          onPress={() => setAndroidMenuActions(null)}
-        >
-          <Pressable
-            accessible={false}
+        <RNView style={styles.optionsBackdrop}>
+          <TapOutside onPress={() => setAndroidMenuActions(null)} />
+          <RNView
             style={[
               styles.optionsSheet,
               {
@@ -1214,7 +1210,6 @@ function RecipeDetailScreenContent() {
                 paddingBottom: Math.max(insets.bottom, spacing.md),
               },
             ]}
-            onPress={(event) => event.stopPropagation()}
           >
             <RNView style={styles.optionsHandle} />
             <Text style={[styles.optionsTitle, { color: colors.text }]}>Recipe options</Text>
@@ -1245,8 +1240,8 @@ function RecipeDetailScreenContent() {
             >
               <Text style={[styles.optionsCancelText, { color: colors.text }]}>Cancel</Text>
             </TouchableOpacity>
-          </Pressable>
-        </Pressable>
+          </RNView>
+        </RNView>
       </Modal>
     </>
   );

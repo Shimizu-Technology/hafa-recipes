@@ -29,7 +29,6 @@ vi.mock('react-native', () => ({
   StyleSheet: { create: (styles: unknown) => styles },
   useWindowDimensions: () => ({ width: 390, fontScale: library.fontScale }),
   TouchableOpacity: 'TouchableOpacity',
-  TouchableWithoutFeedback: 'TouchableWithoutFeedback',
   View: 'View',
 }));
 vi.mock('expo-linear-gradient', () => ({ LinearGradient: 'LinearGradient' }));

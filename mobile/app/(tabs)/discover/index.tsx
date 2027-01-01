@@ -9,12 +9,13 @@ import Ionicons from '@/components/Icon';
 import { useRouter } from 'expo-router';
 import { useIsFocused } from 'expo-router/react-navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Keyboard, Modal, Pressable, RefreshControl, ScrollView, View as RNView, StyleSheet, TouchableOpacity, TouchableWithoutFeedback, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Keyboard, Modal, RefreshControl, ScrollView, View as RNView, StyleSheet, TouchableOpacity, useWindowDimensions } from 'react-native';
 
 import AllContributorsModal from '@/components/AllContributorsModal';
 import FilterBottomSheet, { FilterState, MealTypeFilter, SOURCE_FILTERS, SourceFilter, TimeFilter, cookTimeLabel } from '@/components/FilterBottomSheet';
 import { SignInBanner } from '@/components/SignInBanner';
 import { Text, useColors, View } from '@/components/Themed';
+import { TapOutside } from '@/components/TapOutside';
 import { fontFamily, fontSize, fontWeight, layout, radius, shadows, spacing } from '@/constants/Colors';
 import { useTabScrollEndPadding } from '@/lib/bottomOverlay';
 import { useAskPillScroll } from '@/lib/askPill';
@@ -498,7 +499,7 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
   </>;
 
   return (
-    <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
+    // No touchable around the page: it would stop a drag that starts between two cards (see TapOutside).
     <View style={styles.container}>
       {/* Filter Bottom Sheet */}
       <FilterBottomSheet
@@ -519,16 +520,9 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
         animationType="fade"
         onRequestClose={() => setShowSurpriseModal(false)}
       >
-        <Pressable
-          style={styles.surpriseModalOverlay}
-          onPress={() => setShowSurpriseModal(false)}
-          accessible={false}
-        >
-          <Pressable
-            style={[styles.surpriseModalContent, { backgroundColor: colors.card }]}
-            onPress={(e) => e.stopPropagation()}
-            accessible={false}
-          >
+        <RNView style={styles.surpriseModalOverlay}>
+          <TapOutside onPress={() => setShowSurpriseModal(false)} />
+          <RNView style={[styles.surpriseModalContent, { backgroundColor: colors.card }]}>
             <RNView style={styles.surpriseModalHeader}>
               <Ionicons name="shuffle" size={24} color={colors.warning} />
               <Text style={[styles.surpriseModalTitle, { color: colors.text }]}>
@@ -622,8 +616,8 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
                 Cancel
               </Text>
             </TouchableOpacity>
-          </Pressable>
-        </Pressable>
+          </RNView>
+        </RNView>
       </Modal>
 
       <RecipeBrowseHeader actions={[]} />
@@ -687,7 +681,6 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
         selectedContributorId={selectedExtractor?.id}
       />
     </View>
-    </TouchableWithoutFeedback>
   );
 }
 

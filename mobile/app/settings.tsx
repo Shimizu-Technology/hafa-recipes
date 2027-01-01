@@ -12,6 +12,7 @@ import Ionicons from '@/components/Icon';
 import Constants from 'expo-constants';
 
 import { View, Text, Card, Divider, useColors, TextScaleContext } from '@/components/Themed';
+import { TapOutside } from '@/components/TapOutside';
 import { BrandMark } from '@/components/BrandMark';
 import { SettingsProfileCard } from '@/components/SettingsProfileCard';
 import { useCurrentUserIdentity, useRecipeCount, useSavedRecipes } from '@/hooks/useRecipes';
@@ -627,15 +628,11 @@ export default function SettingsScreen() {
           animationType="fade"
           onRequestClose={() => setShowTimerSoundPicker(false)}
         >
-          <TouchableOpacity
-            style={styles.modalOverlay}
-            activeOpacity={1}
-            onPress={() => setShowTimerSoundPicker(false)}
-            // Backdrop wraps the picker; keep its options reachable by screen readers.
-            accessible={false}
-          >
+          <RNView style={styles.modalOverlay}>
+            <TapOutside onPress={() => setShowTimerSoundPicker(false)} />
             <RNView style={[styles.pickerModal, { backgroundColor: colors.card }]}>
               <Text style={[styles.pickerModalTitle, { color: colors.text }]}>Timer Sound</Text>
+              <ScrollView style={styles.pickerSounds} showsVerticalScrollIndicator={false}>
               {TIMER_SOUNDS.map((sound) => (
                 <TouchableOpacity
                   key={sound.id}
@@ -670,8 +667,9 @@ export default function SettingsScreen() {
                   )}
                 </TouchableOpacity>
               ))}
+              </ScrollView>
             </RNView>
-          </TouchableOpacity>
+          </RNView>
         </Modal>
 
         {/* Voice Picker Modal */}
@@ -681,13 +679,8 @@ export default function SettingsScreen() {
           animationType="fade"
           onRequestClose={() => setShowVoicePicker(false)}
         >
-          <TouchableOpacity
-            style={styles.modalOverlay}
-            activeOpacity={1}
-            onPress={() => setShowVoicePicker(false)}
-            // Backdrop wraps the picker; keep its options reachable by screen readers.
-            accessible={false}
-          >
+          <RNView style={styles.modalOverlay}>
+            <TapOutside onPress={() => setShowVoicePicker(false)} />
             <RNView style={[styles.pickerModal, { backgroundColor: colors.card }]}>
               <Text style={[styles.pickerModalTitle, { color: colors.text }]}>AI Voice</Text>
               <ScrollView style={styles.pickerScroll} showsVerticalScrollIndicator={false}>
@@ -719,7 +712,7 @@ export default function SettingsScreen() {
                 ))}
               </ScrollView>
             </RNView>
-          </TouchableOpacity>
+          </RNView>
         </Modal>
 
         {/* Developer Section - development and preview builds only */}
@@ -1322,6 +1315,7 @@ const styles = StyleSheet.create({
     marginBottom: spacing.md,
     textAlign: 'center',
   },
+  pickerSounds: { flexGrow: 0, flexShrink: 1 },
   pickerScroll: {
     maxHeight: 300,
   },

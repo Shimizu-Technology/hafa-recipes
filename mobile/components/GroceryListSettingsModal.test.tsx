@@ -3,7 +3,7 @@ import { createRoot } from 'test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 const m = vi.hoisted(() => ({ join: vi.fn(), success: vi.fn(), warning: vi.fn(), close: vi.fn(), alert: vi.fn() }));
-vi.mock('react-native', () => ({ Modal:'Modal', TouchableOpacity:'TouchableOpacity', TouchableWithoutFeedback:'TouchableWithoutFeedback', View:'View', ScrollView:'ScrollView', TextInput:'TextInput', KeyboardAvoidingView:'KeyboardAvoidingView', ActivityIndicator:'ActivityIndicator', Platform:{ OS:'ios' }, Keyboard:{ dismiss:vi.fn() }, Alert:{ alert:m.alert }, Share:{ share:vi.fn() }, StyleSheet:{ create:(s:unknown)=>s } }));
+vi.mock('react-native', () => ({ Modal:'Modal', TouchableOpacity:'TouchableOpacity', Pressable:'Pressable', View:'View', ScrollView:'ScrollView', TextInput:'TextInput', KeyboardAvoidingView:'KeyboardAvoidingView', ActivityIndicator:'ActivityIndicator', Platform:{ OS:'ios' }, Keyboard:{ dismiss:vi.fn() }, Alert:{ alert:m.alert }, Share:{ share:vi.fn() }, StyleSheet:{ create:(s:unknown)=>s } }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets:()=>({ bottom:0 }) }));
 vi.mock('expo-router', () => ({ useRouter:()=>({ push:vi.fn() }) }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default:'Ionicons' }));
