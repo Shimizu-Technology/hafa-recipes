@@ -13,7 +13,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSheetTop } from '@/hooks/useSheetTop';
 import Ionicons from '@/components/Icon';
 
-import { Button, Text, View, useColors } from './Themed';
+import { PINNED_TEXT_SCALE, Button, Text, View, useColors } from './Themed';
 import { useRecipeVersions, useRestoreRecipeVersion } from '@/hooks/useRecipes';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 
@@ -115,9 +115,9 @@ export default function VersionHistoryModal({
             <Ionicons name="close" size={24} color={colors.text} />
           </TouchableOpacity>
           <RNView style={styles.headerCenter}>
-            <Text style={[styles.headerTitle, { color: colors.text }]}>Version History</Text>
+            <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.headerTitle, { color: colors.text }]}>Version History</Text>
             {currentTitle && (
-              <Text style={[styles.headerSubtitle, { color: colors.textMuted }]} numberOfLines={1}>
+              <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.headerSubtitle, { color: colors.textMuted }]} numberOfLines={1}>
                 {currentTitle}
               </Text>
             )}
@@ -142,13 +142,13 @@ export default function VersionHistoryModal({
             <Button title={isFetching ? 'Trying again…' : 'Try again'} disabled={isFetching} onPress={() => { void refetch(); }} />
           </ScrollView>
         ) : !versions || versions.length === 0 ? (
-          <RNView style={styles.emptyContainer}>
+          <ScrollView contentContainerStyle={[styles.emptyContainer, { paddingBottom: insets.bottom + spacing.xl }]}>
             <Ionicons name="time-outline" size={48} color={colors.textMuted} />
             <Text style={[styles.emptyTitle, { color: colors.text }]}>No Version History</Text>
             <Text style={[styles.emptyText, { color: colors.textMuted }]}>
               Versions are created when you edit a recipe or import it again
             </Text>
-          </RNView>
+          </ScrollView>
         ) : (
           <ScrollView 
             style={styles.scrollView}
@@ -257,6 +257,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   headerTitle: {
+    textAlign: 'center',
     fontSize: fontSize.lg,
     fontWeight: fontWeight.semibold,
   },
@@ -284,6 +285,7 @@ const styles = StyleSheet.create({
     gap: spacing.md,
   },
   emptyTitle: {
+    textAlign: 'center',
     fontSize: fontSize.lg,
     fontWeight: fontWeight.semibold,
   },
@@ -307,6 +309,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
   },
   currentNoticeText: {
+    flexShrink: 1,
     fontSize: fontSize.sm,
     fontWeight: fontWeight.medium,
   },

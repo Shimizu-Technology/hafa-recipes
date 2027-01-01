@@ -156,7 +156,7 @@ it("fits a title's longest word to its width and keeps a caller's own limit", as
     metrics.fontScale = 2;
     await act(async () => r.render(<TextScaleContext.Provider value={1.3}><Text fitWidth={200} style={{ fontSize: 28 }}>Chicken Kelaguen</Text><Text maxFontSizeMultiplier={1.6}>Steps</Text><TextInput maxFontSizeMultiplier={1.6} style={{ fontSize: 20, lineHeight: 28, padding: 8 }} /></TextScaleContext.Provider>));
     const [title, option] = r.container.queryAll(n => n.type === 'Text').map(n => n.props.maxFontSizeMultiplier);
-    expect(title * 28 * 1.3 * 8 * 0.62).toBeLessThanOrEqual(202);
+    expect(title * 28 * 1.3 * 4.29).toBeLessThanOrEqual(200);
     expect(option).toBe(1.23);
     // A field takes the same limit, and its box is measured with it, not with the larger system size.
     const field = r.container.queryAll(n => n.type === 'TextInput')[0];

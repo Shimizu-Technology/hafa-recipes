@@ -1,4 +1,4 @@
-import { TextInput } from '@/components/Themed';
+import { PINNED_TEXT_SCALE, TextInput } from '@/components/Themed';
 import { useEffect, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -80,7 +80,7 @@ export function SafetyActionModal({
           >
             <Ionicons name="close" size={24} color={colors.text} />
           </TouchableOpacity>
-          <Text style={[styles.headerTitle, { color: colors.text }]}>{title}</Text>
+          <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.headerTitle, { color: colors.text }]}>{title}</Text>
           <RNView style={styles.headerButton} />
         </RNView>
 
@@ -208,7 +208,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   headerButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  headerTitle: { fontSize: fontSize.lg, fontWeight: fontWeight.semibold },
+  headerTitle: { flex: 1, textAlign: 'center', fontSize: fontSize.lg, fontWeight: fontWeight.semibold },
   content: { padding: spacing.lg, gap: spacing.lg, paddingBottom: spacing.xxl },
   notice: { flexDirection: 'row', gap: spacing.md, padding: spacing.md, borderRadius: radius.lg },
   noticeCopy: { flex: 1, gap: spacing.xs },

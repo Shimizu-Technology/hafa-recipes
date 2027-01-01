@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@/components/Icon';
-import { Input, Text, useColors } from '@/components/Themed';
+import { PINNED_TEXT_SCALE, Input, Text, useColors } from '@/components/Themed';
 import { fontFamily, fontSize, radius, spacing } from '@/constants/Colors';
 
 function ImportPanel({ visible, title, onClose, children }: {
@@ -15,9 +15,9 @@ function ImportPanel({ visible, title, onClose, children }: {
         <SafeAreaView style={[styles.fill, { backgroundColor: colors.background }]}
           edges={Platform.OS === 'ios' ? ['bottom', 'left', 'right'] : ['top', 'bottom', 'left', 'right']}>
           <View style={[styles.header, { borderBottomColor: colors.border }]}>
-            <Text accessibilityRole="header" style={styles.title}>{title}</Text>
+            <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} accessibilityRole="header" style={styles.title}>{title}</Text>
             <TouchableOpacity onPress={onClose} style={styles.done} accessibilityRole="button" accessibilityLabel={`Done with ${title.toLowerCase()}`}>
-              <Text style={{ color: colors.text, fontFamily: fontFamily.semibold, fontWeight: '600' }}>Done</Text>
+              <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={{ color: colors.text, fontFamily: fontFamily.semibold, fontWeight: '600' }}>Done</Text>
             </TouchableOpacity>
           </View>
           <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'ios' ? undefined : 'height'}>

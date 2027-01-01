@@ -1,4 +1,4 @@
-import { TextInput } from '@/components/Themed';
+import { PINNED_TEXT_SCALE, TextInput } from '@/components/Themed';
 /**
  * Recipe Picker Modal
  *
@@ -254,7 +254,7 @@ export default function RecipePickerModal({
           ]}
         >
           <RNView style={styles.headerRow}>
-            <Text style={[styles.title, { color: colors.text }]}>{title}</Text>
+            <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.title, { color: colors.text }]}>{title}</Text>
             <TouchableOpacity onPress={onClose} style={styles.closeButton} accessibilityRole="button" accessibilityLabel="Close recipe picker">
               <Ionicons name="close" size={24} color={colors.text} />
             </TouchableOpacity>

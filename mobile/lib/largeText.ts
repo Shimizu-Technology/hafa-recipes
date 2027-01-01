@@ -4,10 +4,19 @@
  * without this a 28pt title reaches 87pt and breaks mid-word.
  */
 const LARGE_TOPS: readonly (readonly [from: number, top: number])[] = [[34, 60], [28, 58], [22, 56], [20, 55]];
-/** Average letter width of the title faces, as a share of the point size. */
-const LETTER = 0.62;
-/** The same for body text, which is lighter. */
-const BODY_LETTER = 0.6;
+/** How wide Figtree Bold draws a letter, as a share of the point size. The lighter weights are a little narrower. */
+const LETTER_WIDTHS: readonly (readonly [letters: string, width: number])[] = [
+  ["iljI.,:;'’", 0.28], ['frt1()-/', 0.41], ['szFJL', 0.53], ['mM½', 0.87], ['w', 0.83], ['W', 0.98], ['NHOQ', 0.78], ['ACDGKUVX&', 0.72],
+];
+const LETTER = 0.6;
+/** Room for rounding, so a word that only just fits isn't the one that breaks. */
+const SLACK = 1.03;
+
+function wordWidth(word: string): number {
+  let width = 0;
+  for (const letter of word.normalize('NFC')) width += LETTER_WIDTHS.find(([letters]) => letters.includes(letter))?.[1] ?? LETTER;
+  return width * SLACK;
+}
 
 /**
  * `maxFontSizeMultiplier` for text designed at `base`, or undefined when it may grow freely.
@@ -18,11 +27,11 @@ export function largestScale(base: number, appScale = 1, fit?: { text: string; w
   if (!large && !fit) return undefined;
   let scale = large ? large[1] / base : Infinity;
   if (fit) {
-    const longest = Math.max(1, ...fit.text.split(/[\s-]+/).map((word) => word.length));
-    scale = Math.min(scale, fit.width / (longest * (large ? LETTER : BODY_LETTER) * base * appScale));
+    const widest = Math.max(...fit.text.split(/\s+|(?<=-)/).map(wordWidth), LETTER);
+    scale = Math.min(scale, fit.width / (widest * base * appScale));
   }
-  // Nothing in the phone's settings goes past this, so it isn't a limit.
-  if (!large && scale > 3.2) return undefined;
+  // iOS's largest setting is 3.57, so past that it isn't a limit.
+  if (!large && scale > 3.6) return undefined;
   return Math.max(1, Math.round(scale * 100) / 100);
 }
 

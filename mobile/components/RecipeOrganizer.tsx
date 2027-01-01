@@ -1,4 +1,4 @@
-import { TextInput } from '@/components/Themed';
+import { PINNED_TEXT_SCALE, TextInput } from '@/components/Themed';
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -222,10 +222,10 @@ export function RecipeOrganizer({
         <View style={[styles.sheet, { paddingTop: sheetTop }]}>
           <RNView style={[styles.sheetHeader, { borderBottomColor: colors.border }]}>
             <RNView style={styles.sheetHeadingCopy}>
-              <Text style={[styles.sheetTitle, { color: colors.text }]}>
+              <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.sheetTitle, { color: colors.text }]}>
                 {PANEL_TITLES.notes}
               </Text>
-              <Text style={[styles.sheetSubtitle, { color: colors.textMuted }]} numberOfLines={1}>
+              <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.sheetSubtitle, { color: colors.textMuted }]} numberOfLines={1}>
                 {recipeTitle}
               </Text>
             </RNView>
@@ -352,8 +352,8 @@ export function RecipeOrganizer({
           <View style={[styles.shortSheet, { paddingBottom: insets.bottom + spacing.md }]}>
             <RNView style={styles.shortHeader}>
               <RNView style={styles.sheetHeadingCopy}>
-                <Text accessibilityRole="header" style={[styles.sheetTitle, { color: colors.text }]}>{PANEL_TITLES[shortPanel]}</Text>
-                <Text style={[styles.sheetSubtitle, { color: colors.textMuted }]}>{recipeTitle}</Text>
+                <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} accessibilityRole="header" style={[styles.sheetTitle, { color: colors.text }]}>{PANEL_TITLES[shortPanel]}</Text>
+                <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.sheetSubtitle, { color: colors.textMuted }]}>{recipeTitle}</Text>
               </RNView>
               <IconButton icon="close" accessibilityLabel="Close" onPress={closeSheet} />
             </RNView>

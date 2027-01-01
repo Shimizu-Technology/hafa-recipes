@@ -16,7 +16,7 @@ import { useSheetTop } from '@/hooks/useSheetTop';
 import Ionicons from '@/components/Icon';
 import { cookAmount, countedName, spokenQuantity } from '@/lib/quantityPresentation';
 
-import { Text, TextScaleContext, View, useColors } from './Themed';
+import { PINNED_TEXT_SCALE, Text, TextScaleContext, View, useColors } from './Themed';
 import { Ingredient } from '@/types/recipe';
 import { layout, spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 import { scaleIngredient } from '@/hooks/useScaledServings';
@@ -126,10 +126,10 @@ export default function AddIngredientsModal({
 
   const title = (
     <RNView style={[styles.headerTitleContainer, stacked && styles.headerTitleAbove]}>
-      <Text style={[styles.headerTitle, { color: colors.text }]}>Add Ingredients</Text>
-      <Text style={[styles.headerSubtitle, { color: colors.textMuted }]} numberOfLines={1}>{recipeTitle}</Text>
+      <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.headerTitle, { color: colors.text }]}>Add Ingredients</Text>
+      <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.headerSubtitle, { color: colors.textMuted }]} numberOfLines={1}>{recipeTitle}</Text>
       {/* On its own line: after a long title it was the part cut off. */}
-      {isScaled && !!currentServings && <Text style={[styles.headerSubtitle, { color: colors.textMuted }]}>{currentServings} servings</Text>}
+      {isScaled && !!currentServings && <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.headerSubtitle, { color: colors.textMuted }]}>{currentServings} servings</Text>}
     </RNView>
   );
 
@@ -146,7 +146,7 @@ export default function AddIngredientsModal({
           {/* Large text or a narrow phone leaves no room for a title between the two buttons, so it goes above them. */}
           {stacked && title}
           <TouchableOpacity accessibilityRole="button" onPress={onClose} style={styles.headerButton}>
-            <Text style={[styles.headerButtonText, { color: colors.actionText }]}>Cancel</Text>
+            <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.headerButtonText, { color: colors.actionText }]}>Cancel</Text>
           </TouchableOpacity>
           {!stacked && title}
           <TouchableOpacity
@@ -157,7 +157,7 @@ export default function AddIngredientsModal({
             style={[styles.headerButton, styles.headerButtonEnd]}
             disabled={selectedCount === 0 || isLoading}
           >
-            <Text style={[
+            <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[
               styles.headerButtonText, 
               { color: selectedCount === 0 ? colors.textMuted : colors.actionText }
             ]}>
@@ -256,7 +256,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   headerStacked: { flexWrap: 'wrap', rowGap: spacing.xs },
-  headerTitleAbove: { flex: 0, width: '100%', paddingHorizontal: 0 },
+  headerTitleAbove: { flex: 0, alignItems: 'flex-start', width: '100%', paddingHorizontal: 0 },
   headerButtonEnd: { alignItems: 'flex-end' },
   headerButton: {
     maxWidth: '100%',
@@ -274,6 +274,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   headerTitle: {
+    textAlign: 'center',
     fontSize: fontSize.lg,
     fontWeight: fontWeight.semibold,
   },
