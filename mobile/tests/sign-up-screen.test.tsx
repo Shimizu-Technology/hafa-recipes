@@ -16,7 +16,7 @@ vi.mock('react-native', () => ({
 }));
 vi.mock('@clerk/expo', () => ({ useSSO: () => ({ startSSOFlow: mocks.startSSOFlow }), useClerk: () => ({}) }));
 vi.mock('@clerk/expo/legacy', () => ({ useSignUp: () => ({ isLoaded: true, setActive: vi.fn(), signUp: { create: mocks.create } }) }));
-vi.mock('expo-router', () => ({ Stack: { Screen: () => null }, Link: ({ children }: { children: React.ReactNode }) => children, useRouter: () => ({ back: vi.fn(), canGoBack: () => false, replace: vi.fn() }) }));
+vi.mock('expo-router', () => ({ useLocalSearchParams: () => ({}), Stack: { Screen: () => null }, Link: ({ children }: { children: React.ReactNode }) => children, useRouter: () => ({ back: vi.fn(), canGoBack: () => false, replace: vi.fn() }) }));
 vi.mock('expo-apple-authentication', () => ({ AppleAuthenticationScope: { EMAIL: 0, FULL_NAME: 1 }, signInAsync: vi.fn() }));
 vi.mock('expo-crypto', () => ({ randomUUID: () => 'nonce' }));
 vi.mock('expo-web-browser', () => ({ maybeCompleteAuthSession: vi.fn() }));

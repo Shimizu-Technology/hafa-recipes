@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { useSSO, useClerk } from '@clerk/expo';
 import { useSignUp } from '@clerk/expo/legacy';
-import { Stack, useRouter, Link } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter, Link } from 'expo-router';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import * as Crypto from 'expo-crypto';
 import * as WebBrowser from 'expo-web-browser';
@@ -25,6 +25,7 @@ import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import { clerkErrorMessage, isCancelledAppleSignIn } from '@/lib/accountAccess';
 import { useFailureMessage, useRevealMessage } from '@/hooks/useRevealMessage';
 import { beginAccountOnboarding, clearAccountOnboarding, failAccountOnboarding } from '@/lib/accountOnboarding';
+import { postSignInRoute } from '@/lib/authProtection';
 import { CLERK_ENVIRONMENT, getOrCreateInstallationId, onboardProductionAccount } from '@/lib/clerkMigration';
 import { authBackAccessibilityLabel, leaveAuthScreen } from '@/lib/authNavigation';
 
@@ -40,6 +41,7 @@ export default function SignUpScreen() {
   const { startSSOFlow } = useSSO();
   const clerk = useClerk();
   const router = useRouter();
+  const { entry } = useLocalSearchParams<{ entry?: string }>();
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const pillRoom = useTimerPillRoom();
@@ -93,12 +95,12 @@ export default function SignUpScreen() {
 
       // The production access gate temporarily unmounts navigation; once it
       // verifies this owner, AuthProtection redirects from the auth screen.
-      if (!needsOnboarding) router.replace('/(tabs)/recipes');
+      if (!needsOnboarding) router.replace(postSignInRoute(entry));
     } catch (error) {
       if (needsOnboarding) failAccountOnboarding(sessionId, error);
       throw error;
     }
-  }, [clerk, router, setActive]);
+  }, [clerk, entry, router, setActive]);
 
   // Email/password sign up
   const handleEmailSignUp = async () => {
@@ -506,7 +508,7 @@ export default function SignUpScreen() {
             <Text style={[styles.footerText, { color: colors.textSecondary }]}>
               Already have an account?{' '}
             </Text>
-            <Link href={'/(auth)/sign-in' as any} asChild>
+            <Link href={{ pathname: '/(auth)/sign-in', params: entry ? { entry } : {} } as any} asChild>
               <TouchableOpacity disabled={isLoading}>
                 <Text style={[styles.footerLink, { color: colors.actionText }]}>Sign In</Text>
               </TouchableOpacity>

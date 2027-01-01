@@ -695,6 +695,7 @@ class ApiClient {
         quantityEstimate?: QuantityEstimate | null;
       }>;
       steps: string[];
+      equipment?: string[];
       notes?: string | null;
       tags?: string[] | null;
       is_public?: boolean;
@@ -1521,6 +1522,7 @@ class ApiClient {
         siteSuggestion?: SiteSuggestion | null;
       }>;
       steps: string[];
+      equipment?: string[];
       notes?: string | null;
       tags?: string[] | null;
       is_public?: boolean;

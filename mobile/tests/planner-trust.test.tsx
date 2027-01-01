@@ -102,6 +102,7 @@ vi.mock('@/lib/plannerNavigation', () => ({
 }));
 vi.mock('@/lib/routes', () => ({ appRoutes: {} }));
 
+import { Alert } from 'react-native';
 import PlannerScreen, { MealSlot } from '../app/(tabs)/planner';
 import * as planHooks from '@/hooks/useMealPlan';
 import { useRecipe } from '@/hooks/useRecipes';
@@ -215,6 +216,23 @@ describe('planner loading recovery', () => {
       await act(async () => root.render(<PlannerScreen />));
       const scroll = root.container.queryAll(node => node.type === 'ScrollView' && !!node.props.onScrollBeginDrag)[0];
       expect(flatStyle(scroll.props.contentContainerStyle).paddingTop).toBe(16);
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it('says so when a meal couldn’t be removed, and tries again on request', async () => {
+    const mutateAsync = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({});
+    vi.mocked(planHooks.useDeleteMeal).mockReturnValue({ isPending: false, mutateAsync } as any);
+    vi.mocked(planHooks.useMealPlanWeek).mockReturnValue({ data: { days: [{ date: localDate(new Date()), dinner: [entry('ready')] }] }, refetch } as any);
+    const alert = vi.mocked(Alert.alert), root = createRoot({ textComponentTypes: ['Text'] });
+    alert.mockClear();
+    try {
+      await act(async () => root.render(<PlannerScreen />));
+      await act(async () => root.container.queryAll(node => node.props.accessibilityLabel === 'Remove Chicken Kelaguen from Dinner')[0].props.onPress());
+      await act(async () => alert.mock.calls[0][2]!.find(one => one.text === 'Remove')!.onPress!());
+      expect(alert.mock.calls[1][0]).toBe('Couldn’t remove this meal');
+      await act(async () => alert.mock.calls[1][2]!.find(one => one.text === 'Try again')!.onPress!());
+      expect(mutateAsync.mock.calls).toEqual([['entry-1'], ['entry-1']]);
+      expect(alert).toHaveBeenCalledTimes(2);
     } finally { await act(async () => root.unmount()); }
   });
 

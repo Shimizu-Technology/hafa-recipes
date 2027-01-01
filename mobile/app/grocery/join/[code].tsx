@@ -20,6 +20,7 @@ import { useAuth } from '@clerk/expo';
 import { View, Text, useColors } from '@/components/Themed';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 import { haptics } from '@/utils/haptics';
+import { inviteEntry } from '@/lib/authProtection';
 import { useInvitePreview, useJoinGroceryList } from '@/hooks/useGrocery';
 
 export default function JoinGroceryListScreen() {
@@ -29,7 +30,7 @@ export default function JoinGroceryListScreen() {
   const insets = useSafeAreaInsets();
   const { isSignedIn } = useAuth();
 
-  const { data: preview, isLoading, isError } = useInvitePreview(code || '', !!code && !!isSignedIn);
+  const { data: preview, isLoading, isError, isFetching, refetch } = useInvitePreview(code || '', !!code && !!isSignedIn);
   const joinMutation = useJoinGroceryList();
 
   const handleJoin = async () => {
@@ -47,7 +48,9 @@ export default function JoinGroceryListScreen() {
 
   const handleCancel = () => {
     haptics.light();
-    router.back();
+    // Opened straight from the link, or after signing in, there may be nothing under it.
+    if (router.canGoBack()) router.back();
+    else router.replace('/(tabs)/grocery');
   };
 
   // Not signed in
@@ -65,7 +68,8 @@ export default function JoinGroceryListScreen() {
           <TouchableOpacity
             accessibilityRole="button"
             style={[styles.primaryButton, { backgroundColor: colors.tint }]}
-            onPress={() => router.push('/(auth)/sign-in')}
+            // In place of this page: signing in opens the invite again, and a second one would wait underneath.
+            onPress={() => router.replace({ pathname: '/(auth)/sign-in', params: code ? { entry: inviteEntry(code) } : {} })}
           >
             <Text style={[styles.primaryButtonText, { color: colors.onTint }]}>Sign In</Text>
           </TouchableOpacity>
@@ -95,17 +99,40 @@ export default function JoinGroceryListScreen() {
     );
   }
 
-  // Invalid invite
-  if (isError || !preview?.is_valid) {
+  // The server answers for an invite that's wrong or used up. An error only means it couldn't be asked.
+  if (isError) {
+    return (
+      <View style={[styles.container, { paddingTop: insets.top }]}>
+        <RNView style={styles.content}>
+          <RNView style={[styles.iconCircle, { backgroundColor: colors.warning + '20' }]}>
+            <Ionicons name="cloud-offline-outline" size={48} color={colors.warning} />
+          </RNView>
+          <Text style={[styles.title, { color: colors.text }]}>Couldn’t open this invite</Text>
+          <Text style={[styles.description, { color: colors.textMuted }]}>
+            Check your connection and try again. The invite itself may be fine.
+          </Text>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Try again" accessibilityState={{ busy: isFetching, disabled: isFetching }} disabled={isFetching}
+            style={[styles.primaryButton, { backgroundColor: colors.tint }]} onPress={() => { void refetch(); }}>
+            {isFetching ? <ActivityIndicator size="small" color={colors.onTint} /> : <Text style={[styles.primaryButtonText, { color: colors.onTint }]}>Try again</Text>}
+          </TouchableOpacity>
+          <TouchableOpacity accessibilityRole="button" style={[styles.secondaryButton, { borderColor: colors.border }]} onPress={() => router.replace('/(tabs)/grocery')}>
+            <Text style={[styles.secondaryButtonText, { color: colors.textMuted }]}>Go to Grocery List</Text>
+          </TouchableOpacity>
+        </RNView>
+      </View>
+    );
+  }
+
+  if (!preview?.is_valid) {
     return (
       <View style={[styles.container, { paddingTop: insets.top }]}>
         <RNView style={styles.content}>
           <RNView style={[styles.iconCircle, { backgroundColor: colors.error + '20' }]}>
             <Ionicons name="close-circle-outline" size={48} color={colors.error} />
           </RNView>
-          <Text style={[styles.title, { color: colors.text }]}>Invalid Invite</Text>
+          <Text style={[styles.title, { color: colors.text }]}>This invite has ended</Text>
           <Text style={[styles.description, { color: colors.textMuted }]}>
-            This invite link is invalid or has expired. Ask for a new invite link.
+            Each invite works once and lasts 7 days. Ask for a new link.
           </Text>
           <TouchableOpacity
             accessibilityRole="button"
@@ -200,7 +227,7 @@ export default function JoinGroceryListScreen() {
 
         {joinMutation.isError && (
           <Text style={[styles.errorText, { color: colors.error }]}>
-            Failed to join. Please try again.
+            Couldn’t join the list. Check your connection and try again.
           </Text>
         )}
 

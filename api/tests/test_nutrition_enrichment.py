@@ -416,6 +416,7 @@ async def test_every_new_recipe_save_flow_enriches_missing_nutrition(
                     "servings": 4,
                     "ingredients": original["components"][0]["ingredients"],
                     "steps": original["components"][0]["steps"],
+                    "equipment": ["Large pot", " "],
                     "is_public": False,
                 }
             ),
@@ -424,6 +425,7 @@ async def test_every_new_recipe_save_flow_enriches_missing_nutrition(
             user=_user(),
         )
         assert response.extracted.nutrition.perServing.calories == 200
+        assert response.extracted.equipment == ["Large pot"]
     else:
         monkeypatch.setattr(
             extract.video_service, "normalize_url", AsyncMock(side_effect=lambda url: url)

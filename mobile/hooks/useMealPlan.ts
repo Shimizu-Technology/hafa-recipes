@@ -187,7 +187,10 @@ export function useDeleteMeal() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (entryId: string) => api.deleteMealPlanEntry(entryId),
+    mutationFn: (entryId: string) => api.deleteMealPlanEntry(entryId).catch((error) => {
+      // Already taken off from another phone, which is what was asked for.
+      if (error?.response?.status !== 404) throw error;
+    }),
     
     // Optimistic update
     onMutate: async (entryId) => {
