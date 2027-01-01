@@ -212,10 +212,9 @@ export default function AddIngredientsModal({
                   <Text accessibilityLabel={spokenQuantity([hasAmount && shown.quantity, hasAmount && shown.unit, name].filter(Boolean).join(' '))} style={[styles.ingredientName, { color: colors.text }]}>
                     {hasAmount && (
                       <Text style={isScaled ? { color: colors.actionText, fontWeight: fontWeight.semibold } : {}}>
-                        {shown.quantity}{' '}
+                        {`${[shown.quantity, shown.unit].filter(Boolean).join(' ')} `}
                       </Text>
                     )}
-                    {hasAmount && shown.unit && `${shown.unit} `}
                     {name}
                   </Text>
                   {(amount.isEstimate || !hasAmount) && (

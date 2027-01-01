@@ -359,7 +359,7 @@ function RecipeDetailScreenContent() {
           setShowIngredientPicker(false);
           haptics.success();
           showToast({
-            message: `${selectedIngredients.length} added to your grocery list`,
+            message: `${selectedIngredients.length} ingredient${selectedIngredients.length === 1 ? '' : 's'} added to your grocery list`,
             tone: 'success',
             actionLabel: 'View list',
             onAction: () => router.push('/(tabs)/grocery'),

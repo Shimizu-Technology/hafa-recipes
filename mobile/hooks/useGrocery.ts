@@ -255,7 +255,8 @@ export function useAddFromRecipe() {
     recipeTitle: string;
     ingredients: Ingredient[];
   }>((snapshot, { recipeId, recipeTitle, ingredients }) =>
-    combineGroceryLines(ingredients.map(ingredientToGroceryItem)).map((line) =>
+    // Last first: the list shows the newest on top, so this leaves it in the recipe's own order.
+    combineGroceryLines(ingredients.map(ingredientToGroceryItem)).reverse().map((line) =>
       createAddMutation(snapshot.list.id, {
         ...line,
         recipe_id: recipeId,

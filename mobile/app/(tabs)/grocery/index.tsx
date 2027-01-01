@@ -547,7 +547,7 @@ function GroceryScreenContent() {
       const qtyUnit = amount ? `${amount} ` : '';
       const notes = item.notes && item.notes !== 'null' ? ` (${item.notes})` : '';
       const amountWarning = item.recipe_id && !hasAmount ? ` — ${MISSING_AMOUNT_LABEL}` : '';
-      return `${marker} ${qtyUnit}${hasAmount ? countedName(item.name, item.quantity, item.unit) : item.name}${notes}${amountWarning}`;
+      return `${marker} ${qtyUnit}${hasAmount ? countedName(item.name, item.quantity, normalizeIngredientUnit(item.unit)) : item.name}${notes}${amountWarning}`;
     };
 
     sections.forEach((section, index) => {

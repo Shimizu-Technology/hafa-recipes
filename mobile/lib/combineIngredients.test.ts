@@ -13,6 +13,9 @@ it('shows both amounts on one line when the units don’t add up', () => {
   expect(combineGroceryLines([item('Garlic', '2', 'cloves'), item('Garlic', '1', 'tbsp', 'minced')])).toEqual([item('Garlic', '2', 'cloves', 'plus 1 tbsp, minced')]);
   expect(combineGroceryLines([item('Salt', '1', 'tsp'), item('Salt', '1-2', 'tsp')])).toEqual([item('Salt', '1', 'tsp', 'plus 1-2 tsp')]);
   expect(combineGroceryLines([item('Salt', '1', 'tsp'), item('Salt', null)])).toEqual([item('Salt', '1', 'tsp', 'plus some')]);
+  // An amount that can't be added is still bought twice, whatever its unit.
+  expect(combineGroceryLines([item('Garlic', '1-2', 'cloves'), item('Garlic', '1-2', 'cloves')])).toEqual([item('Garlic', '1-2', 'cloves', 'plus 1-2 cloves')]);
+  expect(combineGroceryLines([item('Salt', '1-2', 'tsp'), item('Salt', '1-2', 'tbsp')])).toEqual([item('Salt', '1-2', 'tsp', 'plus 1-2 tbsp')]);
 });
 
 it('never lets optional or to taste spread to the needed amount, or the other way round', () => {

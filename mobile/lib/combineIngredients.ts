@@ -34,7 +34,8 @@ function combine<T extends Line>(items: T[]): T[] {
     const same = loose(item) === loose(head) && (!loose(item) || words(item.notes) === words(head.notes));
     if (same && total !== null && amount !== null && unit(item) === unit(head)) { total += amount; keep(item.notes); continue; }
     if (same && item.quantity === null && head.quantity === null) { keep(item.notes); continue; }
-    if (words(item.quantity) === words(head.quantity) && parseQuantity(head.quantity ?? '') === null && words(item.notes) === words(head.notes)) continue;
+    // "To taste" twice is once. "1-2 cloves" twice is not: both are written out.
+    if (LOOSE.test(item.quantity ?? '') && words(item.quantity) === words(head.quantity) && unit(item) === unit(head) && words(item.notes) === words(head.notes)) continue;
     const text = item.quantity === null ? 'some' : LOOSE.test(item.quantity) ? `some ${item.quantity}` : formatIngredientAmount(item.quantity, item.unit);
     extras.push(`plus ${[text, item.notes && !words(text).includes(words(item.notes)) && item.notes].filter(Boolean).join(', ')}`);
   }

@@ -41,6 +41,9 @@ export function applyOptimisticGroceryMutation(
   if (mutation.operation === 'add') {
     if (!mutation.item) throw new Error('Add mutation is missing item data.');
     if (snapshot.items.some((item) => item.id === mutation.item_id)) return snapshot;
+    // The newest is first. Lines added in the same moment, or on a phone whose clock is behind, still go in the order they came.
+    const newest = Math.max(0, ...snapshot.items.map((item) => Date.parse(item.created_at) || 0));
+    const added = Date.parse(now) > newest ? now : new Date(newest + 1).toISOString();
     return withCounts(snapshot, [
       {
         id: mutation.item_id,
@@ -52,7 +55,7 @@ export function applyOptimisticGroceryMutation(
         recipe_id: mutation.item.recipe_id ?? null,
         recipe_title: mutation.item.recipe_title ?? null,
         added_by_name: null,
-        created_at: now,
+        created_at: added,
         updated_at: now,
       },
       ...snapshot.items,
