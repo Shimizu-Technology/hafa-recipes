@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   isSignedIn: false,
   groceryPending: false,
   addFromRecipeMutate: vi.fn(),
+  getRecipe: vi.fn(),
   alert: vi.fn(),
   refetch: vi.fn(),
   routerPush: vi.fn(),
@@ -90,6 +91,8 @@ vi.mock('@/components/Themed', async () => ({ TextInput: 'TextInput', TextScaleC
 vi.mock('@/components/IngredientMatchCard', () => ({
   IngredientMatchCard: host('IngredientMatchCard'),
 }));
+vi.mock('@/components/AddIngredientsModal', () => ({ default: 'AddIngredientsModal' }));
+vi.mock('@/lib/api', () => ({ api: { getRecipe: (id: string) => mocks.getRecipe(id) } }));
 vi.mock('@/hooks/useRecipes', () => ({
   useSearchByIngredients: (...args: unknown[]) => mocks.useSearchByIngredients(...args),
 }));

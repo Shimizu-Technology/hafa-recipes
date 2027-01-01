@@ -69,7 +69,7 @@ vi.mock('@/hooks/useRecipes', () => ({
     extracted: { title: 'Rice', servings: m.servings, totalEstimatedCost: m.totalEstimatedCost, tags: m.tags, times: m.times, sharedCopy: m.sharedCopy,
       components: [{ name: 'Main', ingredients: [{ name: 'rice', quantity: '1', unit: 'cup' }], steps: ['Cook'] }] } } }),
   useToggleRecipeSharing: () => ({}), useIsRecipeSaved: () => ({ data: m.savedLoading ? undefined : { is_saved: m.saved }, isLoading: m.savedLoading }), useSaveRecipe: () => ({ mutate: m.save, isPending: m.saveBusy }),
-  useUnsaveRecipe: () => ({ mutate: m.unsave, isPending: false }), useRecipeNote: () => ({}), useUpdateRecipeNote: () => ({}), useSimilarRecipes: () => ({ data: [] }),
+  useUnsaveRecipe: () => ({ mutate: m.unsave, isPending: false }), useRecipeNote: () => ({}), useUpdateRecipeNote: () => ({}), useDeleteRecipeNote: () => ({}), useSimilarRecipes: () => ({ data: [] }),
 }));
 import { guestRecipeIntent } from '../lib/guestRecipeIntent';
 import RecipeDetailScreen from '../app/recipe/[id]';

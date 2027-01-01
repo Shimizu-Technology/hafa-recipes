@@ -169,3 +169,16 @@ it('tells VoiceOver which ingredients are ticked', async () => {
     expect(add().accessibilityState).toEqual({ disabled: true, busy: false });
   } finally { await act(async () => renderer.unmount()); }
 });
+
+it('opens with only the named ingredients ticked, however the API wrote them', async () => {
+  const renderer = createRoot({ textComponentTypes: ['Text'] });
+  try {
+    await act(async () => {
+      renderer.render(React.createElement(AddIngredientsModal, {
+        visible: true, onClose: vi.fn(), onConfirm: vi.fn(), recipeTitle: 'Kelaguen', ticked: ['all purpose flour', 'jalapeño'],
+        ingredients: ['All-Purpose Flour', 'Lemon', 'Jalapeño '].map(name => ({ name, quantity: '1', unit: null })),
+      }));
+    });
+    expect(renderer.container.queryAll((node) => node.props.accessibilityRole === 'checkbox').map((row) => row.props.accessibilityState.checked)).toEqual([true, false, true]);
+  } finally { await act(async () => renderer.unmount()); }
+});

@@ -1,4 +1,3 @@
-import { TextInput } from '@/components/Themed';
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
 import { api } from '@/lib/api';
 import * as Crypto from 'expo-crypto';
@@ -38,6 +37,7 @@ import { SignInBanner } from '@/components/SignInBanner';
 import { AnimatedListItem, ScalePressable } from '@/components/Animated';
 import RecipePickerModal from '@/components/RecipePickerModal';
 import { PlannerRecipeHandoffCard } from '@/components/PlannerRecipeHandoffCard';
+import { PlannedMealSheet, type PlannedMealUpdate } from '@/components/PlannedMealSheet';
 import { PlanGroceryReview } from '@/components/PlanGroceryReview';
 import { RecipeThumbnail } from '@/components/RecipeThumbnail';
 import {
@@ -181,9 +181,8 @@ export function MealSlot({
   entries,
   colors,
   onAdd,
-  onRemove,
+  onChange,
   onViewRecipe,
-  onEditServings,
   pendingRecipeTitle,
   isAdding,
   isAddDisabled,
@@ -194,9 +193,8 @@ export function MealSlot({
   entries: MealPlanEntry[];
   colors: ReturnType<typeof useColors>;
   onAdd: () => void;
-  onRemove: (entryId: string) => void;
+  onChange: (entry: MealPlanEntry) => void;
   onViewRecipe: (recipeId: string) => void;
-  onEditServings?: (entry: MealPlanEntry) => void;
   pendingRecipeTitle?: string;
   isAdding: boolean;
   isAddDisabled: boolean;
@@ -272,7 +270,7 @@ export function MealSlot({
                     <Text style={[styles.mealCardTitle, { color: colors.text }]}>{entry.recipe_title}</Text>
                     <Text style={[styles.mealCardLabel, { color: colors.textSecondary }]}>{mealType.label}</Text>
                   </ScalePressable>
-                  <TouchableOpacity onPress={() => onEditServings?.(entry)} style={styles.mealServings}
+                  <TouchableOpacity onPress={() => onChange(entry)} style={styles.mealServings}
                     accessibilityRole="button" accessibilityLabel={`${mealServings(entry)}. Edit servings for ${entry.recipe_title}`}>
                     <Text style={[styles.mealCardLabel, { color: colors.actionText }]}>{mealServings(entry)}</Text>
                   </TouchableOpacity>
@@ -287,9 +285,9 @@ export function MealSlot({
               </RNView>
 
               <IconButton
-                icon="close-circle-outline"
-                accessibilityLabel={`Remove ${entry.recipe_title || 'recipe'} from ${mealType.label}`}
-                onPress={() => onRemove(entry.id)}
+                icon="ellipsis-horizontal"
+                accessibilityLabel={`Change or remove ${entry.recipe_title || 'recipe'}, ${mealType.label}`}
+                onPress={() => onChange(entry)}
               />
             </RNView>
           ))}
@@ -450,8 +448,7 @@ function PlannerScreenContent() {
   // Mutations
   const addMeal = useAddMeal();
   const updateMeal = useUpdateMeal();
-  const [editingServings, setEditingServings] = useState<MealPlanEntry | null>(null);
-  const [servingsInput, setServingsInput] = useState('');
+  const [changingMeal, setChangingMeal] = useState<MealPlanEntry | null>(null);
   const [reviewVisible, setReviewVisible] = useState(false);
   const [reviewMutationId, setReviewMutationId] = useState('');
   const [reviewAdding, setReviewAdding] = useState(false);
@@ -584,34 +581,39 @@ function PlannerScreenContent() {
     router.replace(appRoutes.plannerDate(formatDateForApi(selectedDate)));
   }, [router, selectedDate]);
 
-  // Handle removing a meal
-  const handleRemoveMeal = useCallback(
-    (entryId: string) => {
-      const remove = async () => {
-        try {
-          await deleteMeal.mutateAsync(entryId);
-          successHaptic();
-        } catch (error) {
-          // Signed out or switched meanwhile: it's no longer this person's plan to say anything about.
-          if (error instanceof CaptureAccountChangedError) return;
-          // The meal is back in the list by now, so say why.
-          Alert.alert('Couldn’t remove this meal', 'It’s still in your plan. Check your connection and try again.', [
-            { text: 'Keep it', style: 'cancel' },
-            { text: 'Try again', onPress: () => { void remove(); } },
-          ]);
-        }
-      };
-      Alert.alert('Remove Meal', 'Are you sure you want to remove this from your plan?', [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Remove',
-          style: 'destructive',
-          onPress: () => { void remove(); },
-        },
+  const removeMeal = async (entryId: string) => {
+    try {
+      await deleteMeal.mutateAsync(entryId);
+      setChangingMeal(null);
+      successHaptic();
+    } catch (error) {
+      // Signed out or switched meanwhile: it's no longer this person's plan to say anything about.
+      if (error instanceof CaptureAccountChangedError) return;
+      // The meal is back in the list by now, so say why.
+      Alert.alert('Couldn’t remove this meal', 'It’s still in your plan. Check your connection and try again.', [
+        { text: 'Keep it', style: 'cancel' },
+        { text: 'Try again', onPress: () => { void removeMeal(entryId); } },
       ]);
-    },
-    [deleteMeal]
-  );
+    }
+  };
+
+  const changeMeal = async (update: PlannedMealUpdate) => {
+    const entry = changingMeal;
+    if (!entry) return;
+    try {
+      await updateMeal.mutateAsync({ entryId: entry.id, update });
+      setChangingMeal(null);
+      successHaptic();
+      // It may have left the week on screen, so say where it went.
+      if (update.date || update.meal_type) {
+        const day = update.date ?? entry.date, meal = MEAL_TYPES.find(({ type }) => type === (update.meal_type ?? entry.meal_type))!.label.toLowerCase();
+        showToast({ message: `Moved to ${formatFullDayLabel(parseDateFromApi(day))}, ${meal}`, tone: 'success' });
+      }
+    } catch (error) {
+      if (error instanceof CaptureAccountChangedError) return;
+      Alert.alert('Couldn’t change this meal', 'Your plan wasn’t changed. Check your connection and try again.');
+    }
+  };
 
   // Handle adding to grocery
   const handleAddToGrocery = () => {
@@ -917,8 +919,7 @@ function PlannerScreenContent() {
                   : <RNView style={[styles.dayMeals, { backgroundColor: colors.backgroundElevated }]}>
                     {MEAL_TYPES.map(mealType => <MealSlot entriesOnly key={mealType.type} mealType={mealType}
                       entries={day?.[mealType.type] || []} colors={colors}
-                      onAdd={() => handleAddMeal(mealType.type, date)} onRemove={handleRemoveMeal} onViewRecipe={handleViewRecipe}
-                      onEditServings={entry => { setEditingServings(entry); setServingsInput(String(entry.planned_servings ?? entry.servings ?? '')); }}
+                      onAdd={() => handleAddMeal(mealType.type, date)} onChange={setChangingMeal} onViewRecipe={handleViewRecipe}
                       pendingRecipeTitle={handoffRecipe?.title}
                       isAdding={addingMealType === mealType.type && adding}
                       isAddDisabled={addMeal.isPending || requestedRecipeIsPending} />)}
@@ -962,18 +963,8 @@ function PlannerScreenContent() {
           <Button title="Cancel" variant="secondary" onPress={() => setMealTypeDate(null)} />
         </View>
       </Modal>
-      <Modal visible={!!editingServings} onRequestClose={() => setEditingServings(null)} animationType="slide" presentationStyle="pageSheet">
-        <View style={{ flex: 1, padding: spacing.lg, gap: spacing.md }}>
-          <Text>Servings for {editingServings?.recipe_title}</Text>
-          <TextInput accessibilityLabel="Planned servings" keyboardType="number-pad" value={servingsInput} onChangeText={setServingsInput} style={{ minHeight: 44, color: colors.text }} />
-          <Button title="Save servings" disabled={!/^[1-9]\d{0,2}$/.test(servingsInput) || updateMeal.isPending} onPress={async () => {
-            if (!editingServings) return;
-            try { await updateMeal.mutateAsync({ entryId: editingServings.id, update: { planned_servings: Number(servingsInput) } }); setEditingServings(null); }
-            catch { Alert.alert('Couldn’t save servings', 'Your plan was not changed. Try again.'); }
-          }} />
-          <Button title="Cancel" variant="secondary" onPress={() => setEditingServings(null)} />
-        </View>
-      </Modal>
+      <PlannedMealSheet entry={changingMeal} meals={MEAL_TYPES} saving={updateMeal.isPending || deleteMeal.isPending} onClose={() => setChangingMeal(null)}
+        onSave={update => { void changeMeal(update); }} onRemove={() => { if (changingMeal) void removeMeal(changingMeal.id); }} />
       <PlanGroceryReview visible={reviewVisible} days={reviewDays.label} review={reviewData}
         pendingSkip={pendingReview.current?.review?.skip ?? null}
         isError={review.isError && !pendingReview.current} canConfirm={Boolean(pendingReview.current) || !(review.isFetching || review.isError)}

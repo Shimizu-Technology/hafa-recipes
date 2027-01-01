@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   isSignedIn: false,
   groceryPending: false,
   addFromRecipeMutate: vi.fn(),
+  getRecipe: vi.fn(),
   alert: vi.fn(),
   refetch: vi.fn(),
   routerPush: vi.fn(),
@@ -90,6 +91,8 @@ vi.mock('@/components/Themed', async () => ({ TextInput: 'TextInput', TextScaleC
 vi.mock('@/components/IngredientMatchCard', () => ({
   IngredientMatchCard: host('IngredientMatchCard'),
 }));
+vi.mock('@/components/AddIngredientsModal', () => ({ default: 'AddIngredientsModal' }));
+vi.mock('@/lib/api', () => ({ api: { getRecipe: (id: string) => mocks.getRecipe(id) } }));
 vi.mock('@/hooks/useRecipes', () => ({
   useSearchByIngredients: (...args: unknown[]) => mocks.useSearchByIngredients(...args),
 }));
@@ -307,7 +310,7 @@ describe('IngredientSearchScreen', () => {
     }
   });
 
-  it('adds only a match’s missing ingredients and links to the grocery list', async () => {
+  it('opens a match’s ingredients with the missing ones ticked, then links to the grocery list', async () => {
     mocks.isSignedIn = true;
     mocks.searchState.data = {
       total: 1,
@@ -320,13 +323,9 @@ describe('IngredientSearchScreen', () => {
         match_percentage: 33.3,
       } as never],
     };
-    mocks.addFromRecipeMutate.mockImplementation((
-      _variables: unknown,
-      callbacks: { onSuccess: () => void; onSettled: () => void },
-    ) => {
-      callbacks.onSuccess();
-      callbacks.onSettled();
-    });
+    const ingredients = [{ name: 'Chicken', quantity: '1', unit: 'lb' }, { name: 'Lemon', quantity: '2', unit: null }, { name: 'Green onions', quantity: '3', unit: null }];
+    mocks.getRecipe.mockResolvedValue({ id: 'recipe-1', extracted: { title: 'Chicken Kelaguen', components: [{ name: 'Main', ingredients }] } });
+    mocks.addFromRecipeMutate.mockImplementation((_variables: unknown, callbacks: { onSuccess: () => void }) => callbacks.onSuccess());
     const renderer = createRoot({ textComponentTypes: ['ThemedText'] });
 
     try {
@@ -338,24 +337,41 @@ describe('IngredientSearchScreen', () => {
       )[0];
       await act(async () => matchCard.props.onAddMissing());
 
+      // Nothing is added until the amounts have been seen.
+      expect(mocks.addFromRecipeMutate).not.toHaveBeenCalled();
+      const picker = () => renderer.container.queryAll((instance) => instance.type === 'AddIngredientsModal');
+      expect(picker()[0].props).toMatchObject({ ingredients, ticked: ['lemon', 'green onions'], recipeTitle: 'Chicken Kelaguen' });
+      await act(async () => picker()[0].props.onConfirm(ingredients.slice(1)));
       expect(mocks.addFromRecipeMutate).toHaveBeenCalledWith({
-        recipeId: 'recipe-1',
-        recipeTitle: 'Chicken Kelaguen',
-        ingredients: [
-          { name: 'lemon', quantity: null, unit: null, notes: null },
-          { name: 'green onions', quantity: null, unit: null, notes: null },
-        ],
+        recipeId: 'recipe-1', recipeTitle: 'Chicken Kelaguen', ingredients: ingredients.slice(1),
       }, expect.any(Object));
+      expect(picker()).toHaveLength(0);
       // Success confirms with a toast, not a blocking alert.
       expect(mocks.alert).not.toHaveBeenCalled();
       const toast = getToast();
       expect(toast).toMatchObject({
-        message: '2 missing ingredients added to your grocery list',
+        message: '2 ingredients added to your grocery list',
         tone: 'success',
         actionLabel: 'View list',
       });
       await act(async () => runToastAction(toast!.id));
       expect(mocks.routerPush).toHaveBeenCalledWith('/(tabs)/grocery');
+    } finally {
+      await act(async () => renderer.unmount());
+    }
+  });
+
+  it('says so when a match’s ingredients can’t be opened', async () => {
+    mocks.isSignedIn = true;
+    mocks.searchState.data = { total: 1, results: [{ recipe: { id: 'recipe-1' }, missing_ingredients: ['lemon'] } as never] };
+    mocks.getRecipe.mockRejectedValue(new Error('offline'));
+    const renderer = createRoot({ textComponentTypes: ['ThemedText'] });
+    try {
+      await act(async () => renderer.render(React.createElement(IngredientSearchScreen)));
+      await act(async () => renderer.container.queryAll((instance) => instance.type === 'IngredientMatchCard')[0].props.onAddMissing());
+      expect(mocks.alert).toHaveBeenCalledWith('Couldn’t open the ingredients', expect.any(String));
+      expect(renderer.container.queryAll((instance) => instance.type === 'AddIngredientsModal')).toHaveLength(0);
+      expect(renderer.container.queryAll((instance) => instance.type === 'IngredientMatchCard')[0].props.isGroceryActionDisabled).toBe(false);
     } finally {
       await act(async () => renderer.unmount());
     }

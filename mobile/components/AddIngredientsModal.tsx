@@ -27,11 +27,16 @@ import {
   normalizeIngredientUnit,
 } from '../lib/recipeTrust';
 
+/** The same as the API's `_normalize_ingredient_name`, whose names come back as the missing ones. */
+const nameKey = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}_]+/gu, ' ').trim();
+
 interface AddIngredientsModalProps {
   visible: boolean;
   onClose: () => void;
   onConfirm: (selectedIngredients: Ingredient[]) => void;
   ingredients: Ingredient[];
+  /** Ticked when it opens: everything by default, or only these names. */
+  ticked?: readonly string[];
   recipeTitle: string;
   isLoading?: boolean;
   scaleFactor?: number;
@@ -44,6 +49,7 @@ export default function AddIngredientsModal({
   onClose,
   onConfirm,
   ingredients,
+  ticked,
   recipeTitle,
   isLoading = false,
   scaleFactor = 1,
@@ -64,7 +70,8 @@ export default function AddIngredientsModal({
   useEffect(() => {
     if (visible && !initialized) {
       // Select all by default when modal first opens
-      setSelected(new Set(ingredients.map((_, index) => index)));
+      const names = ticked && new Set(ticked.map(nameKey));
+      setSelected(new Set(ingredients.flatMap((item, index) => !names || names.has(nameKey(item.name)) ? [index] : [])));
       setInitialized(true);
     } else if (!visible) {
       // Reset initialization flag when modal closes
@@ -129,9 +136,9 @@ export default function AddIngredientsModal({
           </TouchableOpacity>
           <RNView style={styles.headerTitleContainer}>
             <Text style={[styles.headerTitle, { color: colors.text }]}>Add Ingredients</Text>
-            <Text style={[styles.headerSubtitle, { color: colors.textMuted }]} numberOfLines={1}>
-              {recipeTitle}{isScaled && currentServings ? ` (${currentServings} servings)` : ''}
-            </Text>
+            <Text style={[styles.headerSubtitle, { color: colors.textMuted }]} numberOfLines={1}>{recipeTitle}</Text>
+            {/* On its own line: after a long title it was the part cut off. */}
+            {isScaled && !!currentServings && <Text style={[styles.headerSubtitle, { color: colors.textMuted }]}>{currentServings} servings</Text>}
           </RNView>
           <TouchableOpacity
             accessibilityRole="button"
@@ -152,9 +159,9 @@ export default function AddIngredientsModal({
 
         {/* Select All / Deselect All */}
         <RNView style={[styles.selectAllRow, { borderBottomColor: colors.hairline }]}>
-          <TouchableOpacity accessibilityRole="button" onPress={allSelected ? deselectAll : selectAll}>
+          <TouchableOpacity accessibilityRole="button" onPress={allSelected ? deselectAll : selectAll} style={styles.selectAll}>
             <Text style={[styles.selectAllText, { color: colors.actionText }]}>
-              {allSelected ? 'Deselect All' : 'Select All'}
+              {allSelected ? 'Deselect all' : 'Select all'}
             </Text>
           </TouchableOpacity>
           <Text style={[styles.countText, { color: colors.textMuted }]}>
@@ -242,6 +249,8 @@ const styles = StyleSheet.create({
   },
   headerButton: {
     minWidth: 80,
+    minHeight: 44,
+    justifyContent: 'center',
   },
   headerButtonText: {
     fontSize: fontSize.md,
@@ -264,9 +273,10 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
+    paddingVertical: spacing.xs,
     borderBottomWidth: 1,
   },
+  selectAll: { minHeight: 44, justifyContent: 'center' },
   selectAllText: {
     fontSize: fontSize.md,
     fontWeight: fontWeight.medium,

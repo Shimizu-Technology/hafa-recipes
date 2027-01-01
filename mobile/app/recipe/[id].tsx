@@ -56,6 +56,7 @@ import {
   useSaveRecipe,
   useUnsaveRecipe,
   useRecipeNote,
+  useDeleteRecipeNote,
   useUpdateRecipeNote,
   useSimilarRecipes,
 } from '@/hooks/useRecipes';
@@ -215,6 +216,7 @@ function RecipeDetailScreenContent() {
   // Personal notes
   const { data: personalNote, isLoading: isNoteLoading } = useRecipeNote(id, !!userId);
   const updateNoteMutation = useUpdateRecipeNote();
+  const deleteNoteMutation = useDeleteRecipeNote();
 
   // Reverse links for the current user's private collection relationships.
   const {
@@ -264,6 +266,16 @@ function RecipeDetailScreenContent() {
       await updateNoteMutation.mutateAsync({ recipeId: id, noteText });
     } catch (error) {
       Alert.alert('Couldn’t save note', 'Your note wasn’t saved. Check your connection and try again.');
+      throw error;
+    }
+  };
+
+  const handleDeleteNote = async () => {
+    try {
+      await deleteNoteMutation.mutateAsync(id);
+      showToast({ message: 'Note deleted', tone: 'success' });
+    } catch (error) {
+      Alert.alert('Couldn’t delete note', 'Your note is still here. Check your connection and try again.');
       throw error;
     }
   };
@@ -855,8 +867,8 @@ function RecipeDetailScreenContent() {
                 onRetryPlan={() => { void refetchRecipePlan(); }}
                 savedNote={personalNote?.note_text}
                 isNoteLoading={isNoteLoading}
-                isNoteSaving={updateNoteMutation.isPending}
-                onSaveNote={handleSaveNote}
+                isNoteSaving={updateNoteMutation.isPending || deleteNoteMutation.isPending}
+                onSaveNote={handleSaveNote} onDeleteNote={handleDeleteNote}
               />
             )}
 

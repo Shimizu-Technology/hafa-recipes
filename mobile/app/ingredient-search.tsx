@@ -30,14 +30,22 @@ import {
   parseIngredientSearchInput,
 } from '../lib/ingredientSearch';
 import { IngredientMatchCard } from '@/components/IngredientMatchCard';
+import AddIngredientsModal from '@/components/AddIngredientsModal';
+import { api } from '@/lib/api';
 import { useAddFromRecipe } from '@/hooks/useGrocery';
 import { appRoutes } from '@/lib/routes';
 import { usePantrySnapshot } from '@/hooks/usePantry';
 import { pantrySearchNames } from '@/lib/pantry';
-import type { IngredientMatchResult } from '@/types/recipe';
+import type { Ingredient, IngredientMatchResult, Recipe } from '@/types/recipe';
 
 const PANTRY_STARTERS = ['chicken', 'rice', 'eggs', 'tomatoes'];
 const MAX_SEARCH_INGREDIENTS = 50;
+
+/** Older recipes only have the flat list, which is also what the API matched them by. */
+const recipeIngredients = ({ extracted }: Recipe) => {
+  const parts = (extracted.components ?? []).flatMap(part => part.ingredients ?? []);
+  return parts.length > 0 ? parts : extracted.ingredients ?? [];
+};
 
 export default function IngredientSearchScreen() {
   const generation = useRecipeOwnerGeneration();
@@ -59,6 +67,8 @@ function IngredientSearchScreenContent() {
   const [includePublic, setIncludePublic] = useState(true);
   const [pendingGroceryRecipeId, setPendingGroceryRecipeId] = useState<string | null>(null);
   const [addedGroceryRecipeIds, setAddedGroceryRecipeIds] = useState<Set<string>>(new Set());
+  // The recipe's own picker, with what's missing ticked, so amounts and estimates come along.
+  const [picking, setPicking] = useState<{ recipe: Recipe; missing: readonly string[] } | null>(null);
   const addFromRecipeMutation = useAddFromRecipe();
   const pantry = usePantrySnapshot('active', Boolean(isSignedIn));
   useFocusEffect(useCallback(() => { if (isSignedIn) void pantry.refetch(); }, [isSignedIn, pantry.refetch]));
@@ -123,34 +133,36 @@ function IngredientSearchScreenContent() {
     setInputText(ingredients.join(', '));
   }, [inputText]);
 
-  const handleAddMissing = useCallback((result: IngredientMatchResult) => {
-    if (addFromRecipeMutation.isPending) return;
-    const { recipe, missing_ingredients: missingIngredients } = result;
-    setPendingGroceryRecipeId(recipe.id);
-    addFromRecipeMutation.mutate({
-      recipeId: recipe.id,
-      recipeTitle: recipe.title,
-      ingredients: missingIngredients.map((name) => ({
-        name,
-        quantity: null,
-        unit: null,
-        notes: null,
-      })),
-    }, {
+  const handleAddMissing = useCallback(async (result: IngredientMatchResult) => {
+    if (pendingGroceryRecipeId) return;
+    setPendingGroceryRecipeId(result.recipe.id);
+    try {
+      setPicking({ recipe: await api.getRecipe(result.recipe.id), missing: result.missing_ingredients });
+    } catch {
+      Alert.alert('Couldn’t open the ingredients', 'Check your connection and try again. Your grocery list was not changed.');
+    } finally {
+      setPendingGroceryRecipeId(null);
+    }
+  }, [pendingGroceryRecipeId]);
+
+  const handleConfirmMissing = (ingredients: Ingredient[]) => {
+    if (!picking || addFromRecipeMutation.isPending) return;
+    const { recipe } = picking;
+    addFromRecipeMutation.mutate({ recipeId: recipe.id, recipeTitle: recipe.extracted.title, ingredients }, {
       onSuccess: () => {
         haptics.success();
+        setPicking(null);
         setAddedGroceryRecipeIds((current) => new Set(current).add(recipe.id));
         showToast({
-          message: `${missingIngredients.length} missing ingredient${missingIngredients.length === 1 ? '' : 's'} added to your grocery list`,
+          message: `${ingredients.length} ingredient${ingredients.length === 1 ? '' : 's'} added to your grocery list`,
           tone: 'success',
           actionLabel: 'View list',
           onAction: () => router.push(appRoutes.grocery),
         });
       },
-      onError: () => Alert.alert('Couldn’t Add Ingredients', 'Your grocery list was not changed. Please try again.'),
-      onSettled: () => setPendingGroceryRecipeId(null),
+      onError: () => Alert.alert('Couldn’t add ingredients', 'Your grocery list was not changed. Please try again.'),
     });
-  }, [addFromRecipeMutation, router]);
+  };
 
   const renderResult = useCallback(({ item }: { item: IngredientMatchResult }) => (
     <IngredientMatchCard
@@ -162,10 +174,9 @@ function IngredientSearchScreenContent() {
       onAddMissing={isSignedIn ? () => handleAddMissing(item) : undefined}
       isAdding={pendingGroceryRecipeId === item.recipe.id}
       isAdded={addedGroceryRecipeIds.has(item.recipe.id)}
-      isGroceryActionDisabled={addFromRecipeMutation.isPending}
+      isGroceryActionDisabled={pendingGroceryRecipeId !== null || addFromRecipeMutation.isPending}
     />
   ), [
-    addFromRecipeMutation.isPending,
     addedGroceryRecipeIds,
     handleAddMissing,
     isSignedIn,
@@ -466,6 +477,17 @@ function IngredientSearchScreenContent() {
           />
         )}
       </KeyboardAvoidingView>
+      {picking && (
+        <AddIngredientsModal
+          visible
+          onClose={() => setPicking(null)}
+          onConfirm={handleConfirmMissing}
+          ingredients={recipeIngredients(picking.recipe)}
+          ticked={picking.missing}
+          recipeTitle={picking.recipe.extracted.title}
+          isLoading={addFromRecipeMutation.isPending}
+        />
+      )}
     </>
   );
 }
