@@ -461,6 +461,25 @@ describe('classified image recovery', () => {
     } finally { await act(async () => renderer?.unmount()); }
   });
 
+  it('does not lift a failed import above the link once its card under the button goes', async () => {
+    mocks.params.show = 'imports';
+    // A server clock ahead of the phone's must not matter.
+    const failed = (id: string) => ({ id, created_at: '2999-08-01T00:00:00Z', job_kind: 'extract', progress: 40, url: 'https://example.com/a', status: 'failed', recipe_id: null });
+    mocks.jobs = [failed('current')];
+    mocks.extraction.jobId = 'current';
+    let renderer!: ReactTestRenderer;
+    try {
+      await act(async () => { renderer = create(<ExtractScreen />); });
+      expect(order(renderer)).toEqual(['Recipe link', 'Other ways to add']);
+      mocks.extraction.jobId = null;
+      await act(async () => renderer.update(<ExtractScreen />));
+      expect(order(renderer)).toEqual(['Recipe link', 'Other ways to add', 'Imports']);
+      mocks.jobs = [failed('current'), failed('other')];
+      await act(async () => renderer.update(<ExtractScreen />));
+      expect(order(renderer)).toEqual(['Unfinished imports', 'Recipe link', 'Other ways to add', 'Imports']);
+    } finally { mocks.extraction.jobId = null; await act(async () => renderer?.unmount()); }
+  });
+
   it('labels a share waiting on its publishing confirmation as waiting, not as a failure', async () => {
     mocks.inboxEntries = [cardEntry({ error: 'Review public sharing to finish this import.' })];
     let renderer!: ReactTestRenderer;

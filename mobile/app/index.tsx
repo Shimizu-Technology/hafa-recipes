@@ -97,6 +97,7 @@ function ExtractScreenContent() {
   }, [isSignedIn]);
   const [showProgressDetails, setShowProgressDetails] = useState(false);
   const [openedAt] = useState(Date.now);
+  const shownAsCurrent = useRef(new Set<string>());
   const importScroll = useRef<ScrollView>(null);
   const composerTop = useRef(0);
   const linkFocused = useRef(false);
@@ -863,11 +864,14 @@ function ExtractScreenContent() {
     </RNView>,
     }))];
   // The Library's chips open on what was already unfinished. Anything newer starts below, so it never pushes the page under a tap.
-  const waitsFirst = (createdAt: number) => show === 'imports' && createdAt <= openedAt;
+  // An import that has had the card under the button goes to the lower list afterwards, as when a failed one is retried.
+  if (extraction.jobId) shownAsCurrent.current.add(extraction.jobId);
+  const captureFirst = (createdAt: number) => show === 'imports' && createdAt <= openedAt;
+  const jobFirst = (job: JobStatus) => show === 'imports' && isUnfinishedImport(job) && !shownAsCurrent.current.has(job.id);
   const importList = (first: boolean) => <ImportActivityCard title={first ? 'Unfinished imports' : 'Imports'}
-    jobs={isSignedIn ? (recentImports.data || []).filter(job => (isUnfinishedImport(job) && waitsFirst(Date.parse(job.created_at || '') || 0)) === first) : []}
+    jobs={isSignedIn ? (recentImports.data || []).filter(job => jobFirst(job) === first) : []}
     excludeJobId={extraction.jobId}
-    captures={captures.filter(capture => waitsFirst(capture.createdAt) === first)}
+    captures={captures.filter(capture => captureFirst(capture.createdAt) === first)}
     active={null}
     onOpenRecipe={(job) => { if (job.recipe_id) router.push(`/recipe/${job.recipe_id}`); }}
     onRestore={extraction.restoreJob} onCancel={handleCancel} />;
