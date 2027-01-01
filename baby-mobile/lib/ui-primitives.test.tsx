@@ -598,7 +598,7 @@ it.each([[1, "pill"], [1.35, "pill"], [1.5, "pill"], [3.1, "pill"]] as const)("s
 // Ask sits beside Help in an entry's bar: its word where there's room for it and the page's title, else its sparkle.
 it.each([
   ["Visit", 1, false, true], ["Visit", 1.235, false, true], ["Visit", 3.1, false, true],
-  ["", 1, true, true], ["", 1.353, true, false], ["Doctor question", 1, false, false],
+  ["", 1, true, true], ["", 1.353, true, true], ["Saved post", 1.353, true, false], ["Doctor question", 1, false, false],
 ] as const)("fits Ask beside Help on a 375-wide phone titled '%s' at %sx text (More actions: %s): %s", async (title, fontScale, menu, word) => {
   mock.fontScale = fontScale;
   expect(askWordFits({ width: 375, fontScale, title, menu })).toBe(word);
