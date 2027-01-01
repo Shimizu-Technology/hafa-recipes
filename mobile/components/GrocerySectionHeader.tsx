@@ -5,6 +5,7 @@ import { Text, TextScaleContext, useColors } from '@/components/Themed';
 import { layout } from '@/constants/Colors';
 import { useReduceMotion } from '@/hooks/useReduceMotion';
 import { sectionProgressLabel } from '@/lib/groceryCollapse';
+import { iconSize } from '@/lib/largeText';
 import type { GrocerySection } from '@/lib/grocerySections';
 
 type MenuAction = { text: string; onPress?: () => void; style?: 'cancel' | 'destructive' };
@@ -35,6 +36,7 @@ export function GrocerySectionHeader({ section, isCollapsed, isCollapsible = tru
   const textScale = useContext(TextScaleContext);
   // At accessibility sizes the count moves under the title instead of squeezing it.
   const stacked = fontScale * textScale >= 1.35;
+  const glyph = iconSize(20, fontScale * textScale);
   const { title } = section;
   const progress = sectionProgressLabel(section);
   const folded = isCollapsible && isCollapsed;
@@ -85,7 +87,7 @@ export function GrocerySectionHeader({ section, isCollapsed, isCollapsible = tru
         style={({ pressed }) => [styles.toggle, pressed && { backgroundColor: colors.surface2 }]}>
         <View style={[styles.chevron, stacked && styles.pinTop]}>
           <Animated.View style={{ transform: [{ rotate }] }}>
-            <Ionicons name="chevron-down" size={20} color={colors.textSecondary} />
+            <Ionicons name="chevron-down" size={glyph} color={colors.textSecondary} />
           </Animated.View>
         </View>
         {label}
@@ -97,7 +99,7 @@ export function GrocerySectionHeader({ section, isCollapsed, isCollapsible = tru
     {/* Every header keeps this column so the counts line up. */}
     {hasMenu
       ? <TouchableOpacity onPress={openMenu} accessibilityRole="button" accessibilityLabel={`More actions for ${title}`} style={[styles.menu, stacked && styles.pinTop]}>
-        <Ionicons name="ellipsis-horizontal" size={20} color={colors.textSecondary} />
+        <Ionicons name="ellipsis-horizontal" size={glyph} color={colors.textSecondary} />
       </TouchableOpacity>
       : <View style={styles.menu} />}
   </View>;

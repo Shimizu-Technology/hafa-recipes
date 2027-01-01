@@ -39,10 +39,10 @@ import { usePantrySnapshot, useTransferGroceriesToPantry } from '@/hooks/usePant
 import { useGroceryCollapse } from '@/hooks/useGroceryCollapse';
 import { useReduceMotion } from '@/hooks/useReduceMotion';
 import { useSteadyGroceries } from '@/hooks/useSteadyGroceries';
+import { iconSize } from '@/lib/largeText';
 import { JUST_ADDED_SECTION_KEY, type SteadyGroceryItem } from '@/lib/steadyGroceries';
 
 import { View, Text, Button, LIST_HEADER_TEXT_SCALE, PINNED_TEXT_SCALE, useColors } from '@/components/Themed';
-import { useColorScheme } from '@/components/useColorScheme';
 import { CaptureAccountChangedError } from '@/lib/captureAccount';
 import { SignInBanner } from '@/components/SignInBanner';
 import EditGroceryItemModal from '@/components/EditGroceryItemModal';
@@ -121,6 +121,7 @@ function GroceryItemRow({
   const { fontScale, width } = useWindowDimensions();
   const textScale = useContext(TextScaleContext);
   const firstLineHeight = scaleFontSize(22) * textScale * fontScale;
+  const tickSize = iconSize(24, textScale * fontScale), pencilSize = iconSize(15, textScale * fontScale);
   const hasAmount = hasStatedIngredientAmount(item.quantity);
   const showMissingAmount = Boolean(item.recipe_id) && !hasAmount;
   const normalizedUnit = normalizeIngredientUnit(item.unit);
@@ -158,7 +159,7 @@ function GroceryItemRow({
   };
   const nameStyle = [styles.itemName, { fontSize: scaleFontSize(17), lineHeight: scaleFontSize(22), color: item.checked || item.removed ? colors.textSecondary : colors.text }, (item.checked || item.removed) && styles.itemNameChecked];
   // The page margins, the checkbox column, the padding, and the pencil with its gap.
-  const nameWidth = width - layout.margin * 2 - 60 - 16 - 27;
+  const nameWidth = width - layout.margin * 2 - 60 - 16 - 12 - pencilSize;
   const details = [hasAmount && displayedAmount, showMissingAmount && MISSING_AMOUNT_LABEL, hasNotes && item.notes, isSharedList && item.added_by_name && `Added by ${item.added_by_name}`].filter(Boolean).join(' · ');
   const detailStyle = { color: colors.textSecondary, fontSize: scaleFontSize(15), lineHeight: scaleFontSize(21), marginTop: 4 };
   if (item.removed) {
@@ -166,7 +167,7 @@ function GroceryItemRow({
     // don't move up under a finger; the note sits over its second line, or beside the name when there isn't one.
     return <RNView accessible accessibilityLabel={`${item.name}, removed from the list`} style={[styles.itemRow, { backgroundColor: colors.backgroundElevated }]}>
       <RNView style={[styles.itemCheck, { top: 12 + (firstLineHeight - 44) / 2 }]}>
-        <Ionicons name="remove-circle-outline" size={24} color={colors.textSecondary} />
+        <Ionicons name="remove-circle-outline" size={tickSize} color={colors.textSecondary} />
       </RNView>
       <RNView style={styles.itemBody}>
         <RNView style={styles.itemText}>
@@ -174,7 +175,7 @@ function GroceryItemRow({
           {details ? <Text style={[detailStyle, styles.held]}>{details}</Text> : null}
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} style={[detailStyle, styles.removedNote, details ? styles.removedNoteLast : styles.removedNoteFirst]}>{details ? 'Removed from the list' : `Removed: ${name}`}</Text>
         </RNView>
-        <RNView style={styles.editHint} />
+        <RNView style={{ width: pencilSize }} />
       </RNView>
     </RNView>;
   }
@@ -182,7 +183,7 @@ function GroceryItemRow({
     <RNView style={[styles.itemRow, { flex: 1, backgroundColor: colors.backgroundElevated }]}>
       <TouchableOpacity onPress={onToggle} activeOpacity={1} style={[styles.itemCheck, { top: 12 + (firstLineHeight - 44) / 2 }]}
         accessibilityRole="checkbox" accessibilityState={{ checked: item.checked }} accessibilityLabel={spokenQuantity(itemLabel)}>
-        <Ionicons name={item.checked ? 'checkmark-circle' : 'ellipse-outline'} size={24} color={item.checked ? colors.actionText : colors.textSecondary} />
+        <Ionicons name={item.checked ? 'checkmark-circle' : 'ellipse-outline'} size={tickSize} color={item.checked ? colors.actionText : colors.textSecondary} />
       </TouchableOpacity>
       <TouchableOpacity onPress={onEdit} onLongPress={openMenu} style={styles.itemBody}
         accessibilityRole="button" accessibilityLabel={`Edit ${item.name}`}
@@ -193,7 +194,7 @@ function GroceryItemRow({
           {details ? <Text style={detailStyle}>{details}</Text> : null}
         </RNView>
         {/* A quiet hint that the name opens the editor; centred on the first line. */}
-        {!swiped && <Ionicons name="pencil" size={15} color={colors.textSecondary} style={[styles.editHint, { marginTop: (firstLineHeight - 15) / 2 }]} />}
+        {!swiped && <Ionicons name="pencil" size={pencilSize} color={colors.textSecondary} style={[styles.editHint, { width: pencilSize, marginTop: (firstLineHeight - pencilSize) / 2 }]} />}
       </TouchableOpacity>
     </RNView>
     {swiped && <TouchableOpacity onPress={onDelete} accessibilityRole="button" accessibilityLabel={`Delete ${item.name}`} style={[styles.swipeDelete, { backgroundColor: colors.destructive }]}>
@@ -216,8 +217,9 @@ function GroceryScreenContent() {
   // At large text, or a little over normal on the narrowest phone, the view switch, Share and Pantry get their own rows
   // so none squeezes another.
   const textScale = fontScale * useContext(TextScaleContext), stackToolbar = textScale >= 1.35 || width < 170 + 140 * textScale;
+  const toolbarIcon = stackToolbar ? iconSize(17, textScale) : 17;
   const shareWord = stackToolbar || width >= 178 + 191 * textScale;
-  const colors = useColors(), scheme = useColorScheme();
+  const colors = useColors();
   const insets = useSafeAreaInsets();
   const endPadding = useTabScrollEndPadding(spacing.xl);
   const listRef = useRef<SectionList<GroceryItem, any>>(null);
@@ -860,24 +862,17 @@ function GroceryScreenContent() {
   // The summary stays while there are rows, also when every one of them is ticked.
   const rowsShown = steady.sections.length > 0;
 
-  const syncStatus = addPendingSync || hasQueuedChanges ? 'Saved on this device · waiting to sync'
-    : hasQueuedChanges === undefined || freshness === 'checking' ? 'Checking sync status…'
-      : freshness === 'offline' ? 'Offline · showing this device’s list'
-        : freshness === 'stale' || isRefetchError ? 'Couldn’t refresh · showing this device’s list' : '';
+  // In full where it has a line to itself and for VoiceOver, and in a word or two after the count.
+  const [syncStatus, syncWord] = addPendingSync || hasQueuedChanges ? ['Saved on this device · waiting to sync', 'waiting to sync']
+    : hasQueuedChanges === undefined || freshness === 'checking' ? ['Checking sync status…', 'checking…']
+      : freshness === 'offline' ? ['Offline · showing this device’s list', 'offline']
+        : freshness === 'stale' || isRefetchError ? ['Couldn’t refresh · showing this device’s list', 'couldn’t refresh'] : ['', ''];
 
-  // Build subtitle text
-  const getSubtitleText = () => {
-    const itemCount = counts.unchecked;
-    const itemText = itemCount === 1 ? '1 item left' : `${itemCount} items left`;
-    
-    if (listInfo?.is_shared) {
-      return `Shared · ${itemText}`;
-    }
-    return itemText;
-  };
+  const countText = isSearching ? `${rowCount} match${rowCount === 1 ? '' : 'es'}` : counts.unchecked === 1 ? '1 item left' : `${counts.unchecked} items left`;
+  const summaryText = !isSearching && listInfo?.is_shared ? `Shared · ${countText}` : countText;
 
-  // iOS lays its own cool gray over the field's color, so in the dark it starts from the page's darker one to end up warm.
-  const searchBarColors = { barTintColor: scheme === 'dark' ? colors.background : colors.surface2, textColor: colors.text, hintTextColor: colors.textSecondary, headerIconColor: colors.textSecondary, tintColor: colors.actionText };
+  // iOS lays its own cool gray over the field's color, so in the dark it starts from one that ends up as the filter buttons' brown.
+  const searchBarColors = { barTintColor: Platform.OS === 'ios' ? colors.searchFieldUnderGray : colors.surface2, textColor: colors.text, hintTextColor: colors.textSecondary, headerIconColor: colors.textSecondary, tintColor: colors.actionText };
 
   return (
     <>
@@ -899,7 +894,7 @@ function GroceryScreenContent() {
         {isAuthenticated && (
           <>
         <RNView style={[styles.addItemRow, { backgroundColor: colors.backgroundElevated, borderColor: colors.border }]}>
-          <Ionicons name="add-circle-outline" size={24} color={colors.actionText} />
+          <Ionicons name="add-circle-outline" size={iconSize(24, textScale)} color={colors.actionText} />
           <TextInput ref={addItemInputRef} style={[styles.addItemInput, { color: colors.text }]}
             placeholder="Add an item" maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} placeholderTextColor={colors.textSecondary} value={newItemName} onChangeText={setNewItemName}
             onSubmitEditing={() => newItemName.trim() ? handleAddItem() : addItemInputRef.current?.blur()} returnKeyType="done" submitBehavior="submit" maxLength={255} accessibilityLabel="Add an item" />
@@ -917,38 +912,42 @@ function GroceryScreenContent() {
           {/* Household sharing, here with an empty list too: it often comes before the first item. Only the icon where its word would squeeze the view switch. */}
           <TouchableOpacity onPress={() => setShowSettings(true)} accessibilityRole="button" accessibilityLabel={listInfo?.is_shared ? 'Household sharing' : 'Share with household'} style={[styles.toolbarTarget, stackToolbar && styles.toolbarTargetStacked]}>
             <RNView style={[styles.toolbarButton, stackToolbar && styles.toolbarButtonStacked, { backgroundColor: colors.surface2 }]}>
-              <Ionicons name="people-outline" size={17} color={colors.textSecondary} />
+              <Ionicons name="people-outline" size={toolbarIcon} color={colors.textSecondary} />
               {shareWord && <Text numberOfLines={1} maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.toolbarLabel, { color: colors.text }]}>{listInfo?.is_shared ? 'Shared' : 'Share'}</Text>}
             </RNView>
           </TouchableOpacity>
           {/* Same height, fill and corners as the view switch beside it. */}
           <TouchableOpacity onPress={() => router.push(appRoutes.pantry)} accessibilityRole="button" accessibilityLabel="Open my pantry" style={[styles.toolbarTarget, stackToolbar && styles.toolbarTargetStacked]}>
             <RNView style={[styles.toolbarButton, stackToolbar && styles.toolbarButtonStacked, { backgroundColor: colors.surface2 }]}>
-              <Ionicons name="basket-outline" size={17} color={colors.textSecondary} />
+              <Ionicons name="basket-outline" size={toolbarIcon} color={colors.textSecondary} />
               <Text numberOfLines={1} maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.toolbarLabel, { color: colors.text }]}>Pantry</Text>
             </RNView>
           </TouchableOpacity>
         </RNView>
 
         {rowsShown && <RNView style={styles.summaryRow}>
-          <Text maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.summaryText, { color: colors.textSecondary }]}>{isSearching ? `${rowCount} match${rowCount === 1 ? '' : 'es'}` : getSubtitleText()}</Text>
+          {/* The sync state goes after the count, over the plain summary. That one stays underneath, unseen, so the row keeps
+              its shape and a check-off that queues offline doesn't push the list down (UI-07). */}
+          <RNView style={styles.summaryWords}>
+            <Text accessibilityElementsHidden={Boolean(syncStatus)} importantForAccessibility={syncStatus ? 'no-hide-descendants' : 'auto'}
+              maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.summaryText, { color: colors.textSecondary }, Boolean(syncStatus) && styles.held]}>{summaryText}</Text>
+            <Text testID="grocery-sync-status" accessibilityLiveRegion="polite" accessibilityLabel={syncStatus ? `${countText}. ${syncStatus}` : undefined}
+              accessibilityElementsHidden={!syncStatus} importantForAccessibility={syncStatus ? 'auto' : 'no-hide-descendants'}
+              numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE}
+              style={[styles.summaryText, styles.summaryOver, { color: colors.textSecondary }]}>{syncStatus ? `${countText} · ${syncWord}` : ''}</Text>
+          </RNView>
           {canCollapse && foldableShown.length > 1 && <TouchableOpacity onPress={() => setAllSectionsCollapsed(anyExpanded)} accessibilityRole="button"
             accessibilityLabel={anyExpanded ? 'Collapse all recipes' : 'Expand all recipes'} style={styles.summaryAction}>
             <Text maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.summaryActionText, { color: colors.actionText }]}>{anyExpanded ? 'Collapse all' : 'Expand all'}</Text>
           </TouchableOpacity>}
         </RNView>}
 
-        {/* The sync line sits under the list summary, not between the add field and the toolbar, so the
-            controls keep one even gap (UI-08). It keeps one line when empty and never wraps, so a check-off
-            that queues offline doesn't push the list down (UI-07). A blank line when there's nothing to say, so
-            the slot scales with text size like the real one. */}
-        {/* It sits below the summary row, never over it: an overlapping line would take Collapse all's
-            lower touches on Android, where Text ignores pointerEvents, and cover the summary at large text. */}
-        <Text testID="grocery-sync-status" accessibilityLiveRegion="polite" accessibilityElementsHidden={!syncStatus} importantForAccessibility={syncStatus ? 'auto' : 'no-hide-descendants'}
+        {/* Without a summary to follow it has this line to itself, blank when there's nothing to say so the words below don't move. */}
+        {!rowsShown && <Text testID="grocery-sync-status" accessibilityLiveRegion="polite" accessibilityElementsHidden={!syncStatus} importantForAccessibility={syncStatus ? 'auto' : 'no-hide-descendants'}
           numberOfLines={1} adjustsFontSizeToFit minimumFontScale={1 / PINNED_TEXT_SCALE} maxFontSizeMultiplier={PINNED_TEXT_SCALE}
-          style={[styles.syncText, { color: colors.textSecondary, marginTop: rowsShown ? 0 : spacing.md }]}>
+          style={[styles.syncText, { color: colors.textSecondary }]}>
           {syncStatus || '\u00a0'}
-        </Text>
+        </Text>}
           </>
         )}
       </RNView>}
@@ -1053,8 +1052,9 @@ const styles = StyleSheet.create({
     paddingTop: layout.underHeader,
     paddingBottom: spacing.xxl,
   },
+  // With the summary's own tap padding, the list starts one spacing.md below its words.
   header: {
-    paddingBottom: spacing.sm,
+    paddingBottom: spacing.md - SUMMARY_TAP_PADDING,
     paddingHorizontal: 0,
   },
   viewRow: {
@@ -1071,14 +1071,16 @@ const styles = StyleSheet.create({
   viewRowStacked: { flexDirection: 'column', alignItems: 'stretch', gap: 12 },
   toolbarButtonStacked: { justifyContent: 'center', paddingVertical: 6 },
   toolbarLabel: { flexShrink: 1, fontSize: 15, lineHeight: 20, fontWeight: '600' },
-  // Add field, toolbar and summary sit one spacing.md apart; the list starts a spacing.sm below the sync line.
+  // Add field, toolbar, summary and list sit one spacing.md apart.
   // Collapse all's whole 44pt target sits inside its row, so every point of it takes touches. The text and the
   // action carry the same fixed tap padding and sit at the row's top, so at any text size or wrap the summary
   // text stays spacing.md under the toolbar and lines up with the action's label. At the largest text on a
   // narrow phone the action wraps under the summary rather than squeezing it into a sliver.
   summaryRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', columnGap: 12, minHeight: MIN_TOUCH, marginTop: spacing.md - SUMMARY_TAP_PADDING, paddingLeft: 4 },
-  summaryText: { flexShrink: 1, paddingVertical: SUMMARY_TAP_PADDING, fontSize: 15, lineHeight: 20, fontWeight: '500' },
-  syncText: { fontSize: 13, lineHeight: 18, paddingLeft: 4 },
+  summaryWords: { flexGrow: 1, flexShrink: 1 },
+  summaryOver: { position: 'absolute', top: 0, left: 0, right: 0 },
+  summaryText: { paddingVertical: SUMMARY_TAP_PADDING, fontSize: 15, lineHeight: 20, fontWeight: '500' },
+  syncText: { fontSize: 13, lineHeight: 18, paddingLeft: 4, marginTop: spacing.md },
   // flexShrink lets the label wrap inside the row when even its own line is narrower than it (largest text, 320pt).
   summaryAction: { flexShrink: 1, minHeight: MIN_TOUCH, paddingVertical: SUMMARY_TAP_PADDING, paddingHorizontal: 4 },
   summaryActionText: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
@@ -1184,7 +1186,7 @@ const styles = StyleSheet.create({
   // Item styles
   itemBody: { flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
   itemText: { flex: 1 },
-  editHint: { width: 15, opacity: 0.6 },
+  editHint: { opacity: 0.6 },
   // Unseen, but still taking its room.
   held: { opacity: 0 },
   removedNote: { position: 'absolute', left: 0, right: 0, marginTop: 0 },

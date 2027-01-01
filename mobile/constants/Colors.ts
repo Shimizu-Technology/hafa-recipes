@@ -37,6 +37,8 @@ const Colors = {
     chromeSegment: '#FFFFFF', onChromeSegment: '#281D18', chromeSegmentBorder: '#DFCFC2',
     /** 1pt rules between rows and around sheets. */
     hairline: '#ECE0D6',
+    /** What iOS's search field is given: iOS lays 24% of a cool gray over it in the dark, 12% in the light. */
+    searchFieldUnderGray: '#E9DDD2',
     /** A filled active object (selected chip, user chat bubble) and the text on it. */
     ink: '#5B3827', onInk: '#FFFBF7',
     /** Solid circle behind header buttons over a photo. */
@@ -63,6 +65,8 @@ const Colors = {
     chromeBar: '#1B1613', chromeHairline: '#302621', chromeIndicator: 'rgba(237,163,118,0.10)', 
     chromeSegment: '#CA855C', onChromeSegment: '#1D110B', chromeSegmentBorder: '#CA855C',
     hairline: '#302621',
+    // Under that gray this shows as surface2.
+    searchFieldUnderGray: '#190D03',
     ink: '#CA855C', onInk: '#1D110B',
     photoButton: 'rgba(34,27,23,0.92)',
     placeholder: '#2B221D', placeholderInk: '#B8A59B',
