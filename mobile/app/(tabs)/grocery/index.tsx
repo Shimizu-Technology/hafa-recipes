@@ -38,7 +38,7 @@ import { usePantrySnapshot, useTransferGroceriesToPantry } from '@/hooks/usePant
 import { useGroceryCollapse } from '@/hooks/useGroceryCollapse';
 import { useReduceMotion } from '@/hooks/useReduceMotion';
 
-import { View, Text, Button, LIST_HEADER_TEXT_SCALE, useColors } from '@/components/Themed';
+import { View, Text, Button, LIST_HEADER_TEXT_SCALE, PINNED_TEXT_SCALE, useColors } from '@/components/Themed';
 import { SignInBanner } from '@/components/SignInBanner';
 import EditGroceryItemModal from '@/components/EditGroceryItemModal';
 import GroceryListSettingsModal from '@/components/GroceryListSettingsModal';
@@ -64,10 +64,11 @@ import { GroceryItem } from '@/types/recipe';
 import { layout, spacing, fontSize, fontFamily, fontWeight, radius } from '@/constants/Colors';
 import { useTabScrollEndPadding } from '@/lib/bottomOverlay';
 import { useTabScrollToTop } from '@/lib/tabScrollToTop';
-import { HeaderIconButton, headerRightOptions } from '@/components/chrome/HeaderButton';
+import { HeaderAskButton, HeaderIconButton, headerRightOptions } from '@/components/chrome/HeaderButton';
 import { SegmentedControl } from '@/components/chrome/SegmentedControl';
 import { MIN_TOUCH, touchInset } from '@/components/chrome/touch';
 import { AccountHeaderButton } from '@/components/TabChrome';
+import { openAskHafa } from '@/lib/askPill';
 import { haptics } from '@/utils/haptics';
 import { showToast } from '@/lib/toast';
 import { ScalePressable } from '@/components/Animated';
@@ -825,7 +826,7 @@ function GroceryScreenContent() {
 
   return (
     <>
-      <Stack.Screen options={{ title: 'Grocery', headerLargeTitleStyle: { fontFamily: fontFamily.display, fontSize: 34, color: colors.text }, headerTitleStyle: { fontFamily: fontFamily.semibold, color: colors.text }, headerSearchBarOptions: { placement: 'stacked', placeholder: 'Search grocery list', onChangeText: event => setSearchQuery(event.nativeEvent.text), onCancelButtonPress: () => setSearchQuery('') }, ...headerRightOptions(() => <>{isAuthenticated && <HeaderIconButton icon="ellipsis-horizontal" accessibilityLabel="More grocery list actions" onPress={handleShowOverflowMenu} />}<AccountHeaderButton /></>) }} />
+      <Stack.Screen options={{ title: 'Grocery', headerLargeTitleStyle: { fontFamily: fontFamily.display, fontSize: 34, color: colors.text }, headerTitleStyle: { fontFamily: fontFamily.semibold, color: colors.text }, headerSearchBarOptions: { placement: 'stacked', placeholder: 'Search grocery list', onChangeText: event => setSearchQuery(event.nativeEvent.text), onCancelButtonPress: () => setSearchQuery('') }, ...headerRightOptions(() => <>{isAuthenticated && <HeaderAskButton onPress={openAskHafa} />}{isAuthenticated && <HeaderIconButton icon="ellipsis-horizontal" accessibilityLabel="More grocery list actions" onPress={handleShowOverflowMenu} />}<AccountHeaderButton /></>) }} />
       <SectionList
         ref={listRef}
         {...tabScroll}
@@ -888,7 +889,7 @@ function GroceryScreenContent() {
         {/* It sits below the summary row, never over it: an overlapping line would take Collapse all's
             lower touches on Android, where Text ignores pointerEvents, and cover the summary at large text. */}
         <Text testID="grocery-sync-status" accessibilityLiveRegion="polite" accessibilityElementsHidden={!syncStatus} importantForAccessibility={syncStatus ? 'auto' : 'no-hide-descendants'}
-          numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}
+          numberOfLines={1} adjustsFontSizeToFit minimumFontScale={1 / PINNED_TEXT_SCALE} maxFontSizeMultiplier={PINNED_TEXT_SCALE}
           style={[styles.syncText, { color: colors.textSecondary, marginTop: (groceryItems?.length ?? 0) > 0 ? 0 : spacing.md }]}>
           {syncStatus || '\u00a0'}
         </Text>
@@ -1010,7 +1011,7 @@ const styles = StyleSheet.create({
   toolbarButton: { minHeight: 36, borderRadius: 10, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6 },
   viewRowStacked: { flexDirection: 'column', alignItems: 'stretch', gap: 12 },
   toolbarButtonStacked: { justifyContent: 'center', paddingVertical: 6 },
-  toolbarLabel: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
+  toolbarLabel: { flexShrink: 1, fontSize: 15, lineHeight: 20, fontWeight: '600' },
   // Add field, toolbar and summary sit one spacing.md apart; the list starts a spacing.sm below the sync line.
   // Collapse all's whole 44pt target sits inside its row, so every point of it takes touches. The text and the
   // action carry the same fixed tap padding and sit at the row's top, so at any text size or wrap the summary
