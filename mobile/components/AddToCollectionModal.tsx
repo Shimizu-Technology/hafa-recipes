@@ -15,6 +15,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Keyboard,
+  useWindowDimensions,
 } from 'react-native';
 import Ionicons from '@/components/Icon';
 
@@ -47,6 +48,8 @@ export default function AddToCollectionModal({
   recipeTitle,
 }: AddToCollectionModalProps) {
   const colors = useColors();
+  // What the margins, folder and tick leave for a name, so its longest word never splits.
+  const nameWidth = useWindowDimensions().width - 152;
 
   // Selected collections (local state for optimistic UI)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -307,7 +310,7 @@ export default function AddToCollectionModal({
                                 <Ionicons name="folder-open-outline" size={20} color={colors.actionText} />
                               </RNView>
                               <RNView style={styles.collectionText}>
-                                <Text fitWidth style={[styles.collectionName, { color: colors.text }]}>
+                                <Text fitWidth={nameWidth} style={[styles.collectionName, { color: colors.text }]}>
                                   {collection.name}
                                 </Text>
                                 <Text style={[styles.collectionCount, { color: colors.textMuted }]}>
