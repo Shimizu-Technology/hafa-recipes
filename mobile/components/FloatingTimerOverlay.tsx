@@ -84,7 +84,9 @@ export function FloatingTimerOverlay() {
   }
   const { primaryTimer, isDone, otherTimersCount, otherDoneCount, title, press } = summary;
 
-  const foreground = isUrgent ? colors.onError : colors.onTint;
+  // Lighter than the button under it on a recipe, so "Start cooking" stays the main one.
+  const foreground = isUrgent ? colors.onError : colors.text;
+  const clock = isUrgent ? colors.onError : colors.actionText;
 
   const strip = cookTimerStrip({ inTabs, tabInset, windowInset: insets.bottom, dock });
 
@@ -97,7 +99,7 @@ export function FloatingTimerOverlay() {
         style={[
           styles.banner,
           {
-            backgroundColor: isUrgent ? colors.error : colors.tint,
+            backgroundColor: isUrgent ? colors.error : colors.accentSoft,
           },
         ]}
         onPress={press}
@@ -110,11 +112,11 @@ export function FloatingTimerOverlay() {
           <Ionicons
             name={isDone ? 'checkmark-circle' : primaryTimer.isPaused ? 'pause-circle' : 'timer-outline'}
             size={18}
-            color={foreground}
+            color={clock}
           />
         </Animated.View>
 
-        <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.timerText, { color: foreground }]}>
+        <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.timerText, { color: clock }]}>
           {isDone ? 'Done' : formatTime(primaryTimer.remaining)}
         </Text>
 
