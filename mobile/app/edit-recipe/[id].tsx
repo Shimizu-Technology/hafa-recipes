@@ -1,5 +1,7 @@
 import { PublishingConfirmationProvider } from '@/contexts/PublishingConfirmation';
-import { TextInput } from '@/components/Themed';
+import { TextInput, TextScaleContext } from '@/components/Themed';
+import { useScaledServings } from '@/hooks/useScaledServings';
+import { servingsLabel } from '@/lib/servingsNote';
 import { useRecipeQueryClient as useQueryClient } from '@/hooks/useRecipeQuery';
 import { useRecipeQuery as useQuery, useRecipeMutation as useMutation } from '@/hooks/useRecipeQuery';
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
@@ -26,7 +28,7 @@ import type { NutritionEstimateValues } from '@/lib/api';
  */
 
 import type { QuantityEstimate, Recipe, SiteSuggestion } from '@/types/recipe';
-import { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { useContext, useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useAuth } from '@clerk/expo';
 import {
   StyleSheet,
@@ -39,6 +41,7 @@ import {
   Platform,
   View as RNView,
   ActivityIndicator,
+  useWindowDimensions,
 } from 'react-native';
 import { useRouter, Stack, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -130,6 +133,8 @@ function EditRecipeScreenContent() {
 export function EditRecipeForm({ owner, capture }: { owner: string | null | undefined; capture?: { id: string; ownerId: string; recipe: Recipe; originalPages?: import('@/lib/api').RecipeImageUpload[]; resume?: boolean; guard: () => void } }) {
   const router = useRouter();
   const { id, focus } = useLocalSearchParams<{ id: string; focus?: string }>();
+  // Two boxes side by side, or a button beside its heading, don't fit once the words are this large.
+  const stack = useWindowDimensions().fontScale * useContext(TextScaleContext) >= 1.6;
   const scrollRef = useRef<ScrollView>(null), goToEquipment = useRef(focus === 'equipment');
   const colors = useColors();
   const insets = useSafeAreaInsets();
@@ -198,6 +203,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
   });
   const [draftRecipe, setDraftRecipe] = useState<Recipe | null>(null);
   const recipe = capture?.recipe ?? draftRecipe ?? loadedRecipe;
+  const scaled = useScaledServings(id, recipe?.extracted.servings || 1);
   useEffect(() => { if (!draftRecipe && loadedRecipe) setDraftRecipe(loadedRecipe); }, [draftRecipe, loadedRecipe]);
   const newerRecipeAvailable = !!draftRecipe && !!loadedRecipe
     && (draftRecipe.content_revision ?? 1) !== (loadedRecipe.content_revision ?? 1);
@@ -944,7 +950,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
               {editMutation.isPending || isCheckingDisclosure ? (
                 <ActivityIndicator size="small" color={colors.actionText} />
               ) : (
-                <Text style={[styles.saveButtonText, { color: colors.actionText }]}>
+                <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[styles.saveButtonText, { color: colors.actionText }]}>
                   Save
                 </Text>
               )}
@@ -1023,11 +1029,11 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
             </RNView>
 
             {/* Meta Info Row */}
-            <RNView style={styles.metaRow}>
-              <RNView style={styles.metaItem}>
+            <RNView style={[styles.metaRow, stack && styles.stacked]}>
+              <RNView style={[styles.metaItem, stack && styles.stackedItem]}>
                 <Text style={[styles.label, { color: colors.text }]}>Servings</Text>
                 <TextInput
-                  style={[styles.input, styles.smallInput, { backgroundColor: colors.backgroundSecondary, color: colors.text, borderColor: colors.border }]}
+                  style={[styles.input, !stack && styles.smallInput, { backgroundColor: colors.backgroundSecondary, color: colors.text, borderColor: colors.border }]}
                   value={servings}
                   onChangeText={(value) => {
                     updateReviewedScalar('servings', setServings, value);
@@ -1040,10 +1046,10 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
                   accessibilityLabel="Recipe servings"
                 />
               </RNView>
-              <RNView style={styles.metaItem}>
+              <RNView style={[styles.metaItem, stack && styles.stackedItem]}>
                 <Text style={[styles.label, { color: colors.text }]}>Total Time</Text>
                 <TextInput
-                  style={[styles.input, styles.smallInput, { backgroundColor: colors.backgroundSecondary, color: colors.text, borderColor: colors.border }]}
+                  style={[styles.input, !stack && styles.smallInput, { backgroundColor: colors.backgroundSecondary, color: colors.text, borderColor: colors.border }]}
                   value={totalTime}
                   onChangeText={value => updateReviewedScalar('times.total', setTotalTime, value)}
                   placeholder="30 min"
@@ -1054,11 +1060,11 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
             </RNView>
 
             {/* Prep/Cook Time Row */}
-            <RNView style={styles.metaRow}>
-              <RNView style={styles.metaItem}>
+            <RNView style={[styles.metaRow, stack && styles.stacked]}>
+              <RNView style={[styles.metaItem, stack && styles.stackedItem]}>
                 <Text style={[styles.label, { color: colors.text }]}>Prep Time</Text>
                 <TextInput
-                  style={[styles.input, styles.smallInput, { backgroundColor: colors.backgroundSecondary, color: colors.text, borderColor: colors.border }]}
+                  style={[styles.input, !stack && styles.smallInput, { backgroundColor: colors.backgroundSecondary, color: colors.text, borderColor: colors.border }]}
                   value={prepTime}
                   onChangeText={value => updateReviewedScalar('times.prep', setPrepTime, value)}
                   placeholder="15 min"
@@ -1066,10 +1072,10 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
                   accessibilityLabel="Prep time"
                 />
               </RNView>
-              <RNView style={styles.metaItem}>
+              <RNView style={[styles.metaItem, stack && styles.stackedItem]}>
                 <Text style={[styles.label, { color: colors.text }]}>Cook Time</Text>
                 <TextInput
-                  style={[styles.input, styles.smallInput, { backgroundColor: colors.backgroundSecondary, color: colors.text, borderColor: colors.border }]}
+                  style={[styles.input, !stack && styles.smallInput, { backgroundColor: colors.backgroundSecondary, color: colors.text, borderColor: colors.border }]}
                   value={cookTime}
                   onChangeText={value => updateReviewedScalar('times.cook', setCookTime, value)}
                   placeholder="20 min"
@@ -1081,8 +1087,8 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
 
             {/* Canonical recipe components */}
             <RNView style={styles.section}>
-              <RNView style={styles.sectionHeader}>
-                <RNView style={styles.sectionHeadingCopy}>
+              <RNView style={[styles.sectionHeader, stack && styles.stacked]}>
+                <RNView style={[styles.sectionHeadingCopy, stack && styles.stackedItem]}>
                   <Text style={[styles.sectionTitle, { color: colors.text }]}>Recipe Parts</Text>
                   <Text style={[styles.sectionHint, { color: colors.textMuted }]}>Keep sauces, fillings, and sides organized.</Text>
                 </RNView>
@@ -1130,9 +1136,12 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
 
             {/* Ingredients Section */}
             <RNView style={styles.section}>
-              <RNView style={styles.sectionHeader}>
+              <RNView style={[styles.sectionHeader, stack && styles.stacked]}>
                 <Text style={[styles.sectionTitle, { color: colors.text }]}>Ingredients *</Text>
               </RNView>
+              {scaled.isScaled && recipe?.extracted.servings ? <Text style={[styles.originalAmounts, { color: colors.textSecondary }]}>
+                {`These are the original amounts, for ${servingsLabel(recipe.extracted.servings)}. The recipe page shows them for ${scaled.currentServings}.`}
+              </Text> : null}
               
               {ingredients.map((ingredient, index) => (
                 <Card key={ingredient.id} style={styles.ingredientCard}>
@@ -1184,16 +1193,16 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
                   />
                   
                   {/* Qty + Unit row */}
-                  <RNView style={styles.qtyUnitRow}>
+                  <RNView style={[styles.qtyUnitRow, stack && styles.stacked]}>
                     <TextInput
-                      style={[styles.input, styles.ingredientQty, { backgroundColor: colors.background, color: colors.text, borderColor: colors.border }]}
+                      style={[styles.input, stack ? styles.stackedItem : styles.ingredientQty, { backgroundColor: colors.background, color: colors.text, borderColor: colors.border }]}
                       value={ingredient.quantity}
                       onChangeText={(v) => updateIngredient(ingredient.id, 'quantity', v)}
                       placeholder="½"
                       placeholderTextColor={colors.textMuted}
                       accessibilityLabel={`Ingredient ${index + 1} amount`}
                     />
-                    <RNView style={[styles.unitPickerContainer, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                    <RNView style={[styles.unitPickerContainer, stack && styles.stackedItem, { backgroundColor: colors.background, borderColor: colors.border }]}>
                       <TextInput
                         style={[styles.unitInput, { color: colors.text }]}
                         value={ingredient.unit}
@@ -1292,7 +1301,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
 
             {/* Steps Section */}
             <RNView style={styles.section}>
-              <RNView style={styles.sectionHeader}>
+              <RNView style={[styles.sectionHeader, stack && styles.stacked]}>
                 <Text style={[styles.sectionTitle, { color: colors.text }]}>Instructions *</Text>
               </RNView>
               
@@ -1316,7 +1325,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
                     {steps.length > 1 && (
                       <TouchableOpacity onPress={() => removeStep(step.id)} style={styles.removeButton}
                         accessibilityRole="button" accessibilityLabel={`Remove instruction ${index + 1}`}>
-                        <Ionicons name="close-circle" size={24} color={colors.error} />
+                        <Ionicons name="trash-outline" size={18} color={colors.error} />
                       </TouchableOpacity>
                     )}
                   </RNView>
@@ -1324,7 +1333,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
                     style={[styles.input, { backgroundColor: colors.background, color: colors.text, borderColor: colors.border }]}
                     value={step.text} onChangeText={(v) => updateStep(step.id, v)}
                     placeholder="Describe this step..." placeholderTextColor={colors.textMuted}
-                    multiline accessibilityLabel={`Instruction ${index + 1}`} />
+                    multiline accessibilityLabel={`Instruction ${index + 1}`} autoFocus={step.id === justAdded} />
                 </Card>
               ))}
               
@@ -1340,7 +1349,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
 
             {/* Tags Section */}
             <RNView style={styles.section}>
-              <RNView style={styles.sectionHeader}>
+              <RNView style={[styles.sectionHeader, stack && styles.stacked]}>
                 <Text style={[styles.sectionTitle, { color: colors.text }]}>Tags</Text>
                 <TouchableOpacity
                   accessibilityRole="button"
@@ -1371,7 +1380,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
 
             {/* Nutrition Section */}
             <RNView style={styles.section}>
-              <RNView style={styles.sectionHeader}>
+              <RNView style={[styles.sectionHeader, stack && styles.stacked]}>
                 <Text style={[styles.sectionTitle, { color: colors.text }]}>Nutrition</Text>
                 <TouchableOpacity
                   accessibilityRole="button"
@@ -1495,72 +1504,6 @@ const styles = StyleSheet.create({
   scrollContent: {
     padding: spacing.md,
   },
-  reviewCard: {
-    borderWidth: 1,
-    borderRadius: radius.lg,
-    padding: spacing.md,
-    marginBottom: spacing.lg,
-    gap: spacing.sm,
-  },
-  reviewCardHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  reviewCardCopy: {
-    flex: 1,
-  },
-  reviewCardTitle: {
-    fontSize: fontSize.lg,
-    fontWeight: fontWeight.semibold,
-  },
-  reviewCardCount: {
-    fontSize: fontSize.sm,
-    fontWeight: fontWeight.semibold,
-    marginTop: 2,
-  },
-  reviewCardBody: {
-    fontSize: fontSize.sm,
-    lineHeight: 19,
-  },
-  reviewProgressTrack: {
-    height: 6,
-    borderRadius: radius.full,
-    overflow: 'hidden',
-    flexDirection: 'row',
-  },
-  reviewProgressFill: {
-    borderRadius: radius.full,
-  },
-  originalButton: {
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    borderWidth: 1,
-    borderRadius: radius.full,
-    paddingHorizontal: spacing.sm,
-  },
-  originalButtonText: {
-    fontSize: fontSize.sm,
-    fontWeight: fontWeight.semibold,
-  },
-  reviewAction: {
-    alignSelf: 'flex-start',
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: radius.full,
-    paddingHorizontal: spacing.sm,
-    marginTop: spacing.xs,
-  },
-  reviewActionText: {
-    flexShrink: 1,
-    fontSize: fontSize.sm,
-    fontWeight: fontWeight.semibold,
-  },
   saveButton: {
     paddingHorizontal: spacing.md,
   },
@@ -1629,6 +1572,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   compactAddButton: {
+    alignSelf: 'flex-start',
     minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
@@ -1648,7 +1592,7 @@ const styles = StyleSheet.create({
   componentTitleRow: {
     minHeight: 44,
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     justifyContent: 'space-between',
   },
   componentNumber: {
@@ -1680,6 +1624,9 @@ const styles = StyleSheet.create({
   metaItem: {
     flex: 1,
   },
+  stacked: { flexDirection: 'column', alignItems: 'stretch' },
+  stackedItem: { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', paddingRight: 0 },
+  originalAmounts: { fontSize: fontSize.sm, lineHeight: 20, marginBottom: spacing.md },
   ingredientCard: {
     paddingHorizontal: 16,
     paddingVertical: 12,
@@ -1715,9 +1662,10 @@ const styles = StyleSheet.create({
     fontWeight: fontWeight.medium,
   },
   ingredientBadge: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    minWidth: 28,
+    minHeight: 28,
+    paddingHorizontal: 6,
+    borderRadius: radius.full,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -1725,39 +1673,12 @@ const styles = StyleSheet.create({
     fontSize: fontSize.sm,
     fontWeight: fontWeight.bold,
   },
-  ingredientRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    marginBottom: spacing.sm,
-    gap: spacing.xs,
-  },
-  ingredientInputs: {
-    flex: 1,
-    gap: spacing.xs,
-  },
-  ingredientName: {
-    flex: 1,
-  },
   qtyUnitRow: {
     flexDirection: 'row',
     gap: spacing.sm,
   },
   ingredientQty: {
     width: 80,
-  },
-  ingredientNotes: {
-    flex: 1,
-  },
-  ingredientReviewRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-  },
-  missingAmountText: {
-    fontSize: fontSize.sm,
-    fontWeight: fontWeight.medium,
   },
   unitPickerContainer: {
     flex: 1,
@@ -1796,45 +1717,17 @@ const styles = StyleSheet.create({
     fontSize: fontSize.sm,
     fontWeight: fontWeight.medium,
   },
-  stepRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: spacing.sm,
-  },
   stepCard: {
     paddingHorizontal: 16,
     paddingVertical: 12,
     marginBottom: 16,
     gap: 8,
   },
-  stepReviewRow: {
-    paddingLeft: 76 + spacing.sm,
-  },
-  stepIdentity: {
-    width: 76,
-    alignItems: 'flex-start',
-  },
-  stepComponentButton: {
-    maxWidth: 76,
-    minHeight: 32,
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderRadius: radius.sm,
-    paddingHorizontal: spacing.xs,
-  },
-  stepComponentText: {
-    fontSize: 11,
-  },
   stepNumber: {
     fontSize: fontSize.lg,
     fontWeight: fontWeight.bold,
     minWidth: 24,
     paddingTop: 8,
-  },
-  stepInput: {
-    flex: 1,
-    minHeight: 80,
-    textAlignVertical: 'top',
   },
   notesInput: {
     minHeight: 100,
@@ -1867,6 +1760,8 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   aiButton: {
+    minHeight: 44,
+    justifyContent: 'center',
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
@@ -1877,11 +1772,6 @@ const styles = StyleSheet.create({
   aiButtonText: {
     fontSize: fontSize.sm,
     fontWeight: fontWeight.medium,
-  },
-  nutritionCard: {
-    padding: spacing.md,
-    borderRadius: radius.md,
-    borderWidth: 1,
   },
   freshnessWarning: {
     flexDirection: 'row',
@@ -1896,35 +1786,6 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: fontSize.sm,
     lineHeight: 20,
-  },
-  nutritionRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-  },
-  nutritionItem: {
-    alignItems: 'center',
-  },
-  nutritionValue: {
-    fontSize: fontSize.lg,
-    fontWeight: fontWeight.bold,
-  },
-  nutritionLabel: {
-    fontSize: fontSize.xs,
-    marginTop: 2,
-  },
-  nutritionDisclaimer: {
-    fontSize: fontSize.xs,
-    textAlign: 'center',
-    marginTop: spacing.sm,
-  },
-  nutritionPlaceholder: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    padding: spacing.md,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderStyle: 'dashed',
   },
   nutritionPlaceholderText: {
     flex: 1,
