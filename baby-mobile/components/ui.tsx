@@ -697,6 +697,10 @@ export function Button({
 }) {
   const c = useColors(), { fontScale, width } = useWindowDimensions(),
     off = disabled || busy,
+    limit = maxFontSizeMultiplier ?? wordsLimit(17, width, icon ? 66 : 40),
+    grown = fontScale <= 1.5 ? limit : wordLimit(title, { size: 17, width, limit, face: "semibold", inside: icon ? 72 : 44 }),
+    // One line stays as tall as any label would make it, so "Resume" turning into a longer "Resuming…" doesn't change the button's height (UI-07).
+    lineHeight = lines === 1 ? 22 * Math.min(fontScale, limit) / Math.min(fontScale, grown) : 22,
     plain = variant === "ghost" || variant === "destructive",
     outlined = variant === "discard" || variant === "delete",
     quiet = secondary || plain || outlined,
@@ -732,8 +736,8 @@ export function Button({
       <Text
         key={fontScale}
         numberOfLines={lines}
-        maxFontSizeMultiplier={fontScale <= 1.5 ? maxFontSizeMultiplier ?? wordsLimit(17, width, icon ? 66 : 40) : wordLimit(title, { size: 17, width, limit: maxFontSizeMultiplier ?? wordsLimit(17, width, icon ? 66 : 40), face: "semibold", inside: icon ? 72 : 44 })}
-        style={{ fontFamily: fonts.semibold, fontVariant: numeric ? ["tabular-nums"] : [], fontSize: 17, lineHeight: 22, color: ink, textAlign: "center", flexShrink: 1 }}
+        maxFontSizeMultiplier={grown}
+        style={{ fontFamily: fonts.semibold, fontVariant: numeric ? ["tabular-nums"] : [], fontSize: 17, lineHeight, color: ink, textAlign: "center", flexShrink: 1 }}
       >
         {title}
       </Text>
