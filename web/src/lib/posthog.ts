@@ -38,6 +38,16 @@ export function redactUrl(rawUrl: string): string {
   }
 }
 
+/** $current_url, $referrer, $session_entry_url and any other address PostHog adds. */
+function redactUrls<T extends Record<string, unknown>>(properties: T): T {
+  return Object.fromEntries(
+    Object.entries(properties).map(([name, value]) => [
+      name,
+      typeof value === 'string' && /^https?:/i.test(value) ? redactUrl(value) : value,
+    ]),
+  ) as T;
+}
+
 export function sanitizePostHogEvent(
   event: CaptureResult | null,
 ): CaptureResult | null {
@@ -45,17 +55,11 @@ export function sanitizePostHogEvent(
     return event;
   }
 
-  // $current_url, $referrer, $session_entry_url and any other address PostHog adds.
-  const nextProperties = Object.fromEntries(
-    Object.entries(event.properties).map(([name, value]) => [
-      name,
-      typeof value === 'string' && /^https?:/i.test(value) ? redactUrl(value) : value,
-    ]),
-  );
-
   return {
     ...event,
-    properties: nextProperties,
+    properties: redactUrls(event.properties),
+    ...(event.$set && { $set: redactUrls(event.$set) }),
+    ...(event.$set_once && { $set_once: redactUrls(event.$set_once) }),
   };
 }
 
@@ -70,7 +74,8 @@ export function buildPostHogInitOptions(apiHost: string): Partial<PostHogConfig>
       maskAllInputs: true,
     },
     before_send: sanitizePostHogEvent,
-    // PostHog also keeps the first address someone arrived at, outside before_send.
+    // PostHog also sends the first address someone arrived at, and the recording's address, outside before_send.
+    get_current_url: redactUrl,
     mask_personal_data_properties: true,
     custom_personal_data_properties: [...SENSITIVE_QUERY_PARAMS],
   };

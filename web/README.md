@@ -21,7 +21,8 @@ npm run build
 preview already in it (`scripts/prerender.mjs`), plus `404.html`, which Netlify serves for an address that
 doesn't exist. Add a page in `src/site.ts` and `src/App.tsx`.
 
-The built pages don't run React. `src/main.ts` only loads `src/analytics.ts`, once the page is ready.
+The built pages don't run React. `src/main.ts` only starts `src/analytics.ts`, which
+loads PostHog once the page is ready.
 `npm run dev` draws the pages in the browser instead (`src/dev.tsx`).
 
 ## App pictures

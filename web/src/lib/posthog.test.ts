@@ -93,6 +93,7 @@ describe('posthog config and privacy helpers', () => {
         autocapture: true,
         disable_session_recording: false,
         session_recording: { maskAllInputs: true },
+        get_current_url: redactUrl,
         mask_personal_data_properties: true,
         custom_personal_data_properties: ['token', 'code', 'state', 'auth', 'email'],
       }),
@@ -136,6 +137,8 @@ describe('posthog config and privacy helpers', () => {
         $session_entry_referrer: '$direct',
         $screen_width: 390,
       },
+      $set: { $current_url: 'https://hafa-recipes.com/?code=secret' },
+      $set_once: { $initial_current_url: 'https://hafa-recipes.com/?state=secret', plan: 'free' },
     });
 
     expect(sanitized?.properties?.$current_url).toBe(
@@ -148,6 +151,11 @@ describe('posthog config and privacy helpers', () => {
       $session_entry_url: 'https://hafa-recipes.com/?Token=REDACTED',
       $session_entry_referrer: '$direct',
       $screen_width: 390,
+    });
+    expect(sanitized?.$set).toEqual({ $current_url: 'https://hafa-recipes.com/?code=REDACTED' });
+    expect(sanitized?.$set_once).toEqual({
+      $initial_current_url: 'https://hafa-recipes.com/?state=REDACTED',
+      plan: 'free',
     });
   });
 
