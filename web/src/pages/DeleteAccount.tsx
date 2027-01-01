@@ -14,15 +14,16 @@ export default function DeleteAccount() {
           in all of them with that account, not only in Håfa Recipes:
         </p>
         <ul>
-          <li><strong>Håfa Recipes:</strong> your recipes and collections, the grocery items you added, and your meal plans</li>
+          <li><strong>Håfa Recipes:</strong> your recipes and collections, the grocery items you added, your own pantry and your meal plans</li>
           <li><strong>Håfa Baby:</strong> your records, photos and files, and conversations</li>
           <li><strong>Håfa Workouts:</strong> your workouts, plans and history</li>
         </ul>
         <p>
           Some shared things stay for the people you share them with. A shared grocery
-          list and pantry stay, without the grocery items you added. If another parent
-          shares your Håfa Baby family, what you added to the family stays with them.
-          Copies that other people saved of your shared workouts stay too.
+          list and pantry stay, without the grocery items you added. If a Håfa Baby
+          family you added to still has a parent, what you added stays with them.
+          Copies that other people saved of your shared recipes, workouts or plans
+          stay too.
         </p>
 
         <h2>In the app</h2>
