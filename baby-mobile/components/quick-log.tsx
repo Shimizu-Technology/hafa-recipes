@@ -52,9 +52,10 @@ export const statusTextLimit = 2;
 function savedRowRoom({ width, fontScale, time, undo }: { width: number; fontScale: number; time?: string; undo: boolean }) {
   const text = Math.min(fontScale, statusTextLimit),
     chip = time ? rowGap + 36 + time.length * 7.4 * Math.min(fontScale, 1.4) : 0,
-    undoBox = undo ? undoClearance + 32 + 40 * text : 0,
+    undoBox = undo ? undoClearance + 32 + 44 * text : 0,
     close = (undo ? undoClearance : rowGap) + 44;
-  return width - 32 - 12 - chip - undoBox - close;
+  // The card's own edge takes 2 pt.
+  return width - 34 - 12 - chip - undoBox - close;
 }
 /**
  * Whether what just saved fits on one row with its ×, which takes one line of "✓ Saved · Fix". Without the time or
@@ -473,7 +474,8 @@ export function SavedRow({ saved, compact, under, color, texture, textureNote, p
     stacked = large || !savedRowFits({ width, fontScale, time, undo: !!saved.undo }),
     label = savedLabel(saved.label), textScale = Math.min(fontScale, statusTextLimit),
     // One line where the words fit, a little smaller if that's all it takes: "Formula · 3 oz" on two lines pressed on Undo.
-    oneLine = label.length * 7.6 * 0.8 * textScale <= (stacked ? width - 32 - 24 - rowGap - 44 : savedRowRoom({ width, fontScale, time, undo: !!saved.undo })),
+    // The guess is on the wide side: a second line is better than a cut amount.
+    oneLine = label.length * 8 * 0.85 * textScale <= (stacked ? width - 34 - 24 - rowGap - 44 : savedRowRoom({ width, fontScale, time, undo: !!saved.undo })),
     said = (detail: string) => <View style={{ flex: 1, minWidth: 0 }}>
       <Text key={`l:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} {...(oneLine ? { numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.8 } : {})}
         style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 19, color: c.text }}>{label}</Text>

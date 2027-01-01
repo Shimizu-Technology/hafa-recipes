@@ -1466,7 +1466,7 @@ it("draws a record's Discard outlined and its Delete outlined in the error colou
     const c = palettes[scheme];
     await mount(actions());
     expect(look(0)).toMatchObject({ backgroundColor: c.action });
-    expect(look(0).borderWidth).toBeUndefined();
+    expect(look(0)).toMatchObject({ borderWidth: 1, borderColor: "transparent" });
     expect(look(1)).toMatchObject({ backgroundColor: "transparent", borderWidth: 1.5, borderColor: c.action, minHeight: 50 });
     expect(look(2)).toMatchObject({ backgroundColor: c.errorBg, borderWidth: 1.5, borderColor: c.error, minHeight: 50 });
     // Only Delete sits apart, under a divider of its own.

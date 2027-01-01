@@ -274,9 +274,10 @@ function AskChat({ back }: { back: boolean }) {
     historyTitle = showHistory ? "Done" : "History",
     // History can't open over a held recording, but Done always closes it: a kept one can be offered while it's open.
     historyLocked = chat.resolving || (dictating && !showHistory),
-    // Help keeps its word, as on every other care screen, so on a narrow bar the other two give way and become circles.
+    // Help keeps its word, as on every other care screen, so on a narrow bar, and beside a Back button, the other two give
+    // way and become circles.
     // On the tab, the shared header actions already lead with Help.
-    circles = large || width < 390 || fontScale > 1.15,
+    circles = back || large || width < 390 || fontScale > 1.15,
     actions = <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
       {back && <HelpButton />}
       {circles ? <HeaderIconButton icon="create-outline" label="New chat" disabled={locked} onPress={newChat} />

@@ -51,7 +51,7 @@ export function HeaderPill({ title, onPress, disabled = false }: { title: string
   return <PressTarget accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
     style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}>
     <View style={{ minHeight: 36, paddingVertical: 6, paddingHorizontal: 14, borderRadius: 18, backgroundColor: c.headerFill, justifyContent: "center" }}>
-      <Text key={fontScale} maxFontSizeMultiplier={1.4} style={{ ...typeScale.subhead, fontFamily: fonts.semibold, color: c.text }}>{title}</Text>
+      <Text key={fontScale} numberOfLines={1} maxFontSizeMultiplier={1.4} style={{ ...typeScale.subhead, fontFamily: fonts.semibold, color: c.text }}>{title}</Text>
     </View>
   </PressTarget>;
 }

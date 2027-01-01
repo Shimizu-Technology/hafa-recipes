@@ -386,8 +386,9 @@ function SummaryReport() {
     list = (items: BabyRecord[], detail: (row: BabyRecord) => string, title: (row: BabyRecord) => string) => <Grouped separatorInset={16}>
       {items.map((row) => <View key={row.id} style={{ paddingHorizontal: 16 }}>
         <Choice label={title(row) || "Untitled"} detail={detail(row)} selected={on(row)} onPress={() => flip(row)} />
-        {/* Only where the entry holds more than the line above already says: words that were cut, or photos and files. */}
-        {(!`${title(row)}\n${detail(row)}`.includes(row.body.trim()) || !!row.data.attachment_ids?.length) && <QuietRow title="Read full entry" spokenDetail={title(row) || "Untitled"} onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id, ...(params.visit ? { fromVisit: params.visit, visitAt: params.visitAt ?? params.at } : {}) } })} />}
+        {/* Only where the entry holds more than the line above already says: words that were cut, photos and files (one still
+            waiting to upload too), a diaper's color, or whose instruction it is. */}
+        {(!`${title(row)}\n${detail(row)}`.includes(row.body.trim()) || !!row.data.attachment_ids?.length || waitingFiles(b.state, row).length > 0 || !!row.data.color || !!row.data.provenance) && <QuietRow title="Read full entry" spokenDetail={title(row) || "Untitled"} onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id, ...(params.visit ? { fromVisit: params.visit, visitAt: params.visitAt ?? params.at } : {}) } })} />}
       </View>)}
     </Grouped>,
     nonVideoPhotoWords = (row: BabyRecord) => {
@@ -781,7 +782,8 @@ function SummaryReport() {
         </>}
       </Section> : !problem && !why && <Copy kind="small" tone="muted">Adding up your logs…</Copy>}
       {child && !mineOnPage && <Copy kind="small" tone="muted">{`Only ${children.length > 1 ? assignmentLabel(child, b.state.bootstrap!) : child.name}’s entries. Other children’s, ones with no child, Just me entries and your own logs stay off this page.`}</Copy>}
-      {!!pageDoctor && <Choice label={`Put ${contactWords(pageDoctor)} at the top of the page`} selected={doctorOnPage} disabled={!!busy} onPress={() => { if (!busy) setDoctorFor(doctorOnPage ? null : doctorKey); }} />}
+      {/* Once what's above it has settled: under "Adding up your logs…" the totals would push it down as she taps (UI-07). */}
+      {!!pageDoctor && (mePage || visitOnly || ready || !!problem || !!why) && <Choice label={`Put ${contactWords(pageDoctor)} at the top of the page`} selected={doctorOnPage} disabled={!!busy} onPress={() => { if (!busy) setDoctorFor(doctorOnPage ? null : doctorKey); }} />}
       {ready && clinicOnly && rows && <Copy>{logCounts(rows.logs)}</Copy>}
       {!!rows && !clinicOnly && <>
         <Section title={params.visit ? otherQuestions ? "Saved questions" : params.series === "1" ? "Questions for this repeating visit" : "Questions for this visit" : "Questions for the doctor"}>

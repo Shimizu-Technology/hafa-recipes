@@ -699,8 +699,9 @@ export function Button({
         gap: 9,
         backgroundColor: plain ? "transparent" : variant === "delete" ? (disabled && !busy ? c.disabledFill : c.errorBg) : variant === "discard" ? (on && !off ? c.soft : "transparent") : off ? c.disabledFill : quiet ? c.soft : c.action,
         // The border is inside the same height, so an outlined button lines up with a filled one. One that can't be used yet
-        // has an edge too: its fill alone is close to the page's.
-        ...outlined ? { borderWidth: 1.5, borderColor: ink } : disabled && !busy && !plain ? { borderWidth: 1, borderColor: c.fieldBorder } : {},
+        // has an edge too: its fill alone is close to the page's. The edge is always there, unseen once it can be used, so the
+        // button doesn't change size as it turns on (UI-07).
+        ...outlined ? { borderWidth: 1.5, borderColor: ink } : plain ? {} : { borderWidth: 1, borderColor: disabled && !busy ? c.fieldBorder : "transparent" },
       })}
     >
       {busy ? <ActivityIndicator color={ink} /> : icon && <Icon name={icon} size={19} color={ink} />}

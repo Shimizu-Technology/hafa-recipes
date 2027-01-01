@@ -36,8 +36,8 @@ export function SyncStatus({ reserve = false, snug, only }: { reserve?: boolean;
   const message = offline ? waiting.length ? "Saved on this phone · offline" : "Offline · showing what’s on this phone"
     : b.syncing ? "Saved on this phone · syncing" : "Saved on this phone";
   return <PressTarget accessibilityRole="button" accessibilityLabel={`${message}. Review sync status`}
-    // Taps reach down into the gap before the next control, and only a little up, where the search field is.
-    hitSlop={gap ? { top: 4, bottom: 14 } : undefined} onPress={() => router.push("/sync")} style={slot}>
+    // Taps reach down into whatever room the next control leaves, never up over the search field.
+    hitSlop={gap ? { bottom: 14 } : undefined} onPress={() => router.push("/sync")} style={slot}>
     <Copy kind="small" tone="muted" lines={1}>{message}</Copy>
   </PressTarget>;
 }
