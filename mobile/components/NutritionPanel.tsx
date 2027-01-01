@@ -11,13 +11,15 @@ import {
 } from '@/lib/nutritionPresentation';
 
 export function NutritionPanel({ nutrition, metadata, scaleFactor = 1, isLoading = false, error,
-  onRefresh, selectedBasisId, onBasisChange, recipeServings, macrosAbove = false }: {
+  onRefresh, selectedBasisId, onBasisChange, recipeServings, macrosAbove = false, titleAbove = false }: {
   nutrition?: Nutrition | null; metadata?: Partial<DerivedValueMetadata>; scaleFactor?: number;
   isLoading?: boolean; error?: string | null; onRefresh?: () => void;
   selectedBasisId?: NutritionBasisId; onBasisChange?: (basisId: NutritionBasisId) => void;
   recipeServings?: number | null;
   /** Calories and macros are already shown right above, for the same basis. */
   macrosAbove?: boolean;
+  /** "Nutrition" is already the heading right above. */
+  titleAbove?: boolean;
 }) {
   const colors = useColors();
   const oneAcross = useWindowDimensions().fontScale >= 2;
@@ -43,7 +45,7 @@ export function NutritionPanel({ nutrition, metadata, scaleFactor = 1, isLoading
   useEffect(() => { setDetailsExpanded(false); }, [assumptionsKey]);
 
   return <View style={styles.container}>
-    <View style={styles.header}>
+    {!(titleAbove && basis) && <View style={styles.header}>
       <Text accessibilityRole="header" style={[styles.title, textStyles.title, { color: colors.text }]}>
         {isLoading ? 'Updating nutrition…' : basis ? 'Nutrition' : 'Nutrition unavailable'}
       </Text>
@@ -53,7 +55,7 @@ export function NutritionPanel({ nutrition, metadata, scaleFactor = 1, isLoading
         {isLoading ? <ActivityIndicator color={actionColor} /> : <Text style={[textStyles.body, { color: actionColor, fontFamily: fontFamily.semibold, fontWeight: '600' }]}>
           {basis ? 'Refresh' : 'Estimate'}</Text>}
       </TouchableOpacity>}
-    </View>
+    </View>}
     {statusMessage && <View style={[styles.notice, { backgroundColor: colors.backgroundSecondary,
       borderColor: metadata?.status === 'stale' ? colors.warning : colors.border }]}>
       <Text style={[textStyles.body, { color: metadata?.status === 'stale' ? colors.warning : colors.textSecondary }]}>{statusMessage}</Text>

@@ -43,6 +43,15 @@ describe('NutritionPanel', () => {
       expect(panel.text()).not.toContain('A serving count was not provided.');
     } finally { await act(async () => panel.renderer.unmount()); }
   });
+  it('leaves its heading to the page when "Nutrition" is already right above', async () => {
+    const panel = renderPanel({ titleAbove: true });
+    const headings = () => panel.renderer.container.queryAll(node => node.props.accessibilityRole === 'header').length;
+    try {
+      await act(async () => panel.render());
+      expect(panel.byLabel('Calories: 100 cal')).toHaveLength(1);
+      expect(headings()).toBe(0);
+    } finally { await act(async () => panel.renderer.unmount()); }
+  });
   it('shows one basis at a time and changes totals without losing zero or fractional values', async () => {
     const panel = renderPanel({ scaleFactor: 2 });
     try {

@@ -36,7 +36,8 @@ export function ClosedRow({ number, text, detail, waiting, missing, accessibilit
       else if (actionName === 'moveUp') moves.onMove(-1);
       else if (actionName === 'moveDown') moves.onMove(1);
     }}>
-    {number && <Text style={[styles.text, { minWidth: 20 * scale, color: colors.textSecondary }]}>{number}</Text>}
+    {/* Wide enough for "20.", so the words of every step start at the same place. */}
+    {number && <Text style={[styles.text, { minWidth: 28 * scale, color: colors.textSecondary }]}>{number}</Text>}
     <View style={styles.words}>
       {!!text && <Text numberOfLines={isHeading ? undefined : lines(3)} style={[styles.text, isHeading && styles.headingText]}>{text}</Text>}
       {missing && <Text style={[styles.text, { color: colors.error }]}>{missing}</Text>}
