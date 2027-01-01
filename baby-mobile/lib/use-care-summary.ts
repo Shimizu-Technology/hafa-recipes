@@ -15,23 +15,23 @@ export const summaryPollMs = 15_000;
 export const sendingMs = 2_000;
 
 /**
- * Keeps what the API had for every entry this phone changes while the screen is up. `ask` says what that is as a question
- * goes out, and `known` adds what has joined the queue since that answer. Written only in effects, so a render React
- * throws away can't lose one.
+ * What the API had for the entries an answer doesn't settle. Asking (the function this gives back) starts with what's
+ * queued then: everything already sent is the answer's own. While that answer is `shown`, each entry that joins the queue
+ * is added, as the API had it. Written only in effects, so a render React throws away can't lose one.
  */
-export function useKnownRows(state: DeviceState) {
-  const latest = useRef(state), joined = useRef(new Map<string, ReturnType<typeof apiRow>>());
+export function useKnownRows(state: DeviceState, shown?: KnownRows) {
+  const latest = useRef(state), add = (rows: Map<string, ReturnType<typeof apiRow>>, from: DeviceState) => {
+    for (const change of from.outbox) {
+      const id = mutationRecordId(change);
+      if (id && !rows.has(id)) rows.set(id, apiRow(from, id));
+    }
+    return rows;
+  };
   useEffect(() => {
     latest.current = state;
-    for (const change of state.outbox) {
-      const id = mutationRecordId(change);
-      if (id && !joined.current.has(id)) joined.current.set(id, apiRow(state, id));
-    }
-  }, [state]);
-  return {
-    ask: (): KnownRows => new Map([...joined.current.keys()].map((id) => [id, apiRow(latest.current, id)])),
-    known: (asked?: KnownRows): KnownRows | undefined => asked && new Map([...joined.current, ...asked]),
-  };
+    if (shown) add(shown as Map<string, ReturnType<typeof apiRow>>, state);
+  }, [state, shown]);
+  return (): KnownRows => add(new Map(), latest.current);
 }
 
 /**
@@ -43,8 +43,9 @@ export function useKnownRows(state: DeviceState) {
  */
 export function useCareSummary(childId: string | null, from: string, to: string, { poll = false } = {}) {
   const b = useBaby(), key = JSON.stringify([b.owner, b.state.bootstrap?.generation, childId, from, to]),
-    queue = b.state.outbox.map((change) => change.id).join(), rows = useKnownRows(b.state), queued = useRef({ reads: "", ids: [] as string[] }),
+    queue = b.state.outbox.map((change) => change.id).join(), queued = useRef({ reads: "", ids: [] as string[] }),
     [answer, setAnswer] = useState<{ key: string; days: Record<string, CareDay>; asked: KnownRows } | null>(null),
+    current = answer?.key === key ? answer : undefined, rowsKnown = useKnownRows(b.state, current?.asked),
     asked = useRef(0), shown = useRef(0), timed = poll && !spacesLive(b.state.bootstrap), tick = b.changeTick ?? 0;
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -53,7 +54,7 @@ export function useCareSummary(childId: string | null, from: string, to: string,
     const sending = was.reads === reads && ids.length > was.ids.length && was.ids.every((id) => ids.includes(id));
     const read = () => {
       // Answers can come back out of order. Only a newer question's answer replaces what's on screen.
-      const ticket = ++asked.current, had = rows.ask();
+      const ticket = ++asked.current, had = rowsKnown();
       return b.api.careSummary(from, to, childId).then((result) => {
         if (!active || ticket < shown.current) return;
         shown.current = ticket;
@@ -66,7 +67,7 @@ export function useCareSummary(childId: string | null, from: string, to: string,
     const stop = timed ? activeInterval(() => { if (AppState.currentState === "active") void read(); }, summaryPollMs, true) : undefined;
     return () => { active = false; clearTimeout(wait); stop?.(); };
   }, [key, queue, timed, tick]));
-  return answer?.key === key ? { days: answer.days, known: rows.known(answer.asked) } : {};
+  return { days: current?.days, known: current?.asked };
 }
 
 /** Which days hold a note, question, contraction or kick session, by record, read again as `useCareSummary` is. */

@@ -108,6 +108,20 @@ it("drops an answer asked before one change left and another joined, though the 
   expect(mock.total.feeding.count).toBe(2);
 });
 
+it("adds nothing for an older entry whose delete was taken back, once this phone holds it", async () => {
+  const old = row("old");
+  mock.baby = { owner: "o", api: { careSummary: vi.fn(async () => day(3)) } };
+  // On the page from its own read, but not one this phone keeps.
+  await show(phone([]));
+  await show(phone([], [{ id: "x", generation: 1, type: "delete", record: old }]));
+  expect(mock.total.feeding.count).toBe(2);
+  await show(phone([]));
+  await show(phone([old]));
+  expect(mock.total.feeding.count).toBe(3);
+  await show(phone([old], [{ id: "y", generation: 1, type: "delete", record: old }]));
+  expect(mock.total.feeding.count).toBe(2);
+});
+
 it("still reads the day when a new log can't go yet", async () => {
   const careSummary = vi.fn(async () => day(4));
   mock.baby = { owner: "o", changeTick: 0, api: { careSummary } };

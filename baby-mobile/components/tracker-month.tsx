@@ -43,12 +43,12 @@ export function TrackerMonth({ today, day, childId, birthDate, onPick, onOpen, c
     monthDays = grid.weeks.flat().filter((key) => monthKey(key) === month),
     // Colors that mean something: an event with no category has nothing to explain.
     shownKinds = [...new Set(monthDays.flatMap(kinds))].filter((kind) => kind !== "other");
-  const gone = useDeleted(), queue = b.state.outbox.map((change) => change.id).join(), rows = useKnownRows(b.state);
+  const gone = useDeleted(), queue = b.state.outbox.map((change) => change.id).join(), saved = remote[cacheKey], knownRows = useKnownRows(b.state, saved?.asked);
   // Coming back to the tab, and whenever a queued change leaves, because that change is now in these answers.
   useFocusEffect(useCallback(() => {
     let active = true;
     setError(false);
-    const asked = rows.ask();
+    const asked = knownRows();
     void careDays(latest.current, childId, grid.weeks[0][0], grid.weeks[grid.weeks.length - 1][6], timezone, () => active)
       .then((days) => { if (active) setRemote((prior) => ({ ...prior, [cacheKey]: { ...days, asked } })); })
       // The dots from this phone still show, and the days still open.
@@ -62,7 +62,7 @@ export function TrackerMonth({ today, day, childId, birthDate, onPick, onOpen, c
     void firstCareDay(latest.current, childId, timezone).then((key) => { if (active) setFirstDay(key); }).catch(() => undefined);
     return () => { active = false; };
   }, [childId, timezone]);
-  const saved = remote[cacheKey], overlay = dayOverlay(b.state, childId, timezone, undefined, rows.known(saved?.asked)), other = otherDayMark(b, childId, timezone, saved?.others, gone),
+  const overlay = dayOverlay(b.state, childId, timezone, undefined, saved?.asked), other = otherDayMark(b, childId, timezone, saved?.others, gone),
     has = (key: string) => other(key) || overlay(saved?.days[key], key).dots.some((mark) => mark !== "event"),
     legend = [
       ...(monthDays.some(has) ? [{ key: "entries", label: "Entries", size: 5, color: c.muted }] : []),
