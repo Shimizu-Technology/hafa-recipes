@@ -62,17 +62,18 @@ export default function ChatComposer({
   const { fontScale } = useWindowDimensions();
   // At larger text the field gets its own row so the placeholder stays readable.
   const largeText = fontScale >= 1.3;
-  // The placeholder follows the text actually drawn (system × in-app size); the layout gate stays system-only.
-  // UIPasteControl hides its icon when its frame is smaller than the scaled glyph,
-  // which left a blank tinted square at larger text; size it, and the buttons
-  // beside it, to the font scale.
-  const controlSize = Math.max(44, Math.ceil(44 * fontScale));
+  // At the accessibility sizes only the field and its buttons stay pinned, so an answer has room.
+  const hugeText = fontScale >= 1.6;
+  // UIPasteControl hides its icon when its frame is smaller than the scaled glyph, which left a blank
+  // square at larger text; size it, and the buttons beside it, to the font scale. Past 64 pt the
+  // buttons stop growing and Paste moves under +.
+  const controlSize = Math.min(64, Math.max(44, Math.ceil(44 * fontScale)));
   const controlFrame = { width: controlSize, height: controlSize };
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
   const areAttachmentsDisabled = isUnavailable || isListening;
   const canSend = Boolean(text.trim() || attachedImageUri) && !isUnavailable && !isListening;
   const canPressPrimary = isSending || canSend;
-  const showNativePaste = Platform.OS === 'ios' && Clipboard.isPasteButtonAvailable;
+  const showNativePaste = Platform.OS === 'ios' && Clipboard.isPasteButtonAvailable && !hugeText;
 
   useEffect(() => {
     setAttachmentsOpen(false);
@@ -95,8 +96,8 @@ export default function ChatComposer({
             ? 'Listening…'
             : isGeneralMode
               // Short enough to stay on one line beside +, paste and the mic at every text size.
-              ? 'Ask about cooking…'
-              : 'Ask about this recipe…'}
+              ? hugeText ? 'Ask…' : 'Ask about cooking…'
+              : hugeText ? 'Ask…' : 'Ask about this recipe…'}
         placeholderTextColor={isListening ? colors.actionText : colors.textMuted}
         multiline
         maxLength={CHAT_MESSAGE_MAX_CHARS}
@@ -133,7 +134,7 @@ export default function ChatComposer({
         },
       ]}
     >
-      {context}
+      {!hugeText && context}
       {attachedImageUri && (
         <RNView
           style={[
@@ -314,11 +315,17 @@ export default function ChatComposer({
           )}
         </TouchableOpacity>
       </RNView>
-      <Text style={[styles.aiNote, { color: colors.textMuted }]}>
-        Håfa can make mistakes. Double-check food-safety guidance.
-      </Text>
+      {!hugeText && <ChatCaution />}
     </RNView>
   );
+}
+
+/** Beside the field; at the accessibility text sizes the chat shows it in the scrolling page instead. */
+export function ChatCaution() {
+  const colors = useColors();
+  return <Text style={[styles.aiNote, { color: colors.textMuted }]}>
+    Håfa can make mistakes. Double-check food-safety guidance.
+  </Text>;
 }
 
 interface AttachmentActionProps {
@@ -404,6 +411,7 @@ const styles = StyleSheet.create({
   },
   attachmentTray: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: radius.md,
     padding: spacing.sm,

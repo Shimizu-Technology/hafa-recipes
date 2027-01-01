@@ -19,7 +19,7 @@ import Animated, {
 import { Text, useColors } from '@/components/Themed';
 import { layout, type ThemeColors } from '@/constants/Colors';
 import { useKeyboardVisible } from '@/components/chrome/HafaTabBar';
-import { reportRecipeWithoutPhoto, reportScreenDock, useTimerPillRoom } from '@/lib/bottomOverlay';
+import { reportScreenDock, useTimerPillRoom } from '@/lib/bottomOverlay';
 
 export type RecipeHeaderAction = {
   icon: keyof typeof Ionicons.glyphMap;
@@ -165,11 +165,6 @@ export function RecipeDetailScroll({ title, hero, expectHero, actions, children,
   const [heroHeight, setHeroHeight] = useState(expectHero ? Math.round(width * 0.75) : 0);
   const withoutPhoto = heroHeight === 0;
   const pillRoom = useTimerPillRoom();
-  useEffect(() => {
-    if (!focused || !withoutPhoto) return undefined;
-    reportRecipeWithoutPhoto(owner, true);
-    return () => reportRecipeWithoutPhoto(owner, false);
-  }, [focused, owner, withoutPhoto]);
   const ranges = recipeHeaderRanges(heroHeight, headerHeight);
   const scrollY = useSharedValue(0);
   const onScroll = useAnimatedScrollHandler((event) => { scrollY.value = event.contentOffset.y; });
@@ -202,7 +197,7 @@ export function RecipeDetailScroll({ title, hero, expectHero, actions, children,
           {hero}
         </Animated.View>
         {children}
-        {withoutPhoto && pillRoom > 0 && <View style={{ height: pillRoom }} />}
+        {pillRoom > 0 && <View style={{ height: pillRoom }} />}
       </Animated.ScrollView>
       {!keyboardVisible && <View onLayout={(event) => setDockHeight(Math.round(event.nativeEvent.layout.height))}>{dock}</View>}
     </View>

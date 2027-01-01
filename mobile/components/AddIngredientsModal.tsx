@@ -154,7 +154,7 @@ export default function AddIngredientsModal({
             accessibilityLabel={`Add ${selectedCount} ${selectedCount === 1 ? 'ingredient' : 'ingredients'} to the grocery list`}
             accessibilityState={{ disabled: selectedCount === 0 || isLoading, busy: isLoading }}
             onPress={handleConfirm} 
-            style={styles.headerButton}
+            style={[styles.headerButton, styles.headerButtonEnd]}
             disabled={selectedCount === 0 || isLoading}
           >
             <Text style={[
@@ -251,12 +251,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: spacing.md,
+    paddingHorizontal: layout.margin,
     paddingVertical: spacing.md,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   headerStacked: { flexWrap: 'wrap', rowGap: spacing.xs },
-  headerTitleAbove: { flex: 0, width: '100%' },
+  headerTitleAbove: { flex: 0, width: '100%', paddingHorizontal: 0 },
+  headerButtonEnd: { alignItems: 'flex-end' },
   headerButton: {
     maxWidth: '100%',
     minWidth: 80,
@@ -269,6 +270,7 @@ const styles = StyleSheet.create({
   },
   headerTitleContainer: {
     flex: 1,
+    paddingHorizontal: spacing.sm,
     alignItems: 'center',
   },
   headerTitle: {
@@ -285,9 +287,9 @@ const styles = StyleSheet.create({
     columnGap: spacing.md,
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: layout.margin,
     paddingVertical: spacing.xs,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   selectAll: { minHeight: 44, maxWidth: '100%', justifyContent: 'center' },
   selectAllText: {

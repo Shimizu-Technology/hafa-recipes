@@ -177,7 +177,10 @@ function RecipeDetailScreenContent() {
   const [showRelated, setShowRelated] = useState(false);
   
   const { data: recipe, isLoading, isFetching, isOffline, error, refetch, thumbnailPending, preview } = useRecipe(id);
-  const handleDelete = useRecipeDeletion(id, () => router.back());
+  const handleDelete = useRecipeDeletion(id, () => {
+    router.dismissTo(appRoutes.library);
+    showToast({ message: 'Recipe deleted', tone: 'success' });
+  });
   const toggleSharingMutation = useToggleRecipeSharing();
   const addToGroceryMutation = useAddFromRecipe(), addingToGrocery = useRef(false);
   const extraction = useAsyncExtraction();
@@ -457,6 +460,7 @@ function RecipeDetailScreenContent() {
           { label: 'Add to Collection', onPress: () => requireRecipeAccount('collection', () => setShowCollectionModal(true)) },
           { label: 'Edit Recipe', onPress: () => router.push(`/edit-recipe/${id}`) },
           { label: 'Version History', onPress: () => setShowVersionHistory(true) },
+          ...(isSharedCopy(recipe) ? [] : [{ label: recipe.is_public ? 'Make Private' : 'Make Public', onPress: handleToggleSharing }]),
           ...(canReExtract ? [{ label: 'Import again with AI', onPress: handleReExtract }] : []),
           ...(recipe.moderation_status === 'hidden'
             ? [{ label: 'Appeal Moderation Hold', onPress: () => setShowRecipeAppeal(true) }]
@@ -479,7 +483,8 @@ function RecipeDetailScreenContent() {
                   label: 'Report Contributor',
                   onPress: () => requireSafetySignIn(() => setReportTarget('contributor')),
                 },
-                { label: `Block ${contributorName}`, onPress: handleBlockContributor, destructive: true },
+                // Short, because a long name shrinks the whole line; the question that follows says who.
+                { label: 'Block Contributor', onPress: handleBlockContributor, destructive: true },
               ]
             : []),
         ];
@@ -509,7 +514,7 @@ function RecipeDetailScreenContent() {
   };
 
   const handleToggleSharing = async () => {
-    if (!recipe) return;
+    if (!recipe || toggleSharingMutation.isPending) return;
     const updateSharing = async () => {
       try {
         const result = await toggleSharingMutation.mutateAsync({ id, isPublic: !recipe.is_public });
@@ -539,19 +544,8 @@ function RecipeDetailScreenContent() {
       }
     };
 
-    if (recipe.is_public) {
-      Alert.alert(
-        'Review public recipe',
-        `${formatPublishDisclosure(getPublishDisclosure(recipe))}\n\nMaking it private means people who saved it will no longer be able to open it. Public links you’ve sent will stop opening. Previews already in chats may still show the title and photo.`,
-        [
-          { text: 'Keep public', style: 'cancel' },
-          { text: 'Make private', style: 'destructive', onPress: updateSharing },
-        ],
-      );
-      return;
-    }
-
-    if (await requestPublishing(formatPublishDisclosure(getPublishDisclosure(recipe)))) {
+    // Private is one tap, and the message after it says what that means. Public always goes through the publish sheet.
+    if (recipe.is_public || await requestPublishing(formatPublishDisclosure(getPublishDisclosure(recipe)))) {
       await updateSharing();
     }
   };

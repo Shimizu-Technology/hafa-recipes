@@ -10,13 +10,12 @@ import {
   DOCKED_TIMER_HEIGHT,
   OVERLAY_GAP,
   cookTimerPlacement,
+  cookTimerStrip,
   isTabRoute,
   overlayBottom,
-  reportRecipeWithoutPhoto,
   reportScreenDock,
   reportTabScreenBottomInset,
   scrollEndPadding,
-  useRecipeWithoutPhoto,
   useScreenDockHeight,
   useTabScreenBottomInset,
 } from './bottomOverlay';
@@ -66,30 +65,14 @@ describe('bottom overlay placement', () => {
     } finally { await act(async () => root.unmount()); }
   });
 
-  it("keeps the cook timer off every title: at the bottom, except over a recipe's photo", () => {
+  it('puts the cook timer in a strip of its own, never over the page', () => {
     expect(cookTimerPlacement({ running: false, segments: ['(tabs)'] })).toBe('hidden');
     expect(cookTimerPlacement({ running: true, segments: ['(tabs)', 'grocery'] })).toBe('dock');
-    for (const screen of ['pantry', 'settings', 'ingredient-search', 'collection']) expect(cookTimerPlacement({ running: true, segments: [screen] })).toBe('bottom');
-    expect(cookTimerPlacement({ running: true, segments: ['recipe', '[id]'] })).toBe('top');
-    // No photo: the title is where the pill would go.
-    expect(cookTimerPlacement({ running: true, segments: ['recipe', '[id]'], withoutPhoto: true })).toBe('bottom');
-    expect(cookTimerPlacement({ running: true, segments: ['(tabs)', 'recipes'], withoutPhoto: true })).toBe('dock');
-  });
-
-  it('knows a recipe without a photo only while it is on screen', async () => {
-    let bare = false;
-    const Probe = () => { bare = useRecipeWithoutPhoto(); return null; };
-    const root = createRoot(), first = {}, second = {};
-    try {
-      await act(async () => root.render(React.createElement(Probe)));
-      await act(async () => reportRecipeWithoutPhoto(first, true));
-      expect(bare).toBe(true);
-      // The next recipe has none either, and the one before leaving doesn't clear it.
-      await act(async () => { reportRecipeWithoutPhoto(second, true); reportRecipeWithoutPhoto(first, false); });
-      expect(bare).toBe(true);
-      await act(async () => reportRecipeWithoutPhoto(second, false));
-      expect(bare).toBe(false);
-    } finally { await act(async () => root.unmount()); }
+    for (const screen of ['pantry', 'settings', 'recipe', 'collection']) expect(cookTimerPlacement({ running: true, segments: [screen] })).toBe('bottom');
+    // Flush on the tab bar, on a recipe's own buttons, or past the home indicator.
+    expect(cookTimerStrip({ inTabs: true, tabInset: 90, windowInset: 34, dock: 0 })).toEqual({ bottom: 90, paddingBottom: 6 });
+    expect(cookTimerStrip({ inTabs: false, tabInset: 90, windowInset: 34, dock: 94 })).toEqual({ bottom: 94, paddingBottom: 6 });
+    expect(cookTimerStrip({ inTabs: false, tabInset: 90, windowInset: 34, dock: 0 })).toEqual({ bottom: 0, paddingBottom: 40 });
   });
 
   it('pads tab lists only for their own spacing and a docked timer', () => {
