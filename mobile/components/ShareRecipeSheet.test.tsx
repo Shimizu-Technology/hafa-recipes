@@ -9,7 +9,7 @@ const m = vi.hoisted(() => ({
 }));
 vi.mock('react-native', () => ({
   Modal: 'Modal', Pressable: 'Pressable', ScrollView: 'ScrollView', View: 'View', ActivityIndicator: 'ActivityIndicator',
-  Platform: { OS: 'ios' }, Share: { share: m.share, sharedAction: 'sharedAction' },
+  Platform: { OS: 'ios' }, Keyboard: { isVisible: () => false }, Share: { share: m.share, sharedAction: 'sharedAction' },
   StyleSheet: { create: (s: unknown) => s, hairlineWidth: 1 }, useWindowDimensions: () => ({ fontScale: m.fontScale }),
 }));
 vi.mock('expo-router', () => ({ useNavigation: () => ({ addListener: (event: string, handler: () => void) => {

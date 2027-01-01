@@ -10,7 +10,8 @@ const { host, query } = vi.hoisted(() => ({
 }));
 vi.mock('react-native', () => ({
   ActivityIndicator: host('ActivityIndicator'), Alert: { alert: vi.fn() }, RefreshControl: host('RefreshControl'),
-  ScrollView: host('ScrollView'), StyleSheet: { create: <T,>(styles: T) => styles }, TouchableOpacity: host('TouchableOpacity'), View: host('View'),
+  ScrollView: host('ScrollView'), StyleSheet: { create: <T,>(styles: T) => styles }, TouchableOpacity: host('TouchableOpacity'),
+  useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }), View: host('View'),
 }));
 vi.mock('expo-router', () => ({ Stack: { Screen: () => null } }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: 'Ionicons' }));

@@ -1,15 +1,15 @@
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { TextInput } from '@/components/Themed';
 import { useEffect, useState } from 'react';
 import {
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   ScrollView,
   StyleSheet,
   TouchableOpacity,
   View as RNView,
 } from 'react-native';
 import Ionicons from '@/components/Icon';
+import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 
 import { Text, useColors } from '@/components/Themed';
 import { fontSize, fontWeight, radius, spacing } from '@/constants/Colors';
@@ -40,6 +40,7 @@ export function SafetyActionModal({
   onSubmit,
 }: SafetyActionModalProps) {
   const colors = useColors();
+  const keyboardHeight = useKeyboardHeight(visible);
   const [category, setCategory] = useState<ReportCategory | null>(null);
   const [details, setDetails] = useState('');
 
@@ -65,9 +66,8 @@ export function SafetyActionModal({
       presentationStyle="pageSheet"
       onRequestClose={onClose}
     >
-      <KeyboardAvoidingView
-        style={[styles.container, { backgroundColor: colors.background }]}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      <RNView
+        style={[styles.container, { backgroundColor: colors.background, paddingBottom: keyboardHeight }]}
         accessibilityViewIsModal
       >
         <RNView style={[styles.header, { borderBottomColor: colors.border }]}>
@@ -80,7 +80,7 @@ export function SafetyActionModal({
           >
             <Ionicons name="close" size={24} color={colors.text} />
           </TouchableOpacity>
-          <Text style={[styles.headerTitle, { color: colors.text }]}>{title}</Text>
+          <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.headerTitle, { color: colors.text }]}>{title}</Text>
           <RNView style={styles.headerButton} />
         </RNView>
 
@@ -192,7 +192,7 @@ export function SafetyActionModal({
             </Text>
           </TouchableOpacity>
         </RNView>
-      </KeyboardAvoidingView>
+      </RNView>
     </Modal>
   );
 }
@@ -208,7 +208,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   headerButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  headerTitle: { fontSize: fontSize.lg, fontWeight: fontWeight.semibold },
+  headerTitle: { flex: 1, textAlign: 'center', fontSize: fontSize.lg, fontWeight: fontWeight.semibold },
   content: { padding: spacing.lg, gap: spacing.lg, paddingBottom: spacing.xxl },
   notice: { flexDirection: 'row', gap: spacing.md, padding: spacing.md, borderRadius: radius.lg },
   noticeCopy: { flex: 1, gap: spacing.xs },

@@ -1,3 +1,4 @@
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { TextInput } from '@/components/Themed';
 /**
  * Modal for editing a grocery item
@@ -91,12 +92,12 @@ export default function EditGroceryItemModal({
         <View style={styles.container}>
           {/* Remeasure native text when Dynamic Type changes inside an open sheet. */}
           <RNView key={fontScale} style={[styles.header, largeText && styles.stackedHeader, { borderBottomColor: colors.border }]}>
-            {largeText && <Text accessibilityRole="header" style={styles.headerTitle}>Edit item</Text>}
+            {largeText && <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} accessibilityRole="header" style={styles.headerTitle}>Edit item</Text>}
             <RNView style={[styles.headerActions, { minHeight: Math.max(44, Math.ceil(22 * fontScale)) }]}>
               <TouchableOpacity accessibilityRole="button" accessibilityLabel="Cancel editing item" onPress={onClose} style={styles.headerButton}>
-                <Text style={[styles.headerButtonText, { color: colors.actionText }]}>Cancel</Text>
+                <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.headerButtonText, { color: colors.actionText }]}>Cancel</Text>
               </TouchableOpacity>
-              {!largeText && <Text accessibilityRole="header" style={[styles.headerTitle, { color: colors.text }]}>Edit item</Text>}
+              {!largeText && <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} accessibilityRole="header" style={[styles.headerTitle, { color: colors.text }]}>Edit item</Text>}
               <TouchableOpacity
                 accessibilityRole="button"
                 accessibilityLabel="Save item"
@@ -104,7 +105,7 @@ export default function EditGroceryItemModal({
                 style={styles.headerButton}
                 disabled={!canSave || isLoading}
               >
-                <Text style={[
+                <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[
                   styles.headerButtonText,
                   { color: canSave ? colors.actionText : colors.textMuted }
                 ]}>

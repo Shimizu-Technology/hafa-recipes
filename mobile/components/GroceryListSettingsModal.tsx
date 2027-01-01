@@ -27,6 +27,7 @@ import * as Clipboard from 'expo-clipboard';
 import { View, Text, useColors } from '@/components/Themed';
 import { TapOutside } from '@/components/TapOutside';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { haptics } from '@/utils/haptics';
 import {
   useGroceryListInfo,
@@ -184,7 +185,7 @@ export default function GroceryListSettingsModal({
             >
               {/* Header */}
               <RNView style={[styles.header, { borderBottomColor: colors.border }]}>
-                <Text style={[styles.headerTitle, { color: colors.text }]}>
+                <Text accessibilityRole="header" maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.headerTitle, { color: colors.text }]}>
                   Household sharing
                 </Text>
                 <TouchableOpacity onPress={handleClose} style={styles.closeButton} accessibilityRole="button" accessibilityLabel="Close household settings">
@@ -266,7 +267,8 @@ export default function GroceryListSettingsModal({
                           color: colors.text,
                         },
                       ]}
-                      placeholder="Enter code (e.g., ABC12345)"
+                      placeholder="Invite code"
+                      accessibilityLabel="Invite code"
                       placeholderTextColor={colors.textMuted}
                       value={joinCode}
                       onChangeText={setJoinCode}
@@ -275,7 +277,7 @@ export default function GroceryListSettingsModal({
                       maxLength={12}
                     />
                     <TouchableOpacity
-                      accessibilityRole="button" accessibilityLabel="Join household with this code"
+                      accessibilityRole="button" accessibilityLabel="Join household with this code" accessibilityState={{ busy: joinMutation.isPending, disabled: !joinCode.trim() || joinMutation.isPending }}
                       style={[
                         styles.joinButton,
                         { 
@@ -288,7 +290,7 @@ export default function GroceryListSettingsModal({
                       {joinMutation.isPending ? (
                         <ActivityIndicator size="small" color={joinCode.trim() ? colors.onTint : colors.textMuted} />
                       ) : (
-                        <Ionicons name="enter-outline" size={20} color={joinCode.trim() ? colors.onTint : colors.textMuted} />
+                        <Text style={[styles.joinButtonText, { color: joinCode.trim() ? colors.onTint : colors.textMuted }]}>Join</Text>
                       )}
                     </TouchableOpacity>
                   </RNView>
@@ -348,7 +350,7 @@ export default function GroceryListSettingsModal({
                         <>
                           <Ionicons name="exit-outline" size={20} color={colors.error} />
                           <Text style={[styles.leaveButtonText, { color: colors.error }]}>
-                            Leave Household
+                            Leave household
                           </Text>
                         </>
                       )}
@@ -387,11 +389,15 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
   },
   headerTitle: {
+    flexShrink: 1,
     fontSize: fontSize.xl,
     fontWeight: fontWeight.bold,
   },
   closeButton: {
-    padding: spacing.xs,
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   content: {
     padding: spacing.lg,
@@ -412,12 +418,17 @@ const styles = StyleSheet.create({
     marginBottom: spacing.md,
     lineHeight: 20,
   },
+  // Side by side while both fit, otherwise one above the other.
   buttonRow: {
     flexDirection: 'row',
-    gap: spacing.md,
+    flexWrap: 'wrap',
+    gap: spacing.sm,
   },
   shareButton: {
-    flex: 1,
+    flexGrow: 1,
+    maxWidth: '100%',
+    minHeight: 48,
+    paddingHorizontal: spacing.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -426,11 +437,16 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
   },
   shareButtonText: {
+    flexShrink: 1,
+    textAlign: 'center',
     fontSize: fontSize.md,
     fontWeight: fontWeight.semibold,
   },
   copyButton: {
-    flex: 1,
+    flexGrow: 1,
+    maxWidth: '100%',
+    minHeight: 48,
+    paddingHorizontal: spacing.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -440,15 +456,20 @@ const styles = StyleSheet.create({
     borderWidth: 0,
   },
   copyButtonText: {
+    flexShrink: 1,
+    textAlign: 'center',
     fontSize: fontSize.md,
     fontWeight: fontWeight.semibold,
   },
   joinRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.sm,
   },
   joinInput: {
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 1,
+    minWidth: 200,
     minHeight: 48,
     paddingHorizontal: spacing.md,
     borderRadius: radius.md,
@@ -457,8 +478,14 @@ const styles = StyleSheet.create({
     fontWeight: fontWeight.medium,
     letterSpacing: 1,
   },
+  joinButtonText: {
+    fontSize: fontSize.md,
+    fontWeight: fontWeight.semibold,
+  },
   joinButton: {
-    width: 48,
+    minWidth: 88,
+    flexGrow: 1,
+    paddingHorizontal: spacing.md,
     minHeight: 48,
     borderRadius: radius.md,
     alignItems: 'center',
@@ -491,7 +518,10 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   removeButton: {
-    padding: spacing.xs,
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   leaveButton: {
     flexDirection: 'row',
@@ -503,6 +533,8 @@ const styles = StyleSheet.create({
     borderWidth: 0,
   },
   leaveButtonText: {
+    flexShrink: 1,
+    textAlign: 'center',
     fontSize: fontSize.md,
     fontWeight: fontWeight.semibold,
   },

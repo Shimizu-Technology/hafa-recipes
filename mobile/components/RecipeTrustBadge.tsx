@@ -45,6 +45,7 @@ const styles = StyleSheet.create({
     marginVertical: 2,
   },
   label: {
+    flexShrink: 1,
     fontSize: fontSize.xs,
     fontWeight: fontWeight.semibold,
   },

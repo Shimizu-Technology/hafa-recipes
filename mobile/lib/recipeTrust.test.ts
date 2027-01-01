@@ -54,9 +54,9 @@ describe('ingredient estimate provenance', () => {
   const estimate = { quantity: '0.5', unit: 'cup', reason: 'Based on the stated flour amount.' };
   it('uses an estimate without changing source quantities and always prefers a stated amount', () => {
     const ingredient = { name: 'Milk', quantity: null, unit: null, quantityEstimate: estimate };
-    expect(getIngredientAmount(ingredient)).toEqual({ quantity: '0.5', unit: 'cup', reason: estimate.reason, isEstimate: true });
+    expect(getIngredientAmount(ingredient)).toEqual({ quantity: '0.5', unit: 'cup', reason: estimate.reason, isEstimate: true, isSaid: false });
     expect(ingredient.quantity).toBeNull();
-    expect(getIngredientAmount({ ...ingredient, quantity: '2', unit: 'tbsp' })).toEqual({ quantity: '2', unit: 'tbsp', isEstimate: false, reason: null });
+    expect(getIngredientAmount({ ...ingredient, quantity: '2', unit: 'tbsp' })).toEqual({ quantity: '2', unit: 'tbsp', isEstimate: false, reason: null, isSaid: false });
     expect(getIngredientAmount({ ...ingredient, quantityEstimate: { ...estimate, quantity: 'null' } }).isEstimate).toBe(false);
   });
   it('carries the amount and an explicit AI label into grocery notes', () => {
@@ -101,6 +101,13 @@ describe('source flexibility overrides stale estimates', () => {
       expect(formatIngredientAmount(amount.quantity, amount.unit)).toBe(phrase.trim().toLowerCase());
       expect(source).not.toHaveProperty('quantity');
     }
+  });
+  it('says a flexible amount once', () => {
+    expect(getIngredientAmount({ name: 'Salt  to taste' }).isSaid).toBe(true);
+    expect(getIngredientAmount({ name: 'salt', notes: 'To taste' }).isSaid).toBe(true);
+    expect(getIngredientAmount({ name: 'salt', unit: 'to taste' }).isSaid).toBe(false);
+    expect(getIngredientAmount({ name: 'tomato taste seasoning', unit: 'to taste' }).isSaid).toBe(false);
+    expect(getIngredientAmount({ name: 'parsley (optional)', quantity: '2', unit: 'tbsp' }).isSaid).toBe(false);
   });
   it('keeps a constrained total eligible for an arithmetic estimate', () => {
     expect(getIngredientAmount({ name: 'Water', notes: 'Add enough water for a total of 2 cups of cooking liquid.', quantityEstimate: { quantity: '1', unit: 'cup', reason: '2 cups total minus 1 cup broth.' } })).toMatchObject({ quantity: '1', unit: 'cup', isEstimate: true });
