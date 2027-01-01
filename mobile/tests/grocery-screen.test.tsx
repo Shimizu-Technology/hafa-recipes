@@ -16,6 +16,7 @@ import type { GroceryItem } from '@/types/recipe';
 
 const mocks = vi.hoisted(() => ({
   windowWidth: undefined as number | undefined,
+  fontScale: 1,
   collapsedSections: JSON.stringify(['recipe:recipe-1']),
   queued: false as boolean | undefined,
   groceryState: {
@@ -78,7 +79,7 @@ function host(name: string) {
 
 vi.mock('react-native', () => ({
   PanResponder: { create: (handlers: any) => ({ panHandlers: handlers }) },
-  useWindowDimensions: () => ({ width: mocks.windowWidth ?? 402, height: 874, fontScale: 1, scale: 3 }),
+  useWindowDimensions: () => ({ width: mocks.windowWidth ?? 402, height: 874, fontScale: mocks.fontScale, scale: 3 }),
   ActivityIndicator: host('ActivityIndicator'),
   Modal: (props: any) => props.visible ? React.createElement('Modal', props, props.children) : null,
   ScrollView: host('ScrollView'),
@@ -769,6 +770,9 @@ describe('GroceryScreen shopping views', () => {
       // At the largest text the action wraps under the summary instead of squeezing it.
       expect(flatStyle(row.props.style).flexWrap).toBe('wrap');
       expect((flatStyle(row.props.style).marginTop as number) + (flatStyle(summaryText.props.style).paddingVertical as number)).toBe(16);
+      // And the list starts 16 under the text.
+      const header = row.parent as any;
+      expect((flatStyle(header.props.style).paddingBottom as number) + (flatStyle(summaryText.props.style).paddingVertical as number)).toBe(16);
     } finally { await act(async () => renderer.unmount()); mocks.groceryState.freshness = 'checking'; }
   });
 
@@ -828,6 +832,73 @@ describe('GroceryScreen shopping views', () => {
       expect(words.queryAll((node: any) => node.props.testID === 'grocery-sync-status' && typeof node.type === 'string')).toHaveLength(1);
       expect(flatStyle(words.props.style)).toMatchObject({ flexGrow: 1, flexShrink: 1 });
     } finally { await act(async () => renderer.unmount()); mocks.groceryState.freshness = 'checking'; }
+  });
+
+  it.each([
+    [undefined, 'checking', 'checking…', 'Checking sync status…'],
+    [false, 'offline', 'offline', 'Offline · showing this device’s list'],
+    [false, 'stale', 'couldn’t refresh', 'Couldn’t refresh · showing this device’s list'],
+    [true, 'confirmed', 'waiting to sync', 'Saved on this device · waiting to sync'],
+  ])('says the sync state after the count, once for VoiceOver (%s, %s)', async (queued, freshness, words, sentence) => {
+    mocks.queued = queued as boolean | undefined;
+    mocks.groceryState.freshness = freshness;
+    mocks.listInfoState.is_shared = true;
+    mocks.groceryState.items = [item({ id: 'rice', name: 'Rice' }), item({ id: 'eggs', name: 'Eggs' })];
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      await act(async () => renderer.render(React.createElement(GroceryScreen)));
+      const [plain, sync] = (summaryRow(renderer).children[0] as any).children;
+      expect(sync.props.children).toBe(`2 items left · ${words}`);
+      expect(sync.props).toMatchObject({ accessible: true, accessibilityElementsHidden: false, accessibilityLabel: `Shared · 2 items left. ${sentence}` });
+      // The plain summary holds the row's room, and VoiceOver passes it by.
+      expect(plain.props).toMatchObject({ children: 'Shared · 2 items left', accessible: false, accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' });
+      expect(flatStyle(plain.props.style).opacity).toBe(0);
+    } finally { await act(async () => renderer.unmount()); mocks.groceryState.freshness = 'checking'; mocks.listInfoState.is_shared = false; mocks.queued = false; }
+  });
+
+  it('reads the plain summary when there is nothing to say about syncing', async () => {
+    mocks.queued = false;
+    mocks.groceryState.freshness = 'confirmed';
+    mocks.groceryState.items = [item({ id: 'rice', name: 'Rice' })];
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      await act(async () => renderer.render(React.createElement(GroceryScreen)));
+      const [plain, sync] = (summaryRow(renderer).children[0] as any).children;
+      expect(plain.props).toMatchObject({ children: '1 item left', accessible: true, accessibilityElementsHidden: false });
+      expect(sync.props).toMatchObject({ children: '', accessible: false, accessibilityElementsHidden: true });
+    } finally { await act(async () => renderer.unmount()); mocks.groceryState.freshness = 'checking'; }
+  });
+
+  it.each([[1, 138], [1.5, 207], [3, 276]])('keeps the room the sync words need beside Collapse all at %sx text', async (fontScale, room) => {
+    mocks.fontScale = fontScale;
+    mocks.groceryState.items = [item({ id: 'rice', name: 'Rice' }), item({ id: 'eggs', name: 'Eggs', recipe_id: null })];
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    const least = () => flatStyle((summaryRow(renderer).children[0] as any).props.style).minWidth;
+    try {
+      mocks.queued = false; mocks.groceryState.freshness = 'confirmed';
+      await act(async () => renderer.render(React.createElement(GroceryScreen)));
+      expect(least()).toBe(room);
+      mocks.queued = true;
+      await act(async () => renderer.render(React.createElement(GroceryScreen)));
+      expect(least()).toBe(room);
+    } finally { await act(async () => renderer.unmount()); mocks.fontScale = 1; mocks.queued = false; mocks.groceryState.freshness = 'checking'; }
+  });
+
+  it.each([[1, 24, 15], [3, 38, 24]])('grows the tick and pencil with the words at %sx text, inside a 44pt target', async (fontScale, tick, pencil) => {
+    mocks.fontScale = fontScale;
+    mocks.groceryState.items = [item({ id: 'rice', name: 'Rice', recipe_id: null, recipe_title: null })];
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      await act(async () => renderer.render(React.createElement(GroceryScreen)));
+      const icon = (name: string) => renderer.container.queryAll((node) => node.type === 'Ionicons' && node.props.name === name)[0];
+      expect(icon('ellipse-outline').props.size).toBe(tick);
+      expect(icon('pencil').props.size).toBe(pencil);
+      const target = renderer.container.queryAll((node) => node.type === 'TouchableOpacity' && node.props.accessibilityRole === 'checkbox')[0];
+      expect(flatStyle(target.props.style)).toMatchObject({ width: 44, height: 44 });
+      // The name's longest word is fitted to what the bigger pencil leaves: margins 32, tick column 60, padding 16, gap 12.
+      const name = renderer.container.queryAll((node) => node.type === 'Text' && typeof node.props.fitWidth === 'number')[0];
+      expect(name.props.fitWidth).toBe(402 - 32 - 60 - 16 - 12 - pencil);
+    } finally { await act(async () => renderer.unmount()); mocks.fontScale = 1; }
   });
 
   it('says a check-off queued offline beside the count, without a line of its own', async () => {

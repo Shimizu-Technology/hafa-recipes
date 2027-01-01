@@ -927,12 +927,13 @@ function GroceryScreenContent() {
 
         {rowsShown && <RNView style={styles.summaryRow}>
           {/* The sync state goes after the count, over the plain summary. That one stays underneath, unseen, so the row keeps
-              its shape and a check-off that queues offline doesn't push the list down (UI-07). */}
-          <RNView style={styles.summaryWords}>
-            <Text accessibilityElementsHidden={Boolean(syncStatus)} importantForAccessibility={syncStatus ? 'no-hide-descendants' : 'auto'}
+              its shape and a check-off that queues offline doesn't push the list down (UI-07). Its least width, the same with or
+              without them, is what the sync words need: where that isn't left beside Collapse all, the action wraps below. */}
+          <RNView style={[styles.summaryWords, { minWidth: SYNC_WORDS_ROOM * Math.min(textScale, LIST_HEADER_TEXT_SCALE) }]}>
+            <Text accessible={!syncStatus} accessibilityElementsHidden={Boolean(syncStatus)} importantForAccessibility={syncStatus ? 'no-hide-descendants' : 'auto'}
               maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.summaryText, { color: colors.textSecondary }, Boolean(syncStatus) && styles.held]}>{summaryText}</Text>
-            <Text testID="grocery-sync-status" accessibilityLiveRegion="polite" accessibilityLabel={syncStatus ? `${countText}. ${syncStatus}` : undefined}
-              accessibilityElementsHidden={!syncStatus} importantForAccessibility={syncStatus ? 'auto' : 'no-hide-descendants'}
+            <Text testID="grocery-sync-status" accessibilityLiveRegion="polite" accessibilityLabel={syncStatus ? `${summaryText}. ${syncStatus}` : undefined}
+              accessible={Boolean(syncStatus)} accessibilityElementsHidden={!syncStatus} importantForAccessibility={syncStatus ? 'auto' : 'no-hide-descendants'}
               numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE}
               style={[styles.summaryText, styles.summaryOver, { color: colors.textSecondary }]}>{syncStatus ? `${countText} · ${syncWord}` : ''}</Text>
           </RNView>
@@ -943,7 +944,7 @@ function GroceryScreenContent() {
         </RNView>}
 
         {/* Without a summary to follow it has this line to itself, blank when there's nothing to say so the words below don't move. */}
-        {!rowsShown && <Text testID="grocery-sync-status" accessibilityLiveRegion="polite" accessibilityElementsHidden={!syncStatus} importantForAccessibility={syncStatus ? 'auto' : 'no-hide-descendants'}
+        {!rowsShown && <Text testID="grocery-sync-status" accessibilityLiveRegion="polite" accessible={Boolean(syncStatus)} accessibilityElementsHidden={!syncStatus} importantForAccessibility={syncStatus ? 'auto' : 'no-hide-descendants'}
           numberOfLines={1} adjustsFontSizeToFit minimumFontScale={1 / PINNED_TEXT_SCALE} maxFontSizeMultiplier={PINNED_TEXT_SCALE}
           style={[styles.syncText, { color: colors.textSecondary }]}>
           {syncStatus || '\u00a0'}
@@ -1032,6 +1033,8 @@ function GroceryScreenContent() {
 
 // The tap padding above and below the 20pt summary line, so Collapse all is a 44pt target at default text.
 const SUMMARY_TAP_PADDING = touchInset(20);
+/** "114 items left · couldn’t refresh" is about 230 points wide at the summary's 15, and stays readable at 60% of its size. */
+const SYNC_WORDS_ROOM = 138;
 
 const styles = StyleSheet.create({
   pantryLink: {
