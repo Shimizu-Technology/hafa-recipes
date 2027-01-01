@@ -210,7 +210,7 @@ export default function RecordDetail() {
     >
       {/* Edit at the top right opens the editor, where Delete is; a saved post's organize and share sit beside it under More actions, and Ask after Help. */}
       {!data.private_recovery && <RecordMenu record={record} title={heading} onError={fail}
-        ask={!isCaregiver(b.state.bootstrap) && !isBirthStep(record) && <AskButton crowded={!!source}
+        ask={!isCaregiver(b.state.bootstrap) && !isBirthStep(record) && <AskButton title={source ? "" : heading} menu={!!source}
           hint={record.kind === "collection" ? "Opens Ask about the posts in this category, with a switch to everything" : "Opens Ask about this entry, with a switch to everything"}
           onPress={() => router.push({ pathname: "/ask-entry", params: { record_id: record.id } })} />} />}
       {source ? <SourceHero record={record} title={title} topic={tipTopic(record, b.records.filter((row) => row.kind === "collection"))}

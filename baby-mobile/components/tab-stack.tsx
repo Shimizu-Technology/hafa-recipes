@@ -94,15 +94,24 @@ export function HelpButton() {
 }
 
 /**
- * Ask about the page she's on, in its header, so it never covers a button on the page. A sparkle and the word, so it
- * isn't taken for Help beside it. Where the bar has no room for the word it's the sparkle alone, as Edit becomes its
- * pencil: larger text, a narrow phone, or a saved post, which has More actions too (`crowded`).
+ * Whether a detail page's bar has room for Ask's word, next to Help, More actions (`menu`) and Edit, without cutting off the
+ * page's own title: about 8 points a letter, and 52 for the back arrow and the edges. The pills' words grow up to 1.4x,
+ * and Edit is its pencil alone from 1.5x.
  */
-export function AskButton({ hint, onPress, crowded = false }: { hint: string; onPress: () => void; crowded?: boolean }) {
+export function askWordFits({ width, fontScale, title, help = true, menu = false }: { width: number; fontScale: number; title: string; help?: boolean; menu?: boolean }) {
+  const scale = Math.min(fontScale, 1.4), pills = (help ? 32 + 34 * scale : 0) + 55 + 28 * scale + (menu ? 48 : 0) + (fontScale >= 1.5 ? 44 : 28 + 28 * scale);
+  return pills + 52 + title.length * 8 <= width;
+}
+
+/**
+ * Ask about the page she's on, in its header, so it never covers a button on the page: a sparkle and the word, so it isn't
+ * taken for Help beside it, or the sparkle alone where the word doesn't fit.
+ */
+export function AskButton({ hint, onPress, ...bar }: { hint: string; onPress: () => void; title: string; help?: boolean; menu?: boolean }) {
   const c = useColors(), { fontScale, width } = useWindowDimensions();
-  return width < (crowded ? 375 : 350) * Math.min(Math.max(fontScale, 1), 1.4)
-    ? <HeaderIconButton icon="sparkles" color={c.accentText} label="Ask about this" hint={hint} onPress={onPress} />
-    : <HeaderPill icon="sparkles" title="Ask" label="Ask about this" hint={hint} onPress={onPress} />;
+  return askWordFits({ width, fontScale, ...bar })
+    ? <HeaderPill icon="sparkles" title="Ask" label="Ask about this" hint={hint} onPress={onPress} />
+    : <HeaderIconButton icon="sparkles" color={c.accentText} label="Ask about this" hint={hint} onPress={onPress} />;
 }
 
 /** One search over everything, in the same place on Today and Tracker. `child` opens its places on that baby. */

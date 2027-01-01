@@ -128,21 +128,22 @@ export default function EventDetail() {
     ...(medical && !appointment && row.data.follow_up && holdsSpace(b.state.bootstrap, row.space_id, row.generation) ? [{ title: "Make a follow-up calendar item", icon: "arrow-redo-outline" as const, onPress: () => void followUp(row).catch((e) => toast(messageFor(e))) }] : []),
   ];
   const askable = !isCaregiver(b.state.bootstrap) && medical && askV2Active(b.state.bootstrap);
+  const visitPage = medical && appointment, barTitle = visitPage ? "Visit" : eventKindName(shown) || "Event";
   const headerButtons = (askable || actions.length > 0 || !parentsOnly) && <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-    {askable && <AskButton hint="Opens Ask about this event, with a switch to everything"
+    {askable && <AskButton title={barTitle} help={appointment} menu={actions.length > 0} hint="Opens Ask about this event, with a switch to everything"
       onPress={() => router.push({ pathname: "/ask-entry", params: { record_id: row.id } })} />}
     {actions.length > 0 && <MenuButton label="More actions" onPress={() => setMenu(true)} />}
     {!parentsOnly && <EditButton onPress={() => repeating && !birthRecord ? setAsking(true) : edit()} />}
   </View>;
   // On the page, not behind More actions, where nobody found it (#909 Q9). What goes, and what doesn't, under it.
-  const visitPage = medical && appointment, calendar = phoneCalendarAvailable() && <View style={{ gap: 6 }}>
+  const calendar = phoneCalendarAvailable() && <View style={{ gap: 6 }}>
     <Button secondary icon="phone-portrait-outline" title="Add to my phone’s calendar" onPress={() => void addToPhone()} />
     <Copy kind="small" tone="muted">{phoneEventLine(row, shown, today)}</Copy>
   </View>;
   // A visit holds the questions field. On iOS 26 the keyboard scrolls it into view without the drag that settles a large
   // title, which then stops halfway under Back and Edit with no bar behind it, so a visit keeps the bar's own title,
   // in one word, since "Doctor’s appointment" is cut off beside Help and Edit.
-  return <Screen title={visitPage ? "Visit" : eventKindName(shown) || "Event"} back compactTitle={visitPage}>
+  return <Screen title={barTitle} back compactTitle={visitPage}>
     {/* Edit, in words, for whoever can change it. A caregiver on a birth record can't, and nothing to do shows no button.
         A visit has Help before it, as the care pages do (#909 Q9), so a caregiver on a parent's visit still has Help. */}
     <Stack.Screen options={appointment ? headerActions(<CareActions action={headerButtons} />)
