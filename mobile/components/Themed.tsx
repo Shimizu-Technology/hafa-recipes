@@ -253,6 +253,8 @@ export function Input({
             padding: spacing.md,
             paddingRight: showClear ? 56 : spacing.md,
             ...typography.body,
+            // On one line, iOS puts the extra line height above the letters, so they sat low in the box.
+            lineHeight: multiline ? typography.body.lineHeight : undefined,
             color: colors.text,
             fontFamily: fontFamily.regular,
             minHeight: multiline ? 100 : 44,

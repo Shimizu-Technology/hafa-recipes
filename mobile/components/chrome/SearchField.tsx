@@ -2,7 +2,7 @@ import { TextInput } from '@/components/Themed';
 import { Pressable, StyleSheet, View } from 'react-native';
 import Ionicons from '@/components/Icon';
 import { useRouter } from 'expo-router';
-import { Text, useColors } from '@/components/Themed';
+import { LIST_HEADER_TEXT_SCALE, Text, useColors } from '@/components/Themed';
 import { MIN_TOUCH } from '@/components/chrome/touch';
 
 const FILTER_CIRCLE = 40;
@@ -14,7 +14,7 @@ export function SearchField({ value, onChangeText, placeholder, accessibilityLab
     <Ionicons name="search" size={18} color={colors.textMuted} />
     <TextInput value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={colors.textMuted}
       accessibilityLabel={accessibilityLabel ?? placeholder} returnKeyType="search" autoCorrect={false} clearButtonMode="never"
-      style={[styles.input, { color: colors.text }]} testID="search-field" />
+      maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.input, { color: colors.text }]} testID="search-field" />
     {value.length > 0 && <Pressable onPress={() => onChangeText('')} accessibilityRole="button" accessibilityLabel="Clear search" style={styles.clearTarget}>
       <Ionicons name="close-circle" size={18} color={colors.textMuted} />
     </Pressable>}
@@ -28,7 +28,7 @@ export function SearchLauncher({ placeholder = 'Search recipes' }: { placeholder
   return <Pressable onPress={() => router.push('/search')} accessibilityRole="search" accessibilityLabel={placeholder} accessibilityHint="Opens search"
     testID="search-launcher" style={({ pressed }) => [styles.field, { backgroundColor: colors.backgroundElevated, borderColor: colors.border, opacity: pressed ? 0.7 : 1 }]}>
     <Ionicons name="search" size={18} color={colors.textMuted} />
-    <Text style={[styles.placeholder, { color: colors.textMuted }]}>{placeholder}</Text>
+    <Text maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.placeholder, { color: colors.textMuted }]}>{placeholder}</Text>
   </Pressable>;
 }
 
