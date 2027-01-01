@@ -89,7 +89,8 @@ function ManualRecipeForm() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   // At large text, fields that share a row stack.
-  const large = useWindowDimensions().fontScale * useContext(TextScaleContext) >= 1.3;
+  const { fontScale, width } = useWindowDimensions();
+  const large = fontScale * useContext(TextScaleContext) >= 1.3;
   const pillRoom = useTimerPillRoom();
   const queryClient = useQueryClient();
   const { requestPublishing, isCheckingDisclosure, didChoosePrivate } = usePublishingDisclosure();
@@ -689,7 +690,7 @@ function ManualRecipeForm() {
 
             {/* Ingredients */}
             <RNView style={styles.section}>
-              <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: spacing.sm }]}>Ingredients *</Text>
+              <Text fitWidth={width - 2 * layout.margin} style={[styles.sectionTitle, { color: colors.text, marginBottom: spacing.sm }]}>{'Ingredients\u00a0*'}</Text>
               
               {ingredients.map((ing, index) => (
                 <RNView 
@@ -793,7 +794,7 @@ function ManualRecipeForm() {
 
             {/* Steps */}
             <RNView style={styles.section}>
-              <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: spacing.sm }]}>Instructions *</Text>
+              <Text fitWidth={width - 2 * layout.margin} style={[styles.sectionTitle, { color: colors.text, marginBottom: spacing.sm }]}>{'Instructions\u00a0*'}</Text>
               
               {steps.map((step, index) => (
                 <RNView key={step.id} style={styles.stepRow}>

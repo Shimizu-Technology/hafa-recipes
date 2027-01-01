@@ -68,7 +68,7 @@ import { EquipmentField } from '@/components/EquipmentField';
 import { equipmentFromText, equipmentText } from '@/lib/recipeEquipment';
 import { usePublishingDisclosure } from '@/hooks/usePublishingDisclosure';
 import { showToast } from '@/lib/toast';
-import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
+import { layout, spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 import { useTimerPillRoom } from '@/lib/bottomOverlay';
 
 interface IngredientInput {
@@ -1150,7 +1150,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
             {/* Ingredients Section */}
             <RNView style={styles.section}>
               <RNView style={[styles.sectionHeader, stack && styles.stacked]}>
-                <Text style={[styles.sectionTitle, { color: colors.text }]}>Ingredients *</Text>
+                <Text fitWidth={width - 2 * layout.margin} style={[styles.sectionTitle, { color: colors.text }]}>{'Ingredients\u00a0*'}</Text>
               </RNView>
               {scaled.isScaled && recipe?.extracted.servings ? <Text style={[styles.originalAmounts, { color: colors.textSecondary }]}>
                 {`These are the original amounts, for ${servingsLabel(recipe.extracted.servings)}. The recipe page shows them for ${scaled.currentServings}.`}
@@ -1315,7 +1315,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
             {/* Steps Section */}
             <RNView style={styles.section}>
               <RNView style={[styles.sectionHeader, stack && styles.stacked]}>
-                <Text style={[styles.sectionTitle, { color: colors.text }]}>Instructions *</Text>
+                <Text fitWidth={width - 2 * layout.margin} style={[styles.sectionTitle, { color: colors.text }]}>{'Instructions\u00a0*'}</Text>
               </RNView>
               
               {steps.map((step, index) => (

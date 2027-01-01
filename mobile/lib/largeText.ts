@@ -30,7 +30,7 @@ export function largestScale(base: number, appScale = 1, fit?: { text: string; w
   if (!large && !fit) return undefined;
   let scale = large ? large[1] / base : Infinity;
   if (fit) {
-    const widest = Math.max(...fit.text.split(/\s+|(?<=-)/).map(wordWidth), LETTER);
+    const widest = Math.max(...fit.text.split(/[^\S\u00a0]+|(?<=-)/).map(wordWidth), LETTER);
     scale = Math.min(scale, fit.width / (widest * base * appScale));
   }
   // iOS's largest setting is 3.57, so past that it isn't a limit.
