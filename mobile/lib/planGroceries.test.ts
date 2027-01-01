@@ -65,6 +65,8 @@ describe('a review line', () => {
     expect(words({ still, have: '2' })).toEqual(['1 cup more rice', 'Red Rice, twice\n2 cups already on your list']);
     expect(words({ still, have: '1', have_checked: '1' })).toEqual(['1 cup more rice', 'Red Rice, twice\n1 cup already on your list, 1 cup already checked off']);
     expect(words({ still: { ...still, unit: 'cups', quantity: null, apart: ['2-3'] } })).toEqual(['2-3 cups more rice', 'Red Rice, twice\nThe rest is already on your list']);
+    expect(words({ still, checked: 'all' })[1]).toBe('Red Rice, twice\nThe rest is already checked off');
+    expect(words({ still, checked: 'some' })[1]).toBe('Red Rice, twice\nThe rest is already on your list, some of it checked off');
     expect(words({ same_recipes: true, checked: 'all' })[1]).toBe('Red Rice, twice\nAlready checked off');
     expect(words({ same_recipes: true, checked: 'some' })[1]).toBe('Red Rice, twice\nAlready on your list, some of it checked off');
     expect(words({ unsure: true })).toEqual(['3 cups rice', 'Red Rice, twice\nAlready on your list']);

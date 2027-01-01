@@ -210,6 +210,11 @@ async def test_review_names_only_what_waits_on_this_households_list(isolated_pla
         )
         await db.commit()
         assert (await review_request(db, user())).review["on_list"] == []
+        bought = GroceryItem(**rice, list_id=mine, checked=True, updated_at=datetime.now(timezone.utc) - timedelta(days=6))
+        db.add(bought)
+        await db.commit()
+        assert (await review_request(db, user())).review["on_list"] == [{"line": 0, "same_recipes": True, "checked": "all"}]
+        await db.delete(bought)
         db.add(GroceryItem(**rice, list_id=mine, checked=False))
         await db.commit()
         on_list = (await review_request(db, user())).review["on_list"]

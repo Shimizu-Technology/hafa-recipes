@@ -99,6 +99,21 @@ it('offers only what is missing, and leaves what it cannot compare unticked', as
   expect(sheet.onConfirm).toHaveBeenCalledWith([0, 1]);
 });
 
+it('keeps a tick while the same things would be added, and starts again when something else got there', async () => {
+  const still = { name: 'onion', unit: null, quantity: '1', apart: [], missing: 0, sources: [] };
+  const withList = (...on_list: object[]) => ({ review: { ...REVIEW, on_list } as any });
+  const ticks = () => sheet.rows().map((row) => row.props.accessibilityState.checked);
+  const sheet = await open(withList({ line: 2, same_recipes: false, have: '1', still }));
+  await act(async () => sheet.rows()[1].props.onPress());
+  expect(ticks()).toEqual([true, true, true]);
+  // Someone in the store put the other onion in the cart.
+  await sheet.render(withList({ line: 2, same_recipes: false, have_checked: '1', checked: 'all', still }));
+  expect(ticks()).toEqual([true, true, true]);
+  // Someone added the chicken. The plan is the same, so its token is too.
+  await sheet.render(withList({ line: 0, same_recipes: true }, { line: 2, same_recipes: false, have: '1', still }));
+  expect(ticks()).toEqual([false, false, true]);
+});
+
 it('says when nothing is planned', async () => {
   const sheet = await open({ review: { ...REVIEW, items: [], lines: [], recipes_processed: 0 } });
   expect(sheet.words()).toContain('Nothing is planned for Fri to Sun.');

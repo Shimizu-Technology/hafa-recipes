@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@/components/Icon';
 import { Button, Text, TextScaleContext, View, useColors } from '@/components/Themed';
 import { fontWeight, layout, radius, spacing } from '@/constants/Colors';
-import { allThere, itemsToSkip, lineDetails, lineToAdd, linesLeftOut, spokenDays } from '@/lib/planGroceries';
+import { allThere, itemsToSkip, lineDetails, lineToAdd, linesLeftOut, reviewKey, spokenDays } from '@/lib/planGroceries';
 import { spokenQuantity } from '@/lib/quantityPresentation';
 import type { PlanGroceryReview as Review } from '@/types/recipe';
 
@@ -28,22 +28,22 @@ export function PlanGroceryReview({ visible, days, review, pendingSkip, isError,
   const insets = useSafeAreaInsets();
   // The tick stays level with the first line of its item at every text size.
   const tickOffset = (24 * useWindowDimensions().fontScale * useContext(TextScaleContext) - 24) / 2;
-  // The cook's own choices belong to one exact review; a changed plan starts from the suggested ones again.
-  const [choice, setChoice] = useState<{ token: string; leftOut: Set<number> } | null>(null);
+  // The cook's own choices belong to one exact review; a changed plan or list starts from the suggested ones again.
+  const [choice, setChoice] = useState<{ key: string; leftOut: Set<number> } | null>(null);
   // Closing forgets them too: next time, what was just added has to start unticked.
   useEffect(() => { if (!visible) setChoice(null); }, [visible]);
   const lines = review?.lines ?? [];
   const locked = pendingSkip !== null || isAdding;
   const leftOut = !review ? new Set<number>()
     : pendingSkip ? new Set(lines.flatMap((line, index) => (line.items.every((item) => pendingSkip.includes(item)) ? [index] : [])))
-      : choice?.token === review.preview_token ? choice.leftOut : new Set(linesLeftOut(review));
+      : choice?.key === reviewKey(review) ? choice.leftOut : new Set(linesLeftOut(review));
   const count = lines.length - leftOut.size;
   const allOnList = review ? allThere(review) : null;
   const toggle = (index: number) => {
     if (!review) return;
     const next = new Set(leftOut);
     if (!next.delete(index)) next.add(index);
-    setChoice({ token: review.preview_token, leftOut: next });
+    setChoice({ key: reviewKey(review), leftOut: next });
   };
 
   const heading = <Text accessibilityRole="header" accessibilityLabel={spokenDays(`Groceries for ${days}`)} style={[styles.title, { color: colors.text }]}>{`Groceries for ${days}`}</Text>;

@@ -11,11 +11,11 @@ import pytest
 from app.models.grocery import GroceryItem
 from app.plan_grocery_lines import (
     SHARED_TITLE,
-    lines_on_list,
     list_rows,
     shopping_key,
     shopping_lines,
 )
+from app.plan_grocery_remainder import still_needed
 from app.plan_quantities import parse_plan_quantity
 from app.routers import meal_plans
 
@@ -553,9 +553,9 @@ def _item(quantity, title="Rice", recipe=None, unit=None, notes=None):
 def _again(added, items, **edits):
     """Whether what a review shows is taken as already there, once `added` went on the list and was edited."""
     (row,) = list_rows(added)
-    listed = SimpleNamespace(**{**row, **edits})
+    listed = SimpleNamespace(**{"checked": False, "created_at": None, **row, **edits})
     lines = shopping_lines([{**item, "meal": 0} for item in items])
-    (entry,) = lines_on_list(lines, items, [listed])
+    (entry,) = still_needed(lines, items, [listed])
     return entry["same_recipes"]
 
 
@@ -622,8 +622,8 @@ def test_a_shared_row_says_when_part_of_an_amount_was_missing():
     (row,) = list_rows(items)
     assert row["notes"] == "1 + some for Stew · 1 for Soup · some for Rice"
     assert _again(items, items)
-    # Nothing is read back from a share it can't add up, and the same amounts for other recipes aren't these.
-    assert not _again(items, items[:2])
+    # One recipe's part is enough for that recipe. The same amounts for other recipes aren't these.
+    assert _again(items, items[:2])
     assert not _again(items, [items[0], items[2], _item(None, "Soup"), items[3]])
     (row,) = list_rows([_item("1", "Stew", unit="tbsp"), _item(None, "Stew", unit="tbsp"), _item("1", "Soup", unit="tbsp")])
     assert row["notes"] == "1 tbsp + some for Stew · 1 tbsp for Soup"
@@ -642,11 +642,11 @@ def test_an_unstated_amount_is_not_covered_by_a_stated_one():
 def test_recipes_without_a_name_are_never_taken_for_each_other():
     def waiting(items):
         rows = [
-            SimpleNamespace(**{**item, "recipe_id": f"r{n}", "recipe_title": None})
+            SimpleNamespace(**{**item, "recipe_id": f"r{n}", "recipe_title": None, "checked": False, "created_at": None})
             for n, item in enumerate([_item("1")] * 2, 1)
         ]
         lines = shopping_lines([{**item, "meal": 0} for item in items])
-        return lines_on_list(lines, items, rows)[0]["same_recipes"]
+        return still_needed(lines, items, rows)[0]["same_recipes"]
 
     assert waiting([_item("1", "Kelaguen", "r1")])
     assert not waiting([_item("2", "Kelaguen", "r1")])
@@ -941,6 +941,112 @@ async def test_what_counts_as_already_there(monkeypatch, listed, needs, entry):
         assert found == {"line": 0, "same_recipes": False, **entry}
 
 
+STEW = uuid4()
+
+
+def _shared(quantity, notes, **how):
+    return _listed("Onions", None, quantity, None, SHARED_TITLE, notes, **how)
+
+
+def _rice(quantity, unit=None, **how):
+    return _listed("onion", RECIPE_A, quantity, unit, "Red Rice", **how)
+
+
+def _pika(quantity, **how):
+    return _listed("onion", PIKA, quantity, None, "Kadun Pika", **how)
+
+
+def _stew(quantity, unit=None, **how):
+    return _listed("onion", STEW, quantity, unit, "Stew", **how)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("rows", "rice", "pika", "expected"),
+    [
+        # A shared row that holds a range, or "some", still says who each part is for (Neon, #1483).
+        ([_shared("1", "2-3 for Red Rice · 1 for Kadun Pika")], ["2-3"], ["1"], {"same_recipes": True}),
+        ([_shared("1", "2-3 for Red Rice · 1 for Kadun Pika")], ["2-3"], ["3"], "2"),
+        ([_shared("1", "2-3 for Soup · 1 for Salad")], ["2"], [], {}),
+        ([_shared("1", "1 + some for Soup · some for Salad")], ["2"], [], {}),
+        # Lowered by hand: nobody can say whose is left, unless it was never for these.
+        ([_shared("1", "2 for Red Rice · 1 for Salad")], ["2"], [], {"unsure": True}),
+        ([_shared("1", "2 for Soup · 1 for Salad")], ["2"], [], {}),
+        ([_shared("2", "about 2 for Red Rice · 1 for Salad")], ["2"], [], {"unsure": True}),
+        # Spare from something checked off is checked off, not on the list.
+        ([_rice("2", checked=True)], ["1"], ["2"], ("1", None, "2", "all")),
+        ([_rice("1"), _rice("1", checked=True)], ["1"], ["1"], {"same_recipes": True, "checked": "some"}),
+        ([_rice("2", checked=True), _stew("1")], ["1"], ["1"], {"same_recipes": True, "checked": "all"}),
+        # One recipe's amount can't be compared. The other's is plainly missing.
+        ([_rice(None)], ["1"], ["3"], ("3", None, None, None)),
+        ([_rice("1", "lb")], ["1"], ["3"], ("3", None, None, None)),
+        # Ranges and "some" know whether they were checked off, whatever else is on the list.
+        ([_rice("2-3", checked=True), _stew("1")], ["2-3"], [], {"same_recipes": True, "checked": "all"}),
+        ([_rice(None, checked=True), _stew("1")], [None], [], {"same_recipes": True, "checked": "all"}),
+        ([_rice("2-3"), _pika("1", checked=True)], ["2-3"], ["1"], {"same_recipes": True, "checked": "some"}),
+        ([_rice("2-3", checked=True)], ["2-3", "1"], [], ("1", None, None, "all")),
+        # Its own row was bought without an amount, with or without someone else's dinner on the list.
+        ([_rice(None, checked=True)], ["2"], [], {"unsure": True, "checked": "all"}),
+        ([_rice(None, checked=True), _stew("1", "lb")], ["2"], [], {"unsure": True, "checked": "all"}),
+        # Nothing depends on which row came first.
+        ([_pika("3"), _rice("1")], ["1"], ["1"], {"same_recipes": True}),
+        # A range that waits next to a sum isn't bought again when another recipe joins.
+        ([_listed("onion", RECIPE_A, "1", None, "Red Rice", "plus 2-3")], ["1", "2-3"], ["1"], ("1", None, None, None)),
+    ],
+)
+async def test_a_second_look_at_what_counts(monkeypatch, rows, rice, pika, expected):
+    meals = [(RECIPE_A, "Red Rice", _need(*rice)), (PIKA, "Kadun Pika", _need(*pika))]
+    (entry,) = (await _review(monkeypatch, meals, rows))[3]["on_list"]
+    if isinstance(expected, str):
+        assert entry["still"]["quantity"] == expected
+    elif isinstance(expected, tuple):
+        assert (entry["still"]["quantity"], entry["have"], entry["have_checked"], entry.get("checked")) == expected
+    else:
+        assert entry == {"line": 0, "same_recipes": False, **expected}
+
+
+@pytest.mark.asyncio
+async def test_a_shared_range_belongs_to_the_day_it_was_added_for(monkeypatch):
+    wednesday = date(2026, 12, 30)
+    meals = [(RECIPE_A, "Red Rice", _need("2-3")), (PIKA, "Kadun Pika", _need("1"))]
+    meals += [(*meal, wednesday) for meal in meals]
+    row = _shared("1", "2-3 for Red Rice · 1 for Kadun Pika", added=datetime(2026, 12, 28, 1, tzinfo=timezone.utc))
+    assert (await _review(monkeypatch, meals, [row]))[3]["on_list"] == [{"line": 0, "same_recipes": False}]
+
+
+@pytest.mark.asyncio
+async def test_an_earlier_meal_only_uses_what_was_there_by_then(monkeypatch):
+    rice = (RECIPE_A, "Red Rice", _need("1"))
+    meals = [rice, (*rice, date(2026, 12, 29)), (*rice, date(2026, 12, 30))]
+    monday, thursday = (datetime(2026, 12, day, 1, tzinfo=timezone.utc) for day in (28, 31))
+    rows = [_rice("1", checked=True, added=monday), _rice("1", added=thursday)]
+    assert (await _review(monkeypatch, meals, rows))[3]["on_list"] == [{"line": 0, "same_recipes": True}]
+
+
+@pytest.mark.asyncio
+async def test_a_row_another_line_counts_is_not_called_someone_elses(monkeypatch):
+    needs = _need("2") + _need("1", unit="cup")
+    for row in _rice("2"), _listed("onion", None, "2", None):
+        preview = (await _review(monkeypatch, [(RECIPE_A, "Red Rice", needs)], [row]))[3]
+        assert preview["on_list"] == [{"line": 0, "same_recipes": True}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("needs", "unit", "listed", "still"),
+    [
+        (["1", "1", "1"], None, "1", ("onions", "2")),
+        (["1", "1"], None, "1", ("onion", "1")),
+        (["1/3"], "cup", "0.33", None),
+        (["1/3", "1/3"], "cup", "0.33", ("onion", "17/50")),  # The app shows this as a kitchen fraction.
+    ],
+)
+async def test_what_is_missing_reads_well(monkeypatch, needs, unit, listed, still):
+    meals = [(RECIPE_A, "Red Rice", _need(need, unit=unit)) for need in needs]
+    (entry,) = (await _review(monkeypatch, meals, [_listed("onion", None, listed, unit)]))[3]["on_list"]
+    assert (entry["still"]["name"], entry["still"]["quantity"]) == still if still else entry["same_recipes"]
+
+
 @pytest.mark.asyncio
 async def test_another_day_keeps_its_own_onion(monkeypatch):
     wednesday, next_week = date(2026, 12, 30), date(2027, 1, 8)
@@ -976,7 +1082,18 @@ async def test_a_changed_list_is_reviewed_again(monkeypatch):
     assert (error.value.status_code, session.added) == (409, [])
     onion.checked, session.listed = True, [onion]  # Or only put it in the cart.
     assert (await meal_plans.add_plan_to_grocery(request, session, user))["items_added"] == 1
-    for broken in ([{"line": 9, "still": {}}], [{"still": {}}], 5):
+    session.added, session.listed = [], [onion, _listed("onion", PIKA, "1", None, "Kadun Pika")]
+    request.mutation_id = uuid4()  # Someone else just added what's missing.
+    with pytest.raises(meal_plans.HTTPException) as error:
+        await meal_plans.add_plan_to_grocery(request, session, user)
+    assert (error.value.status_code, session.added) == (409, [])
+    session.listed = [onion]
+    request.skip = None
+    with pytest.raises(meal_plans.HTTPException) as error:
+        await meal_plans.add_plan_to_grocery(request, session, user)
+    assert error.value.status_code == 400
+    request.skip = []
+    for broken in ([{"line": 9, "still": {}}], [{"still": {}}], 5, [{"line": 9, "same_recipes": False}], [{"same_recipes": False}], ["x"], [{"line": 0, "still": {}}]):
         request.review, request.mutation_id = {**preview, "on_list": broken}, uuid4()
         session.added = []
         with pytest.raises(meal_plans.HTTPException) as error:
@@ -1011,3 +1128,10 @@ async def test_planning_more_and_adding_again_never_buys_too_much_or_too_little(
             have[key] = have.get(key, 0) + parse_plan_quantity(row.quantity)
         assert have.keys() == want.keys()
         assert all(abs(have[key] - want[key]) < Fraction(1, 20) for key in want), (want, have)
+        # Everything is there now, and the review says truly where.
+        preview = (await _review(monkeypatch, plan, rows))[3]
+        for entry in preview["on_list"]:
+            name = shopping_key(preview["lines"][entry["line"]]["name"])
+            checked = {row.checked for row in rows if shopping_key(row.name) == name}
+            assert entry["same_recipes"]
+            assert entry.get("checked") == {(False,): None, (True,): "all", (False, True): "some"}[tuple(sorted(checked))]

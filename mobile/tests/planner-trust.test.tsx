@@ -512,7 +512,7 @@ describe('planner loading recovery', () => {
       expect(reviewMocks.add).not.toHaveBeenCalled();
       expect(renderer.container.queryAll(node => node.props.title === 'Add 1 item')).toHaveLength(1);
       await act(async () => renderer.container.queryAll(node => node.props.title === 'Add 1 item')[0].props.onPress());
-      expect(reviewMocks.add).toHaveBeenCalledWith(expect.objectContaining({ review: expect.objectContaining({ list_id: 'household-a', preview_token: 'review-token', mutation_id: 'request-id', skip: [1] }) }));
+      expect(reviewMocks.add).toHaveBeenCalledWith(expect.objectContaining({ review: expect.objectContaining({ list_id: 'household-a', preview_token: 'review-token', mutation_id: 'request-id', skip: [1], only_missing: true }) }));
     } finally { reviewMocks.state = {}; await act(async () => renderer.unmount()); }
   });
   it('lifts what floats above its bar only while Plan is on screen', async () => {

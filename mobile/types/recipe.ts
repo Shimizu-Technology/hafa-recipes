@@ -506,7 +506,7 @@ export interface PlanGroceryOnList {
   checked?: 'all' | 'some';
   /** It's there, in an amount that can't be compared. */
   unsure?: boolean;
-  /** Only part is there: what's still missing, and the amounts that aren't. */
+  /** Only part is there: what's still missing, and the amounts that aren't, when they're plain numbers. */
   still?: Pick<PlanGroceryLine, 'name' | 'unit' | 'quantity' | 'apart' | 'missing' | 'sources'>;
   have?: string | null;
   have_checked?: string | null;

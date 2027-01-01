@@ -46,6 +46,18 @@ export function linesLeftOut(review: PlanGroceryReview): number[] {
   return review.lines.flatMap((line, index) => (line.at_home || alreadyThere(review, index) ? [index] : []));
 }
 
+/**
+ * What a review would add. A cook's own ticks hold while this stays the same: someone checking an item off in the store
+ * keeps them, and something new on the list starts from the suggested ones again.
+ */
+export function reviewKey(review: PlanGroceryReview): string {
+  const added = review.lines.map((_, index) => {
+    const still = onList(review, index)?.still;
+    return [alreadyThere(review, index), still ? [still.quantity, still.apart, still.missing] : null];
+  });
+  return `${review.preview_token}:${JSON.stringify(added)}`;
+}
+
 /** What the sheet says under its heading when there's nothing left to add, or null. */
 export function allThere(review: PlanGroceryReview): string | null {
   const indexes = review.lines.map((_, index) => index);
@@ -64,7 +76,9 @@ function onListWords(review: PlanGroceryReview, index: number, said: boolean): s
       entry.have ? `${formatIngredientAmount(entry.have, unit)} already on your list` : null,
       entry.have_checked ? `${formatIngredientAmount(entry.have_checked, unit)} already checked off` : null,
     ].filter(Boolean);
-    return parts.join(', ') || 'The rest is already on your list';
+    if (parts.length) return parts.join(', ');
+    return entry.checked === 'all' ? 'The rest is already checked off'
+      : `The rest is already on your list${entry.checked ? ', some of it checked off' : ''}`;
   }
   if (entry.checked) return entry.checked === 'all' ? 'Already checked off' : 'Already on your list, some of it checked off';
   if (entry.same_recipes || entry.unsure) return said ? null : 'Already on your list';
