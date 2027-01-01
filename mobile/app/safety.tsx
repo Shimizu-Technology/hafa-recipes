@@ -266,7 +266,7 @@ const styles = StyleSheet.create({
   secondaryButtonText: { fontSize: fontSize.sm, fontWeight: fontWeight.semibold },
   section: { gap: spacing.sm },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  sectionTitle: { fontSize: fontSize.lg, fontWeight: fontWeight.semibold },
+  sectionTitle: { flexShrink: 1, fontSize: fontSize.lg, fontWeight: fontWeight.semibold },
   sectionCount: { fontSize: fontSize.sm },
   loader: { paddingVertical: spacing.xl },
   listCard: { borderWidth: 0, borderRadius: 12, overflow: 'hidden' },
