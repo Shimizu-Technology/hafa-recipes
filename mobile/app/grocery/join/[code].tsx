@@ -61,7 +61,7 @@ export default function JoinGroceryListScreen() {
           <RNView style={[styles.iconCircle, { backgroundColor: colors.warning + '20' }]}>
             <Ionicons name="person-outline" size={48} color={colors.warning} />
           </RNView>
-          <Text style={[styles.title, { color: colors.text }]}>Sign In Required</Text>
+          <Text style={[styles.title, { color: colors.text }]}>Sign in required</Text>
           <Text style={[styles.description, { color: colors.textMuted }]}>
             You need to sign in before you can join a shared grocery list.
           </Text>
@@ -71,7 +71,7 @@ export default function JoinGroceryListScreen() {
             // In place of this page: signing in opens the invite again, and a second one would wait underneath.
             onPress={() => router.replace({ pathname: '/(auth)/sign-in', params: code ? { entry: inviteEntry(code) } : {} })}
           >
-            <Text style={[styles.primaryButtonText, { color: colors.onTint }]}>Sign In</Text>
+            <Text style={[styles.primaryButtonText, { color: colors.onTint }]}>Sign in</Text>
           </TouchableOpacity>
           <TouchableOpacity
             accessibilityRole="button"
@@ -116,7 +116,7 @@ export default function JoinGroceryListScreen() {
             {isFetching ? <ActivityIndicator size="small" color={colors.onTint} /> : <Text style={[styles.primaryButtonText, { color: colors.onTint }]}>Try again</Text>}
           </TouchableOpacity>
           <TouchableOpacity accessibilityRole="button" style={[styles.secondaryButton, { borderColor: colors.border }]} onPress={() => router.replace('/(tabs)/grocery')}>
-            <Text style={[styles.secondaryButtonText, { color: colors.textMuted }]}>Go to Grocery List</Text>
+            <Text style={[styles.secondaryButtonText, { color: colors.textMuted }]}>Go to grocery list</Text>
           </TouchableOpacity>
         </RNView>
       </View>
@@ -139,7 +139,7 @@ export default function JoinGroceryListScreen() {
             style={[styles.primaryButton, { backgroundColor: colors.tint }]}
             onPress={() => router.replace('/(tabs)/grocery')}
           >
-            <Text style={[styles.primaryButtonText, { color: colors.onTint }]}>Go to Grocery List</Text>
+            <Text style={[styles.primaryButtonText, { color: colors.onTint }]}>Go to grocery list</Text>
           </TouchableOpacity>
         </RNView>
       </View>
@@ -154,7 +154,7 @@ export default function JoinGroceryListScreen() {
           <RNView style={[styles.iconCircle, { backgroundColor: colors.success + '20' }]}>
             <Ionicons name="checkmark-circle-outline" size={48} color={colors.success} />
           </RNView>
-          <Text style={[styles.title, { color: colors.text }]}>Already a Member!</Text>
+          <Text style={[styles.title, { color: colors.text }]}>Already a member!</Text>
           <Text style={[styles.description, { color: colors.textMuted }]}>
             You're already a member of this grocery list.
           </Text>
@@ -163,7 +163,7 @@ export default function JoinGroceryListScreen() {
             style={[styles.primaryButton, { backgroundColor: colors.tint }]}
             onPress={() => router.replace('/(tabs)/grocery')}
           >
-            <Text style={[styles.primaryButtonText, { color: colors.onTint }]}>Go to Grocery List</Text>
+            <Text style={[styles.primaryButtonText, { color: colors.onTint }]}>Go to grocery list</Text>
           </TouchableOpacity>
         </RNView>
       </View>
@@ -220,7 +220,7 @@ export default function JoinGroceryListScreen() {
           ) : (
             <>
               <Ionicons name="people" size={20} color={colors.onTint} style={{ marginRight: 8 }} />
-              <Text style={[styles.primaryButtonText, { color: colors.onTint }]}>Join List</Text>
+              <Text style={[styles.primaryButtonText, { color: colors.onTint }]}>Join list</Text>
             </>
           )}
         </TouchableOpacity>
@@ -238,7 +238,7 @@ export default function JoinGroceryListScreen() {
           disabled={joinMutation.isPending}
         >
           <Text style={[styles.secondaryButtonText, { color: colors.textMuted }]}>
-            Not Now
+            Not now
           </Text>
         </TouchableOpacity>
       </RNView>

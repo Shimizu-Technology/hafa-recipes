@@ -334,7 +334,7 @@ describe('a refused re-check keeps private screens closed', () => {
     expect(library()).toHaveLength(0);
     const mounted = mocks.mounts.count;
 
-    await act(async () => { button('Try Again').props.onPress(); await settle(); });
+    await act(async () => { button('Try again').props.onPress(); await settle(); });
     expect(pending()).toBe(1);
     expect(library()).toHaveLength(0);
     expect(preparing()).toBe(true);
@@ -364,10 +364,10 @@ describe('signing out from the refusal screen', () => {
     await openThenBootstrap();
     await answerOpen(refuse(401));
     const mounted = mocks.mounts.count;
-    await act(async () => { button('Sign Out').props.onPress(); });
+    await act(async () => { button('Sign out').props.onPress(); });
     const [, , buttons] = mocks.alert.mock.calls.at(-1)!;
     await act(async () => {
-      buttons.find((choice: { text: string }) => choice.text === 'Sign Out Anyway').onPress();
+      buttons.find((choice: { text: string }) => choice.text === 'Sign out anyway').onPress();
       await settle();
     });
     return mounted;
@@ -481,10 +481,10 @@ describe('offline access ends on every way out', () => {
     await openVerified();
     await refuseRecheck(401);
     const mounted = mocks.mounts.count;
-    await act(async () => { button('Sign Out').props.onPress(); });
+    await act(async () => { button('Sign out').props.onPress(); });
     const [, , buttons] = mocks.alert.mock.calls.at(-1)!;
     await act(async () => {
-      buttons.find((choice: { text: string }) => choice.text === 'Sign Out Anyway').onPress();
+      buttons.find((choice: { text: string }) => choice.text === 'Sign out anyway').onPress();
       await settle();
     });
     await answerOpen(networkError);
@@ -495,7 +495,7 @@ describe('offline access ends on every way out', () => {
   it.each([401, 403, 409])('%i, then Try Again offline: stays closed', async (status) => {
     await openVerified();
     await refuseRecheck(status);
-    await act(async () => { button('Try Again').props.onPress(); await settle(); });
+    await act(async () => { button('Try again').props.onPress(); await settle(); });
     await answerOpen(networkError);
     expect(library()).toHaveLength(0);
     expect(showing('We couldn’t reach your recipes')).toBe(true);

@@ -325,7 +325,7 @@ describe('OCRReviewScreen visibility', () => {
     const number = renderer.root.findAllByType('ThemedText' as unknown as React.ComponentType).find(node => node.props.children === 1)!;
     expect(Object.assign({}, ...[number.props.style].flat(Infinity)).color).toBe('#00261F');
     const submit = renderer.root.findAllByType('Button' as unknown as React.ComponentType)
-      .find(node => node.props.children === 'Retry Save')!;
+      .find(node => node.props.children === 'Retry save')!;
     await act(async () => submit.props.onPress());
     expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ is_public: false, source_type: 'text' }));
     expect(mocks.replace).toHaveBeenCalledWith('/recipe/recipe-1');
@@ -386,7 +386,7 @@ describe('OCRReviewScreen visibility', () => {
     mocks.save.mockRejectedValueOnce(new Error('Still offline'));
     const renderer = await renderRecipe({});
     const retry = () => renderer.root.findAllByType('Button' as unknown as React.ComponentType)
-      .find(node => node.props.children === 'Retry Save')!;
+      .find(node => node.props.children === 'Retry save')!;
     const publicOption = renderer.root.findAllByType('TouchableOpacity' as unknown as React.ComponentType)
       .find(node => node.props.accessibilityLabel === 'Public in Discover')!;
     expect(publicOption.props.accessibilityState.disabled).toBe(true);
@@ -458,7 +458,7 @@ describe('OCRReviewScreen visibility', () => {
     });
     const renderer = await renderRecipe({});
     try {
-      const retry = () => renderer.root.findAllByType('Button' as any).find(node => node.props.children === 'Retry Save')!;
+      const retry = () => renderer.root.findAllByType('Button' as any).find(node => node.props.children === 'Retry save')!;
       await act(async () => retry().props.onPress());
       expect(scanFiles.has(uri)).toBe(true); expect(await drafts.read(lease, 'recovery')).not.toBeNull();
       await act(async () => retry().props.onPress());
@@ -481,7 +481,7 @@ it('offers an explicit way to keep the saved recipe after permanent page rejecti
   const renderer = await renderRecipe({});
   try {
     const buttons = renderer.root.findAllByType('Button' as any);
-    expect(buttons.some(node => node.props.children === 'Retry Save')).toBe(false);
+    expect(buttons.some(node => node.props.children === 'Retry save')).toBe(false);
     await act(async () => buttons.find(node => node.props.children === 'Continue without original pages')!.props.onPress());
     expect(mocks.replace).not.toHaveBeenCalled();
     await act(async () => mocks.alert.mock.calls.at(-1)![2].find((button: any) => button.text === 'Continue without pages').onPress());

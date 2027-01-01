@@ -114,7 +114,7 @@ describe('GrocerySectionHeader', () => {
 
   it('gives "Other" no menu but keeps its column so the counts line up', async () => {
     const { renderer, find, text } = await render({
-      section: section({ key: 'other-items', title: 'Other Items', recipeId: null, checkedCount: 0, totalCount: 3 }),
+      section: section({ key: 'other-items', title: 'Other items', recipeId: null, checkedCount: 0, totalCount: 3 }),
       onOpenRecipe: vi.fn(), onClearSection: vi.fn(),
     });
     try {

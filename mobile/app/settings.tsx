@@ -199,7 +199,7 @@ export default function SettingsScreen() {
 
   const handleClearCache = () => {
     Alert.alert(
-      'Clear Cache',
+      'Clear cache',
       'This will refresh all recipe data from the server.',
       [
         { text: 'Cancel', style: 'cancel' },
@@ -218,14 +218,14 @@ export default function SettingsScreen() {
   const handleSignOut = () => {
     const unsecuredAccount = CLERK_ENVIRONMENT === 'production' && !hasDurableSignInMethod(user);
     Alert.alert(
-      unsecuredAccount ? 'Sign-in Method Not Connected' : 'Sign Out',
+      unsecuredAccount ? 'Sign-in method not connected' : 'Sign out',
       unsecuredAccount
         ? 'This account has no connected Apple, Google, or password sign-in. Signing out may prevent you from finding your recipes again.'
         : 'Are you sure you want to sign out?',
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: unsecuredAccount ? 'Sign Out Anyway' : 'Sign Out',
+          text: unsecuredAccount ? 'Sign out anyway' : 'Sign out',
           style: 'destructive',
           onPress: async () => {
             // A deliberate sign-out opts this installation out of silent Clerk
@@ -272,21 +272,21 @@ export default function SettingsScreen() {
 
   const handleDeleteAccount = () => {
     Alert.alert(
-      'Delete Account',
+      'Delete account',
       'This permanently deletes your Håfa account: your recipes, grocery lists, meal plans and saved data. One Håfa account works across Håfa apps, so anything you saved in another Håfa app with this account (such as Håfa Workouts or Håfa Baby) is deleted too. This cannot be undone.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Delete Account',
+          text: 'Delete account',
           style: 'destructive',
           onPress: () => {
             Alert.alert(
-              'Final Confirmation',
+              'Final confirmation',
               'This is permanent. Your data in every Håfa app will be deleted forever.',
               [
                 { text: 'Cancel', style: 'cancel' },
                 {
-                  text: 'Delete Forever',
+                  text: 'Delete forever',
                   style: 'destructive',
                   onPress: async () => {
                     setIsDeleting(true);
@@ -354,7 +354,7 @@ export default function SettingsScreen() {
                       await signOut();
                       if (chatCleanupFailed || deviceCleanupFailed) {
                         Alert.alert(
-                          'Account Deleted',
+                          'Account deleted',
                           deviceCleanupFailed
                             ? 'Some data saved on this device could not be removed. Uninstall Håfa Recipes to clear it.'
                             : 'Chat history saved on this device could not be removed. Uninstall Håfa Recipes to clear it.',
@@ -363,7 +363,7 @@ export default function SettingsScreen() {
                     } catch (error: any) {
                       if (accountDeleted) {
                         Alert.alert(
-                          'Account Deleted',
+                          'Account deleted',
                           deviceCleanupFailed
                             ? 'Your account was deleted, but this device could not finish signing out or remove its saved data. Uninstall Håfa Recipes to clear the local data.'
                             : chatCleanupFailed
@@ -473,7 +473,7 @@ export default function SettingsScreen() {
           <RNView style={[styles.menuGroup, groupSheet]}>
             <MenuItem
               icon="trash-outline"
-              label="Clear Cache"
+              label="Clear cache"
               onPress={handleClearCache}
               colors={colors}
             />
@@ -549,7 +549,7 @@ export default function SettingsScreen() {
 
             {/* Text Size Row */}
             <RNView style={styles.compactRow}>
-              <Text style={[styles.compactLabel, { color: colors.text }]}>Text Size</Text>
+              <Text style={[styles.compactLabel, { color: colors.text }]}>Text size</Text>
               <RNView style={[styles.segmentedControl, stackAbout && styles.segmentedControlStacked, { backgroundColor: colors.surface2, borderColor: colors.border }]}>
                 {([
                   { key: 'small', label: 'S' },
@@ -645,7 +645,7 @@ export default function SettingsScreen() {
                 <TouchableOpacity
                   onPress={() => setShowTimerSoundPicker(false)}
                   accessibilityRole="button"
-                  accessibilityLabel="Close Timer Sound picker"
+                  accessibilityLabel="Close timer sound picker"
                   style={styles.pickerCloseButton}
                 >
                   <Ionicons name="close" size={22} color={colors.textMuted} />
@@ -706,7 +706,7 @@ export default function SettingsScreen() {
                 <TouchableOpacity
                   onPress={() => setShowVoicePicker(false)}
                   accessibilityRole="button"
-                  accessibilityLabel="Close AI Voice picker"
+                  accessibilityLabel="Close AI voice picker"
                   style={styles.pickerCloseButton}
                 >
                   <Ionicons name="close" size={22} color={colors.textMuted} />
@@ -761,7 +761,7 @@ export default function SettingsScreen() {
                     <Ionicons name="construct-outline" size={18} color={colors.text} />
                   </RNView>
                   <Text style={[styles.menuLabel, { color: colors.text }]}>
-                    {showDeveloper ? 'Hide Developer Tools' : 'Show Developer Tools'}
+                    {showDeveloper ? 'Hide developer tools' : 'Show developer tools'}
                   </Text>
                 </RNView>
                 <Ionicons
@@ -775,7 +775,7 @@ export default function SettingsScreen() {
                   <RNView style={[styles.menuDivider, { backgroundColor: colors.hairline }]} />
                   <MenuItem
                     icon="library-outline"
-                    label="API Documentation"
+                    label="API documentation"
                     onPress={handleOpenAPI}
                     colors={colors}
                   />
@@ -789,7 +789,7 @@ export default function SettingsScreen() {
                   <RNView style={[styles.menuDivider, { backgroundColor: colors.hairline }]} />
                   <MenuItem
                     icon="bug-outline"
-                    label="Test Sentry Error Reporting"
+                    label="Test Sentry error reporting"
                     onPress={() => {
                       captureMessage('Test from Håfa Recipes Settings!', 'info', {
                         tags: { screen: 'settings', test: 'true' },
@@ -876,7 +876,7 @@ export default function SettingsScreen() {
           <RNView style={[styles.menuGroup, groupSheet]}>
             <MenuItem
               icon="document-text-outline"
-              label="Privacy Policy"
+              label="Privacy policy"
               onPress={() => Linking.openURL(PRIVACY_URL)}
               colors={colors}
             />
@@ -906,7 +906,7 @@ export default function SettingsScreen() {
             activeOpacity={0.7}
           >
             <Ionicons name="heart-outline" size={20} color={colors.onTint} />
-            <Text style={[styles.shareAppText, { color: colors.onTint }]}>Share App with Friends</Text>
+            <Text style={[styles.shareAppText, { color: colors.onTint }]}>Share app with friends</Text>
           </TouchableOpacity>
         </RNView>
 
@@ -923,7 +923,7 @@ export default function SettingsScreen() {
               >
                 <RNView style={styles.accountActionLeft}>
                   <Ionicons name="log-out-outline" size={20} color={colors.text} />
-                  <Text style={[styles.accountActionText, { color: colors.text }]}>Sign Out</Text>
+                  <Text style={[styles.accountActionText, { color: colors.text }]}>Sign out</Text>
                 </RNView>
                 <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
               </TouchableOpacity>
@@ -944,7 +944,7 @@ export default function SettingsScreen() {
                     <Ionicons name="trash-outline" size={20} color={colors.textMuted} />
                   )}
                   <Text style={[styles.accountActionText, { color: colors.textMuted }]}>
-                    {isDeleting ? 'Deleting...' : 'Delete Account'}
+                    {isDeleting ? 'Deleting...' : 'Delete account'}
                   </Text>
                 </RNView>
                 <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
@@ -963,10 +963,10 @@ export default function SettingsScreen() {
               if (canOpen) {
                 await Linking.openURL(DEVELOPER_URL);
               } else {
-                Alert.alert('Unable to Open', `Visit ${DEVELOPER_URL} in your browser.`);
+                Alert.alert('Unable to open', `Visit ${DEVELOPER_URL} in your browser.`);
               }
             } catch (error) {
-              Alert.alert('Unable to Open', `Visit ${DEVELOPER_URL} in your browser.`);
+              Alert.alert('Unable to open', `Visit ${DEVELOPER_URL} in your browser.`);
             }
           }}
           activeOpacity={0.7}
@@ -1013,7 +1013,7 @@ export default function SettingsScreen() {
           {/* Form */}
           <ScrollView contentContainerStyle={[styles.modalContent, { paddingBottom: insets.bottom + spacing.lg }]} keyboardShouldPersistTaps="handled">
             <RNView style={styles.inputGroup}>
-              <Text style={[styles.inputLabel, { color: colors.textMuted }]}>First Name</Text>
+              <Text style={[styles.inputLabel, { color: colors.textMuted }]}>First name</Text>
               <TextInput
                 style={[styles.textInput, {
                   backgroundColor: colors.backgroundElevated,
@@ -1030,7 +1030,7 @@ export default function SettingsScreen() {
             </RNView>
 
             <RNView style={styles.inputGroup}>
-              <Text style={[styles.inputLabel, { color: colors.textMuted }]}>Last Name</Text>
+              <Text style={[styles.inputLabel, { color: colors.textMuted }]}>Last name</Text>
               <TextInput
                 style={[styles.textInput, {
                   backgroundColor: colors.backgroundElevated,

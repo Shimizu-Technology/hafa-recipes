@@ -340,7 +340,7 @@ function RecipeDetailScreenContent() {
     if (!recipe) return;
     
     if (allIngredients.length === 0) {
-      Alert.alert('No Ingredients', 'This recipe has no ingredients to add.');
+      Alert.alert('No ingredients', 'This recipe has no ingredients to add.');
       return;
     }
 
@@ -421,7 +421,7 @@ function RecipeDetailScreenContent() {
       'Sign in to report content or manage blocked contributors.',
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Sign In', onPress: () => router.push('/(auth)/sign-in') },
+        { text: 'Sign in', onPress: () => router.push('/(auth)/sign-in') },
       ],
     );
   };
@@ -457,34 +457,34 @@ function RecipeDetailScreenContent() {
     const canShowReExtract = canReExtract && (isOwner || isAdmin);
     const actions: RecipeMenuAction[] = isOwner
       ? [
-          { label: 'Add to Collection', onPress: () => requireRecipeAccount('collection', () => setShowCollectionModal(true)) },
-          { label: 'Edit Recipe', onPress: () => router.push(`/edit-recipe/${id}`) },
-          { label: 'Version History', onPress: () => setShowVersionHistory(true) },
-          ...(isSharedCopy(recipe) ? [] : [{ label: recipe.is_public ? 'Make Private' : 'Make Public', onPress: handleToggleSharing }]),
+          { label: 'Add to collection', onPress: () => requireRecipeAccount('collection', () => setShowCollectionModal(true)) },
+          { label: 'Edit recipe', onPress: () => router.push(`/edit-recipe/${id}`) },
+          { label: 'Version history', onPress: () => setShowVersionHistory(true) },
+          ...(isSharedCopy(recipe) ? [] : [{ label: recipe.is_public ? 'Make private' : 'Make public', onPress: handleToggleSharing }]),
           ...(canReExtract ? [{ label: 'Import again with AI', onPress: handleReExtract }] : []),
           ...(recipe.moderation_status === 'hidden'
-            ? [{ label: 'Appeal Moderation Hold', onPress: () => setShowRecipeAppeal(true) }]
+            ? [{ label: 'Appeal moderation hold', onPress: () => setShowRecipeAppeal(true) }]
             : []),
-          { label: 'Delete Recipe', onPress: handleDelete, destructive: true },
+          { label: 'Delete recipe', onPress: handleDelete, destructive: true },
         ]
       : [
           { label: isSaved ? 'Remove from Library' : 'Save to Library', onPress: handleSaveToggle },
-          { label: 'Add to Collection', onPress: () => requireRecipeAccount('collection', () => setShowCollectionModal(true)) },
+          { label: 'Add to collection', onPress: () => requireRecipeAccount('collection', () => setShowCollectionModal(true)) },
           ...(canShowReExtract ? [{ label: 'Import again with AI', onPress: handleReExtract }] : []),
           ...(recipe.is_public
             ? [{
-                label: 'Report Recipe',
+                label: 'Report recipe',
                 onPress: () => requireSafetySignIn(() => setReportTarget('recipe')),
               }]
             : []),
           ...(recipe.is_public && contributorId
             ? [
                 {
-                  label: 'Report Contributor',
+                  label: 'Report contributor',
                   onPress: () => requireSafetySignIn(() => setReportTarget('contributor')),
                 },
                 // Short, because a long name shrinks the whole line; the question that follows says who.
-                { label: 'Block Contributor', onPress: handleBlockContributor, destructive: true },
+                { label: 'Block contributor', onPress: handleBlockContributor, destructive: true },
               ]
             : []),
         ];
@@ -536,7 +536,7 @@ function RecipeDetailScreenContent() {
             detail.message || 'Complete and review this recipe before publishing it to Discover.',
             [
               { text: 'Not now', style: 'cancel' },
-              { text: 'Edit Recipe', onPress: () => router.push(`/edit-recipe/${id}`) },
+              { text: 'Edit recipe', onPress: () => router.push(`/edit-recipe/${id}`) },
             ],
           );
           return;
@@ -637,7 +637,7 @@ function RecipeDetailScreenContent() {
         isOwner
           ? [
               { text: 'Not now', style: 'cancel' },
-              { text: 'Add Instructions', onPress: () => router.push(`/edit-recipe/${id}`) },
+              { text: 'Add instructions', onPress: () => router.push(`/edit-recipe/${id}`) },
             ]
           : [{ text: 'OK' }],
       );
@@ -647,9 +647,9 @@ function RecipeDetailScreenContent() {
       Alert.alert(cookPresentation.alertTitle, cookPresentation.alertMessage, [
         { text: 'Cancel', style: 'cancel' },
         ...(hasExternalSource
-          ? [{ text: 'Open Original', onPress: handleOpenSource }]
+          ? [{ text: 'Open original', onPress: handleOpenSource }]
           : []),
-        { text: 'Cook with Draft', onPress: openCookMode },
+        { text: 'Cook with draft', onPress: openCookMode },
       ]);
       return;
     }
@@ -920,7 +920,7 @@ function RecipeDetailScreenContent() {
                   {/* Cost Summary */}
                   <RNView style={styles.costSummaryCard}>
                     <RNView style={[styles.costTotalBox, { backgroundColor: colors.tint }]}>
-                      <Text style={[styles.costTotalLabel, { color: colors.onTint }]}>Estimated Total Cost</Text>
+                      <Text style={[styles.costTotalLabel, { color: colors.onTint }]}>Estimated total cost</Text>
                       <Text style={[styles.costTotalValue, { color: colors.onTint }]}>
                         ${costSummary.total.toFixed(2)}
                       </Text>
@@ -958,7 +958,7 @@ function RecipeDetailScreenContent() {
                   {/* Cost Breakdown */}
                   <RNView style={styles.costBreakdownSection}>
                     <Text style={[styles.costBreakdownTitle, { color: colors.text }]}>
-                      Ingredient Costs
+                      Ingredient costs
                     </Text>
                     {extracted.components.map((component, compIndex) => (
                       <RNView key={compIndex}>

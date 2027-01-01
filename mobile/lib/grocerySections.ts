@@ -1,7 +1,7 @@
 import type { GroceryItem } from '@/types/recipe';
 
 export const OTHER_GROCERY_SECTION_KEY = 'other-items';
-export const OTHER_GROCERY_SECTION_TITLE = 'Other Items';
+export const OTHER_GROCERY_SECTION_TITLE = 'Other items';
 
 export interface GrocerySection {
   key: string;
@@ -54,7 +54,7 @@ export function groupGroceryItems(items: readonly GroceryItem[]): GrocerySection
 
     recipeSections.set(key, {
       key,
-      title: item.recipe_title?.trim() || 'Recipe Items',
+      title: item.recipe_title?.trim() || 'Recipe items',
       recipeId: item.recipe_id ?? null,
       data: [item],
       checkedCount: item.checked ? 1 : 0,

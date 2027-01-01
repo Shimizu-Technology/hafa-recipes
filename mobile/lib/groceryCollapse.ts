@@ -167,9 +167,11 @@ export function canonicalCollapsedKeys(
   const sectionKeys = new Set(sections.map((section) => section.key));
   const canonical: string[] = [];
   for (const key of keys) {
+    // Whatever the capitals: a title saved as "Other Items" reads "Other items" now.
+    const title = key.toLowerCase();
     const matches = sectionKeys.has(key)
       ? [key]
-      : sections.filter((section) => section.title === key).map((section) => section.key);
+      : sections.filter((section) => section.title.toLowerCase() === title).map((section) => section.key);
     for (const match of matches) if (!canonical.includes(match)) canonical.push(match);
   }
   return canonical;

@@ -56,7 +56,7 @@ describe('SignUpScreen (UI-07)', () => {
       const google = renderer.container.queryAll((node) => node.type === 'TouchableOpacity' && node.props.onPress &&
         String(node.props.children?.[1]?.props?.children ?? '').includes('Google'))[0];
       await act(async () => google.props.onPress());
-      const order = kinds(renderer, 'Create Account');
+      const order = kinds(renderer, 'Create account');
       expect(order.slice(0, 3)).toEqual(['google', 'oauth-error', 'field']);
       expect(order).not.toContain('error');
     } finally { await act(async () => renderer.unmount()); }
@@ -67,9 +67,9 @@ describe('SignUpScreen (UI-07)', () => {
     const renderer = createRoot({ textComponentTypes: ['Text'] });
     try {
       await act(async () => renderer.render(React.createElement(SignUpScreen)));
-      const create = renderer.container.queryAll((node) => node.type === 'Button' && node.props.title === 'Create Account')[0];
+      const create = renderer.container.queryAll((node) => node.type === 'Button' && node.props.title === 'Create account')[0];
       await act(async () => create.props.onPress());
-      const order = kinds(renderer, 'Create Account');
+      const order = kinds(renderer, 'Create account');
       expect(order.slice(-2)).toEqual(['submit', 'error']);
       expect(mocks.keyboard.dismiss).toHaveBeenCalled();
     } finally { await act(async () => renderer.unmount()); mocks.keyboard.isVisible.mockReturnValue(false); }
@@ -82,10 +82,10 @@ describe('SignUpScreen (UI-07)', () => {
       const google = renderer.container.queryAll((node) => node.type === 'TouchableOpacity' && node.props.onPress &&
         String(node.props.children?.[1]?.props?.children ?? '').includes('Google'))[0];
       await act(async () => google.props.onPress());
-      expect(kinds(renderer, 'Create Account')).toContain('oauth-error');
-      const create = renderer.container.queryAll((node) => node.type === 'Button' && node.props.title === 'Create Account')[0];
+      expect(kinds(renderer, 'Create account')).toContain('oauth-error');
+      const create = renderer.container.queryAll((node) => node.type === 'Button' && node.props.title === 'Create account')[0];
       await act(async () => create.props.onPress());
-      expect(kinds(renderer, 'Create Account')).not.toContain('oauth-error');
+      expect(kinds(renderer, 'Create account')).not.toContain('oauth-error');
     } finally { await act(async () => renderer.unmount()); }
   });
 
@@ -95,7 +95,7 @@ describe('SignUpScreen (UI-07)', () => {
     const renderer = createRoot({ textComponentTypes: ['Text'] });
     try {
       await act(async () => renderer.render(React.createElement(SignUpScreen)));
-      const create = () => renderer.container.queryAll((node) => node.type === 'Button' && node.props.title === 'Create Account')[0];
+      const create = () => renderer.container.queryAll((node) => node.type === 'Button' && node.props.title === 'Create account')[0];
       await act(async () => create().props.onPress());
       expect(mocks.keyboard.dismiss).toHaveBeenCalledTimes(1);
       await act(async () => create().props.onPress());

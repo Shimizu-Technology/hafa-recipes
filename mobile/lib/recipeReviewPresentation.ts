@@ -160,7 +160,7 @@ export function getCookDraftPresentation(
   }
   return {
     canCook: true,
-    buttonLabel: 'Start Cooking',
+    buttonLabel: 'Start cooking',
     alertTitle: null,
     alertMessage: null,
   };

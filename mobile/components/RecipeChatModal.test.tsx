@@ -840,7 +840,7 @@ describe('RecipeChatModal conversation isolation', () => {
       await act(async () => mic.props.onPress());
       await act(async () => mocks.speechListeners.get('error')?.({ error: 'network' }));
       expect(mocks.alert).toHaveBeenCalledWith(
-        'Voice Connection Issue',
+        'Voice connection issue',
         expect.stringContaining('Check your connection'),
         [{ text: 'OK' }],
       );
@@ -1088,7 +1088,7 @@ describe('RecipeChatModal conversation isolation', () => {
       await act(async () => confirmation.onPress());
       await vi.waitFor(() => {
         expect(mocks.alert).toHaveBeenCalledWith(
-          'Chat Cleared',
+          'Chat cleared',
           expect.stringContaining('retrying'),
         );
       });

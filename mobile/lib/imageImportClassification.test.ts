@@ -12,7 +12,7 @@ describe('image import classification failures', () => {
       error_code: 'IMAGE_DISH_PHOTO',
       error: 'This looks like a food photo, not a recipe document.',
     })).toEqual({
-      title: 'Recipe Text Needed',
+      title: 'Recipe text needed',
       message: 'This looks like a food photo, not a recipe document.',
       offersManualEntry: true,
     });

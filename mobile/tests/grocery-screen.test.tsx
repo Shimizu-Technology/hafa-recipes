@@ -632,7 +632,7 @@ describe('GroceryScreen shopping views', () => {
       await act(async () => exportAction!.onPress!());
 
       const message = mocks.share.mock.calls.at(-1)?.[0]?.message as string;
-      expect(message).toContain('Grocery List — To buy');
+      expect(message).toContain('Grocery list — To buy');
       expect(message).toContain('[ ] 1 Salt');
       expect(message).toContain('[ ] 1 tbsp Oil');
       expect(message).toContain('[ ] 2 pieces Lime');
@@ -682,7 +682,7 @@ describe('GroceryScreen shopping views', () => {
       await act(async () => overflow.props.onPress());
       const actions = mocks.alert.mock.calls.at(-1)![2];
       await act(async () => actions.find((action: { text: string }) => action.text === 'Export text — Search matches').onPress());
-      expect(mocks.share.mock.calls.at(-1)![0].message).toContain('Grocery List — Search matches');
+      expect(mocks.share.mock.calls.at(-1)![0].message).toContain('Grocery list — Search matches');
       expect(mocks.share.mock.calls.at(-1)![0].message).not.toContain('Salt');
       expect(actions.some((action: { text: string }) => action.text === 'Household sharing')).toBe(true);
     } finally { await act(async () => renderer.unmount()); }

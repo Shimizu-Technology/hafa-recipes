@@ -389,10 +389,10 @@ function RootLayoutNav() {
                       ...headerRightOptions(() => <AccountHeaderButton />) }} />
                     <Stack.Screen name="history" options={{ headerShown: false }} />
                     <Stack.Screen name="search" options={{ title: 'Search' }} />
-                    <Stack.Screen name="pantry" options={{ headerTitle: 'My Pantry' }} />
+                    <Stack.Screen name="pantry" options={{ headerTitle: 'My pantry' }} />
                     <Stack.Screen
                       name="settings"
-                      options={{ headerTitle: 'Account & Settings' }}
+                      options={{ headerTitle: 'Account & settings' }}
                     />
                     <Stack.Screen
                       name="recipe/[id]"
@@ -413,7 +413,7 @@ function RootLayoutNav() {
                     />
                     <Stack.Screen
                       name="paste-recipe"
-                      options={{ headerTitle: 'Paste Recipe Text' }}
+                      options={{ headerTitle: 'Paste recipe text' }}
                     />
                   </Stack>
                   {/* Non-blocking confirmations; rendered after the stack so it floats above screens */}

@@ -36,7 +36,7 @@ describe('Import escape to tabs', () => {
     try {
       await act(async () => renderer.render(<ImportCloseButton />));
       const close = renderer.container.queryAll(node => node.type === 'HeaderIconButton')[0];
-      expect(close.props.accessibilityLabel).toBe('Close Import');
+      expect(close.props.accessibilityLabel).toBe('Close import');
       await act(async () => close.props.onPress());
       expect(state.routes.map(route => route.name)).toEqual(['(tabs)']);
       // From a tab, that tab is still showing underneath.

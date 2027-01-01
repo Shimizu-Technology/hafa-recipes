@@ -41,7 +41,7 @@ export default function VersionHistoryModal({
 
   const handleRestore = (version: { id: string; version_number: number; title: string | null }) => {
     Alert.alert(
-      'Restore Version',
+      'Restore version',
       `Restore to version ${version.version_number}?\n\nThis will save your current recipe as a new version before restoring.`,
       [
         { text: 'Cancel', style: 'cancel' },
@@ -116,7 +116,7 @@ export default function VersionHistoryModal({
             <Ionicons name="close" size={24} color={colors.text} />
           </TouchableOpacity>
           <RNView style={styles.headerCenter}>
-            <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.headerTitle, { color: colors.text }]}>Version History</Text>
+            <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.headerTitle, { color: colors.text }]}>Version history</Text>
             {currentTitle && (
               <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.headerSubtitle, { color: colors.textMuted }]} numberOfLines={1}>
                 {currentTitle}
@@ -145,7 +145,7 @@ export default function VersionHistoryModal({
         ) : !versions || versions.length === 0 ? (
           <ScrollView contentContainerStyle={[styles.emptyContainer, { paddingBottom: insets.bottom + spacing.xl }]}>
             <Ionicons name="time-outline" size={48} color={colors.textMuted} />
-            <Text style={[styles.emptyTitle, { color: colors.text }]}>No Version History</Text>
+            <Text style={[styles.emptyTitle, { color: colors.text }]}>No version history</Text>
             <Text style={[styles.emptyText, { color: colors.textMuted }]}>
               Versions are created when you edit a recipe or import it again
             </Text>

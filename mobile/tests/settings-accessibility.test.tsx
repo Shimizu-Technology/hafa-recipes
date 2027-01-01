@@ -147,7 +147,7 @@ vi.mock('@/hooks/useTTS', () => ({
   useTTSVoice: () => ({ voice: 'alloy', setVoice: vi.fn() }),
 }));
 vi.mock('@/hooks/useTextSize', () => ({
-  TEXT_SIZE_LABELS: { small: 'Small', medium: 'Medium', large: 'Large', 'extra-large': 'Extra Large' },
+  TEXT_SIZE_LABELS: { small: 'Small', medium: 'Medium', large: 'Large', 'extra-large': 'Extra large' },
   useTextSize: () => ({ textSize: 'large', setTextSize: mocks.setTextSize, scale: 1.15 }),
 }));
 vi.mock('@/constants/Colors', () => ({ layout: { margin: 20, gridGap: 16, section: 32, underHeader: 16 }, fontFamily: { display: 'Fraunces_600SemiBold' },
@@ -226,17 +226,17 @@ describe('SettingsScreen accessibility', () => {
     mocks.alert.mockClear();
     mocks.getIdentity.mockReset().mockResolvedValue({ id: 'owner-a' });
     const renderer = await renderSettings();
-    await act(async () => touchables(renderer).find(node => textOf(node).includes('Delete Account'))!.props.onPress());
-    await act(async () => pressAlertButton('Delete Account'));
-    await act(async () => pressAlertButton('Delete Forever'));
+    await act(async () => touchables(renderer).find(node => textOf(node).includes('Delete account'))!.props.onPress());
+    await act(async () => pressAlertButton('Delete account'));
+    await act(async () => pressAlertButton('Delete forever'));
   }
-  const alerted = () => mocks.alert.mock.calls.filter(([title]) => title !== 'Delete Account' && title !== 'Final Confirmation');
+  const alerted = () => mocks.alert.mock.calls.filter(([title]) => title !== 'Delete account' && title !== 'Final confirmation');
 
   it('ends offline access and forgets the saved account before anything else at sign-out, and signs out last', async () => {
     mocks.alert.mockClear();
     const renderer = await renderSettings();
-    await act(async () => touchables(renderer).find(node => textOf(node).includes('Sign Out'))!.props.onPress());
-    await act(async () => pressAlertButton('Sign Out'));
+    await act(async () => touchables(renderer).find(node => textOf(node).includes('Sign out'))!.props.onPress());
+    await act(async () => pressAlertButton('Sign out'));
     expect(mocks.clearVerifiedAccountOwner).toHaveBeenCalledWith('sess-1');
     expect(order(mocks.clearVerifiedAccountOwner)).toBeLessThan(order(mocks.forgetSignedIn));
     expect(order(mocks.forgetSignedIn)).toBeLessThan(order(mocks.markMigrationSignedOut));
@@ -248,8 +248,8 @@ describe('SettingsScreen accessibility', () => {
     mocks.alert.mockClear();
     mocks.forgetSignedIn.mockRejectedValue(new Error('keychain locked'));
     const renderer = await renderSettings();
-    await act(async () => touchables(renderer).find(node => textOf(node).includes('Sign Out'))!.props.onPress());
-    await act(async () => pressAlertButton('Sign Out'));
+    await act(async () => touchables(renderer).find(node => textOf(node).includes('Sign out'))!.props.onPress());
+    await act(async () => pressAlertButton('Sign out'));
     expect(mocks.alert).toHaveBeenLastCalledWith('Couldn’t sign out', expect.any(String));
     expect(mocks.clearAllOfflineGroceryData).not.toHaveBeenCalled();
     expect(mocks.signOut).not.toHaveBeenCalled();
@@ -280,7 +280,7 @@ describe('SettingsScreen accessibility', () => {
     expect(mocks.clearAllOfflineGroceryData).toHaveBeenCalledWith('owner-a');
     expect(mocks.clearDrafts).toHaveBeenCalled();
     expect(mocks.signOut).toHaveBeenCalled();
-    expect(alerted()).toEqual([['Account Deleted', 'Some data saved on this device could not be removed. Uninstall Håfa Recipes to clear it.']]);
+    expect(alerted()).toEqual([['Account deleted', 'Some data saved on this device could not be removed. Uninstall Håfa Recipes to clear it.']]);
   });
 
   it('discards the widget’s pending edits before signing out, and says so when they can’t be removed', async () => {
@@ -294,7 +294,7 @@ describe('SettingsScreen accessibility', () => {
     expect(order(mocks.eraseDeletedAccountGroceryWidget)).toBeLessThan(order(mocks.signOut));
     expect(mocks.clearAllOfflineGroceryData).toHaveBeenCalledWith('owner-a');
     expect(mocks.signOut).toHaveBeenCalled();
-    expect(alerted()).toEqual([['Account Deleted', 'Some data saved on this device could not be removed. Uninstall Håfa Recipes to clear it.']]);
+    expect(alerted()).toEqual([['Account deleted', 'Some data saved on this device could not be removed. Uninstall Håfa Recipes to clear it.']]);
   });
 
   it('says the account was deleted but this phone wasn’t fully cleared when sign-out fails too', async () => {
@@ -302,7 +302,7 @@ describe('SettingsScreen accessibility', () => {
     mocks.clearAllOfflineGroceryData.mockRejectedValue(new Error('storage full'));
     mocks.signOut.mockRejectedValue(new Error('offline'));
     await deleteAccount();
-    expect(alerted()).toEqual([['Account Deleted', expect.stringContaining('could not finish signing out or remove its saved data')]]);
+    expect(alerted()).toEqual([['Account deleted', expect.stringContaining('could not finish signing out or remove its saved data')]]);
   });
 
   it('leaves this phone as it was when the account can’t be deleted', async () => {
@@ -319,9 +319,9 @@ describe('SettingsScreen accessibility', () => {
     mocks.alert.mockClear(); mocks.deleteAccount.mockReset().mockResolvedValue(undefined);
     mocks.getIdentity.mockRejectedValue(new Error('offline'));
     const renderer = await renderSettings();
-    await act(async () => touchables(renderer).find(node => textOf(node).includes('Delete Account'))!.props.onPress());
-    await act(async () => mocks.alert.mock.calls.at(-1)![2].find((button: { text: string }) => button.text === 'Delete Account').onPress());
-    await act(async () => mocks.alert.mock.calls.at(-1)![2].find((button: { text: string }) => button.text === 'Delete Forever').onPress());
+    await act(async () => touchables(renderer).find(node => textOf(node).includes('Delete account'))!.props.onPress());
+    await act(async () => mocks.alert.mock.calls.at(-1)![2].find((button: { text: string }) => button.text === 'Delete account').onPress());
+    await act(async () => mocks.alert.mock.calls.at(-1)![2].find((button: { text: string }) => button.text === 'Delete forever').onPress());
     expect(mocks.getIdentity).toHaveBeenCalled();
     expect(mocks.deleteAccount).not.toHaveBeenCalled();
     expect(mocks.alert).toHaveBeenLastCalledWith('Couldn’t delete your account', 'Please try again.');
@@ -408,7 +408,7 @@ describe('SettingsScreen accessibility', () => {
 
   it('reports the developer tools disclosure as expanded or collapsed', async () => {
     const renderer = await renderSettings();
-    const toggle = () => touchables(renderer).find((node) => /Developer Tools$/.test(textOf(node)))!;
+    const toggle = () => touchables(renderer).find((node) => /developer tools$/.test(textOf(node)))!;
 
     expect(toggle().props.accessibilityRole).toBe('button');
     expect(toggle().props.accessibilityState).toEqual({ expanded: false });
@@ -422,7 +422,7 @@ describe('SettingsScreen accessibility', () => {
 
     const headers = renderer.root.findAllByType('SectionHeader' as unknown as React.ComponentType);
     expect(headers.map((header) => textOf(header))).not.toContain('Developer');
-    expect(touchables(renderer).some((node) => /Developer Tools$/.test(textOf(node)))).toBe(false);
+    expect(touchables(renderer).some((node) => /developer tools$/.test(textOf(node)))).toBe(false);
   });
 
   it('labels the recipe count retry action when the count fails to load', async () => {
@@ -494,7 +494,7 @@ describe('SettingsScreen accessibility', () => {
     try {
       const voiceRow = touchables(renderer).find(n => textOf(n).includes('AI voice'))!;
       await act(async () => voiceRow.props.onPress());
-      const closeBtn = byLabel(renderer, 'Close AI Voice picker')!;
+      const closeBtn = byLabel(renderer, 'Close AI voice picker')!;
       expect(closeBtn).toBeDefined();
       expect(Number(flat(closeBtn.props.style).minWidth ?? 0)).toBeGreaterThanOrEqual(44);
       expect(Number(flat(closeBtn.props.style).minHeight ?? 0)).toBeGreaterThanOrEqual(44);

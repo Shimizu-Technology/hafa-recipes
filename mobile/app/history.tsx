@@ -370,7 +370,7 @@ export function HistoryScreen({ active = true, initialTag }: { active?: boolean;
   const hasMoreServer = useMemo(() => {
     if (hasActiveFilters) return isServerSearchCurrent && hasMoreSearchResults;
     if (ownershipFilter === 'saved') {
-      return hasMoreSaved; // Only check saved when in "Saved Only" mode
+      return hasMoreSaved; // Only check saved when in "Saved only" mode
     } else if (ownershipFilter === 'own') {
       return hasActiveFilters ? hasMoreSearchResults : hasMoreRecipes; // Only check own recipes
     } else {
@@ -604,7 +604,7 @@ export function HistoryScreen({ active = true, initialTag }: { active?: boolean;
         activeOpacity={0.8}
       >
         <Ionicons name={couldntLoad ? 'refresh-outline' : 'close-circle-outline'} size={20} color={colors.onTint} />
-        <Text style={[styles.emptyButtonText, { color: colors.onTint }]}>{couldntLoad ? 'Try Again' : 'Clear search and filters'}</Text>
+        <Text style={[styles.emptyButtonText, { color: colors.onTint }]}>{couldntLoad ? 'Try again' : 'Clear search and filters'}</Text>
       </TouchableOpacity>
       {disconnected && offline.ids.size > 0 && <TouchableOpacity accessibilityRole="button" onPress={() => router.push('/offline-recipes')} style={styles.emptySecondary}>
         <Text style={[styles.emptyButtonText, { color: colors.actionText }]}>{`Open offline recipes · ${offline.ids.size}`}</Text>
@@ -633,7 +633,7 @@ export function HistoryScreen({ active = true, initialTag }: { active?: boolean;
           ) : (
             <>
               <Text style={[styles.loadMoreText, { color: colors.text }]}>
-                Load More
+                Load more
               </Text>
               <Ionicons name="chevron-down" size={18} color={colors.textMuted} />
             </>
@@ -758,7 +758,7 @@ export function HistoryScreen({ active = true, initialTag }: { active?: boolean;
                     activeOpacity={0.8}
                   >
                     <Ionicons name="folder-outline" size={18} color={colors.onTint} />
-                    <Text style={[styles.addToCollectionButtonText, { color: colors.onTint }]}>Add to Collection</Text>
+                    <Text style={[styles.addToCollectionButtonText, { color: colors.onTint }]}>Add to collection</Text>
                   </TouchableOpacity>
                 </RNView>
               </RNView>

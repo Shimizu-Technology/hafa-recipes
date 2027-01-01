@@ -458,7 +458,7 @@ export default function SignInScreen() {
             </RNView>
 
             <Button
-              title={isLoading ? 'Signing in...' : 'Sign In'}
+              title={isLoading ? 'Signing in...' : 'Sign in'}
               onPress={handleEmailSignIn}
               disabled={isLoading || !email.trim() || !password.trim()}
               loading={isLoading}
@@ -511,7 +511,7 @@ export default function SignInScreen() {
             </Text>
             <Link href={{ pathname: '/(auth)/sign-up', params: entry ? { entry } : {} } as any} asChild>
               <TouchableOpacity disabled={isLoading}>
-                <Text style={[styles.footerLink, { color: colors.actionText }]}>Sign Up</Text>
+                <Text style={[styles.footerLink, { color: colors.actionText }]}>Sign up</Text>
               </TouchableOpacity>
             </Link>
           </RNView>

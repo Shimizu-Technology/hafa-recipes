@@ -105,7 +105,7 @@ function IngredientSearchScreenContent() {
 
     if (ingredients.length > MAX_SEARCH_INGREDIENTS) {
       Alert.alert(
-        'Too Many Ingredients',
+        'Too many ingredients',
         `Search up to ${MAX_SEARCH_INGREDIENTS} ingredients at a time for the clearest matches.`,
       );
       return;
@@ -215,7 +215,7 @@ function IngredientSearchScreenContent() {
             accessibilityLabel="Retry ingredient search"
           >
             <Ionicons name="refresh-outline" size={18} color={colors.onTint} />
-            <Text style={[styles.retryButtonText, { color: colors.onTint }]}>Try Again</Text>
+            <Text style={[styles.retryButtonText, { color: colors.onTint }]}>Try again</Text>
           </TouchableOpacity>
         </View>
       );
@@ -260,7 +260,7 @@ function IngredientSearchScreenContent() {
           <RNView style={styles.pantryHeadingRow}>
             <Ionicons name="basket-outline" size={20} color={colors.actionText} />
             <RNView style={{ flex: 1, minWidth: 0 }}>
-              <Text style={[styles.pantrySourceTitle, { color: colors.text }]}>My Pantry</Text>
+              <Text style={[styles.pantrySourceTitle, { color: colors.text }]}>My pantry</Text>
               <Text style={{ color: colors.textSecondary, fontSize: fontSize.sm }}>
                 {pantry.isLoading ? 'Loading what you have…' : `${pantryNames.length} usable item${pantryNames.length === 1 ? '' : 's'} · ${pantry.data?.scope === 'household' ? 'household' : 'personal'}`}
               </Text>
@@ -350,7 +350,7 @@ function IngredientSearchScreenContent() {
         >
           <Ionicons name="search" size={18} color={inputText.trim() ? colors.onTint : colors.textMuted} />
           <Text style={[styles.searchButtonText, { color: inputText.trim() ? colors.onTint : colors.textMuted }]}>
-            {searchIngredients.length > 0 ? 'Add & Update Results' : 'Find Recipes'}
+            {searchIngredients.length > 0 ? 'Add & update results' : 'Find recipes'}
           </Text>
         </TouchableOpacity>
       </View>

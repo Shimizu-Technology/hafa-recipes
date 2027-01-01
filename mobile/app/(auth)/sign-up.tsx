@@ -302,7 +302,7 @@ export default function SignUpScreen() {
 
           <RNView style={styles.form}>
             <RNView style={styles.inputGroup}>
-              <Text style={[styles.label, { color: colors.textSecondary }]}>Verification Code</Text>
+              <Text style={[styles.label, { color: colors.textSecondary }]}>Verification code</Text>
               <Input
                 value={verificationCode}
                 onChangeText={(text) => { setVerificationCode(text); clearError(); }}
@@ -316,7 +316,7 @@ export default function SignUpScreen() {
             </RNView>
 
             <Button
-              title={isLoading ? 'Verifying...' : 'Verify Email'}
+              title={isLoading ? 'Verifying...' : 'Verify email'}
               onPress={handleVerifyEmail}
               disabled={isLoading || verificationCode.length < 6}
               loading={isLoading}
@@ -420,7 +420,7 @@ export default function SignUpScreen() {
           {/* Email Form */}
           <RNView style={styles.form}>
             <RNView style={styles.inputGroup}>
-              <Text style={[styles.label, { color: colors.textSecondary }]}>First Name (optional)</Text>
+              <Text style={[styles.label, { color: colors.textSecondary }]}>First name (optional)</Text>
               <Input
                 value={firstName}
                 onChangeText={(text) => { setFirstName(text); clearError(); }}
@@ -473,7 +473,7 @@ export default function SignUpScreen() {
             </RNView>
 
             <RNView style={styles.inputGroup}>
-              <Text style={[styles.label, { color: colors.textSecondary }]}>Confirm Password</Text>
+              <Text style={[styles.label, { color: colors.textSecondary }]}>Confirm password</Text>
               <Input
                 value={confirmPassword}
                 onChangeText={(text) => { setConfirmPassword(text); clearError(); }}
@@ -487,7 +487,7 @@ export default function SignUpScreen() {
             </RNView>
 
             <Button
-              title={isLoading ? 'Creating Account...' : 'Create Account'}
+              title={isLoading ? 'Creating account...' : 'Create account'}
               onPress={handleEmailSignUp}
               disabled={isLoading || !email.trim() || !password.trim() || !confirmPassword.trim()}
               loading={isLoading}
@@ -510,7 +510,7 @@ export default function SignUpScreen() {
             </Text>
             <Link href={{ pathname: '/(auth)/sign-in', params: entry ? { entry } : {} } as any} asChild>
               <TouchableOpacity disabled={isLoading}>
-                <Text style={[styles.footerLink, { color: colors.actionText }]}>Sign In</Text>
+                <Text style={[styles.footerLink, { color: colors.actionText }]}>Sign in</Text>
               </TouchableOpacity>
             </Link>
           </RNView>

@@ -185,7 +185,7 @@ function CollectionDetailContent({ id }: { id: string }) {
 
   const handleRemoveRecipe = useCallback((recipeId: string, recipeTitle: string) => {
     Alert.alert(
-      'Remove from Collection',
+      'Remove from collection',
       `Remove "${recipeTitle}" from this collection?`,
       [
         { text: 'Cancel', style: 'cancel' },
