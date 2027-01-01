@@ -1,9 +1,10 @@
 import { TextInput } from '@/components/Themed';
 import { fontFamily } from '@/constants/Colors';
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { recipeScope, assertRecipeScope } from '@/lib/recipeQueryScope';
 import { privateRecipeDrafts } from '@/lib/privateRecipeDrafts';
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, Pressable, TouchableOpacity, Linking, Alert, View as RNView, ScrollView, Share, Switch, ActivityIndicator, Modal, KeyboardAvoidingView, Platform } from 'react-native';
+import { StyleSheet, Pressable, TouchableOpacity, Linking, Alert, View as RNView, ScrollView, Share, Switch, ActivityIndicator, Modal, useWindowDimensions } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useUser, useClerk, useAuth } from '@clerk/expo';
@@ -16,6 +17,7 @@ import { TapOutside } from '@/components/TapOutside';
 import { BrandMark } from '@/components/BrandMark';
 import { SettingsProfileCard } from '@/components/SettingsProfileCard';
 import { useCurrentUserIdentity, useRecipeCount, useSavedRecipes } from '@/hooks/useRecipes';
+import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { useImportPreferences } from '@/hooks/useImportPreferences';
 import { useRecipeDefaults } from '@/hooks/useRecipeDefaults';
 import type { DefaultVisibility } from '@/lib/recipeDefaults';
@@ -47,7 +49,7 @@ const DEVELOPER_URL = 'https://shimizu-technology.com';
 const APP_VERSION = resolveAppVersion(Constants.expoConfig?.version);
 
 /** New recipes start as Public or Private. Saved on the account, so every phone and the web share it. */
-function NewRecipeVisibilityRow({ colors, sheet }: { colors: ReturnType<typeof useColors>; sheet: { backgroundColor: string; borderColor: string } }) {
+function NewRecipeVisibilityRow({ colors, sheet, stackChoices }: { colors: ReturnType<typeof useColors>; sheet: { backgroundColor: string; borderColor: string }; stackChoices: boolean }) {
   const { isSignedIn } = useAuth();
   const identity = useCurrentUserIdentity(Boolean(isSignedIn));
   const ownerId = isSignedIn ? identity.data?.id ?? null : null;
@@ -63,7 +65,7 @@ function NewRecipeVisibilityRow({ colors, sheet }: { colors: ReturnType<typeof u
     <RNView style={[styles.compactCard, sheet, { marginTop: spacing.sm }]}>
       <RNView style={styles.compactRow}>
         <Text style={[styles.compactLabel, { color: colors.text }]}>New recipes start as</Text>
-        <RNView accessibilityRole="radiogroup" style={[styles.segmentedControl, { backgroundColor: colors.surface2, borderColor: colors.border }]}>
+        <RNView accessibilityRole="radiogroup" style={[styles.segmentedControl, stackChoices && styles.segmentedControlStacked, { backgroundColor: colors.surface2, borderColor: colors.border }]}>
           {options.map((option, index) => (
             <Pressable
               key={option.key}
@@ -74,9 +76,10 @@ function NewRecipeVisibilityRow({ colors, sheet }: { colors: ReturnType<typeof u
               accessibilityState={{ checked: current === option.key, disabled: !ownerId || !preferences.ready || isSaving }}
               style={[
                 styles.segmentedOption,
+                stackChoices && styles.segmentedOptionStacked,
                 current === option.key && { backgroundColor: colors.chromeSegment },
-                index === 0 && styles.segmentedFirst,
-                index === options.length - 1 && styles.segmentedLast,
+                !stackChoices && index === 0 && styles.segmentedFirst,
+                !stackChoices && index === options.length - 1 && styles.segmentedLast,
               ]}
             >
               <Text style={[styles.segmentedText, { color: current === option.key ? colors.onChromeSegment : colors.textSecondary }]}>{option.label}</Text>
@@ -160,6 +163,9 @@ export default function SettingsScreen() {
   const { soundPreference, setTimerSound } = useTimerSoundPreference();
   const { voice: ttsVoice, setVoice: setTTSVoice } = useTTSVoice();
   const { textSize, setTextSize, scale } = useTextSize();
+  const textScale = useWindowDimensions().fontScale * scale;
+  const stackChoices = textScale >= 1.3;
+  const stackAbout = textScale >= 2;
   const [shareAnalytics, setShareAnalytics] = useState<boolean | null>(null);
   const [savingAnalytics, setSavingAnalytics] = useState(false);
   useEffect(() => {
@@ -186,6 +192,7 @@ export default function SettingsScreen() {
 
   // Profile editing state
   const [showProfileModal, setShowProfileModal] = useState(false);
+  const keyboardHeight = useKeyboardHeight(showProfileModal);
   const [firstName, setFirstName] = useState(user?.firstName || '');
   const [lastName, setLastName] = useState(user?.lastName || '');
   const [isSavingProfile, setIsSavingProfile] = useState(false);
@@ -496,7 +503,7 @@ export default function SettingsScreen() {
                 colors={colors}
               />
             </RNView>
-            <NewRecipeVisibilityRow colors={colors} sheet={groupSheet} />
+            <NewRecipeVisibilityRow colors={colors} sheet={groupSheet} stackChoices={stackChoices} />
           </RNView>
         )}
 
@@ -507,7 +514,7 @@ export default function SettingsScreen() {
             {/* Theme Row */}
             <RNView style={styles.compactRow}>
               <Text style={[styles.compactLabel, { color: colors.text }]}>Theme</Text>
-              <RNView style={[styles.segmentedControl, { backgroundColor: colors.surface2, borderColor: colors.border }]}>
+              <RNView style={[styles.segmentedControl, stackChoices && styles.segmentedControlStacked, { backgroundColor: colors.surface2, borderColor: colors.border }]}>
                 {([
                   { key: 'system', label: 'Auto' },
                   { key: 'light', label: 'Light' },
@@ -521,9 +528,10 @@ export default function SettingsScreen() {
                     accessibilityState={{ selected: themePreference === theme.key }}
                     style={[
                       styles.segmentedOption,
+                      stackChoices && styles.segmentedOptionStacked,
                       themePreference === theme.key && { backgroundColor: colors.chromeSegment },
-                      index === 0 && styles.segmentedFirst,
-                      index === 2 && styles.segmentedLast,
+                      !stackChoices && index === 0 && styles.segmentedFirst,
+                      !stackChoices && index === 2 && styles.segmentedLast,
                     ]}
                   >
                     <Text style={[
@@ -542,7 +550,7 @@ export default function SettingsScreen() {
             {/* Text Size Row */}
             <RNView style={styles.compactRow}>
               <Text style={[styles.compactLabel, { color: colors.text }]}>Text Size</Text>
-              <RNView style={[styles.segmentedControl, { backgroundColor: colors.surface2, borderColor: colors.border }]}>
+              <RNView style={[styles.segmentedControl, stackAbout && styles.segmentedControlStacked, { backgroundColor: colors.surface2, borderColor: colors.border }]}>
                 {([
                   { key: 'small', label: 'S' },
                   { key: 'medium', label: 'M' },
@@ -557,9 +565,10 @@ export default function SettingsScreen() {
                     accessibilityState={{ selected: textSize === size.key }}
                     style={[
                       styles.segmentedOption,
+                      stackAbout && styles.segmentedOptionStacked,
                       textSize === size.key && { backgroundColor: colors.chromeSegment },
-                      index === 0 && styles.segmentedFirst,
-                      index === 3 && styles.segmentedLast,
+                      !stackAbout && index === 0 && styles.segmentedFirst,
+                      !stackAbout && index === 3 && styles.segmentedLast,
                     ]}
                   >
                     <Text style={[
@@ -588,8 +597,8 @@ export default function SettingsScreen() {
             >
               <RNView style={styles.pickerLeft}>
                 <Ionicons name="notifications-outline" size={20} color={colors.actionText} style={styles.pickerIcon} />
-                <RNView>
-                  <Text style={[styles.pickerLabel, { color: colors.text }]}>Timer Sound</Text>
+                <RNView style={styles.pickerText}>
+                  <Text style={[styles.pickerLabel, { color: colors.text }]}>Timer sound</Text>
                   <Text style={[styles.pickerValue, { color: colors.textMuted }]}>
                     {TIMER_SOUNDS.find(s => s.id === soundPreference)?.label || 'Default'}
                   </Text>
@@ -609,8 +618,8 @@ export default function SettingsScreen() {
             >
               <RNView style={styles.pickerLeft}>
                 <Ionicons name="mic-outline" size={20} color={colors.actionText} style={styles.pickerIcon} />
-                <RNView>
-                  <Text style={[styles.pickerLabel, { color: colors.text }]}>AI Voice</Text>
+                <RNView style={styles.pickerText}>
+                  <Text style={[styles.pickerLabel, { color: colors.text }]}>AI voice</Text>
                   <Text style={[styles.pickerValue, { color: colors.textMuted }]}>
                     {TTS_VOICES.find(v => v.id === ttsVoice)?.name || 'Alloy'}
                   </Text>
@@ -631,7 +640,17 @@ export default function SettingsScreen() {
           <RNView style={styles.modalOverlay}>
             <TapOutside onPress={() => setShowTimerSoundPicker(false)} />
             <RNView style={[styles.pickerModal, { backgroundColor: colors.card }]}>
-              <Text style={[styles.pickerModalTitle, { color: colors.text }]}>Timer Sound</Text>
+              <RNView style={styles.pickerModalHeader}>
+                <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.pickerModalTitle, { color: colors.text }]}>Timer sound</Text>
+                <TouchableOpacity
+                  onPress={() => setShowTimerSoundPicker(false)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close Timer Sound picker"
+                  style={styles.pickerCloseButton}
+                >
+                  <Ionicons name="close" size={22} color={colors.textMuted} />
+                </TouchableOpacity>
+              </RNView>
               <ScrollView style={styles.pickerSounds} showsVerticalScrollIndicator={false}>
               {TIMER_SOUNDS.map((sound) => (
                 <TouchableOpacity
@@ -657,7 +676,7 @@ export default function SettingsScreen() {
                       color={colors.actionText}
                       style={styles.pickerOptionIcon}
                     />
-                    <RNView>
+                    <RNView style={styles.pickerText}>
                       <Text style={[styles.pickerOptionLabel, { color: colors.text }]}>{sound.label}</Text>
                       <Text style={[styles.pickerOptionDesc, { color: colors.textMuted }]}>{sound.description}</Text>
                     </RNView>
@@ -682,8 +701,18 @@ export default function SettingsScreen() {
           <RNView style={styles.modalOverlay}>
             <TapOutside onPress={() => setShowVoicePicker(false)} />
             <RNView style={[styles.pickerModal, { backgroundColor: colors.card }]}>
-              <Text style={[styles.pickerModalTitle, { color: colors.text }]}>AI Voice</Text>
-              <ScrollView style={styles.pickerScroll} showsVerticalScrollIndicator={false}>
+              <RNView style={styles.pickerModalHeader}>
+                <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.pickerModalTitle, { color: colors.text }]}>AI voice</Text>
+                <TouchableOpacity
+                  onPress={() => setShowVoicePicker(false)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close AI Voice picker"
+                  style={styles.pickerCloseButton}
+                >
+                  <Ionicons name="close" size={22} color={colors.textMuted} />
+                </TouchableOpacity>
+              </RNView>
+              <ScrollView style={styles.pickerSounds} showsVerticalScrollIndicator={false}>
                 {TTS_VOICES.map((voiceOption) => (
                   <TouchableOpacity
                     key={voiceOption.id}
@@ -700,7 +729,7 @@ export default function SettingsScreen() {
                   >
                     <RNView style={styles.pickerOptionLeft}>
                       <Ionicons name="mic-outline" size={20} color={colors.actionText} style={styles.pickerOptionIcon} />
-                      <RNView>
+                      <RNView style={styles.pickerText}>
                         <Text style={[styles.pickerOptionLabel, { color: colors.text }]}>{voiceOption.name}</Text>
                         <Text style={[styles.pickerOptionDesc, { color: colors.textMuted }]}>{voiceOption.description}</Text>
                       </RNView>
@@ -780,9 +809,9 @@ export default function SettingsScreen() {
         <RNView style={styles.section}>
           <SectionHeader title="About" />
           <Card>
-            <RNView style={styles.aboutHeader}>
+            <RNView style={[styles.aboutHeader, stackAbout && styles.aboutHeaderStacked]}>
               <BrandMark size={58} style={{ backgroundColor: colors.backgroundElevated }} />
-              <RNView>
+              <RNView style={styles.aboutText}>
                 <Text style={[styles.aboutTitle, { color: colors.text }]}>
                   Håfa Recipes
                 </Text>
@@ -958,33 +987,31 @@ export default function SettingsScreen() {
         presentationStyle="pageSheet"
         onRequestClose={() => setShowProfileModal(false)}
       >
-        <KeyboardAvoidingView
-          style={[styles.modalContainer, { backgroundColor: colors.background }]}
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        >
+        <RNView style={[styles.modalContainer, { backgroundColor: colors.background, paddingBottom: keyboardHeight }]}>
           {/* Modal Header */}
           <RNView style={[styles.modalHeader, { borderBottomColor: colors.border }]}>
-            <TouchableOpacity onPress={() => setShowProfileModal(false)} accessibilityRole="button">
-              <Text style={[styles.modalCancel, { color: colors.actionText }]}>Cancel</Text>
+            <TouchableOpacity onPress={() => setShowProfileModal(false)} accessibilityRole="button" style={styles.modalHeaderButton}>
+              <Text maxFontSizeMultiplier={1.3} style={[styles.modalCancel, { color: colors.actionText }]}>Cancel</Text>
             </TouchableOpacity>
-            <Text style={[styles.modalTitle, { color: colors.text }]}>Edit Profile</Text>
+            <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.modalTitle, { color: colors.text }]}>Edit profile</Text>
             <TouchableOpacity
               onPress={handleSaveProfile}
               disabled={isSavingProfile}
               accessibilityRole="button"
               accessibilityLabel={isSavingProfile ? 'Saving profile' : 'Save profile'}
+              style={[styles.modalHeaderButton, { alignItems: 'flex-end' }]}
               accessibilityState={{ disabled: isSavingProfile, busy: isSavingProfile }}
             >
               {isSavingProfile ? (
                 <ActivityIndicator size="small" color={colors.actionText} />
               ) : (
-                <Text style={[styles.modalSave, { color: colors.actionText }]}>Save</Text>
+                <Text maxFontSizeMultiplier={1.3} style={[styles.modalSave, { color: colors.actionText }]}>Save</Text>
               )}
             </TouchableOpacity>
           </RNView>
 
           {/* Form */}
-          <RNView style={styles.modalContent}>
+          <ScrollView contentContainerStyle={[styles.modalContent, { paddingBottom: insets.bottom + spacing.lg }]} keyboardShouldPersistTaps="handled">
             <RNView style={styles.inputGroup}>
               <Text style={[styles.inputLabel, { color: colors.textMuted }]}>First Name</Text>
               <TextInput
@@ -1022,8 +1049,8 @@ export default function SettingsScreen() {
             <Text style={[styles.profileHint, { color: colors.textSecondary }]}>
               Your name will appear on recipes you share publicly in Discover (e.g., "by {firstName || 'Your Name'}").
             </Text>
-          </RNView>
-        </KeyboardAvoidingView>
+          </ScrollView>
+        </RNView>
       </Modal>
     </View>
     </TextScaleContext.Provider>
@@ -1105,6 +1132,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.md,
   },
+  aboutHeaderStacked: {
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+  },
+  aboutText: {
+    flex: 1,
+    minWidth: 0,
+  },
 
   aboutTitle: {
     fontSize: fontSize.lg,
@@ -1141,11 +1176,15 @@ const styles = StyleSheet.create({
     padding: spacing.md,
   },
   accountActionLeft: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
+    marginRight: spacing.sm,
   },
   accountActionText: {
+    flexShrink: 1,
     fontSize: fontSize.md,
     fontWeight: fontWeight.medium,
   },
@@ -1163,6 +1202,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
   },
   shareAppText: {
+    flexShrink: 1,
     fontSize: fontSize.md,
     fontWeight: fontWeight.semibold,
   },
@@ -1188,10 +1228,12 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     borderBottomWidth: 0,
   },
+  modalHeaderButton: { minWidth: 56, minHeight: 44, justifyContent: 'center' },
   modalCancel: {
     fontSize: fontSize.md,
   },
   modalTitle: {
+    flexShrink: 1,
     fontSize: fontSize.lg,
     fontWeight: fontWeight.semibold,
   },
@@ -1250,6 +1292,10 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     padding: 3,
   },
+  segmentedControlStacked: {
+    flexDirection: 'column',
+    gap: 4,
+  },
   segmentedOption: {
     flex: 1,
     borderRadius: 8,
@@ -1259,6 +1305,10 @@ const styles = StyleSheet.create({
     minWidth: 44,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  segmentedOptionStacked: {
+    flex: undefined,
+    width: '100%',
   },
   segmentedFirst: {
     borderTopLeftRadius: radius.md - 1,
@@ -1277,12 +1327,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
     paddingVertical: spacing.sm,
   },
   pickerLeft: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
+  },
+  pickerText: {
+    flex: 1,
+    minWidth: 0,
   },
   pickerIcon: {
     fontSize: 24,
@@ -1307,18 +1364,28 @@ const styles = StyleSheet.create({
     maxWidth: 340,
     borderRadius: radius.xl,
     padding: 16,
-    maxHeight: '70%',
+    maxHeight: '80%',
+  },
+  pickerModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: spacing.sm,
+    gap: spacing.sm,
   },
   pickerModalTitle: {
+    flexShrink: 1,
+    flex: 1,
     fontSize: fontSize.lg,
     fontWeight: fontWeight.semibold,
-    marginBottom: spacing.md,
-    textAlign: 'center',
+  },
+  pickerCloseButton: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   pickerSounds: { flexGrow: 0, flexShrink: 1 },
-  pickerScroll: {
-    maxHeight: 300,
-  },
   pickerOption: {
     flexDirection: 'row',
     alignItems: 'center',

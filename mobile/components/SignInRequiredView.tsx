@@ -82,6 +82,7 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   signInButtonText: {
+    flexShrink: 1,
     fontSize: 17,
     fontWeight: '600',
   },

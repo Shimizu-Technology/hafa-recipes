@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
   .IS_REACT_ACT_ENVIRONMENT = true;
 
 const mocks = vi.hoisted(() => ({
+  fontScale: 1,
   cachedOwner: undefined as { id: string } | undefined,
   recipePreferences: { ready: true, isPublic: true },
   saveRecipeDefaults: vi.fn(async (_input: { visibility: 'public' | 'private' }) => ({ default_visibility: 'public', chosen: true })),
@@ -36,12 +37,13 @@ const mocks = vi.hoisted(() => ({
   signOut: vi.fn(),
 }));
 
+vi.mock('@/hooks/useKeyboardHeight', () => ({ useKeyboardHeight: () => 0 }));
 vi.mock('react-native', async () => {
   const ReactModule = await import('react');
   const host = (name: string) => (props: Record<string, unknown>) =>
     ReactModule.createElement(name, props, props.children as React.ReactNode);
   return {
-    useWindowDimensions: () => ({ fontScale: 1 }),
+    useWindowDimensions: () => ({ width: 390, fontScale: mocks.fontScale }),
     ActivityIndicator: host('ActivityIndicator'),
     Alert: { alert: mocks.alert },
     KeyboardAvoidingView: host('KeyboardAvoidingView'),
@@ -202,6 +204,7 @@ describe('SettingsScreen accessibility', () => {
   });
 
   beforeEach(() => {
+    mocks.fontScale = 1;
     mocks.cachedOwner = undefined;
     mocks.recipePreferences = { ready: true, isPublic: true };
     mocks.saveRecipeDefaults.mockClear();
@@ -458,5 +461,54 @@ describe('SettingsScreen accessibility', () => {
     const save = byLabel(renderer, 'Save profile')!;
     expect(save.props.accessibilityRole).toBe('button');
     expect(save.props.accessibilityState).toEqual({ disabled: false, busy: false });
+  });
+
+  it('stacks Theme choices at largest text and lets About version and Timer Sound rows flex without clipping', async () => {
+    mocks.fontScale = 3;
+    const flat = (style: unknown): Record<string, unknown> => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
+    const nativeParent = (node: ReactTestInstance) => {
+      let cur = node.parent;
+      while (cur && (cur.type as unknown) !== 'NativeView') cur = cur.parent;
+      return cur!;
+    };
+    const renderer = await renderSettings();
+    try {
+      const autoBtn = byLabel(renderer, 'Automatic theme')!;
+      const themeGroup = nativeParent(autoBtn);
+      expect(flat(themeGroup.props.style).flexDirection).toBe('column');
+
+      const versionNode = renderer.root.findAll(n => n.type === ('ThemedText' as unknown) && textOf(n).includes('Version'))[0];
+      expect(flat(nativeParent(versionNode).props.style).flex).toBe(1);
+
+      const timerSoundLabel = renderer.root.findAll(n => n.type === ('ThemedText' as unknown) && textOf(n) === 'Timer sound')[0];
+      expect(flat(nativeParent(timerSoundLabel).props.style).flex).toBe(1);
+    } finally {
+      mocks.fontScale = 1;
+      await act(async () => renderer.unmount());
+    }
+  });
+
+  it('shows AI Voice picker without clipping rows at 300pt and includes a 44pt Close button', async () => {
+    const flat = (style: unknown): Record<string, unknown> => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
+    const renderer = await renderSettings();
+    try {
+      const voiceRow = touchables(renderer).find(n => textOf(n).includes('AI voice'))!;
+      await act(async () => voiceRow.props.onPress());
+      const closeBtn = byLabel(renderer, 'Close AI Voice picker')!;
+      expect(closeBtn).toBeDefined();
+      expect(Number(flat(closeBtn.props.style).minWidth ?? 0)).toBeGreaterThanOrEqual(44);
+      expect(Number(flat(closeBtn.props.style).minHeight ?? 0)).toBeGreaterThanOrEqual(44);
+
+      const voiceModal = renderer.root.findAllByType('Modal' as unknown as React.ComponentType)
+        .find(m => m.props.visible && textOf(m).includes('Alloy'))!;
+      const scroll = voiceModal.findByType('ScrollView' as unknown as React.ComponentType);
+      expect(flat(scroll.props.style).maxHeight).toBeUndefined();
+
+      await act(async () => closeBtn.props.onPress());
+      expect(renderer.root.findAllByType('Modal' as unknown as React.ComponentType)
+        .some(m => m.props.visible && textOf(m).includes('Alloy'))).toBe(false);
+    } finally {
+      await act(async () => renderer.unmount());
+    }
   });
 });

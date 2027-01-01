@@ -8,6 +8,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   View as RNView,
+  useWindowDimensions,
 } from 'react-native';
 import { Stack } from 'expo-router';
 import Ionicons from '@/components/Icon';
@@ -35,6 +36,7 @@ import {
 
 export default function SafetyCenterScreen() {
   const colors = useColors();
+  const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const pillRoom = useTimerPillRoom();
   const { isSignedIn } = useAuth();
@@ -126,7 +128,7 @@ export default function SafetyCenterScreen() {
 
         <RNView style={styles.section}>
           <RNView style={styles.sectionHeader}>
-            <Text style={[styles.sectionTitle, { color: colors.text }]}>Blocked contributors</Text>
+            <Text fitWidth={width - 80} style={[styles.sectionTitle, { color: colors.text }]}>Blocked contributors</Text>
             <Text style={[styles.sectionCount, { color: colors.textMuted }]}>{blocksQuery.data?.length ?? 0}</Text>
           </RNView>
           {blocksQuery.isLoading ? (
@@ -168,7 +170,7 @@ export default function SafetyCenterScreen() {
 
         <RNView style={styles.section}>
           <RNView style={styles.sectionHeader}>
-            <Text style={[styles.sectionTitle, { color: colors.text }]}>Reports and appeals</Text>
+            <Text fitWidth={width - 80} style={[styles.sectionTitle, { color: colors.text }]}>Reports and appeals</Text>
             <Text style={[styles.sectionCount, { color: colors.textMuted }]}>{reportsQuery.data?.length ?? 0}</Text>
           </RNView>
           {reportsQuery.isLoading ? (
@@ -266,7 +268,7 @@ const styles = StyleSheet.create({
   secondaryButtonText: { fontSize: fontSize.sm, fontWeight: fontWeight.semibold },
   section: { gap: spacing.sm },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  sectionTitle: { fontSize: fontSize.lg, fontWeight: fontWeight.semibold },
+  sectionTitle: { flexShrink: 1, fontSize: fontSize.lg, fontWeight: fontWeight.semibold },
   sectionCount: { fontSize: fontSize.sm },
   loader: { paddingVertical: spacing.xl },
   listCard: { borderWidth: 0, borderRadius: 12, overflow: 'hidden' },
@@ -277,7 +279,7 @@ const styles = StyleSheet.create({
   rowCopy: { flex: 1, gap: 3 },
   rowTitle: { fontSize: fontSize.md, fontWeight: fontWeight.medium },
   rowMeta: { fontSize: fontSize.xs },
-  inlineButton: { borderWidth: 0, borderRadius: radius.full, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+  inlineButton: { minHeight: 44, justifyContent: 'center', borderWidth: 0, borderRadius: radius.full, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   inlineButtonText: { fontSize: fontSize.sm, fontWeight: fontWeight.medium },
   statusPill: { borderRadius: radius.full, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
   statusText: { fontSize: fontSize.xs, fontWeight: fontWeight.semibold },

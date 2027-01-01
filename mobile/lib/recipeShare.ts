@@ -1,7 +1,7 @@
 import { shortDate } from './shortDate';
 import type { Recipe } from '@/types/recipe';
 import { cookAmount, countedName } from './quantityPresentation';
-import { getCookingNotes, getIngredientAmount } from './recipeTrust';
+import { getCookingNotes, getIngredientAmount, saysPhrase } from './recipeTrust';
 
 /** Every Håfa recipe link lives here; the website serves /r/* and the app claims it as a universal link. */
 export const RECIPE_LINK_ORIGIN = 'https://hafa-recipes.com';
@@ -58,11 +58,11 @@ export function isSharedCopy(recipe: { extracted?: { sharedCopy?: unknown } | nu
  * ("Instagram post by @lanicooks") and who shared it; never the viewer's own name.
  */
 export function recipeCreditLine(
-  recipe: Pick<Recipe, 'source_url' | 'source_type' | 'extractor_display_name'> & { extracted: Pick<Recipe['extracted'], 'sharedCopy'> },
+  recipe: Pick<Recipe, 'source_url' | 'source_type' | 'extractor_display_name' | 'is_owner'> & { extracted: Pick<Recipe['extracted'], 'sharedCopy'> },
   sourceLabel: string,
 ): string {
   const copy = recipe.extracted.sharedCopy;
-  if (!copy) return [sourceLabel, recipe.extractor_display_name].filter(Boolean).join(' · ');
+  if (!copy) return [sourceLabel, !recipe.is_owner && recipe.extractor_display_name].filter(Boolean).join(' · ');
   const original = getSourceCredit(recipe.source_url, recipe.source_type);
   const sharedBy = copy.sharedBy?.trim();
   return [original?.handle ? original.label : sourceLabel, sharedBy && `Shared by ${sharedBy}`].filter(Boolean).join(' · ');
@@ -79,8 +79,9 @@ export function formatShareIngredient(ingredient: ShareIngredient, scaleFactor =
   const suffix = notes ? ` (${notes})` : '';
   if (amount.quantity && FLEXIBLE_AMOUNT.test(amount.quantity)) {
     // The phrase usually came from the notes ("to taste"); say it once.
-    const rest = notes && notes.trim().toLowerCase() !== amount.quantity ? ` (${notes})` : '';
-    return `${ingredient.name}, ${amount.quantity}${rest}`;
+    const rest = notes && notes.trim().replace(/\s+/g, ' ').toLowerCase() !== amount.quantity ? ` (${notes})` : '';
+    const said = [ingredient.name, rest].some(text => saysPhrase(text, amount.quantity!));
+    return `${ingredient.name}${said ? '' : `, ${amount.quantity}`}${rest}`;
   }
   const shown = cookAmount(amount.quantity, amount.unit, scaleFactor), quantity = [shown.quantity, shown.unit].filter(Boolean).join(' ');
   return `${amount.isEstimate ? '≈ ' : ''}${quantity ? `${quantity} ` : ''}${countedName(ingredient.name, shown.quantity, shown.unit)}${suffix}`;

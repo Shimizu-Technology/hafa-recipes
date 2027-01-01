@@ -77,10 +77,11 @@ export type ThemeColors = typeof Colors.light;
 export type ColorToken = { [K in keyof ThemeColors]: ThemeColors[K] extends string ? K : never }[keyof ThemeColors];
 
 /**
- * Page margin and grid gap on Calm's 8pt rhythm. `underHeader` is the gap between a large-title
- * header and the first thing under it, the same on every screen so nothing sits on the band's edge (UI-08).
+ * Page margin and grid gap on Calm's 8pt rhythm (matching the 16pt native tab large title inset).
+ * `underHeader` is the gap between a large-title header and the first thing under it, the same on
+ * every screen so nothing sits on the band's edge (UI-08).
  */
-export const layout = { margin: 20, gridGap: 16, section: 32, underHeader: 16 } as const;
+export const layout = { margin: 16, gridGap: 16, section: 32, underHeader: 16 } as const;
 
 // Spacing scale (for consistent spacing)
 export const spacing = {

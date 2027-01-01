@@ -216,6 +216,7 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
   },
   statusLabel: {
+    flexShrink: 1,
     fontSize: fontSize.xs,
     fontWeight: fontWeight.semibold,
   },

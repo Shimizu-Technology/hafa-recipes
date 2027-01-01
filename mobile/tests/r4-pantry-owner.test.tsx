@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 const host = vi.hoisted(() => (name: string) => (props: Record<string, unknown>) => React.createElement(name, props, props.children as React.ReactNode));
+vi.mock('@/hooks/useKeyboardHeight', () => ({ useKeyboardHeight: () => 0 }));
 vi.mock('@/components/EmptyState', () => ({ EmptyState: 'EmptyState' }));
 vi.mock('react-native', () => ({
   ActivityIndicator: host('ActivityIndicator'),
