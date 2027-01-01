@@ -9,7 +9,7 @@ vi.mock('@/lib/api', () => ({ api: { refreshRecipeNutrition: mocks.refresh } }))
 vi.mock('react-native', async () => {
   const { createElement } = await import('react');
   const host = (type: string) => (props: Record<string, unknown>) => createElement(type, props, props.children as React.ReactNode);
-  return { ActivityIndicator: host('ActivityIndicator'), TouchableOpacity: host('TouchableOpacity'), View: host('View'), StyleSheet: { create: <T,>(styles: T) => styles } };
+  return { useWindowDimensions: () => ({ width: 393, height: 852, fontScale: 1 }), ActivityIndicator: host('ActivityIndicator'), TouchableOpacity: host('TouchableOpacity'), View: host('View'), StyleSheet: { create: <T,>(styles: T) => styles } };
 });
 vi.mock('@/components/Themed', async () => {
   const { createElement } = await import('react');

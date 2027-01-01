@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const state = vi.hoisted(() => ({ textScale: 1, dark: false }));
-vi.mock('react-native', () => ({ ActivityIndicator: 'ActivityIndicator', View: 'View', TouchableOpacity: 'TouchableOpacity',
+vi.mock('react-native', () => ({ useWindowDimensions: () => ({ width: 393, height: 852, fontScale: 1 }), ActivityIndicator: 'ActivityIndicator', View: 'View', TouchableOpacity: 'TouchableOpacity',
   StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 0.5 } }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: 'Ionicons' }));
 vi.mock('@/components/Themed', async () => ({ TextInput: 'TextInput', TextScaleContext: (await import('react')).createContext(1),  Text: 'Text', useColors: () => ({

@@ -20,24 +20,27 @@ type RecipeDetailRowProps = Omit<TouchableOpacityProps, 'children' | 'style'> & 
 /** Shared anatomy for every row in recipe detail's More group. */
 export function RecipeDetailRow({ icon, title, value, accessory, stacked, last, onPress, ...props }: RecipeDetailRowProps) {
   const colors = useColors();
-  const { fontScale } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const textScale = useContext(TextScaleContext);
   const valueLines = fontScale * textScale >= 1.6 ? 2 : 1;
+  // At these sizes the icon is a speck that costs "Collections" its last letter, and a value of its own line reads from the left.
+  const huge = !stacked && fontScale * textScale >= 2;
+  const titleWidth = width - 32 - 32 - (accessory ? 55 : 22) - (huge ? 0 : 32);
   const content = <>
-    <View style={styles.icon}><Ionicons name={icon} size={20} color={colors.textSecondary} /></View>
+    {!huge && <View style={styles.icon}><Ionicons name={icon} size={20} color={colors.textSecondary} /></View>}
     {stacked ? (
       <View style={styles.stackedCopy}>
-        <Text style={[styles.stackedTitle, { color: colors.text }]}>{title}</Text>
+        <Text fitWidth={titleWidth} style={[styles.stackedTitle, { color: colors.text }]}>{title}</Text>
         {value ? <Text numberOfLines={valueLines} ellipsizeMode="tail" style={[styles.stackedValue, { color: colors.textSecondary }]}>{value}</Text> : null}
       </View>
     ) : (
       <View style={styles.copy}>
-        <Text style={[styles.title, { color: colors.text }]}>{title}</Text>
-        {value ? <Text style={[styles.value, { color: colors.textSecondary }]}>{value}</Text> : null}
+        <Text fitWidth={titleWidth} style={[styles.title, { color: colors.text }]}>{title}</Text>
+        {value ? <Text style={[styles.value, huge && styles.hugeValue, { color: colors.textSecondary }]}>{value}</Text> : null}
       </View>
     )}
     <View style={styles.accessory}>{accessory ?? <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />}</View>
-    {last ? null : <View pointerEvents="none" style={[styles.separator, { backgroundColor: colors.border }]} />}
+    {last ? null : <View pointerEvents="none" style={[styles.separator, huge && styles.hugeSeparator, { backgroundColor: colors.border }]} />}
   </>;
   // Stacked rows share one height, so a row without detail ("Copy link") matches the rows that have it.
   // Stacked rows keep the 12 pt icon gap at every text size (4 pt read as cramped beside large text);
@@ -63,7 +66,7 @@ export function RecipeDetailAction({ icon, title, onPress, selected }: {
   return (
     <Pressable key={fontScale} onPress={onPress} accessibilityRole="button" accessibilityLabel={title}
       accessibilityState={selected === undefined ? undefined : { expanded: selected }}
-      style={({ pressed }) => [styles.action, { flexBasis: Math.ceil(110 * fontScale * textScale) }, { backgroundColor: selected ? colors.accentTint : colors.backgroundElevated, borderColor: selected ? 'transparent' : colors.border }, pressed && styles.pressed]}>
+      style={({ pressed }) => [styles.action, { flexBasis: Math.ceil(104 * fontScale * textScale) }, { backgroundColor: selected ? colors.accentTint : colors.backgroundElevated, borderColor: selected ? 'transparent' : colors.border }, pressed && styles.pressed]}>
       <Ionicons name={icon} size={16} color={tint} />
       <Text numberOfLines={1} style={[styles.actionTitle, { color: tint }]}>{title}</Text>
     </Pressable>
@@ -82,6 +85,8 @@ const styles = StyleSheet.create({
   copy: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 12, rowGap: 4 },
   title: { fontSize: 17, lineHeight: 22, flexGrow: 1, flexShrink: 1 },
   value: { fontSize: 15, lineHeight: 20, flexShrink: 1, textAlign: 'right', marginLeft: 'auto' },
+  hugeValue: { width: '100%', textAlign: 'left', marginLeft: 0 },
+  hugeSeparator: { left: 16 },
   stackedRow: { minHeight: 68 },
   // No flexGrow on the title here: in a column it would stretch and push the value down.
   stackedCopy: { flex: 1, justifyContent: 'center', gap: 2 },

@@ -104,6 +104,8 @@ export const recipeKeys = {
   countRoot: () => [...recipeKeys.all, 'count'] as const,
   count: (sourceType?: string) => scopedRecipeKey([...recipeKeys.all, 'count', sourceType]),
   popularTags: (scope: 'user' | 'public') => scopedRecipeKey([...recipeKeys.all, 'popularTags', scope]),
+  availableMealTypes: (scope: 'public' | 'library', sourceType?: string) =>
+    scopedRecipeKey([...recipeKeys.all, 'availableMealTypes', scope, sourceType ?? 'all']),
   // Saved recipes
   saved: () => ['savedRecipes'] as const,
   savedInfinite: () => scopedRecipeKey([...recipeKeys.saved(), 'infinite']),
@@ -1573,6 +1575,29 @@ export function usePublicRecipeCount(sourceType?: string, enabled = true) {
     queryKey: recipeKeys.discoverCount(sourceType),
     queryFn: () => api.getPublicRecipeCount(sourceType),
     enabled,
+  });
+}
+
+export const SURPRISE_MEAL_TYPES = ['breakfast', 'lunch', 'dinner', 'snack', 'dessert'] as const;
+export type SurpriseMealType = (typeof SURPRISE_MEAL_TYPES)[number];
+
+/**
+ * Determine which Surprise meal kinds actually have recipes in the chosen pool. It asks the server every time
+ * rather than trusting the recipes on screen, which may not have loaded yet.
+ */
+export function useAvailableMealTypes(scope: 'public' | 'library', sourceType: string | undefined, enabled = true) {
+  return useQuery<SurpriseMealType[]>({
+    queryKey: recipeKeys.availableMealTypes(scope, sourceType),
+    queryFn: async ({ signal }) => {
+      const found = await Promise.all(SURPRISE_MEAL_TYPES.map((kind) => scope === 'library'
+        ? api.searchRecipes('', 1, 0, sourceType, undefined, undefined, signal, 'all', kind)
+        : api.searchPublicRecipes('', 1, 0, sourceType, undefined, undefined, undefined, kind, signal)));
+      return SURPRISE_MEAL_TYPES.filter((_, index) => found[index].total > 0 || found[index].items.length > 0);
+    },
+    enabled,
+    // The screen offers every kind when this fails, so don't keep the cook waiting for retries.
+    retry: false,
+    staleTime: 60_000,
   });
 }
 

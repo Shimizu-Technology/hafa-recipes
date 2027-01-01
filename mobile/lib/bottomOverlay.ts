@@ -9,8 +9,8 @@ import { useCookTimerRunning } from '@/contexts/CookTimerRunning';
 
 /** Space between a floating overlay and the chrome below it. */
 export const OVERLAY_GAP = 12;
-/** Height of the timer pill docked above the tab bar. */
-export const DOCKED_TIMER_HEIGHT = 40;
+/** Height of the timer's button in its strip; the strip adds `OVERLAY_GAP` around it. */
+export const DOCKED_TIMER_HEIGHT = 44;
 
 let tabScreenBottomInset = 0;
 const listeners = new Set<() => void>();
@@ -51,20 +51,6 @@ export function reportScreenDock(owner: object, height: number, place: DockPlace
 export function useScreenDockHeight(place: DockPlace = 'tab'): number {
   const get = place === 'tab' ? getTabDock : getWindowDock;
   return useSyncExternalStore(subscribe, get, get);
-}
-
-let recipeWithoutPhoto: object | null = null;
-const getRecipeWithoutPhoto = () => recipeWithoutPhoto !== null;
-
-/** Record that the recipe on screen has no photo at its top; false when it leaves. */
-export function reportRecipeWithoutPhoto(owner: object, bare: boolean) {
-  if (!bare && recipeWithoutPhoto !== owner) return;
-  recipeWithoutPhoto = bare ? owner : null;
-  listeners.forEach((listener) => listener());
-}
-
-export function useRecipeWithoutPhoto(): boolean {
-  return useSyncExternalStore(subscribe, getRecipeWithoutPhoto, getRecipeWithoutPhoto);
 }
 
 /** The tab bar is on screen whenever the root route is the tab group. */
@@ -114,20 +100,19 @@ export function useTimerPillRoom(): number {
   return useCookTimerRunning() ? DOCKED_TIMER_HEIGHT + OVERLAY_GAP : 0;
 }
 
-export type CookTimerPlacement = 'hidden' | 'dock' | 'top' | 'bottom';
+export type CookTimerPlacement = 'hidden' | 'dock' | 'bottom';
 
-/**
- * Where the cook timer pill shows: above the tab bar, or at the bottom of any other screen, so it never covers a title.
- * A recipe opens on its photo and keeps its own buttons at the bottom, so there the pill goes under the header. Without
- * a photo the title is right there, so it goes above those buttons instead.
- */
-export function cookTimerPlacement({ running, segments, withoutPhoto = false }: {
-  running: boolean;
-  segments: readonly string[];
-  /** From `useRecipeWithoutPhoto`. */
-  withoutPhoto?: boolean;
-}): CookTimerPlacement {
+/** Where the cook timer shows: in its own strip above the tab bar, or above whatever any other screen keeps at its bottom. */
+export function cookTimerPlacement({ running, segments }: { running: boolean; segments: readonly string[] }): CookTimerPlacement {
   if (!running) return 'hidden';
-  if (isTabRoute(segments)) return 'dock';
-  return segments[0] === 'recipe' && !withoutPhoto ? 'top' : 'bottom';
+  return isTabRoute(segments) ? 'dock' : 'bottom';
+}
+
+/** The strip sits flush on the bar below it; with no bar it runs to the window's edge, past the home indicator. */
+export function cookTimerStrip({ inTabs, tabInset, windowInset, dock }: {
+  inTabs: boolean; tabInset: number; windowInset: number; dock: number;
+}): { bottom: number; paddingBottom: number } {
+  const below = (inTabs ? tabInset : 0) + dock;
+  // One point over the bar, whose own height is rounded: no line of the page shows between them.
+  return { bottom: Math.max(below - 1, 0), paddingBottom: OVERLAY_GAP / 2 + (below > 0 ? 0 : windowInset) };
 }

@@ -17,6 +17,8 @@ interface RecipeVisibilitySelectorProps {
   onChange: (value: RecipeVisibility) => void | Promise<void>;
   disabled?: boolean;
   compact?: boolean;
+  /** Under the switch, in place of what the choice means. */
+  note?: string;
 }
 
 const options: Array<{
@@ -45,6 +47,7 @@ export function RecipeVisibilitySelector({
   onChange,
   disabled = false,
   compact = false,
+  note,
 }: RecipeVisibilitySelectorProps) {
   const colors = useColors();
   const { fontScale } = useWindowDimensions();
@@ -129,7 +132,7 @@ export function RecipeVisibilitySelector({
         })}
       </RNView>
       {compact && <Text style={[styles.optionDescription, { color: colors.textMuted, marginTop: spacing.xs }]}>
-        {value === 'public' ? 'Anyone can find and open this recipe.' : 'Only you can open this recipe.'}
+        {note ?? (value === 'public' ? 'Anyone can find and open this recipe.' : 'Only you can open this recipe.')}
       </Text>}
     </RNView>
   );
