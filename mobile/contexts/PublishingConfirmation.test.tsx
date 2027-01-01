@@ -2,15 +2,14 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const mocks = vi.hoisted(() => ({ back: null as null | (() => boolean), dismiss: vi.fn() }));
+const mocks = vi.hoisted(() => ({ dismiss: vi.fn() }));
 vi.mock('react-native', async () => {
   const React = await import('react');
   const host = (name: string) => (props: any) => React.createElement(name, props, props.children);
   return { View: host('View'), ScrollView: host('ScrollView'), Text: host('Text'), Pressable: host('Pressable'),
-    Keyboard: { dismiss: mocks.dismiss }, BackHandler: { addEventListener: (_event: string, handler: () => boolean) => {
-      mocks.back = handler; return { remove: () => { mocks.back = null; } };
-    } } };
+    Modal: (props: any) => props.visible ? React.createElement('Modal', props, props.children) : null, Keyboard: { dismiss: mocks.dismiss } };
 });
+vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 34 }) }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ colorScheme: 'light' }) }));
 import { CONFIRMATION_TIMEOUT_MS, PublishingConfirmationProvider, usePublishingConfirmation } from './PublishingConfirmation';
 let confirm!: ReturnType<typeof usePublishingConfirmation>;
@@ -19,7 +18,14 @@ function Harness() { confirm = usePublishingConfirmation(); return <>{'screen co
 beforeEach(async () => { vi.useFakeTimers(); await act(async () => { tree = create(<PublishingConfirmationProvider><Harness /></PublishingConfirmationProvider>); }); });
 afterEach(async () => { await act(async () => tree.unmount()); vi.useRealTimers(); });
 describe('screen-local publishing confirmation', () => {
-  it('renders an in-screen overlay and resolves the public choice', async () => {
+  it('keeps both choices out of the rules that scroll', async () => {
+    await act(async () => { confirm({ message: 'Terms', label: 'Agree and publish' }).catch(() => undefined); });
+    expect(tree.root.findAllByType('Pressable' as any)).toHaveLength(2);
+    expect(tree.root.findByType('ScrollView' as any).findAllByType('Pressable' as any)).toHaveLength(0);
+    // The whole window, header included, is behind it.
+    expect(tree.root.findByType('Modal' as any).props.transparent).toBe(true);
+  });
+  it('renders an overlay and resolves the public choice', async () => {
     let result!: Promise<boolean>;
     await act(async () => { result = confirm({ message: 'Rice', label: 'Make public' }); });
     expect(tree.root.findAll(node => node.type === ('View' as any) && node.props.testID === 'publishing-confirmation')).toHaveLength(1);
@@ -45,7 +51,7 @@ describe('screen-local publishing confirmation', () => {
   it('treats Android back as Keep private', async () => {
     let result!: Promise<boolean>;
     await act(async () => { result = confirm({ message: '', label: 'Make public' }); });
-    await act(async () => { expect(mocks.back!()).toBe(true); });
+    await act(async () => tree.root.findByType('Modal' as any).props.onRequestClose());
     expect(await result).toBe(false);
     expect(tree.root.findAll(node => node.type === ('View' as any) && node.props.testID === 'publishing-confirmation')).toHaveLength(0);
   });

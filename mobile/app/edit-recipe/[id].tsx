@@ -59,6 +59,8 @@ import {
 } from '@/lib/recipeFieldReview';
 import { formatPublishDisclosure, getPublishDisclosure } from '@/lib/recipePublishing';
 import { useKeepEdits } from '@/hooks/useKeepEdits';
+import { UnitPicker } from '@/components/UnitPicker';
+import { RecipeVisibilitySelector } from '@/components/RecipeVisibilitySelector';
 import { EquipmentField } from '@/components/EquipmentField';
 import { equipmentFromText, equipmentText } from '@/lib/recipeEquipment';
 import { usePublishingDisclosure } from '@/hooks/usePublishingDisclosure';
@@ -118,28 +120,6 @@ const UNREVIEWED_INGREDIENT_FIELDS: IngredientFieldReview = {
   unit: false,
 };
 
-// Common unit options including "to taste" style options
-const UNIT_OPTIONS = [
-  '', // Empty for custom input
-  'to taste',
-  'pinch',
-  'dash',
-  'tsp',
-  'tbsp',
-  'cup',
-  'oz',
-  'lb',
-  'g',
-  'kg',
-  'ml',
-  'L',
-  'piece',
-  'slice',
-  'clove',
-  'can',
-  'package',
-];
-
 function EditRecipeScreenContent() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { userId } = useAuth();
@@ -197,6 +177,9 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
   const [estimateInputsChanged, setEstimateInputsChanged] = useState(false);
   
   // AI feature states
+  /** The card or step just added opens with the cursor in it. */
+  const [justAdded, setJustAdded] = useState<string | null>(null);
+  const [unitFor, setUnitFor] = useState<string | null>(null);
   const [isGeneratingTags, setIsGeneratingTags] = useState(false);
   const [isEstimatingNutrition, setIsEstimatingNutrition] = useState(false);
   const [estimatedNutrition, setEstimatedNutrition] = useState<NutritionEstimateValues | null>(null);
@@ -718,6 +701,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
   // Ingredient helpers
   const addIngredient = (componentId: string) => {
     const newId = `ingredient-${Date.now()}`;
+    setJustAdded(newId);
     setIngredients([...ingredients, {
       id: newId,
       componentId,
@@ -837,6 +821,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
   // Step helpers
   const addStep = (componentId: string) => {
     const newId = `step-${Date.now()}`;
+    setJustAdded(newId);
     setSteps([...steps, { id: newId, componentId, text: '', reviewed: false }]);
   };
 
@@ -977,7 +962,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
       
       <KeyboardAvoidingView
         style={styles.container}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior={Platform.OS === 'ios' ? undefined : 'height'}
       >
         <View
           style={styles.container}
@@ -988,6 +973,8 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
             showsVerticalScrollIndicator={false}
             contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + spacing.xl + pillRoom }]}
             keyboardShouldPersistTaps="handled"
+            // iOS keeps the field being typed in above the keyboard.
+            automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
             keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
           >
             {capture && <RecipeDraftNotice draft={localDraft} />}
@@ -1200,6 +1187,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
                     placeholder="Ingredient name"
                     placeholderTextColor={colors.textMuted}
                     accessibilityLabel={`Ingredient ${index + 1} name`}
+                    autoFocus={ingredient.id === justAdded}
                   />
                   
                   {/* Qty + Unit row */}
@@ -1225,19 +1213,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
                         accessibilityRole="button"
                         accessibilityLabel={`Choose a unit for ingredient ${index + 1}`}
                         style={styles.unitDropdownButton}
-                        onPress={() => {
-                          Alert.alert(
-                            'Select Unit',
-                            '',
-                            [
-                              ...UNIT_OPTIONS.map(unit => ({
-                                text: unit || '(custom)',
-                                onPress: () => updateIngredient(ingredient.id, 'unit', unit),
-                              })),
-                              { text: 'Cancel', style: 'cancel' },
-                            ]
-                          );
-                        }}
+                        onPress={() => { Keyboard.dismiss(); setUnitFor(ingredient.id); }}
                       >
                         <Ionicons name="chevron-down" size={16} color={colors.textMuted} />
                       </TouchableOpacity>
@@ -1474,33 +1450,8 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
                 </RNView>
               </RNView>
             ) : (
-            <TouchableOpacity
-              style={[styles.toggleRow, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}
-              onPress={handlePublicToggle}
-              accessibilityRole="button"
-              accessibilityLabel={isPublic ? 'Public in Discover. Tap to make private.' : 'Private recipe. Tap to publish.'}
-            >
-              <RNView style={styles.toggleInfo}>
-                <Ionicons 
-                  name={isPublic ? "globe-outline" : "lock-closed-outline"} 
-                  size={24} 
-                  color={isPublic ? colors.actionText : colors.textMuted} 
-                />
-                <RNView style={styles.toggleTextContainer}>
-                  <Text style={[styles.toggleTitle, { color: colors.text }]}>
-                    {isPublic ? 'Public in Discover' : 'Private Recipe'}
-                  </Text>
-                  <Text style={[styles.toggleSubtitle, { color: colors.textMuted }]}>
-                    {isPublic ? 'Others can discover this recipe' : 'Only you can see this recipe'}
-                  </Text>
-                </RNView>
-              </RNView>
-              <Ionicons
-                name={isPublic ? "checkmark-circle" : "ellipse-outline"}
-                size={28}
-                color={isPublic ? colors.actionText : colors.textMuted}
-              />
-            </TouchableOpacity>
+              <RecipeVisibilitySelector compact value={isPublic ? 'public' : 'private'} disabled={isCheckingDisclosure}
+                onChange={value => { if ((value === 'public') !== isPublic) void handlePublicToggle(); }} />
             )}
 
             {/* Restore Original Button (for extracted recipes that have been edited) */}
@@ -1528,6 +1479,8 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
           </ScrollView>
         </View>
       </KeyboardAvoidingView>
+      <UnitPicker visible={unitFor !== null} value={ingredients.find(item => item.id === unitFor)?.unit ?? ''} onClose={() => setUnitFor(null)}
+        onChoose={unit => { if (unitFor) updateIngredient(unitFor, 'unit', unit); }} />
     </>
   );
 }

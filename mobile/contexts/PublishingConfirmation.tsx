@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, Keyboard, Pressable, ScrollView, Text, View } from 'react-native';
+import { Keyboard, Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/contexts/ThemeContext';
 import Colors, { fontFamily } from '@/constants/Colors';
 
@@ -16,10 +17,11 @@ export function usePublishingConfirmation(): Confirm {
 }
 export const CONFIRMATION_TIMEOUT_MS = 120_000;
 
-/** Mount inside the route: a root RN Modal can be covered by a native modal screen. */
+/** Mount inside the route: a Modal at the root can be covered by a native modal screen. */
 export function PublishingConfirmationProvider({ children }: { children: React.ReactNode }) {
   const { colorScheme } = useTheme();
   const colors = Colors[colorScheme === 'dark' ? 'dark' : 'light'];
+  const insets = useSafeAreaInsets();
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const pending = useRef<{ consumer: symbol; resolve: (answer: boolean) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> } | null>(null);
   const finish = useCallback((answer: boolean) => {
@@ -53,11 +55,6 @@ export function PublishingConfirmationProvider({ children }: { children: React.R
     pending.current = { consumer, resolve, reject, timer };
     setPrompt(next);
   }), []);
-  useEffect(() => {
-    if (!prompt) return;
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => { finish(false); return true; });
-    return () => subscription.remove();
-  }, [prompt, finish]);
   useEffect(() => () => {
     if (pending.current) {
       clearTimeout(pending.current.timer);
@@ -67,17 +64,23 @@ export function PublishingConfirmationProvider({ children }: { children: React.R
   }, []);
   const controller = useMemo(() => ({ confirm, cancel }), [confirm, cancel]);
   return <Context.Provider value={controller}>
-    <View style={{ flex: 1 }}>
-      <View style={{ flex: 1 }} accessibilityElementsHidden={!!prompt} importantForAccessibility={prompt ? 'no-hide-descendants' : 'auto'}>{children}</View>
-      {prompt && <View testID="publishing-confirmation" accessibilityViewIsModal style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 1000, justifyContent: 'flex-end', backgroundColor: '#0008' }}>
-        <ScrollView style={{ flexGrow: 0, maxHeight: '85%', backgroundColor: colors.background, borderTopLeftRadius: 24, borderTopRightRadius: 24 }} contentContainerStyle={{ padding: 28, paddingBottom: 48, gap: 20 }}>
-          <Text accessibilityRole="header" style={{ fontSize: 26, fontFamily: fontFamily.bold, color: colors.text }}>Make this recipe public?</Text>
-          <Text style={{ fontSize: 17, lineHeight: 25, fontFamily: fontFamily.regular, color: colors.text }}>Anyone can find it in Discover and open its link.</Text>
-          <Text style={{ fontSize: 16, lineHeight: 24, fontFamily: fontFamily.regular, color: colors.textSecondary }}>{prompt.message}</Text>
-          <Pressable accessibilityRole="button" onPress={() => finish(true)} style={{ padding: 16, borderRadius: 14, backgroundColor: colors.tint }}><Text style={{ color: colors.onTint, textAlign: 'center', fontSize: 17, fontFamily: fontFamily.semibold }}>{prompt.label}</Text></Pressable>
-          <Pressable accessibilityRole="button" onPress={() => finish(false)} style={{ padding: 16 }}><Text style={{ color: colors.actionText, textAlign: 'center', fontSize: 17, fontFamily: fontFamily.semibold }}>{prompt.cancelLabel ?? 'Cancel · Keep private'}</Text></Pressable>
-        </ScrollView>
+    {children}
+    {/* A Modal, so the screen's header is dimmed with the rest of it. */}
+    <Modal visible={!!prompt} transparent animationType="fade" onRequestClose={() => finish(false)}>
+      {prompt && <View testID="publishing-confirmation" accessibilityViewIsModal style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: '#0008' }}>
+        <View style={{ maxHeight: '88%', backgroundColor: colors.background, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 24 }}>
+          {/* The rules scroll; the two choices under them are always in view. */}
+          <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 16, gap: 12 }}>
+            <Text accessibilityRole="header" maxFontSizeMultiplier={2} style={{ fontSize: 24, lineHeight: 30, fontFamily: fontFamily.bold, color: colors.text }}>Make this recipe public?</Text>
+            <Text style={{ fontSize: 17, lineHeight: 25, fontFamily: fontFamily.regular, color: colors.text }}>Anyone can find it in Discover and open its link.</Text>
+            <Text style={{ fontSize: 16, lineHeight: 24, fontFamily: fontFamily.regular, color: colors.textSecondary }}>{prompt.message}</Text>
+          </ScrollView>
+          <View style={{ gap: 8, paddingHorizontal: 24, paddingTop: 12, paddingBottom: Math.max(insets.bottom, 16), borderTopWidth: 1, borderTopColor: colors.hairline }}>
+            <Pressable accessibilityRole="button" onPress={() => finish(true)} style={{ minHeight: 50, paddingHorizontal: 16, paddingVertical: 12, borderRadius: 14, justifyContent: 'center', backgroundColor: colors.tint }}><Text maxFontSizeMultiplier={1.9} style={{ color: colors.onTint, textAlign: 'center', fontSize: 17, fontFamily: fontFamily.semibold }}>{prompt.label}</Text></Pressable>
+            <Pressable accessibilityRole="button" onPress={() => finish(false)} style={{ minHeight: 48, paddingHorizontal: 16, paddingVertical: 12, justifyContent: 'center' }}><Text maxFontSizeMultiplier={1.9} style={{ color: colors.actionText, textAlign: 'center', fontSize: 17, fontFamily: fontFamily.semibold }}>{prompt.cancelLabel ?? 'Cancel · Keep private'}</Text></Pressable>
+          </View>
+        </View>
       </View>}
-    </View>
+    </Modal>
   </Context.Provider>;
 }
