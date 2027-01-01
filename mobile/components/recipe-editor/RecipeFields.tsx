@@ -92,7 +92,7 @@ export function NutritionField({ panel, isStale, busy, disabled, onEstimate }: {
       <Ionicons name="alert-circle-outline" size={20} color={colors.warning} />
       <Text style={[styles.staleText, { color: colors.textSecondary }]}>Ingredients or servings changed. Estimate again to refresh this, or save it clearly marked as out of date.</Text>
     </View>}
-    {panel ? <NutritionPanel {...panel} titleAbove isLoading={busy} />
+    {panel ? <NutritionPanel {...panel} titleAbove staleAbove={isStale} isLoading={busy} />
       : <Text style={[styles.hint, { color: colors.textSecondary }]}>Estimate nutrition from your ingredients. Without a serving count, estimates cover the whole recipe.</Text>}
   </View>;
 }

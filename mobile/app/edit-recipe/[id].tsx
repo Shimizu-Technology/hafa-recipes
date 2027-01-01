@@ -292,7 +292,7 @@ function Editor({ recipe, capture, owner, guard, newer, onReload }: {
   const isIncomplete = recipe.review_state === 'source_incomplete';
   const [needs] = useState({ needsIngredient: form.hasIngredients && !isIncomplete, needsStep: form.hasSteps && !isIncomplete });
   const save = () => {
-    if (capture && (!draft.ready || draft.available)) { Alert.alert('Private draft', 'Wait for your draft to load, then Resume or Discard it.'); return; }
+    if (capture && (!draft.ready || draft.available)) { Alert.alert('Private draft', 'Wait for your draft to load, then resume or delete it.'); return; }
     if (newer) { Alert.alert('Recipe changed', 'Your edits are still here. Reload the latest recipe before saving.'); return; }
     if (!form.asksForMissing(needs)) void submit();
   };

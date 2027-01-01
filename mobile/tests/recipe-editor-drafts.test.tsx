@@ -143,7 +143,7 @@ describe('Edit recipe', () => {
     tree = await openScreen(<EditRecipeScreen />);
     await press(tree, 'Continue with them');
     await act(async () => [...mocks.guards.values()][0]({ data: { action: 'back' } }));
-    await answer('Discard');
+    await answer('Delete changes');
     expect(phone.storage.has(EDIT)).toBe(false);
     await act(async () => tree.unmount());
   });
@@ -159,8 +159,8 @@ describe('Edit recipe', () => {
     await act(async () => tree.unmount());
   });
 
-  it('leaves no changes behind when Save, Discard or a change typed back out overtakes a draft still being written', async () => {
-    for (const end of ['Save', 'Discard', 'typed back'] as const) {
+  it('leaves no changes behind when Save, Delete changes or a change typed back out overtakes a draft still being written', async () => {
+    for (const end of ['Save', 'Delete changes', 'typed back'] as const) {
       const tree = await openScreen(<EditRecipeScreen />);
       await type(tree, 'Recipe title', 'Red');
       await leaveApp();
@@ -169,7 +169,7 @@ describe('Edit recipe', () => {
       await leaveApp();
       if (end === 'Save') await press(tree, 'Save');
       else if (end === 'typed back') await type(tree, 'Recipe title', 'Rice');
-      else { await act(async () => [...mocks.guards.values()][0]({ data: { action: 'back' } })); await answer('Discard'); }
+      else { await act(async () => [...mocks.guards.values()][0]({ data: { action: 'back' } })); await answer('Delete changes'); }
       await settle();
       await written();
       expect([end, phone.storage.has(EDIT)]).toEqual([end, false]);

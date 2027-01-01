@@ -52,6 +52,15 @@ describe('NutritionPanel', () => {
       expect(headings()).toBe(0);
     } finally { await act(async () => panel.renderer.unmount()); }
   });
+  it('says once that it is out of date', async () => {
+    const said = async (staleAbove: boolean) => {
+      const panel = renderPanel({ metadata: { ...metadata, status: 'stale' }, staleAbove });
+      try { await act(async () => panel.render()); return panel.text().includes('This earlier nutrition may no longer match'); }
+      finally { await act(async () => panel.renderer.unmount()); }
+    };
+    expect(await said(false)).toBe(true);
+    expect(await said(true)).toBe(false);
+  });
   it('shows one basis at a time and changes totals without losing zero or fractional values', async () => {
     const panel = renderPanel({ scaleFactor: 2 });
     try {

@@ -162,7 +162,7 @@ function ManualRecipeForm() {
       if (!isStill(savingOwner.current)) return;
       invalidateCreatedRecipeQueries(queryClient, recipe.id);
       await draft.finish().catch(() => {
-        Alert.alert('Recipe saved', 'The on-device draft could not be removed. Discard it before starting another recipe.');
+        Alert.alert('Recipe saved', 'The on-device draft could not be removed. Delete it before starting another recipe.');
         return draft.leave();
       });
       if (isStill(savingOwner.current)) router.replace(`/recipe/${recipe.id}`);

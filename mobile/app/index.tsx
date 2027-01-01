@@ -368,12 +368,12 @@ function ExtractScreenContent() {
     const imageOwner = inbox.ownerId;
     if (!imageOwner || !latestPreferences.current.ready || !scanDraft.ready || !recoveryDraft.ready) return;
     if (scanDraft.available) {
-      Alert.alert('Finish or discard your previous scan', 'Use Resume draft or Discard draft below before selecting new pages.');
+      Alert.alert('Finish or delete your previous scan', 'Use Resume draft or Delete draft below before you choose new pages.');
       return;
     }
     const lease = privateRecipeDrafts.lease(imageOwner);
     if (await privateRecipeDrafts.read(lease, 'recovery')) {
-      Alert.alert('Finish or discard your previous scan', 'Use Resume draft or Discard draft below before selecting new pages.');
+      Alert.alert('Finish or delete your previous scan', 'Use Resume draft or Delete draft below before you choose new pages.');
       return;
     }
     const guard = () => {
@@ -444,9 +444,9 @@ function ExtractScreenContent() {
   };
 
   const clearImages = () => {
-    Alert.alert('Discard scan draft?', 'These selected pages will be removed from this draft.', [
+    Alert.alert('Delete this draft?', 'The pages you chose are deleted for good.', [
       { text: 'Keep draft', style: 'cancel', onPress: () => { void scanDraft.flush().then(() => { scanDraft.pause(); setShowImageGallery(false); }); } },
-      { text: 'Discard', style: 'destructive', onPress: () => { void scanDraft.finish().then(() => { setSelectedImages([]); setShowImageGallery(false); setSelectedInboxId(null); restoreComposerPreferences(); }); } },
+      { text: 'Delete draft', style: 'destructive', onPress: () => { void scanDraft.finish().then(() => { setSelectedImages([]); setShowImageGallery(false); setSelectedInboxId(null); restoreComposerPreferences(); }); } },
     ]);
 
   };

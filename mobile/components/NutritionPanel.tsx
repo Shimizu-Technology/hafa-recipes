@@ -11,7 +11,7 @@ import {
 } from '@/lib/nutritionPresentation';
 
 export function NutritionPanel({ nutrition, metadata, scaleFactor = 1, isLoading = false, error,
-  onRefresh, selectedBasisId, onBasisChange, recipeServings, macrosAbove = false, titleAbove = false }: {
+  onRefresh, selectedBasisId, onBasisChange, recipeServings, macrosAbove = false, titleAbove = false, staleAbove = false }: {
   nutrition?: Nutrition | null; metadata?: Partial<DerivedValueMetadata>; scaleFactor?: number;
   isLoading?: boolean; error?: string | null; onRefresh?: () => void;
   selectedBasisId?: NutritionBasisId; onBasisChange?: (basisId: NutritionBasisId) => void;
@@ -20,6 +20,8 @@ export function NutritionPanel({ nutrition, metadata, scaleFactor = 1, isLoading
   macrosAbove?: boolean;
   /** "Nutrition" is already the heading right above. */
   titleAbove?: boolean;
+  /** That it's out of date is already said right above. */
+  staleAbove?: boolean;
 }) {
   const colors = useColors();
   const oneAcross = useWindowDimensions().fontScale >= 2;
@@ -56,7 +58,7 @@ export function NutritionPanel({ nutrition, metadata, scaleFactor = 1, isLoading
           {basis ? 'Refresh' : 'Estimate'}</Text>}
       </TouchableOpacity>}
     </View>}
-    {statusMessage && <View style={[styles.notice, { backgroundColor: colors.backgroundSecondary,
+    {statusMessage && !(staleAbove && metadata?.status === 'stale') && <View style={[styles.notice, { backgroundColor: colors.backgroundSecondary,
       borderColor: metadata?.status === 'stale' ? colors.warning : colors.border }]}>
       <Text style={[textStyles.body, { color: metadata?.status === 'stale' ? colors.warning : colors.textSecondary }]}>{statusMessage}</Text>
     </View>}

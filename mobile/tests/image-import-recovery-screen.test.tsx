@@ -986,7 +986,7 @@ describe('classified image recovery', () => {
     // The gallery back action is the first touchable in its header.
     const headerActions = renderer.root.findAllByType('TouchableOpacity' as unknown as React.ComponentType);
     await act(async () => headerActions[0].props.onPress());
-    await act(async () => mocks.alert.mock.calls.at(-1)![2].find((action: { text: string }) => action.text === 'Discard').onPress());
+    await act(async () => mocks.alert.mock.calls.at(-1)![2].find((action: { text: string }) => action.text === 'Delete draft').onPress());
     mocks.draftsReady = true; mocks.scanAvailable = null; mocks.manualAvailable = null; mocks.platform = 'ios';
     mocks.preferences.ready = true; mocks.preferences.isPublic = false;
     await act(async () => renderer.update(<ExtractScreen />));
@@ -1129,7 +1129,7 @@ it('clears a Keep private link after asynchronous inbox persistence', async () =
       mocks.draftsReady = true; mocks.scanAvailable = { selectedImages: ['private-old-page'] };
       await act(async () => renderer.update(<ExtractScreen />));
       expect(mocks.launchLibrary).not.toHaveBeenCalled();
-      expect(mocks.alert).toHaveBeenCalledWith('Finish or discard your previous scan', expect.any(String));
+      expect(mocks.alert).toHaveBeenCalledWith('Finish or delete your previous scan', expect.any(String));
     } finally { await act(async () => renderer.unmount()); }
   });
 

@@ -115,7 +115,7 @@ export function usePrivateRecipeDraft<T>(owner: string | null, kind: RecipeDraft
       : 'Drafts stay private on this device and are cleared when you sign out.', [
       { text: 'Stay', style: 'cancel' },
       { text: isEdit ? 'Keep for later' : 'Keep draft and leave', onPress: () => leaveAfter(flush) },
-      { text: 'Discard', style: 'destructive', onPress: () => leaveAfter(finish) },
+      { text: isEdit ? 'Delete changes' : 'Delete draft', style: 'destructive', onPress: () => leaveAfter(finish) },
     ]);
   });
   useEffect(() => { if (leaving) leaveWaiters.current.splice(0).forEach(resolve => resolve()); }, [leaving]);
