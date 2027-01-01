@@ -18,7 +18,7 @@ vi.mock("@/lib/care-stats", () => import("./care-stats"));
 vi.mock("@/lib/care-format", () => import("./care-format"));
 vi.mock("@/lib/contractions", () => import("./contractions"));
 vi.mock("@/lib/tracker", () => import("./tracker"));
-const ui = vi.hoisted(() => ({ QuietRow: "QuietRow", Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", FilterChips: "FilterChips", Icon: "Icon", Notice: "Notice", PressTarget: "PressTarget", Section: "Section", fonts: {}, tap: vi.fn(), space: { gutter: 16, card: 22 }, typeScale: { headline: { lineHeight: 23 }, footnote: { lineHeight: 19 } }, useColors: () => ({ progressFill: "#E0A894", muted: "#B5A39A" }) }));
+const ui = vi.hoisted(() => ({ QuietRow: "QuietRow", Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", FilterChips: "FilterChips", Icon: "Icon", Notice: "Notice", PressTarget: "PressTarget", Section: "Section", fonts: {}, tap: vi.fn(), space: { gutter: 16, card: 22 }, typeScale: { headline: { lineHeight: 23 }, footnote: { lineHeight: 19 } }, useColors: () => ({ progressFill: "#E0A894", muted: "#B5A39A", text: "#F3E9E2" }) }));
 vi.mock("../components/ui", () => ui);
 vi.mock("../components/date-field", () => ({ DateField: "DateField", DatePicker: "DatePicker" }));
 vi.mock("../components/disclosure", () => ({ Disclosure: "Disclosure" }));
@@ -1065,6 +1065,9 @@ describe("one day at a time", () => {
     await act(async () => { renderer = create(<StatsRangePicker today={today} />); });
     expect(copies()).toEqual(["Today", expect.stringContaining("Nov 4"), "So far, since midnight"]);
     expect(arrow("Next day").props.disabled).toBe(true);
+    // It looks off, too: muted would pass for the working arrow's ink in light mode.
+    const ink = (label: string) => String(arrow(label).findAll((n) => String(n.type) === "Icon")[0].props.color);
+    expect([ink("Previous day"), ink("Next day")]).toEqual(["#F3E9E2", "#B5A39A73"]);
     expect(back()).toHaveLength(0);
     const previous = (root: ReactTestInstance) => root.find((n) => String(n.type) === "PressTarget" && n.props.accessibilityLabel === "Previous day");
     await expectNothingAboveMoves(renderer!, previous, () => arrow("Previous day").props.onPress());
@@ -1115,7 +1118,7 @@ describe("one day at a time", () => {
     await mount(stats, { view: todayView, rows: [whole] as never[] });
     const glanceLabels = () => renderer!.root.find((n) => typeof n.type === "function" && n.type.name === "StatsGlance")
       .findAll((n) => String(n.type) === "Pressable").map((n) => String(n.props.accessibilityLabel).replace(/\u00A0/g, " "));
-    expect(glanceLabels()).toContain("Sleep: 26 min. longest 1 h 20 min");
+    expect(glanceLabels()).toContain("Sleep: 26 min. longest 1 h 20 min, across midnight");
     expect(labels().map((text) => text.replace(/\u00A0/g, " "))).toContain("Longest stretch: 1 h 20 min");
     await act(async () => renderer!.unmount());
     await mount(stats, { view: todayView, rows: [] });

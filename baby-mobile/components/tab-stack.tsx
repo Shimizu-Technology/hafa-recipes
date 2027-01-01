@@ -98,8 +98,8 @@ export function HelpButton() {
  * page's own title: about 8 points a letter, and the back button with the gaps and edges around it, which are wider on
  * iOS 26. The pills' words grow up to 1.4x, and Edit is its pencil alone from 1.5x.
  */
-export function askWordFits({ width, fontScale, title, help = true, menu = false }: { width: number; fontScale: number; title: string; help?: boolean; menu?: boolean }) {
-  const scale = Math.min(fontScale, 1.4), pills = (help ? 32 + 34 * scale : 0) + 55 + 28 * scale + (menu ? 48 : 0) + (fontScale >= 1.5 ? 44 : 28 + 28 * scale);
+export function askWordFits({ width, fontScale, title, menu = false }: { width: number; fontScale: number; title: string; menu?: boolean }) {
+  const scale = Math.min(fontScale, 1.4), pills = 32 + 34 * scale + 55 + 28 * scale + (menu ? 48 : 0) + (fontScale >= 1.5 ? 44 : 28 + 28 * scale);
   return pills + (liquidGlass ? 84 : 76) + title.length * 8 <= width;
 }
 
@@ -107,7 +107,7 @@ export function askWordFits({ width, fontScale, title, help = true, menu = false
  * Ask about the page she's on, in its header, so it never covers a button on the page: a sparkle and the word, so it isn't
  * taken for Help beside it, or the sparkle alone where the word doesn't fit.
  */
-export function AskButton({ hint, onPress, ...bar }: { hint: string; onPress: () => void; title: string; help?: boolean; menu?: boolean }) {
+export function AskButton({ hint, onPress, ...bar }: { hint: string; onPress: () => void; title: string; menu?: boolean }) {
   const c = useColors(), { fontScale, width } = useWindowDimensions();
   return askWordFits({ width, fontScale, ...bar })
     ? <HeaderPill icon="sparkles" title="Ask" label="Ask about this" hint={hint} onPress={onPress} />

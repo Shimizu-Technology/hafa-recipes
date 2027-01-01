@@ -111,7 +111,7 @@ export function StatsGlance({ stats, averages, title = "At a glance", single = f
         logged(diapers.days_logged, diapers.days_total)) : plain(`${diapers.count} ${diapers.count === 1 ? "diaper" : "diapers"} in all`)} />}
     {sleep.total_minutes + sleep.open.length > 0 && <Row label="Sleep" spoken={averages ? "Sleep per day" : "Sleep"} onPress={() => open("sleep")}
       value={averages ? perDay(sleep.average_minutes_per_day, duration) : plain(duration(sleep.total_minutes))}
-      note={joined(averages && logged(sleep.days_logged, sleep.days_total), longest.minutes > 0 && plain(`${longest.clipped ? (isToday ? "longest today" : "longest this day") : "longest"} ${duration(longest.minutes)}`), sleeping && plain("sleeping now"))} />}
+      note={joined(averages && logged(sleep.days_logged, sleep.days_total), longest.minutes > 0 && plain(`${longest.clipped ? (isToday ? "longest today" : "longest this day") : "longest"} ${duration(longest.minutes)}${longest.crosses ? ", across midnight" : ""}`), sleeping && plain("sleeping now"))} />}
     {!!mix && <View style={{ gap: 6, paddingTop: 4 }}>
       <Copy kind="label">Feeding mix</Copy>
       <SplitBar colors={mixColors} values={mix.values} label={mix.spoken} />
