@@ -69,8 +69,10 @@ export function usePrivateRecipeDraft<T>(owner: string | null, kind: RecipeDraft
       await lastWrite.current;
       const own = mine.current;
       if (own === null || current.current.hasContent) return;
-      receipt.current = mine.current = null;
       await privateRecipeDrafts.remove(lease, kind, own);
+      // Only once it's gone: if that fails, this is how Discard knows which draft to try again.
+      if (receipt.current === own) receipt.current = null;
+      if (mine.current === own) mine.current = null;
     })().catch((e: Error) => setError(e.message));
   }, [hasContent, available]);
   const flush = async () => {
