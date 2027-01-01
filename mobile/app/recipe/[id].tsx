@@ -1285,7 +1285,7 @@ const styles = StyleSheet.create({
   reviewBannerTitle: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
   reviewBannerText: { fontSize: 13, lineHeight: 18 },
   tags: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 8, marginTop: 8 },
-  tagTarget: { minHeight: 44, maxWidth: '100%', justifyContent: 'center' },
+  tagTarget: { minHeight: 44, maxWidth: '100%', justifyContent: 'center', paddingVertical: 4 },
   tag: { fontSize: 13, lineHeight: 18, fontWeight: '600', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10, overflow: 'hidden' },
   body: { paddingHorizontal: layout.margin },
   container: {

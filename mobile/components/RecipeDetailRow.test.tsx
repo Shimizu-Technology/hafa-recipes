@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 const m = vi.hoisted(() => ({ fontScale: 1 }));
 vi.mock('react-native', () => ({
   Pressable: 'Pressable', TouchableOpacity: 'TouchableOpacity', View: 'View',
-  StyleSheet: { create: (s: unknown) => s, hairlineWidth: 1 }, useWindowDimensions: () => ({ fontScale: m.fontScale }),
+  StyleSheet: { create: (s: unknown) => s, hairlineWidth: 1 }, useWindowDimensions: () => ({ width: 402, fontScale: m.fontScale }),
 }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: 'Ionicons' }));
 vi.mock('@/components/Themed', async () => ({ Text: 'Text', TextScaleContext: (await import('react')).createContext(1), useColors: () => ({}) }));
@@ -81,5 +81,17 @@ describe('stacked action rows', () => {
     expect(plain.container.queryAll((n: any) => n.type === 'TouchableOpacity')[0].props.accessibilityLabel).toBe('Copy link');
     const custom = await render({ value: 'x', accessibilityLabel: 'Send the original' });
     expect(custom.container.queryAll((n: any) => n.type === 'TouchableOpacity')[0].props.accessibilityLabel).toBe('Send the original');
+  });
+
+  it('gives a plain row its whole width at the largest text, with the value under the title from the left', async () => {
+    const icons = (root: any) => root.container.queryAll((n: any) => n.type === 'Ionicons').map((n: any) => n.props.name);
+    expect(icons(await render({ stacked: false, title: 'Collections', value: '1 collection' }))).toEqual(['play-circle-outline', 'chevron-forward']);
+    m.fontScale = 3;
+    try {
+      const root = await render({ stacked: false, title: 'Collections', value: '1 collection' });
+      expect(icons(root)).toEqual(['chevron-forward']);
+      expect(text(root, 'Collections').props.fitWidth).toBe(316);
+      expect(text(root, '1 collection').props.style[1]).toMatchObject({ width: '100%', textAlign: 'left' });
+    } finally { m.fontScale = 1; }
   });
 });
