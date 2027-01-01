@@ -276,6 +276,9 @@ describe('IngredientSearchScreen', () => {
     ['only things past their date', { data: { scope: 'household', items: [{ ...salt, date_value: '2000-01-01' }] } }, 'Everything in it is used up or past its date'],
     ['something usable', { data: { scope: 'household', items: [salt] } }, '1 usable item · household'],
     ['a pantry that didn’t load', { data: undefined, isError: true }, 'Pantry couldn’t load. You can still search manually.'],
+    ['an empty one that couldn’t be checked again', { data: { scope: 'household', items: [] }, isError: true }, 'Pantry couldn’t load. You can still search manually.'],
+    ['a full one that couldn’t be checked again', { data: { scope: 'household', items: [salt] }, isError: true }, 'Couldn’t check your pantry just now. This uses what was there last time.'],
+    ['one that is loading', { data: undefined, isLoading: true }, 'Loading what you have…'],
   ])('says what the pantry holds, and never calls one that failed empty: %s', async (_state, pantry, words) => {
     mocks.isSignedIn = true;
     mocks.pantry = pantry;
@@ -283,7 +286,10 @@ describe('IngredientSearchScreen', () => {
     try {
       await act(async () => renderer.render(React.createElement(IngredientSearchScreen)));
       expect(textNodes(renderer, words)).toHaveLength(1);
-      expect(textNodes(renderer, 'Your pantry is empty')).toHaveLength(words === 'Your pantry is empty' ? 1 : 0);
+      // One line about it, and never two that disagree.
+      const about = renderer.container.queryAll((node) => node.type === 'ThemedText' && typeof node.props.children === 'string'
+        && /usable item|is empty|used up|couldn’t|Couldn’t|Loading/.test(node.props.children as string));
+      expect(about).toHaveLength(1);
     } finally { await act(async () => renderer.unmount()); }
   });
 

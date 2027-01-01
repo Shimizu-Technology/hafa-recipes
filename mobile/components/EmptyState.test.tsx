@@ -37,6 +37,14 @@ it.each(['light', 'dark'])('leaves the drawing out of VoiceOver and reads the ti
   } finally { await act(async () => root.unmount()); }
 });
 
+it('has no empty heading when the screen’s own name says it', async () => {
+  const root = await render(<EmptyState drawing="make" body="Add what you have." />);
+  try {
+    expect(root.container.queryAll(n => n.type === 'Text').map(n => n.props.children)).toEqual(['Add what you have.']);
+    expect(root.container.queryAll(n => n.props.accessibilityRole === 'header')).toHaveLength(0);
+  } finally { await act(async () => root.unmount()); }
+});
+
 it('starts at the same height with or without a drawing', async () => {
   const [plain, drawn] = [await render(<EmptyState title="A" body="B" />), await render(<EmptyState drawing="collections" title="A" body="B" />)];
   try {

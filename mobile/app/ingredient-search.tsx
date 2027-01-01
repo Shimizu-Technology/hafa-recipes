@@ -260,8 +260,8 @@ function IngredientSearchScreenContent() {
             <Ionicons name="basket-outline" size={20} color={colors.actionText} />
             <RNView style={{ flex: 1, minWidth: 0 }}>
               <Text style={[styles.pantrySourceTitle, { color: colors.text }]}>My pantry</Text>
-              {/* When it couldn't load, the line below says so. Nothing here may call it empty. */}
-              {(pantry.isLoading || pantry.data) && <Text style={{ color: colors.textSecondary, fontSize: fontSize.sm }}>
+              {/* When it couldn't load, the line below says so. Nothing here may call it empty, or count what may have changed. */}
+              {(pantry.isLoading || (pantry.data && !pantry.isError)) && <Text style={{ color: colors.textSecondary, fontSize: fontSize.sm }}>
                 {pantry.isLoading ? 'Loading what you have…'
                   : !pantry.data?.items.length ? 'Your pantry is empty'
                   : pantryNames.length === 0 ? 'Everything in it is used up or past its date'
@@ -277,7 +277,7 @@ function IngredientSearchScreenContent() {
           <Ionicons name={useSavedPantry ? 'checkbox' : 'square-outline'} size={21} color={colors.actionText} />
           <Text style={{ color: colors.text, flexShrink: 1 }}>Search with pantry items</Text>
         </TouchableOpacity>}
-        {pantry.isError && <Text style={{ color: colors.warning }}>Pantry couldn’t load. You can still search manually.</Text>}
+        {pantry.isError && <Text style={{ color: colors.warning }}>{pantryNames.length > 0 ? 'Couldn’t check your pantry just now. This uses what was there last time.' : 'Pantry couldn’t load. You can still search manually.'}</Text>}
         {pantryNames.length > MAX_SEARCH_INGREDIENTS && <Text style={{ color: colors.warning }}>Search uses the first {MAX_SEARCH_INGREDIENTS} items. Narrow your pantry list for different matches.</Text>}
       </RNView>}
       {!showEditor && <TouchableOpacity onPress={() => setShowEditor(true)} style={[styles.compactEditor, { borderColor: colors.cardBorder, backgroundColor: colors.card }]} accessibilityRole="button" accessibilityLabel="Add or change search ingredients">
