@@ -831,7 +831,7 @@ function ManualRecipeForm() {
               {/* Add button at bottom */}
               <TouchableOpacity 
                 onPress={addStep} 
-                style={[styles.addButtonBottom, { borderColor: colors.border }]}
+                style={[styles.addButtonBottom, { borderColor: colors.tint }]}
                 accessibilityRole="button"
               >
                 <Ionicons name="add-circle-outline" size={20} color={colors.actionText} />
@@ -1078,7 +1078,10 @@ const styles = StyleSheet.create({
   },
   unitInput: {
     flex: 1,
-    padding: spacing.sm,
+    // The same inset as the amount beside it.
+    paddingVertical: spacing.sm,
+    paddingLeft: spacing.md,
+    paddingRight: spacing.xs,
     fontSize: fontSize.md,
   },
   unitDropdownButton: {

@@ -1,7 +1,8 @@
 const count = (servings: number) => `${servings} ${servings === 1 ? 'serving' : 'servings'}`;
 
-/** "12 of 24 servings" when the amounts on screen aren't the recipe's own, and "24 servings" when they are. */
-export const servingsLabel = (servings: number, written?: number | null) => written ? `${servings} of ${count(written)}` : count(servings);
+/** "12 of 24 servings" or "48 servings, up from 24" when the amounts on screen aren't the recipe's own, and "24 servings" when they are. */
+export const servingsLabel = (servings: number, written?: number | null) => !written ? count(servings)
+  : servings > written ? `${count(servings)}, up from ${written}` : `${servings} of ${count(written)}`;
 
 /** "Planned for 6 · recipe makes 4": opened from a planned meal, whose servings these are. */
 export const plannedLabel = (planned: number, written?: number | null) =>
