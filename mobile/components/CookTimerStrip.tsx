@@ -23,10 +23,12 @@ export function CookTimerStrip({ timers, recipeId, onOpen, onDismiss, back }: {
   const { fontScale, width } = useWindowDimensions();
   if (timers.length === 0 && !back) return null;
   const wide = { maxWidth: Math.min(200 * Math.max(1, fontScale), width * 0.5) };
+  // A chip never runs past the screen: its place gives way first, so the time and the × stay in view.
+  const chip = [styles.chip, { maxWidth: width - layout.margin * 2 }];
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.strip} contentContainerStyle={styles.content}>
       {back && <TouchableOpacity onPress={back.onPress} accessibilityRole="button" accessibilityLabel={back.label}
-        style={[styles.chip, { backgroundColor: colors.backgroundElevated, borderColor: colors.border }]}>
+        style={[chip, { backgroundColor: colors.backgroundElevated, borderColor: colors.border }]}>
         <Ionicons name="arrow-back" size={18} color={colors.actionText} />
         <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} numberOfLines={1} style={[styles.time, { color: colors.actionText }, wide]}>{back.label}</Text>
       </TouchableOpacity>}
@@ -38,7 +40,7 @@ export function CookTimerStrip({ timers, recipeId, onOpen, onDismiss, back }: {
         const ink = done ? colors.onTint : colors.text;
         return (
           <View key={`${timer.recipeId}:${timer.stepIndex}`}
-            style={[styles.chip, { backgroundColor: done ? colors.tint : colors.backgroundElevated, borderColor: done ? colors.tint : colors.border }, done && styles.doneChip]}>
+            style={[chip, { backgroundColor: done ? colors.tint : colors.backgroundElevated, borderColor: done ? colors.tint : colors.border }, done && styles.doneChip]}>
             <TouchableOpacity onPress={() => onOpen(timer)} style={styles.open} accessibilityRole="button"
               accessibilityLabel={done ? `${place}, ${length} timer done` : `${place} timer, ${time} left${timer.isPaused ? ', paused' : ''}`}
               accessibilityHint={timer.recipeId === recipeId ? 'Goes to that step' : 'Goes to that recipe'}>
@@ -64,9 +66,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: 8,
     minHeight: 44, paddingHorizontal: 16, borderRadius: radius.full, borderWidth: StyleSheet.hairlineWidth,
   },
-  open: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8 },
+  open: { flexShrink: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8 },
   doneChip: { paddingRight: 0, gap: 0 },
   putAway: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  place: { fontSize: 15, lineHeight: 20 },
+  place: { flexShrink: 1, fontSize: 15, lineHeight: 20 },
   time: { fontSize: 15, lineHeight: 20, fontWeight: fontWeight.bold, fontVariant: ['tabular-nums'] },
 });

@@ -917,7 +917,7 @@ function PlannerScreenContent() {
                 <RNView style={styles.dayHeader}>
                   <Text accessibilityRole="header" accessibilityLabel={dateStr === todayStr ? `Today, ${formatFullDayLabel(date)}` : undefined}
                     style={[styles.dayTitle, { color: colors.text }]}>
-                    {dateStr === todayStr && <Text style={[styles.dayTitle, { color: colors.actionText }]}>Today  </Text>}{formatFullDayLabel(date)}
+                    {dateStr === todayStr && <Text style={[styles.dayTitle, { color: colors.actionText }]}>Today  </Text>}{formatFullDayLabel(date).replace(/ (\d+)$/, '\u00a0$1')}
                   </Text>
                   <TouchableOpacity style={styles.addMealButton} accessibilityRole="button" accessibilityLabel={`Add meal for ${formatFullDayLabel(date)}`}
                     accessibilityState={{ busy: adding, disabled: addMeal.isPending || requestedRecipeIsPending }}

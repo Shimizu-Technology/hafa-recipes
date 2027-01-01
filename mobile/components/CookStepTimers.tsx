@@ -2,7 +2,7 @@ import { useContext } from 'react';
 import { StyleSheet, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import Ionicons from '@/components/Icon';
 import { formatTime } from '@/components/CookTimerAccessory';
-import { Text, TextScaleContext, useColors } from '@/components/Themed';
+import { PINNED_TEXT_SCALE, Text, TextScaleContext, useColors } from '@/components/Themed';
 import { radius, spacing } from '@/constants/Colors';
 import { timeWords, type CookTimer } from '@/lib/cookModeTimers';
 
@@ -30,6 +30,8 @@ export function CookStepTimers({ times, timers, note, onStart, onOther, onPause,
   const textScale = useWindowDimensions().fontScale * useContext(TextScaleContext);
   // One row, or two once large text wraps the buttons under the time.
   const rowHeight = textScale < 1.15 ? 60 : 68 + 28 * textScale, several = times.length > 1;
+  // The words on these rows stop growing here, so a button is never taller than the running timer that takes its place.
+  const fits = { maxFontSizeMultiplier: 1.8 };
   const control = [styles.control, { backgroundColor: colors.surface2 }];
 
   const running = (timer: CookTimer, name?: string) => {
@@ -58,7 +60,7 @@ export function CookStepTimers({ times, timers, note, onStart, onOther, onPause,
   };
   const other = (slot: number, title: string, seconds?: number) => <TouchableOpacity onPress={() => onOther(slot, seconds)} style={styles.other} accessibilityRole="button">
     <Ionicons name="add-circle-outline" size={22} color={colors.textSecondary} />
-    <Text style={[styles.otherText, { color: colors.textSecondary }]}>{title}</Text>
+    <Text {...fits} style={[styles.otherText, { color: colors.textSecondary }]}>{title}</Text>
   </TouchableOpacity>;
 
   return <View style={styles.section}>
@@ -66,7 +68,7 @@ export function CookStepTimers({ times, timers, note, onStart, onOther, onPause,
       {timers[slot] ? running(timers[slot], several ? timeWords(timers[slot].total) : undefined) : <View style={styles.start}>
         <TouchableOpacity onPress={() => onStart(slot, seconds)} style={[styles.button, { backgroundColor: colors.tint + '20' }]} accessibilityRole="button" accessibilityLabel={`Start ${display} timer`}>
           <Ionicons name="timer-outline" size={22} color={colors.text} />
-          <Text style={[styles.buttonText, { color: colors.actionText }]}>{`Start ${display} timer`}</Text>
+          <Text {...fits} style={[styles.buttonText, { color: colors.actionText }]}>{`Start ${display} timer`}</Text>
         </TouchableOpacity>
         {!several && <TouchableOpacity onPress={() => onOther(slot, seconds)} style={control} accessibilityRole="button" accessibilityLabel="Change the time">
           <Ionicons name="pencil" size={18} color={colors.text} />
@@ -76,7 +78,7 @@ export function CookStepTimers({ times, timers, note, onStart, onOther, onPause,
     {times.length !== 1 && <View style={[styles.row, { minHeight: timers[times.length] || several ? rowHeight : 44 }]}>
       {timers[times.length] ? running(timers[times.length]!) : other(times.length, several ? 'Another time' : 'Add timer')}
     </View>}
-    {note !== undefined && <Text style={[styles.note, { color: colors.textSecondary }]} accessibilityLiveRegion="polite">{note ?? ' '}</Text>}
+    {note !== undefined && <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.note, { color: colors.textSecondary }, textScale >= 1.3 && { minHeight: 40 * Math.min(textScale, PINNED_TEXT_SCALE) }]} accessibilityLiveRegion="polite">{note ?? ' '}</Text>}
   </View>;
 }
 
