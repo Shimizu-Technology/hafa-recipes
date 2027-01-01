@@ -296,7 +296,7 @@ export default function CollectionDetailScreen() {
       <RecipePickerModal
         visible={showAddRecipes}
         onClose={() => setShowAddRecipes(false)}
-        title={`Add to ${collection.name}`}
+        title={`Add to “${collection.name}”`}
         scopes={['all', 'mine', 'saved']}
         alreadyAddedIds={existingRecipeIds}
         onAddSelected={handleAddRecipes}

@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import Ionicons from '@/components/Icon';
 import { useRouter } from 'expo-router';
 import { LIST_HEADER_TEXT_SCALE, Text, useColors } from '@/components/Themed';
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { MIN_TOUCH } from '@/components/chrome/touch';
 
 const FILTER_CIRCLE = 40;
@@ -33,14 +34,14 @@ export function SearchLauncher({ placeholder = 'Search recipes' }: { placeholder
 }
 
 /** A 40pt round filter visual inside a full 44pt pressable target, with an accent count when filters are on. */
-export function FilterButton({ count, onPress }: { count: number; onPress: () => void }) {
+export function FilterButton({ count, onPress, expanded }: { count: number; onPress: () => void; expanded?: boolean }) {
   const colors = useColors();
-  return <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={count ? `Filter, ${count} on` : 'Filter'} testID="filter-button"
+  return <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={count ? `Filter, ${count} on` : 'Filter'} accessibilityState={expanded === undefined ? undefined : { expanded }} testID="filter-button"
     style={({ pressed }) => [styles.filterTarget, { opacity: pressed ? 0.7 : 1 }]}>
     <View style={[styles.filterCircle, { backgroundColor: count ? colors.accentTint : colors.backgroundElevated, borderColor: count ? 'transparent' : colors.border }]}>
       <Ionicons name="options-outline" size={20} color={count ? colors.actionText : colors.text} />
       {count > 0 && <View style={[styles.badge, { backgroundColor: colors.tint }]}>
-        <Text style={[styles.badgeText, { color: colors.onTint }]}>{count}</Text>
+        <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.badgeText, { color: colors.onTint }]}>{count}</Text>
       </View>}
     </View>
   </Pressable>;

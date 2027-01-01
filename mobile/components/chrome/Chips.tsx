@@ -14,7 +14,7 @@ export const CHIP_HEIGHT = 34;
  * A 34pt filter/status chip: a hairline outline at rest and an ink fill when selected, so the accent
  * stays on primary actions. An alert is a neutral chip with a small red dot, not a red chip.
  */
-export function Chip({ label, onPress, selected, icon, tone = 'default', accessibilityLabel, testID }: {
+export function Chip({ label, onPress, selected, icon, tone = 'default', accessibilityLabel, accessibilityRole = 'button', testID }: {
   label: string;
   onPress: () => void;
   /** Present for on/off filters; omit for chips that navigate. */
@@ -22,12 +22,14 @@ export function Chip({ label, onPress, selected, icon, tone = 'default', accessi
   icon?: IconName;
   tone?: 'default' | 'alert';
   accessibilityLabel?: string;
+  /** 'radio' when the row is a choice of one. */
+  accessibilityRole?: 'button' | 'radio';
   testID?: string;
 }) {
   const colors = useColors();
   const color = selected ? colors.onInk : colors.text;
-  return <PressScale onPress={onPress} accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} testID={testID}
-    accessibilityState={selected === undefined ? undefined : { selected }}
+  return <PressScale onPress={onPress} accessibilityRole={accessibilityRole} accessibilityLabel={accessibilityLabel ?? label} testID={testID}
+    accessibilityState={selected === undefined ? undefined : accessibilityRole === 'radio' ? { selected, checked: selected } : { selected }}
     style={styles.target}>
     {/* The border stays when selected (in the fill colour), so the chip keeps its width (UI-07). */}
     <View style={[styles.chip, selected ? { backgroundColor: colors.ink, borderColor: colors.ink } : { borderColor: colors.border }]}>

@@ -1,5 +1,4 @@
 import { PINNED_TEXT_SCALE } from '@/lib/largeText';
-import { TextInput } from '@/components/Themed';
 /**
  * Recipe Picker Modal
  *
@@ -18,17 +17,19 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
-  ScrollView,
+  useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSheetTop } from '@/hooks/useSheetTop';
 import Ionicons from '@/components/Icon';
 
-import { Button, View, Text, Chip, useColors } from '@/components/Themed';
+import { Button, LIST_HEADER_TEXT_SCALE, Text, useColors } from '@/components/Themed';
+import { Chip, ChipRow } from '@/components/chrome/Chips';
+import { FilterButton, SearchField, SearchRow } from '@/components/chrome/SearchField';
 import { formatTagLabel } from '@/lib/recipeDetailPresentation';
 import { usePlannerRecipeSearch, usePopularTags } from '@/hooks/useRecipes';
 import { RecipeListItem } from '@/types/recipe';
-import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
+import { spacing, fontSize, fontWeight, radius, layout } from '@/constants/Colors';
 import { lightHaptic } from '@/utils/haptics';
 import { RecipeTrustBadge } from '@/components/RecipeTrustBadge';
 import { RecipeThumbnail } from '@/components/RecipeThumbnail';
@@ -61,10 +62,11 @@ const TIME_FILTERS = [
   { label: 'Over 60 min', value: 'long' },
 ];
 
-/** Render one recipe choice with its current readiness state. */
 /** Render one selectable recipe in the planner picker. */
 export function RecipePickerRow({ item, colors, onPress, selected, alreadyAdded }: RecipePickerRowProps) {
   const multi = selected !== undefined;
+  const { width, fontScale } = useWindowDimensions();
+  const details = [item.total_time, item.servings && `Serves ${item.servings}`, alreadyAdded && 'Already added'].filter(Boolean).join(' · ');
   return (
     <TouchableOpacity
       accessibilityRole={multi ? 'checkbox' : 'button'}
@@ -88,27 +90,11 @@ export function RecipePickerRow({ item, colors, onPress, selected, alreadyAdded 
         placeholderIconSize={24}
       />
       <RNView style={styles.recipeInfo}>
-        <Text style={[styles.recipeTitle, { color: colors.text }]} numberOfLines={2}>
+        <Text fitWidth={width - 168} style={[styles.recipeTitle, { color: colors.text }]} numberOfLines={fontScale >= 1.6 ? 5 : 2}>
           {item.title}
         </Text>
         <RecipeTrustBadge reviewState={item.review_state} />
-        <RNView style={styles.recipeMeta}>
-          {item.total_time && (
-            <RNView style={styles.metaItem}>
-              <Ionicons name="time-outline" size={12} color={colors.textMuted} />
-              <Text style={[styles.metaText, { color: colors.textMuted }]}>{item.total_time}</Text>
-            </RNView>
-          )}
-          {item.servings && (
-            <RNView style={styles.metaItem}>
-              <Ionicons name="people-outline" size={12} color={colors.textMuted} />
-              <Text accessibilityLabel={`Serves ${item.servings}`} style={[styles.metaText, { color: colors.textMuted }]}>{item.servings}</Text>
-            </RNView>
-          )}
-          {alreadyAdded && (
-            <Text style={[styles.metaText, { color: colors.textMuted }]}>Already added</Text>
-          )}
-        </RNView>
+        {details !== '' && <Text style={[styles.metaText, { color: colors.textMuted }]}>{details}</Text>}
       </RNView>
       {alreadyAdded ? (
         <Ionicons name="checkmark-circle" size={22} color={colors.textMuted} />
@@ -215,7 +201,8 @@ export default function RecipePickerModal({
     setSelectedTags([]);
   }, []);
 
-  const hasActiveFilters = timeFilter !== null || selectedTags.length > 0;
+  const activeFilterCount = (timeFilter === null ? 0 : 1) + selectedTags.length;
+  const hasActiveFilters = activeFilterCount > 0;
 
   const renderRecipe = useCallback(
     ({ item }: { item: RecipeListItem }) => (
@@ -255,149 +242,48 @@ export default function RecipePickerModal({
           ]}
         >
           <RNView style={styles.headerRow}>
-            <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.title, { color: colors.text }]}>{title}</Text>
+            <Text accessibilityRole="header" maxFontSizeMultiplier={PINNED_TEXT_SCALE} numberOfLines={3} style={[styles.title, { color: colors.text }]}>{title}</Text>
             <TouchableOpacity onPress={onClose} style={styles.closeButton} accessibilityRole="button" accessibilityLabel="Close recipe picker">
               <Ionicons name="close" size={24} color={colors.text} />
             </TouchableOpacity>
           </RNView>
 
-          {/* Search Bar */}
-          <RNView style={styles.searchRow}>
-            <RNView
-              style={[
-                styles.searchContainer,
-                { backgroundColor: colors.card, borderColor: colors.cardBorder },
-              ]}
-            >
-              <Ionicons name="search" size={18} color={colors.textMuted} />
-              <TextInput
-                style={[styles.searchInput, { color: colors.text }]}
-                placeholder="Search recipes"
-                accessibilityLabel="Search recipes in selected scope"
-                placeholderTextColor={colors.textMuted}
-                value={search}
-                onChangeText={setSearch}
-                autoCapitalize="none"
-                autoCorrect={false}
-              />
-              {search.length > 0 && (
-                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setSearch('')} style={styles.clearSearch}>
-                  <Ionicons name="close-circle" size={18} color={colors.textMuted} />
-                </TouchableOpacity>
-              )}
-            </RNView>
-            <TouchableOpacity
-              accessibilityRole="button" accessibilityLabel={showFilters ? 'Hide filters' : 'Show filters'} accessibilityState={{ expanded: showFilters }}
-              style={[
-                styles.filterButton,
-                { backgroundColor: hasActiveFilters ? colors.tint : colors.card, borderColor: colors.cardBorder },
-              ]}
-              onPress={() => setShowFilters(!showFilters)}
-            >
-              <Ionicons
-                name="options-outline"
-                size={20}
-                color={hasActiveFilters ? colors.onTint : colors.textMuted}
-              />
-            </TouchableOpacity>
-          </RNView>
+          <SearchRow>
+            <SearchField value={search} onChangeText={setSearch} placeholder="Search recipes" accessibilityLabel="Search recipes in selected scope" />
+            <FilterButton count={activeFilterCount} expanded={showFilters} onPress={() => setShowFilters(!showFilters)} />
+          </SearchRow>
 
-          {/* Quick Filters */}
           {showFilters && (
-            <RNView style={styles.filtersContainer}>
-              {/* Time Filter */}
-              <RNView style={styles.filterSection}>
-                <Text style={[styles.filterLabel, { color: colors.textMuted }]}>Cook Time</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterScroll}>
-                  {TIME_FILTERS.map((filter) => (
-                    <TouchableOpacity
-                      accessibilityRole="button" accessibilityState={{ selected: timeFilter === filter.value }}
-                      key={filter.label}
-                      style={[
-                        styles.filterChip,
-                        {
-                          backgroundColor: timeFilter === filter.value ? colors.tint : colors.card,
-                          borderColor: colors.cardBorder,
-                        },
-                      ]}
-                      onPress={() => setTimeFilter(timeFilter === filter.value ? null : filter.value)}
-                    >
-                      <Text
-                        style={[
-                          styles.filterChipText,
-                          { color: timeFilter === filter.value ? colors.onTint : colors.text },
-                        ]}
-                      >
-                        {filter.label}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
-              </RNView>
-
-              {/* Tag Filter */}
-              {popularTags && popularTags.length > 0 && (
-                <RNView style={styles.filterSection}>
-                  <Text style={[styles.filterLabel, { color: colors.textMuted }]}>Tags</Text>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterScroll}>
-                    {popularTags.map((tagItem) => {
-                      const label = formatTagLabel(tagItem.tag);
-                      return (
-                        <TouchableOpacity
-                          accessibilityRole="button"
-                          accessibilityState={{ selected: selectedTags.includes(tagItem.tag) }}
-                          key={tagItem.tag}
-                          style={[
-                            styles.filterChip,
-                            {
-                              backgroundColor: selectedTags.includes(tagItem.tag) ? colors.tint : colors.card,
-                              borderColor: colors.cardBorder,
-                            },
-                          ]}
-                          onPress={() => toggleTag(tagItem.tag)}
-                        >
-                          <Text
-                            style={[
-                              styles.filterChipText,
-                              { color: selectedTags.includes(tagItem.tag) ? colors.onTint : colors.text },
-                            ]}
-                          >
-                            {label}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </ScrollView>
-                </RNView>
-              )}
-
-              {/* Clear Filters */}
-              {hasActiveFilters && (
-                <TouchableOpacity accessibilityRole="button" style={styles.clearFilters} onPress={clearFilters}>
-                  <Text style={[styles.clearFiltersText, { color: colors.error }]}>
-                    Clear Filters
-                  </Text>
-                </TouchableOpacity>
-              )}
+            <RNView>
+              <Text maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.filterLabel, { color: colors.textSecondary }]}>Cook time</Text>
+              <ChipRow accessibilityLabel="Cook time">
+                {TIME_FILTERS.map((filter) => <Chip key={filter.label} label={filter.label} selected={timeFilter === filter.value}
+                  onPress={() => setTimeFilter(timeFilter === filter.value ? null : filter.value)} />)}
+              </ChipRow>
+              {popularTags && popularTags.length > 0 && <>
+                <Text maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.filterLabel, { color: colors.textSecondary }]}>Tags</Text>
+                <ChipRow accessibilityLabel="Tags">
+                  {popularTags.map(({ tag }) => <Chip key={tag} label={formatTagLabel(tag)} selected={selectedTags.includes(tag)} onPress={() => toggleTag(tag)} />)}
+                </ChipRow>
+              </>}
+              {activeFilterCount > 0 && <TouchableOpacity accessibilityRole="button" style={styles.clearFilters} onPress={clearFilters}>
+                <Text maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.clearFiltersText, { color: colors.actionText }]}>Clear filters</Text>
+              </TouchableOpacity>}
+              <Text maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.filterLabel, { color: colors.textSecondary }]}>From</Text>
             </RNView>
           )}
 
-          <RNView style={styles.tabRow} accessibilityRole="radiogroup">
-            {scopes.map((scope) => {
-              const label = SCOPE_LABELS[scope];
-              return (
-                <Chip key={scope} label={label} selected={activeTab === scope}
-                  accessibilityRole="radio" accessibilityLabel={scope === 'mine' ? 'Mine, my recipes' : `${label} recipes`}
-                  onPress={() => setActiveTab(scope)} />
-              );
-            })}
+          <RNView accessibilityRole="radiogroup">
+            <ChipRow>
+              {scopes.map((scope) => <Chip key={scope} label={SCOPE_LABELS[scope]} selected={activeTab === scope} accessibilityRole="radio"
+                accessibilityLabel={scope === 'mine' ? 'Mine, my recipes' : `${SCOPE_LABELS[scope]} recipes`} onPress={() => setActiveTab(scope)} />)}
+            </ChipRow>
           </RNView>
-
         </RNView>
 
-        {results.isError && <RNView style={{ padding: spacing.md }}>
+        {results.isError && <RNView style={{ padding: layout.margin }}>
           <Text style={{ color: colors.text }}>Couldn’t load {activeTab === 'all' ? 'your library' : activeTab === 'mine' ? 'your' : activeTab} recipes. {filteredRecipes.length > 0 ? 'Showing loaded recipes.' : ''}</Text>
-          <TouchableOpacity style={styles.closeButton} accessibilityRole="button" accessibilityLabel="Retry recipe search"
+          <TouchableOpacity style={styles.retry} accessibilityRole="button" accessibilityLabel="Retry recipe search"
             disabled={results.isFetching} onPress={() => results.isFetchNextPageError ? results.fetchNextPage() : results.refetch()}>
             <Text style={{ color: colors.actionText }}>{results.isFetching ? 'Retrying…' : 'Retry'}</Text>
           </TouchableOpacity>
@@ -426,7 +312,7 @@ export default function RecipePickerModal({
                 {hasActiveFilters && (
                   <TouchableOpacity accessibilityRole="button" style={styles.clearFiltersButton} onPress={clearFilters}>
                     <Text style={[styles.clearFiltersButtonText, { color: colors.actionText }]}>
-                      Clear Filters
+                      Clear filters
                     </Text>
                   </TouchableOpacity>
                 )}
@@ -467,95 +353,42 @@ const styles = StyleSheet.create({
   },
   header: {
     borderBottomWidth: 1,
-    paddingHorizontal: spacing.lg,
-    paddingBottom: spacing.md,
+    paddingHorizontal: layout.margin,
   },
   headerRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
     justifyContent: 'space-between',
     marginBottom: spacing.md,
   },
   title: {
+    flex: 1,
+    // Level with the 44 pt close button beside its first line.
+    paddingTop: 8,
     fontSize: fontSize.xl,
     fontWeight: fontWeight.bold,
   },
+  retry: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
   closeButton: {
     minHeight: 44,
     minWidth: 44,
+    alignItems: 'center',
     justifyContent: 'center',
-    padding: spacing.xs,
-  },
-  searchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    marginBottom: spacing.md,
-  },
-  searchContainer: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderRadius: radius.md,
-    borderWidth: 1,
-  },
-  searchInput: {
-    flex: 1,
-    marginLeft: spacing.sm,
-    fontSize: fontSize.md,
-  },
-  filterButton: {
-    padding: spacing.sm + 2,
-    borderRadius: radius.md,
-    borderWidth: 1,
-  },
-  filtersContainer: {
-    marginBottom: spacing.md,
-  },
-  filterSection: {
-    marginBottom: spacing.sm,
+    marginRight: -10,
   },
   filterLabel: {
-    fontSize: fontSize.xs,
-    fontWeight: fontWeight.medium,
-    marginBottom: spacing.xs,
-  },
-  filterScroll: {
-    flexDirection: 'row',
-  },
-  filterChip: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs + 2,
-    borderRadius: radius.full,
-    borderWidth: 1,
-    marginRight: spacing.xs,
-  },
-  filterChipText: {
     fontSize: fontSize.sm,
     fontWeight: fontWeight.medium,
+    marginBottom: spacing.sm,
   },
   clearFilters: {
     alignSelf: 'flex-start',
-    paddingVertical: spacing.xs,
+    minHeight: 44,
+    justifyContent: 'center',
+    marginTop: -spacing.sm,
   },
   clearFiltersText: {
-    fontSize: fontSize.sm,
-    fontWeight: fontWeight.medium,
-  },
-  tabRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.xs,
-  },
-  tab: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: spacing.sm,
-    borderRadius: radius.md,
-  },
-  tabText: {
     fontSize: fontSize.sm,
     fontWeight: fontWeight.medium,
   },
@@ -565,7 +398,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   listContent: {
-    padding: spacing.lg,
+    padding: layout.margin,
   },
   recipeItem: {
     flexDirection: 'row',
@@ -590,15 +423,6 @@ const styles = StyleSheet.create({
     fontWeight: fontWeight.medium,
     marginBottom: 4,
   },
-  recipeMeta: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  metaItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-  },
   metaText: {
     fontSize: fontSize.xs,
   },
@@ -612,8 +436,6 @@ const styles = StyleSheet.create({
     fontSize: fontSize.md,
     textAlign: 'center',
   },
-  /** A full 44 to tap inside the field, without making the field taller. */
-  clearSearch: { width: 44, height: 44, marginVertical: -12, marginRight: -12, alignItems: 'center', justifyContent: 'center' },
   clearFiltersButton: {
     marginTop: spacing.md,
     paddingVertical: spacing.sm,
@@ -628,7 +450,7 @@ const styles = StyleSheet.create({
   },
   multiFooter: {
     borderTopWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: layout.margin,
     paddingTop: spacing.md,
   },
 });
