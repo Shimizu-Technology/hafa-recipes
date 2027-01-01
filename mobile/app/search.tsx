@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useNavigation, useRouter } from 'expo-router';
 import { useIsFocused } from 'expo-router/react-navigation';
 import { useAuth } from '@clerk/expo';
 import { ActivityIndicator, FlatList, Platform, Pressable, View } from 'react-native';
@@ -40,7 +40,16 @@ function LibrarySearch() {
   // Session-only history retires with the account generation, along with the query.
   const [recent, setRecent] = useState<string[]>([]);
   const bar = useRef<SearchBarCommands>(null);
-  useEffect(() => { if (active) bar.current?.focus(); else bar.current?.blur(); }, [active]);
+  // iOS ignores a focus while the screen is still sliding in, so the keyboard comes up once it has. Only as it opens:
+  // coming back from a recipe, the results stay in view. A tap here first, on "Search by ingredient", keeps it away.
+  const navigation = useNavigation();
+  const opened = useRef(false);
+  useEffect(() => navigation.addListener('transitionEnd' as never, ((event: { data?: { closing?: boolean } }) => {
+    if (opened.current || event.data?.closing) return;
+    opened.current = true;
+    bar.current?.focus();
+  }) as never), [navigation]);
+  useEffect(() => { if (!active) { opened.current = true; bar.current?.blur(); } }, [active]);
   const remember = () => { const text = query.trim(); if (text) setRecent(rows => [text, ...rows.filter(row => row.toLowerCase() !== text.toLowerCase())].slice(0, 6)); };
   const chooseRecent = (text: string) => { setQuery(text); bar.current?.setText(text); bar.current?.focus(); };
   const debounced = useDebouncedSearchQuery(query);

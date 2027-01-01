@@ -1,11 +1,11 @@
-vi.mock('expo-router/react-navigation', () => ({ useIsFocused: () => true }));
+vi.mock('expo-router/react-navigation', () => ({ useIsFocused: () => state.active }));
 vi.mock('@/lib/recipeSource', () => ({ getRecipeSourcePresentation: () => ({ label: 'Website' }) }));
 import React, { act } from 'react';
 import { createRoot } from 'test-renderer';
 import { beforeEach, expect, it, vi } from 'vitest';
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-const state = vi.hoisted(() => ({ signedIn: true, error: false, debounced: null as string | null, fetching: false, fetchingNext: false, enabled: false, publicEnabled: false, platform: 'ios', generation: 1, filters: {} as any, push: vi.fn(), next: vi.fn() }));
-vi.mock('expo-router', () => ({ Stack: { SearchBar: React.forwardRef((props: any, ref: any) => { React.useImperativeHandle(ref, () => ({ setText: vi.fn(), focus: vi.fn(), blur: vi.fn() })); return React.createElement('SearchBar', props); }) }, useRouter: () => ({ push: state.push }) }));
+const state = vi.hoisted(() => ({ signedIn: true, error: false, debounced: null as string | null, fetching: false, fetchingNext: false, enabled: false, publicEnabled: false, platform: 'ios', generation: 1, filters: {} as any, push: vi.fn(), next: vi.fn(), focus: vi.fn(), transitionEnd: null as null | ((event: any) => void), active: true, navigation: { addListener: (_: string, on: any) => { state.transitionEnd = on; return () => { state.transitionEnd = null; }; } } as any }));
+vi.mock('expo-router', () => ({ Stack: { SearchBar: React.forwardRef((props: any, ref: any) => { React.useImperativeHandle(ref, () => ({ setText: vi.fn(), focus: state.focus, blur: vi.fn() })); return React.createElement('SearchBar', props); }) }, useNavigation: () => state.navigation, useRouter: () => ({ push: state.push }) }));
 vi.mock('@clerk/expo', () => ({ useAuth: () => ({ isSignedIn: state.signedIn }) }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 vi.mock('react-native', () => ({ ActivityIndicator: 'ActivityIndicator', View: 'View', StyleSheet: { create: (s: any) => s, absoluteFill: {} }, Platform: { get OS() { return state.platform; } }, Pressable: 'Pressable', FlatList: ({ data, renderItem, ListHeaderComponent, ...props }: any) => <>{React.createElement('List', props)}{ListHeaderComponent}{data.map((item: any) => <React.Fragment key={item.id}>{renderItem({ item })}</React.Fragment>)}</> }));
@@ -19,7 +19,22 @@ vi.mock('@/hooks/useOfflineLease', () => ({ useRecipeOwnerGeneration: () => stat
 vi.mock('@/hooks/useDebouncedSearchQuery', () => ({ useDebouncedSearchQuery: (q: string) => state.debounced ?? q }));
 vi.mock('@/hooks/useRecipes', () => ({ useSavedRecipes: () => ({ total: 0 }), useSearchPublicRecipes: (_filters: any, enabled: boolean) => { state.publicEnabled = enabled; return ({ isError: state.error, refetch: vi.fn(), recipes: [{ id: 'public-a', title: 'Community chicken', extractor_display_name: 'Kai Santos' }], hasNextPage: false }); }, useRecipeCount: () => ({ data: { count: 6 } }), useSearchRecipes: (filters: any, enabled: boolean) => { state.filters = filters; state.enabled = enabled; return { isError: state.error, refetch: vi.fn(), isFetching: state.fetching, isFetchingNextPage: state.fetchingNext, recipes: [{ id: 'recipe-a', is_public: false, thumbnail_url: 'https://images.test/private-a.jpg', title: filters.query === 'Rice' ? 'Rice pilaf' : filters.query === 'Long' ? 'Lemon Garlic Chicken with Crispy Potatoes for a Weekend Gathering with Friends and Neighbors' : 'Chicken with herbs', total_time: '30 min' }], hasNextPage: true, fetchNextPage: state.next }; } }));
 import SearchRoute from '@/app/search';
-beforeEach(() => { state.signedIn = true; state.error = false; state.debounced = null; state.fetching = false; state.fetchingNext = false; state.next.mockClear(); state.push.mockClear(); });
+beforeEach(() => { state.signedIn = true; state.error = false; state.debounced = null; state.fetching = false; state.fetchingNext = false; state.next.mockClear(); state.push.mockClear(); state.focus.mockClear(); state.active = true; });
+it('brings the keyboard up once the screen has finished opening, and not on the way back from a recipe', async () => {
+  const r = createRoot();
+  try {
+    await act(async () => r.render(<SearchRoute />));
+    expect(state.focus).not.toHaveBeenCalled();
+    await act(async () => state.transitionEnd!({ data: { closing: false } }));
+    expect(state.focus).toHaveBeenCalledOnce();
+    state.active = false;
+    await act(async () => r.render(<SearchRoute />));
+    state.active = true;
+    await act(async () => r.render(<SearchRoute />));
+    await act(async () => state.transitionEnd!({ data: { closing: false } }));
+    expect(state.focus).toHaveBeenCalledOnce();
+  } finally { await act(async () => r.unmount()); }
+});
 it('uses native library search, opens results, paginates, and clears query context for the next owner', async () => {
   const r = createRoot();
   try {

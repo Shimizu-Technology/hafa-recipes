@@ -632,11 +632,15 @@ function GroceryScreenContent() {
     }
   };
 
-  const handleEdit = (item: GroceryItem) => {
-    // Otherwise iOS hands focus back to "Add an item" when the sheet closes
-    // and the keyboard covers the list.
+  // Otherwise iOS hands focus back to "Add an item" when the sheet or the next screen closes
+  // and the keyboard covers the list.
+  const putKeyboardAway = () => {
     addItemInputRef.current?.blur();
     Keyboard.dismiss();
+  };
+
+  const handleEdit = (item: GroceryItem) => {
+    putKeyboardAway();
     setEditingItem(item);
   };
 
@@ -915,7 +919,7 @@ function GroceryScreenContent() {
             </RNView>
           </TouchableOpacity>
           {/* Same height, fill and corners as the view switch beside it. */}
-          <TouchableOpacity onPress={() => router.push(appRoutes.pantry)} accessibilityRole="button" accessibilityLabel="Open my pantry" style={[styles.toolbarTarget, stackToolbar && styles.toolbarTargetStacked]}>
+          <TouchableOpacity onPress={() => { putKeyboardAway(); router.push(appRoutes.pantry); }} accessibilityRole="button" accessibilityLabel="Open my pantry" style={[styles.toolbarTarget, stackToolbar && styles.toolbarTargetStacked]}>
             <RNView style={[styles.toolbarButton, stackToolbar && styles.toolbarButtonStacked, { backgroundColor: colors.surface2 }]}>
               <Ionicons name="basket-outline" size={toolbarIcon} color={colors.textSecondary} />
               <Text numberOfLines={1} maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.toolbarLabel, { color: colors.text }]}>Pantry</Text>
