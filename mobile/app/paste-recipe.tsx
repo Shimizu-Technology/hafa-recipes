@@ -3,7 +3,7 @@ import { TextInput } from '@/components/Themed';
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
 import { usePrivateRecipeDraft } from '@/hooks/usePrivateRecipeDraft';
 import { RecipeDraftNotice } from '@/components/RecipeDraftNotice';
-import { useEffect, useState, useRef } from 'react';
+import { useContext, useEffect, useState, useRef } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -14,17 +14,20 @@ import {
   StyleSheet,
   TouchableOpacity,
   View as RNView,
+  useWindowDimensions,
 } from 'react-native';
 import Ionicons from '@/components/Icon';
 import * as Clipboard from 'expo-clipboard';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Button, Chip, Text, useColors } from '@/components/Themed';
+import { Button, Chip, Text, TextScaleContext, useColors } from '@/components/Themed';
 import { fontFamily, fontSize, fontWeight, radius, spacing } from '@/constants/Colors';
 import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import { RecipeVisibilitySelector } from '@/components/RecipeVisibilitySelector';
 import { usePublishingDisclosure } from '@/hooks/usePublishingDisclosure';
+import { OCR_PUBLISH_DISCLOSURE } from '@/lib/ocrReview';
+import { formatPublishDisclosure } from '@/lib/recipePublishing';
 import { CaptureAccountChangedError, saveCaptureOrRecover } from '@/lib/captureSave';
 import { useLocations, useSaveCapturedRecipe } from '@/hooks/useRecipes';
 import { api } from '@/lib/api';
@@ -44,6 +47,7 @@ function PasteRecipeScreenContent() {
 function PasteRecipeForm() {
   const router = useRouter();
   const colors = useColors();
+  const largeText = useWindowDimensions().fontScale * useContext(TextScaleContext) >= 1.6;
   const insets = useSafeAreaInsets();
   const pillRoom = useTimerPillRoom();
   const params = useLocalSearchParams<{
@@ -105,8 +109,8 @@ function PasteRecipeForm() {
     : [{ code: 'GU', name: 'Guam' }];
 
   const draft = usePrivateRecipeDraft(inbox.ownerId, 'paste', { recipeText, isPublic, selectedLocation }, !!recipeText.trim(), saved => {
-    setRecipeText(saved.recipeText); setIsPublic(saved.isPublic); setSelectedLocation(saved.selectedLocation);
-  });
+    setRecipeText(saved.recipeText ?? ''); setIsPublic(saved.isPublic); setSelectedLocation(saved.selectedLocation);
+  }, saved => (saved.recipeText ?? '').trim().split('\n')[0].slice(0, 60));
 
   const handlePaste = async () => {
     try {
@@ -122,7 +126,7 @@ function PasteRecipeForm() {
   };
 
   const handleExtract = async () => {
-    if (!canExtract || importInFlight.current || !draft.ready || draft.available) return;
+    if (!canExtract || importInFlight.current || !draft.ready) return;
     const originalOwner = inbox.ownerId;
     if (!originalOwner) { Alert.alert('Sign In to Import', 'Please sign in and wait for your recipe library to load.'); return; }
     const guardOwner = () => {
@@ -131,7 +135,7 @@ function PasteRecipeForm() {
     importInFlight.current = true;
     let requestedPublic = isPublic;
     if (requestedPublic) {
-      const allowed = await requestPublishing(undefined, { agreementOnly: true });
+      const allowed = await requestPublishing(formatPublishDisclosure(OCR_PUBLISH_DISCLOSURE), { agreementOnly: true });
       if (!captureOwner.current.mounted || captureOwner.current.ownerId !== originalOwner) return;
       if (!allowed) {
         if (!didChoosePrivate()) { importInFlight.current = false; return; }
@@ -198,9 +202,10 @@ function PasteRecipeForm() {
           showsVerticalScrollIndicator={false}
         >
           <RNView style={[styles.introCard, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}>
-            <RNView style={[styles.introIcon, { backgroundColor: colors.accentSoft }]}>
+            {/* At large text the words need this room more than the picture does. */}
+            {!largeText && <RNView style={[styles.introIcon, { backgroundColor: colors.accentSoft }]}>
               <Ionicons name="document-text-outline" size={26} color={colors.accent} />
-            </RNView>
+            </RNView>}
             <RNView style={styles.introCopy}>
               <Text style={[styles.introTitle, { color: colors.text }]}>Paste the whole recipe</Text>
               <Text style={[styles.introBody, { color: colors.textSecondary }]}>Copy a caption, DM, note, or recipe post. AI will organize the ingredients and steps, then save your recipe.</Text>
@@ -241,8 +246,8 @@ function PasteRecipeForm() {
             ]}
             accessibilityLabel="Pasted recipe text"
           />
-          <RNView style={styles.inputMeta}>
-            <Text style={[styles.inputHint, { color: colors.textMuted }]}>Include both ingredients and instructions for the best result.</Text>
+          <RNView style={[styles.inputMeta, largeText && styles.inputMetaStacked]}>
+            <Text style={[styles.inputHint, largeText && styles.inputHintStacked, { color: colors.textMuted }]}>Include both ingredients and instructions for the best result.</Text>
             <Text style={[styles.characterCount, { color: isOverLimit ? colors.error : colors.textMuted }]}>{characterCount.toLocaleString()} / {MAX_PASTED_RECIPE_CHARS.toLocaleString()}</Text>
           </RNView>
 
@@ -270,7 +275,7 @@ function PasteRecipeForm() {
             <Text style={[styles.limitError, { color: colors.error }]}>Shorten the pasted text before importing.</Text>
           )}
 
-          <RecipeDraftNotice draft={draft} />
+          <RecipeDraftNotice form draft={draft} />
           <RecipeVisibilitySelector compact
             value={isPublic ? 'public' : 'private'}
             onChange={(value) => setIsPublic(value === 'public')}
@@ -280,7 +285,7 @@ function PasteRecipeForm() {
           <Button
             title={isExtracting ? 'Importing Recipe...' : 'Import Recipe'}
             onPress={handleExtract}
-            disabled={!canExtract || !draft.ready || !!draft.available}
+            disabled={!canExtract || !draft.ready}
             loading={isExtracting}
             size="lg"
           />
@@ -319,12 +324,15 @@ const styles = StyleSheet.create({
   introBody: { fontSize: fontSize.sm, lineHeight: 20 },
   sectionHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    columnGap: spacing.sm,
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: spacing.sm,
   },
   label: { fontSize: fontSize.sm, fontWeight: fontWeight.semibold, marginBottom: spacing.sm },
   pasteButton: {
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
@@ -332,7 +340,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
     borderRadius: radius.full,
   },
-  pasteButtonText: { fontSize: fontSize.sm, fontWeight: fontWeight.semibold },
+  pasteButtonText: { flexShrink: 1, fontSize: fontSize.sm, fontWeight: fontWeight.semibold },
   textInput: {
     minHeight: 280,
     borderWidth: 1,
@@ -342,6 +350,8 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.regular,
     lineHeight: 22,
   },
+  inputHintStacked: { flex: 0 },
+  inputMetaStacked: { flexDirection: 'column' },
   inputMeta: {
     flexDirection: 'row',
     alignItems: 'flex-start',

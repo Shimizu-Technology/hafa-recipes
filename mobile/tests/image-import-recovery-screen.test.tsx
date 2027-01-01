@@ -1,6 +1,6 @@
 vi.mock('@/contexts/PublishingConfirmation', () => ({ PublishingConfirmationProvider: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock('@/lib/privateRecipeDrafts', () => ({ preserveDraftImage: vi.fn(async (_owner: string, uri: string) => uri), privateRecipeDrafts: { read: vi.fn(async () => null), assert: vi.fn(), lease: (owner: string) => ({ owner }), write: vi.fn(async () => undefined), remove: vi.fn(async () => undefined) } }));
-vi.mock('@/hooks/usePrivateRecipeDraft', () => ({ usePrivateRecipeDraft: (_owner: string, kind: string) => ({ available: kind === 'scan' ? mocks.scanAvailable : null, ready: mocks.draftsReady, error: null, flush: vi.fn(), finish: vi.fn(async () => undefined), resume: vi.fn(), discard: vi.fn() }) }));
+vi.mock('@/hooks/usePrivateRecipeDraft', () => ({ usePrivateRecipeDraft: (owner: string | null, kind: string) => ({ available: !owner ? null : kind === 'scan' ? mocks.scanAvailable : kind === 'manual' ? mocks.manualAvailable : null, ready: mocks.draftsReady, error: null, flush: vi.fn(), finish: vi.fn(async () => undefined), resume: vi.fn(), discard: vi.fn() }) }));
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
   .IS_REACT_ACT_ENVIRONMENT = true;
 
 const mocks = vi.hoisted(() => ({
-  draftsReady: true, scanAvailable: null as any, platform: 'ios',
+  draftsReady: true, scanAvailable: null as any, manualAvailable: null as any, platform: 'ios',
   focused: true,
   preferences: { ready: true, isPublic: true, location: 'Guam', update: vi.fn(async () => undefined) },
   pendingCapture: null as any,
@@ -87,6 +87,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('expo-clipboard', () => ({ getStringAsync: mocks.clipboard }));
+vi.mock('@/components/AssistantFloatingButton', () => ({ AskHafaPill: () => null }));
 vi.mock('@/components/RecipeChatModal', () => ({ default: () => null }));
 vi.mock('expo-crypto', () => ({ randomUUID: mocks.uuid }));
 vi.mock('expo-share-intent', () => ({
@@ -256,7 +257,7 @@ function touchableWithText(renderer: ReactTestRenderer, text: string) {
 describe('classified image recovery', () => {
   beforeEach(() => {
     mocks.realInbox = false;
-    mocks.draftsReady = true; mocks.scanAvailable = null; mocks.platform = 'ios';
+    mocks.draftsReady = true; mocks.scanAvailable = null; mocks.manualAvailable = null; mocks.platform = 'ios';
     mocks.preferences.ready = true; mocks.preferences.isPublic = true; mocks.preferences.location = 'Guam'; mocks.pendingCapture = null; mocks.params.entry = undefined; mocks.params.captureToken = undefined; mocks.params.inboxCaptureId = undefined; mocks.inboxEntries = []; mocks.inboxHydrated = true;
     mocks.focused = true; mocks.ownerId = 'owner-a'; mocks.signedIn = true; mocks.authLoaded = true;
     legacyShareReceipts.clearRoute();
@@ -560,7 +561,7 @@ describe('classified image recovery', () => {
     await act(async () => renderer.unmount());
   });
 
-  it('keeps settings separate from help and retains notes and visibility after closing', async () => {
+  it('keeps settings separate from help, keeps privacy only on Import, and retains notes after closing', async () => {
     let renderer!: ReactTestRenderer;
     await act(async () => { renderer = create(<ExtractScreen />); });
     const touchable = (label: string) => renderer.root.findAllByType('TouchableOpacity' as unknown as React.ComponentType)
@@ -569,7 +570,9 @@ describe('classified image recovery', () => {
       .find(node => String(node.props.accessibilityLabel).startsWith('Cost estimates: '))!;
     expect(renderer.root.findAllByType('Modal' as unknown as React.ComponentType)).toHaveLength(0);
     await act(async () => settings().props.onPress());
-    await act(async () => touchable('Private').props.onPress());
+    const modal = renderer.root.findAllByType('Modal' as unknown as React.ComponentType)[0];
+    // Privacy choice lives once on Import, not repeated inside Import settings.
+    expect(modal.findAll(node => node.props.accessibilityLabel === 'Private')).toHaveLength(0);
     await act(async () => touchable('Cost estimate location, Guam').props.onPress());
     await act(async () => touchable('Hawaii').props.onPress());
     expect(touchable('Cost estimate location, Hawaii').props.accessibilityState.expanded).toBe(false);
@@ -577,12 +580,50 @@ describe('classified image recovery', () => {
       .find(node => node.props.accessibilityLabel === 'Personal notes')!.props.onChangeText('Less sugar'));
     await act(async () => touchable('Done with import settings').props.onPress());
     expect(renderer.root.findAllByType('Modal' as unknown as React.ComponentType)).toHaveLength(0);
-    expect(settings().props.accessibilityHint).toContain('Private. Only you');
     // Spoken as it's written, so Voice Control can press it by its words.
     expect(settings().props.accessibilityLabel).toBe('Cost estimates: Hawaii. Notes added');
     await act(async () => settings().props.onPress());
     expect(renderer.root.findAllByType('Input' as unknown as React.ComponentType)
       .find(node => node.props.accessibilityLabel === 'Personal notes')!.props.value).toBe('Less sugar');
+    await act(async () => renderer.unmount());
+  });
+
+  it('shows a signed-in owner’s saved Write your own draft on Import and opens it', async () => {
+    mocks.manualAvailable = { title: 'Red Rice' };
+    let renderer!: ReactTestRenderer;
+    await act(async () => { renderer = create(<ExtractScreen />); });
+    const row = touchableWithText(renderer, 'Continue: Red Rice');
+    expect(row).toBeDefined();
+    await act(async () => row!.props.onPress());
+    expect(mocks.push).toHaveBeenCalledWith({ pathname: '/add-recipe', params: { isPublic: 'true' } });
+
+    mocks.manualAvailable = { title: '   ' };
+    await act(async () => renderer.update(<ExtractScreen />));
+    expect(touchableWithText(renderer, 'Continue your recipe')).toBeDefined();
+
+    mocks.signedIn = false; mocks.ownerId = null;
+    await act(async () => renderer.update(<ExtractScreen />));
+    expect(touchableWithText(renderer, 'Continue your recipe')).toBeUndefined();
+    await act(async () => renderer.unmount());
+  });
+
+  it('places a failed import directly under the link composer above Other ways to add, and caps screenshots row text scale', async () => {
+    mocks.extraction.isFailed = true;
+    mocks.extraction.jobId = 'failed-1';
+    mocks.extraction.sourceUrl = 'https://example.com/broken';
+    mocks.extraction.error = 'We couldn’t read this link.';
+    let renderer!: ReactTestRenderer;
+    await act(async () => { renderer = create(<ExtractScreen />); });
+    const texts = renderer.root.findAllByType('ThemedText' as unknown as React.ComponentType).map(node => [node.props.children].flat().join(''));
+    const failedIndex = texts.findIndex(text => text.includes('We couldn’t read this link.'));
+    const otherWaysIndex = texts.indexOf('Other ways to add');
+    expect(failedIndex).toBeGreaterThan(-1);
+    expect(otherWaysIndex).toBeGreaterThan(-1);
+    expect(failedIndex).toBeLessThan(otherWaysIndex);
+
+    const scanTitle = renderer.root.findAllByType('ThemedText' as unknown as React.ComponentType)
+      .find(node => node.props.children === 'Scan photos or screenshots')!;
+    expect(scanTitle.props.maxFontSizeMultiplier).toBeLessThanOrEqual(2.2);
     await act(async () => renderer.unmount());
   });
 
@@ -852,7 +893,7 @@ describe('classified image recovery', () => {
     let renderer: ReactTestRenderer;
     await act(async () => { renderer = create(<ExtractScreen />); });
     await act(async () => renderer!.root.findByProps({ placeholder: 'Paste a recipe link' }).props.onChangeText('https://example.com/b'));
-    await act(async () => renderer!.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Add to Queue')!.props.onPress());
+    await act(async () => renderer!.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Import Another')!.props.onPress());
     expect(mocks.addInbox).toHaveBeenCalledWith(expect.objectContaining({ state: 'ready', capture: { kind: 'url', url: 'https://example.com/b' } }));
     expect(mocks.extraction.reset).not.toHaveBeenCalled();
     expect(mocks.extraction.startExtraction).not.toHaveBeenCalled();
@@ -919,7 +960,7 @@ describe('classified image recovery', () => {
     await act(async () => renderer.update(<ExtractScreen />));
     const pageNumber = renderer.root.findAllByType('ThemedText' as unknown as React.ComponentType).find(node => node.props.children === 1)!;
     expect(Object.assign({}, ...[pageNumber.props.style].flat(Infinity)).color).toBe('#00261F');
-    mocks.draftsReady = true; mocks.scanAvailable = null; mocks.platform = 'ios';
+    mocks.draftsReady = true; mocks.scanAvailable = null; mocks.manualAvailable = null; mocks.platform = 'ios';
     mocks.preferences.ready = true;
     await act(async () => renderer.update(<ExtractScreen />));
     await act(async () => renderer.root.findAllByType('Button' as unknown as React.ComponentType)
@@ -946,7 +987,7 @@ describe('classified image recovery', () => {
     const headerActions = renderer.root.findAllByType('TouchableOpacity' as unknown as React.ComponentType);
     await act(async () => headerActions[0].props.onPress());
     await act(async () => mocks.alert.mock.calls.at(-1)![2].find((action: { text: string }) => action.text === 'Discard').onPress());
-    mocks.draftsReady = true; mocks.scanAvailable = null; mocks.platform = 'ios';
+    mocks.draftsReady = true; mocks.scanAvailable = null; mocks.manualAvailable = null; mocks.platform = 'ios';
     mocks.preferences.ready = true; mocks.preferences.isPublic = false;
     await act(async () => renderer.update(<ExtractScreen />));
     expect(renderer.root.findAllByType('TouchableOpacity' as unknown as React.ComponentType)

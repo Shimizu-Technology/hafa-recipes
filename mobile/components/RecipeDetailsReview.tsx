@@ -1,3 +1,4 @@
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { TextInput } from '@/components/Themed';
 import { recipeScope, assertRecipeScope, scopedRecipeKey, ownerQueryClient } from '@/lib/recipeQueryScope';
 import { getIngredientAmount, formatIngredientAmount, hasStatedIngredientAmount, normalizeIngredientUnit } from '@/lib/recipeTrust';
@@ -111,7 +112,7 @@ export function RecipeDetailsReview({ recipe, onClose, onOpenSource, onEdit }: {
         keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
       >
         <View style={[styles.header, { paddingTop: Math.max(sheetTop, 16), borderBottomColor: colors.border }]}>
-          <Text style={[styles.title, { color: colors.text }]}>Check details</Text>
+          <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.title, { color: colors.text }]}>Check details</Text>
           <TouchableOpacity onPress={close} disabled={saving} style={styles.close} accessibilityRole="button" accessibilityLabel="Close optional review">
             <Ionicons name="close" size={24} color={colors.text} />
           </TouchableOpacity>
@@ -341,7 +342,7 @@ export function RecipeDetailsReview({ recipe, onClose, onOpenSource, onEdit }: {
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 24, paddingBottom: 12, borderBottomWidth: 1 },
-  title: { fontFamily: fontFamily.recipeTitle, fontSize: 26, lineHeight: 32 },
+  title: { flexShrink: 1, fontFamily: fontFamily.recipeTitle, fontSize: 26, lineHeight: 32 },
   close: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   content: { padding: 24, gap: 20 },
   intro: { fontSize: 16, lineHeight: 24 },

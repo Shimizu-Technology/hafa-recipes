@@ -132,14 +132,7 @@ vi.mock('@/hooks/usePublishingDisclosure', () => ({
   usePublishingDisclosure: () => ({ requestPublishing: mocks.requestPublishing, didChoosePrivate: () => mocks.didChoosePrivate, isCheckingDisclosure: false }),
 }));
 vi.mock('@/lib/ocrReview', () => ({
-  getOcrPublishDisclosure: () => ({
-    title: 'Red Rice',
-    ingredientCount: 0,
-    instructionCount: 0,
-    hasPhoto: false,
-    hasSourceLink: false,
-    contributorName: 'your contributor name',
-  }),
+  OCR_PUBLISH_DISCLOSURE: { hasPhoto: false, hasSourceLink: false, contributorName: null },
   hasOcrNutrition: () => true,
 }));
 vi.mock('@/lib/recipePublishing', () => ({ formatPublishDisclosure: vi.fn(() => 'Preview') }));

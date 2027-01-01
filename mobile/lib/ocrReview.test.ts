@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { getOcrPublishDisclosure, hasOcrNutrition } from './ocrReview';
+import { hasOcrNutrition, OCR_PUBLISH_DISCLOSURE } from './ocrReview';
+import { formatPublishDisclosure } from './recipePublishing';
 
 describe('OCR review helpers', () => {
   it('detects nutrition only in the canonical per-serving object', () => {
@@ -14,19 +15,6 @@ describe('OCR review helpers', () => {
   });
 
   it('does not claim transient source screenshots are published as recipe photos', () => {
-    expect(getOcrPublishDisclosure({
-      title: 'Red Rice',
-      components: [
-        { ingredients: [{}, {}], steps: ['Toast', 'Simmer'] },
-        { ingredients: [{}], steps: ['Rest'] },
-      ],
-    })).toEqual({
-      title: 'Red Rice',
-      ingredientCount: 3,
-      instructionCount: 3,
-      hasPhoto: false,
-      hasSourceLink: false,
-      contributorName: 'your contributor name',
-    });
+    expect(formatPublishDisclosure(OCR_PUBLISH_DISCLOSURE)).not.toContain('photo');
   });
 });
