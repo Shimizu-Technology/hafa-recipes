@@ -26,6 +26,8 @@ function recipe(overrides: Partial<Recipe['extracted']> = {}, sourceUrl = 'https
         { name: 'bread flour', quantity: '3', unit: 'cups' },
         { name: 'salt', quantity: null, unit: null, quantityEstimate: { quantity: '0.5', unit: 'tsp' } as any },
         { name: 'black pepper', quantity: null, unit: null, notes: 'to taste' },
+        { name: 'salt to taste', quantity: null, unit: null, notes: null },
+        { name: 'chili flakes', quantity: null, unit: null, notes: 'crushed, to  taste' },
       ], steps: ['Mix everything.', 'Rest overnight.'] }],
       ingredients: [], steps: [], equipment: ['Dutch oven'], notes: 'The long cool prevents a gummy crumb.', tags: ['bread', 'easy'],
       media: {} as any, totalEstimatedCost: 4.2, costLocation: 'Guam',
@@ -105,6 +107,8 @@ describe('send as text', () => {
       '• 3 cups bread flour',
       '• ≈ ½ tsp salt',
       '• black pepper, to taste',
+      '• salt to taste',
+      '• chili flakes (crushed, to  taste)',
       '',
       'Steps',
       '1. Mix everything.',
@@ -171,6 +175,10 @@ describe('credit line under the title', () => {
   const base = { source_url: 'https://www.instagram.com/@lanicooks/reel/abc/', source_type: 'instagram', extractor_display_name: 'Leon' };
   it('keeps the usual source and importer for ordinary recipes', () => {
     expect(recipeCreditLine({ ...base, extracted: {} }, 'Instagram')).toBe('Instagram · Leon');
+  });
+  it('never credits you to yourself on your own recipe', () => {
+    expect(recipeCreditLine({ ...base, extracted: {}, is_owner: true }, 'Instagram')).toBe('Instagram');
+    expect(recipeCreditLine({ ...base, extracted: {}, is_owner: true }, '')).toBe('');
   });
   it('credits the original creator and the sharer on a saved copy, never the viewer', () => {
     const copy = { ...base, extractor_display_name: null, extracted: { sharedCopy: { sharedBy: 'Lani' } } };

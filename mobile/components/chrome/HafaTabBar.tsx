@@ -31,7 +31,10 @@ export function useKeyboardVisible() {
     // iOS fires the "will" events early enough that the bar leaves with the keyboard.
     const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setVisible(true));
     const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setVisible(false));
-    return () => { show.remove(); hide.remove(); };
+    // A page opened by Save arrives while the keyboard is already on its way out: "will hide" has been, and isVisible() still says yes.
+    const hidden = Keyboard.addListener('keyboardDidHide', () => setVisible(false));
+    setVisible(Keyboard.isVisible());
+    return () => { show.remove(); hide.remove(); hidden.remove(); };
   }, []);
   return visible;
 }

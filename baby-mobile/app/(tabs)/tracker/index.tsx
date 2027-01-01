@@ -17,7 +17,7 @@ import { useEvents } from "@/lib/use-events";
 import { dayTimeline, eventCount } from "@/lib/events";
 import { Button, Copy, Empty, Grouped, Icon, Notice, PressTarget, QuietRow, Screen, Segmented, sectionHeadingLimit, useColors } from "@/components/ui";
 import { ComingUp, EventRow, UpcomingChildVisit } from "@/components/event-row";
-import { CareActions, HeaderIconButton, HeaderPill, TabActions, headerActions } from "@/components/tab-stack";
+import { CareActions, HeaderPill, SearchButton, TabActions, headerActions } from "@/components/tab-stack";
 import { ChildFilter } from "@/components/child-filter";
 import { SyncMark, SyncStatus } from "@/components/sync-status";
 import { DeleteQuestions } from "../../../components/record-menu";
@@ -129,7 +129,7 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
     else if (viewLink(params.view)) setView(viewLink(params.view));
   }, [params.day, params.view, params.at]);
   // Search opens its places on the baby this Tracker shows, which can be another than Today's (#1206).
-  const searchButton = <HeaderIconButton icon="search" label="Search everything" onPress={() => router.push(scope ? { pathname: "/search", params: { child: scope } } : "/search")} />;
+  const searchButton = <SearchButton child={scope || undefined} />;
   /** A day tapped on a Stats chart opens as that day, from its name down, as a day opened from Calendar does. With its name
    *  already in view the page stays put: under a large title that hasn't moved, `scrolled` doesn't know where it rests. */
   const statsDay = (key: string, picker: View | null) => {
@@ -142,7 +142,7 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
     // Each log on Day and on the calendar's day has a long-press menu (`TrackerLogRow`).
     logRow = (entry: (typeof rows)[number]) => <TrackerLogRow key={entry.id} record={entry} units={b.units} rows={care.all} day={day} timeZone={timezone} personalSpace={b.state.bootstrap?.personal_space_id} now={now} logged={familyLine(entry, care.all, b.state.bootstrap, b.owner)} pending={b.state.outbox.some((m) => m.type === "save" && m.record.id === entry.id)} waiting={waitingFiles(b.state, entry)} />,
     blank = (() => {
-      if (future) return { title: "Nothing planned yet", body: "This day is still ahead. The calendar is where to add to it.", action: <HeaderPill title="Open the calendar" onPress={() => setView("month")} /> };
+      if (future) return { title: "Nothing planned yet", body: "This day is still ahead. The calendar is where to add to it.", action: <Button secondary title="Open the calendar" onPress={() => setView("month")} /> };
       const title = day === today ? "Nothing logged today" : "Nothing logged this day";
       if (logging) return { title: "Nothing logged this day", body: onNow.length || moreShown.length ? "Tap one of the log buttons to add one." : "Nothing is switched on to log. Buttons & cards has the list." };
       if (expecting) return { title, body: moreShown.length ? `You can log ${loggableWords(moreShown)}. Tap one above.` : "Nothing is switched on to log. Buttons & cards has the list." };

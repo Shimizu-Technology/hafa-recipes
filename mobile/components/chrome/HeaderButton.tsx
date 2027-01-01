@@ -26,6 +26,20 @@ export function HeaderIconButton({ icon, accessibilityLabel, onPress, primary = 
   </Pressable>;
 }
 
+/** Ask Håfa in a header, where a floating button would cover what's under it: every tab but Plan, which has it in its bar, and Cook Mode and What can I make? */
+export function HeaderAskButton({ onPress, accessibilityLabel = 'Ask Håfa', accessibilityHint = 'Opens the cooking chat' }: {
+  onPress: () => void; accessibilityLabel?: string; accessibilityHint?: string;
+}) {
+  const colors = useColors();
+  return <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityHint={accessibilityHint} hitSlop={4}
+    style={({ pressed }) => [styles.target, styles.askTarget, pressed && { opacity: 0.6 }]}>
+    <View style={[styles.circle, styles.ask, { backgroundColor: colors.backgroundElevated, borderColor: colors.border }]}>
+      <Ionicons name="sparkles" size={18} color={colors.actionText} />
+      <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[styles.askText, { color: colors.text }]}>Ask</Text>
+    </View>
+  </Pressable>;
+}
+
 export type HeaderMenuAction = { title: string; onPress: () => void; destructive?: boolean };
 
 /**
@@ -85,6 +99,10 @@ export function headerLeftOptions(render: () => React.ReactElement) {
 const styles = StyleSheet.create({
   target: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   circle: { width: HEADER_BUTTON_SIZE, height: HEADER_BUTTON_SIZE, borderRadius: HEADER_BUTTON_SIZE / 2, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center' },
+  // The room a 36pt circle has inside its 44pt target, so Ask sits as far from ··· as ··· does from the account.
+  askTarget: { paddingHorizontal: 4 },
+  ask: { width: 'auto', flexDirection: 'row', gap: 6, paddingHorizontal: 12 },
+  askText: { flexShrink: 1, fontSize: 15, lineHeight: 20, fontWeight: '600' },
   row: { flexDirection: 'row', alignItems: 'center' },
   scrim: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.32)' },
   sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 8 },

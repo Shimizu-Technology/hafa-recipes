@@ -2,24 +2,24 @@ import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const m = vi.hoisted(() => ({ fontScale: 1, baby: { owner: "me", state: { outbox: [], drafts: {}, selectedChild: null, bootstrap: { generation: 1, children: [] } }, api: {}, sync: async () => undefined, current: () => true } }));
+const m = vi.hoisted(() => ({ fontScale: 1, baby: { owner: "me", state: { outbox: [], drafts: {}, selectedChild: null as string | null, bootstrap: { generation: 1, children: [] } }, api: {}, sync: async () => undefined, current: () => true } }));
 vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: m.fontScale }) }));
 vi.mock("expo-router", () => ({ Stack: { Screen: ({ options }: { options?: { headerRight?: () => React.ReactNode } }) => options?.headerRight?.() ?? null }, router: { push: vi.fn(), setParams: vi.fn() }, useFocusEffect: () => undefined, useLocalSearchParams: () => ({}) }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
 vi.mock("@/lib/models", () => ({ messageFor: String }));
 vi.mock("@/lib/outbox", () => ({ replaceRecord: vi.fn() }));
 vi.mock("@/lib/history", () => ({ createHistoryPager: () => ({ reset: () => 1, snapshot: () => ({ ids: null, more: false, ticket: 1 }), cancel() {}, current: () => true }), historyRows: () => [] }));
-vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", HeaderAction: "HeaderAction", FilterChips: "FilterChips", Grouped: "Grouped", Empty: "Empty", Loading: "Loading", Notice: "Notice", Row: "Row", Screen: "Screen", useToast: () => vi.fn() }));
+vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", FilterChips: "FilterChips", Grouped: "Grouped", Empty: "Empty", Loading: "Loading", Notice: "Notice", Row: "Row", Screen: "Screen", useToast: () => vi.fn() }));
 vi.mock("@/components/header-search", () => ({ HeaderSearch: "HeaderSearch" }));
 vi.mock("../lib/journal-title", () => ({ firstWords: String, writtenTitle: String }));
 vi.mock("../lib/concerns", () => ({ concernLabel: String, isConcern: () => false }));
 vi.mock("../lib/moments", () => ({ isMoment: () => false, momentLabel: String }));
-vi.mock("../lib/spaces", () => ({ babyLabel: String }));
+vi.mock("../lib/spaces", () => ({ babyLabel: String, assignmentLabel: String }));
 vi.mock("@/components/record-row", () => ({ RecordRow: "RecordRow" }));
 vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter", everyBaby: "all" }));
 vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
 vi.mock("@/components/visit-sections", () => ({ LinkQuestions: "LinkQuestions" }));
-vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", HeaderIconButton: "HeaderIconButton", headerActions: (element: unknown) => ({ headerRight: () => element }) }));
+vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", HeaderIconButton: "HeaderIconButton", HeaderPill: "HeaderPill", headerActions: (element: unknown) => ({ headerRight: () => element }) }));
 import { router } from "expo-router";
 import { JournalContent } from "../app/journal";
 
@@ -39,7 +39,7 @@ it("switching chips moves nothing above the chips she tapped, and the sync line 
   expect(chips().props.options.map((o: { label: string }) => o.label)).toEqual(["Timeline", "All writing", "Notes", "Doctor questions"]);
   const before = above();
   // Bring in pregnancy notes is offered, under the chips.
-  const offer = () => renderer!.root.findAll((n) => String(n.type) === "Row" && n.props.title === "Bring in pregnancy notes");
+  const offer = () => renderer!.root.findAll((n) => String(n.type) === "Row" && String(n.type) === "Row" && n.props.title === "Bring in pregnancy notes");
   expect(offer()).toHaveLength(1);
   expect(before.map(([type]) => type)).not.toContain("Row");
   for (const value of ["question", "timeline", "writing", "journal"]) {
@@ -71,7 +71,7 @@ it("puts Help beside Write in Journal's header, folding Write to an icon at larg
   await act(async () => { renderer = create(<JournalContent />); });
   const care = () => renderer!.root.findAll((n) => String(n.type) === "CareActions");
   expect(care()).toHaveLength(1);
-  expect(care()[0].props.action.type).toBe("HeaderAction");
+  expect(care()[0].props.action.type).toBe("HeaderPill");
   expect(care()[0].props.action.props.title).toBe("Write");
   m.fontScale = 2;
   await act(async () => renderer!.update(<JournalContent key="large" />));
@@ -94,4 +94,15 @@ it("draws its picture only over an empty journal, not a search, the doctor quest
   await act(async () => { await one("Screen").props.onRefresh(); });
   expect(one("Notice").props.error).toBe(true);
   expect(empty()).toMatchObject({ title: "A place for your own words.", drawing: undefined });
+});
+
+it.each([false, true])("places pregnancy notes before history only when expecting (%s)", async (expecting) => {
+  const original = m.baby;
+  const child = { id: "juniper", name: "Juniper", due_date: "2027-02-01", birth_date: expecting ? null : "2026-12-01" };
+  m.baby = { ...original, state: { ...original.state, selectedChild: child.id, bootstrap: { ...original.state.bootstrap, children: [child] as never[] } } };
+  try {
+    await act(async () => { renderer = create(<JournalContent />); });
+    const nodes = renderer!.root.findAll((n) => String(n.type) === "Empty" || String(n.type) === "Row" && n.props.title === "Bring in pregnancy notes");
+    expect(nodes.map(n => String(n.type))).toEqual(expecting ? ["Row", "Empty"] : ["Empty", "Row"]);
+  } finally { m.baby = original; }
 });

@@ -8,6 +8,7 @@ import type { CareStats } from "./care-stats";
 import type { StatsView } from "./stats-choice";
 
 const mock = vi.hoisted(() => ({ baby: null as any, width: 390, fontScale: 1, push: vi.fn(), said: vi.fn() }));
+vi.mock("../components/tab-stack", () => ({ HeaderPill: "HeaderPill" }));
 vi.mock("expo-router", () => ({ router: { push: mock.push }, useFocusEffect: () => undefined }));
 vi.mock("@/lib/doctor-summary", () => ({ summaryMaxDays: 31 }));
 vi.mock("react-native", () => ({ AccessibilityInfo: { announceForAccessibility: mock.said }, Platform: { OS: "ios" }, View: "View", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView", useWindowDimensions: () => ({ width: mock.width, fontScale: mock.fontScale }), useColorScheme: () => "dark" }));
@@ -17,7 +18,7 @@ vi.mock("@/lib/care-stats", () => import("./care-stats"));
 vi.mock("@/lib/care-format", () => import("./care-format"));
 vi.mock("@/lib/contractions", () => import("./contractions"));
 vi.mock("@/lib/tracker", () => import("./tracker"));
-const ui = vi.hoisted(() => ({ QuietRow: "QuietRow", Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", FilterChips: "FilterChips", HeaderAction: "HeaderAction", Icon: "Icon", Notice: "Notice", PressTarget: "PressTarget", Section: "Section", fonts: {}, tap: vi.fn(), space: { gutter: 16, card: 22 }, typeScale: { headline: { lineHeight: 23 }, footnote: { lineHeight: 19 } }, useColors: () => ({ progressFill: "#E0A894", muted: "#B5A39A" }) }));
+const ui = vi.hoisted(() => ({ QuietRow: "QuietRow", Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", FilterChips: "FilterChips", Icon: "Icon", Notice: "Notice", PressTarget: "PressTarget", Section: "Section", fonts: {}, tap: vi.fn(), space: { gutter: 16, card: 22 }, typeScale: { headline: { lineHeight: 23 }, footnote: { lineHeight: 19 } }, useColors: () => ({ progressFill: "#E0A894", muted: "#B5A39A", text: "#F3E9E2" }) }));
 vi.mock("../components/ui", () => ui);
 vi.mock("../components/date-field", () => ({ DateField: "DateField", DatePicker: "DatePicker" }));
 vi.mock("../components/disclosure", () => ({ Disclosure: "Disclosure" }));
@@ -478,7 +479,7 @@ describe("Growth in Stats, after the day's numbers", () => {
   const render = async (growthCare = care(), growth = true) => {
     await act(async () => { renderer = create(screen(growthCare, growth)); });
   };
-  const add = () => renderer!.root.find((node) => String(node.type) === "Button" && node.props.title === "Add measurement");
+  const add = () => renderer!.root.find((node) => String(node.type) === "Button" && node.props.title === "Add a measurement");
   const openGrowth = () => renderer!.root.findByProps({ accessibilityLabel: "View all Growth" });
 
   beforeEach(() => {
@@ -572,13 +573,13 @@ describe("Growth in Stats, after the day's numbers", () => {
     expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/log/[tracker]", params: { tracker: "growth", child: child.id } });
   });
 
-  it("shows a calm empty line and Add measurement, and hides Growth before birth", async () => {
+  it("shows a calm empty line and Add a measurement, and hides Growth before birth", async () => {
     await render();
     expect(flat()).toContain("No measurements yet.");
     expect(add()).toBeDefined();
     mock.baby.state.bootstrap.children = [{ ...child, birth_date: null, due_date: "2026-12-15" }];
     await act(async () => renderer!.update(screen(care(), false)));
-    expect(flat()).not.toMatch(/View all Growth|Add measurement|growth-readings/);
+    expect(flat()).not.toMatch(/View all Growth|Add a measurement|growth-readings/);
   });
 
   it.each([[375, 1.05], [390, 1.1], [320, 2], [1280, 1]])("holds controls and allows wrapping at width %s and font scale %s", async (width, fontScale) => {
@@ -917,7 +918,7 @@ describe("one day at a time", () => {
   const labels = () => renderer!.root.findAll((n) => String(n.type) === "Pressable").map((n) => String(n.props.accessibilityLabel).replace(/\u00A0/g, " "));
   const arrow = (name: string) => renderer!.root.find((n) => String(n.type) === "PressTarget" && n.props.accessibilityLabel === name);
   const copies = () => renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => [n.props.children].flat().join("").replace(/\u00A0/g, " "));
-  const back = () => renderer!.root.findAll((n) => String(n.type) === "HeaderAction");
+  const back = () => renderer!.root.findAll((n) => String(n.type) === "HeaderPill");
   const fed = (date: string, partial = false) => { const stats = answer([day(date, partial, { feeding: { ...day("x").feeding, count: 8, bottle_ml: 620, breast_minutes: 45 }, diapers: { count: 7, pee: 6, poo: 2, dry: 1 },
     sleep: { total_minutes: 840, longest_minutes: 300, spans: [] } })], "custom"); // Six feeds from five bottles: one was finished later.
     Object.assign(stats.feeding, { bottle_count: 6, bottles: 5, bottle_ml: 620, breast_minutes: 45, timed_breast_feeds: 3 });
@@ -1064,6 +1065,9 @@ describe("one day at a time", () => {
     await act(async () => { renderer = create(<StatsRangePicker today={today} />); });
     expect(copies()).toEqual(["Today", expect.stringContaining("Nov 4"), "So far, since midnight"]);
     expect(arrow("Next day").props.disabled).toBe(true);
+    // It looks off, too: muted would pass for the working arrow's ink in light mode.
+    const ink = (label: string) => String(arrow(label).findAll((n) => String(n.type) === "Icon")[0].props.color);
+    expect([ink("Previous day"), ink("Next day")]).toEqual(["#F3E9E2", "#B5A39A73"]);
     expect(back()).toHaveLength(0);
     const previous = (root: ReactTestInstance) => root.find((n) => String(n.type) === "PressTarget" && n.props.accessibilityLabel === "Previous day");
     await expectNothingAboveMoves(renderer!, previous, () => arrow("Previous day").props.onPress());
@@ -1114,7 +1118,7 @@ describe("one day at a time", () => {
     await mount(stats, { view: todayView, rows: [whole] as never[] });
     const glanceLabels = () => renderer!.root.find((n) => typeof n.type === "function" && n.type.name === "StatsGlance")
       .findAll((n) => String(n.type) === "Pressable").map((n) => String(n.props.accessibilityLabel).replace(/\u00A0/g, " "));
-    expect(glanceLabels()).toContain("Sleep: 26 min. longest 1 h 20 min");
+    expect(glanceLabels()).toContain("Sleep: 26 min. longest 1 h 20 min, across midnight");
     expect(labels().map((text) => text.replace(/\u00A0/g, " "))).toContain("Longest stretch: 1 h 20 min");
     await act(async () => renderer!.unmount());
     await mount(stats, { view: todayView, rows: [] });

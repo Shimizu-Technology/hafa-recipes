@@ -2,6 +2,7 @@
  * Modal for selecting which ingredients to add to grocery list
  */
 
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { useContext, useState, useEffect } from 'react';
 import {
   StyleSheet,
@@ -126,10 +127,10 @@ export default function AddIngredientsModal({
 
   const title = (
     <RNView style={[styles.headerTitleContainer, stacked && styles.headerTitleAbove]}>
-      <Text style={[styles.headerTitle, { color: colors.text }]}>Add Ingredients</Text>
-      <Text style={[styles.headerSubtitle, { color: colors.textMuted }]} numberOfLines={1}>{recipeTitle}</Text>
+      <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.headerTitle, { color: colors.text }]}>Add ingredients</Text>
+      <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.headerSubtitle, { color: colors.textMuted }]} numberOfLines={1}>{recipeTitle}</Text>
       {/* On its own line: after a long title it was the part cut off. */}
-      {isScaled && !!currentServings && <Text style={[styles.headerSubtitle, { color: colors.textMuted }]}>{currentServings} servings</Text>}
+      {isScaled && !!currentServings && <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.headerSubtitle, { color: colors.textMuted }]}>{currentServings} servings</Text>}
     </RNView>
   );
 
@@ -146,7 +147,7 @@ export default function AddIngredientsModal({
           {/* Large text or a narrow phone leaves no room for a title between the two buttons, so it goes above them. */}
           {stacked && title}
           <TouchableOpacity accessibilityRole="button" onPress={onClose} style={styles.headerButton}>
-            <Text style={[styles.headerButtonText, { color: colors.actionText }]}>Cancel</Text>
+            <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.headerButtonText, { color: colors.actionText }]}>Cancel</Text>
           </TouchableOpacity>
           {!stacked && title}
           <TouchableOpacity
@@ -154,10 +155,10 @@ export default function AddIngredientsModal({
             accessibilityLabel={`Add ${selectedCount} ${selectedCount === 1 ? 'ingredient' : 'ingredients'} to the grocery list`}
             accessibilityState={{ disabled: selectedCount === 0 || isLoading, busy: isLoading }}
             onPress={handleConfirm} 
-            style={styles.headerButton}
+            style={[styles.headerButton, styles.headerButtonEnd]}
             disabled={selectedCount === 0 || isLoading}
           >
-            <Text style={[
+            <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[
               styles.headerButtonText, 
               { color: selectedCount === 0 ? colors.textMuted : colors.actionText }
             ]}>
@@ -169,11 +170,11 @@ export default function AddIngredientsModal({
         {/* Select All / Deselect All */}
         <RNView style={[styles.selectAllRow, { borderBottomColor: colors.hairline }]}>
           <TouchableOpacity accessibilityRole="button" onPress={allSelected ? deselectAll : selectAll} style={styles.selectAll}>
-            <Text style={[styles.selectAllText, { color: colors.actionText }]}>
+            <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.selectAllText, { color: colors.actionText }]}>
               {allSelected ? 'Deselect all' : 'Select all'}
             </Text>
           </TouchableOpacity>
-          <Text style={[styles.countText, { color: colors.textMuted }]}>
+          <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.countText, { color: colors.textMuted }]}>
             {selectedCount} of {ingredients.length} selected
           </Text>
         </RNView>
@@ -191,6 +192,9 @@ export default function AddIngredientsModal({
             const hasAmount = hasStatedIngredientAmount(amount.quantity);
             const shown = cookAmount(amount.quantity, amount.unit, scaleFactor), name = countedName(ingredient.name, shown.quantity, shown.unit);
             const cookingNotes = getCookingNotes(ingredient.notes);
+            const cost = ingredient.estimatedCost != null && ingredient.estimatedCost > 0 ? <Text style={[styles.ingredientCost, { color: isScaled ? colors.actionText : colors.textMuted }]}>
+                    ${(ingredient.estimatedCost * scaleFactor).toFixed(2)}
+                  </Text> : null;
             return (
               <TouchableOpacity
                 accessibilityRole="checkbox"
@@ -209,8 +213,8 @@ export default function AddIngredientsModal({
                   color={isSelected ? colors.actionText : colors.textMuted}
                 />
                 <RNView style={styles.ingredientContent}>
-                  <Text accessibilityLabel={spokenQuantity([hasAmount && shown.quantity, hasAmount && shown.unit, name].filter(Boolean).join(' '))} style={[styles.ingredientName, { color: colors.text }]}>
-                    {hasAmount && (
+                  <Text accessibilityLabel={spokenQuantity([...(hasAmount && !amount.isSaid ? [shown.quantity, shown.unit] : []), name].filter(Boolean).join(' '))} style={[styles.ingredientName, { color: colors.text }]}>
+                    {hasAmount && !amount.isSaid && (
                       <Text style={isScaled ? { color: colors.actionText, fontWeight: fontWeight.semibold } : {}}>
                         {`${[shown.quantity, shown.unit].filter(Boolean).join(' ')} `}
                       </Text>
@@ -227,12 +231,9 @@ export default function AddIngredientsModal({
                       {cookingNotes}
                     </Text>
                   )}
+                  {stacked && cost}
                 </RNView>
-                {ingredient.estimatedCost != null && ingredient.estimatedCost > 0 && (
-                  <Text style={[styles.ingredientCost, { color: isScaled ? colors.actionText : colors.textMuted }]}>
-                    ${(ingredient.estimatedCost * scaleFactor).toFixed(2)}
-                  </Text>
-                )}
+                {!stacked && cost}
               </TouchableOpacity>
             );
           })}
@@ -251,12 +252,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: spacing.md,
+    paddingHorizontal: layout.margin,
     paddingVertical: spacing.md,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   headerStacked: { flexWrap: 'wrap', rowGap: spacing.xs },
-  headerTitleAbove: { flex: 0, width: '100%' },
+  headerTitleAbove: { flex: 0, alignItems: 'flex-start', width: '100%', paddingHorizontal: 0 },
+  headerButtonEnd: { alignItems: 'flex-end' },
   headerButton: {
     maxWidth: '100%',
     minWidth: 80,
@@ -269,9 +271,11 @@ const styles = StyleSheet.create({
   },
   headerTitleContainer: {
     flex: 1,
+    paddingHorizontal: spacing.sm,
     alignItems: 'center',
   },
   headerTitle: {
+    textAlign: 'center',
     fontSize: fontSize.lg,
     fontWeight: fontWeight.semibold,
   },
@@ -285,9 +289,9 @@ const styles = StyleSheet.create({
     columnGap: spacing.md,
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: layout.margin,
     paddingVertical: spacing.xs,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   selectAll: { minHeight: 44, maxWidth: '100%', justifyContent: 'center' },
   selectAllText: {

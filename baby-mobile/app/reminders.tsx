@@ -8,6 +8,7 @@ import { useBaby } from "@/lib/context";
 import type { KindPref, ReminderKind } from "@/lib/models";
 import { askToNotify, useNotifyStatus } from "@/lib/reminder-permission";
 import { kindsFor, quietWindow, remindersOn, savePrefs, shownPrefs, turnOn } from "@/lib/reminder-prefs";
+import { wordsLimit } from "../lib/text-limit";
 
 // `spoken` is the switch's name for VoiceOver when the title alone ("Saved") wouldn't say what it turns on.
 const words: Partial<Record<ReminderKind, { title: string; detail: string; spoken?: string }>> = {
@@ -23,12 +24,12 @@ const hourChoices = ["1", "1.5", "2", "2.5", "3", "3.5", "4", "5", "6"];
 const hourLabel = (hours: string) => (hours === "1" ? "1 hour" : `${hours} hours`);
 
 function Line({ title, spoken, detail, on, onChange }: { title: string; spoken?: string; detail?: string; on: boolean; onChange: (on: boolean) => void }) {
-  const c = useColors(), { fontScale } = useWindowDimensions();
+  const c = useColors(), { fontScale, width } = useWindowDimensions();
   // At the largest sizes a long name needs the whole row, so the switch goes under it.
   const stacked = fontScale >= 2;
   return <View style={{ flexDirection: stacked ? "column" : "row", alignItems: stacked ? "flex-start" : "center", gap: stacked ? 8 : 12, minHeight: 56, paddingVertical: 8, paddingHorizontal: 16 }}>
     <View style={{ ...(stacked ? {} : { flex: 1, minWidth: 0 }), gap: 2 }}>
-      <Text key={fontScale} maxFontSizeMultiplier={0} style={{ ...typeScale.headline, fontFamily: fonts.semibold, color: c.text }}>{title}</Text>
+      <Text key={fontScale} maxFontSizeMultiplier={wordsLimit(17, width)} style={{ ...typeScale.headline, fontFamily: fonts.semibold, color: c.text }}>{title}</Text>
       {!!detail && <Copy kind="small" tone="muted">{detail}</Copy>}
     </View>
     <Switch accessibilityLabel={spoken ?? title} value={on} onValueChange={onChange} trackColor={{ true: c.action }} />

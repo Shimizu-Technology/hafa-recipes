@@ -18,11 +18,11 @@ describe('chat voice helpers', () => {
   it('suppresses deliberate aborts and maps actionable recognizer failures', () => {
     expect(chatVoiceError('aborted')).toBeNull();
     expect(chatVoiceError('not-allowed')).toMatchObject({
-      title: 'Allow Voice Input',
+      title: 'Allow voice input',
       canOpenSettings: true,
     });
-    expect(chatVoiceError('no-speech')?.title).toBe('Nothing Heard');
-    expect(chatVoiceError('network')?.title).toBe('Voice Connection Issue');
-    expect(chatVoiceError('unexpected')?.title).toBe('Voice Input Failed');
+    expect(chatVoiceError('no-speech')?.title).toBe('Nothing heard');
+    expect(chatVoiceError('network')?.title).toBe('Voice connection issue');
+    expect(chatVoiceError('unexpected')?.title).toBe('Voice input failed');
   });
 });

@@ -94,7 +94,7 @@ function DockButton({ icon, label, badge, disabled, onPress }: { icon: IconName;
  * can have waits in the dock, which rides on the keyboard with Save, or behind it in the details sheet. `details` is what
  * the sheet holds, and it's what every other kind has on its form, so the rules for each stay in one place.
  */
-export function JournalComposer({ draft, change, mode, rows, concern = false, moment = false, photoFirst = false, photoMax = photoLimit, sharing, caregivers, titleHidden, saved, error, busy, preparingVideo, status, details, canDiscard, deleting, onAttach, onRemoveFile, onRemoveSaved, onSave, onDiscard }: {
+export function JournalComposer({ draft, change, mode, rows, concern = false, moment = false, photoFirst = false, photoMax = photoLimit, sharing, caregivers, titleHidden, saved, error, busy, preparingVideo, status, details, canDiscard, deleteButton, onAttach, onRemoveFile, onRemoveSaved, onSave, onDiscard }: {
   draft: EditorDraft;
   /**
    * Photo: the photos in a strip on top, one line under them, then `rows`, with no page to write on. Note: `rows` above the
@@ -127,7 +127,7 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
   details: React.ReactNode;
   canDiscard: boolean;
   /** A saved entry's Delete, last in the details sheet, under Discard and apart from it (#1054). */
-  deleting?: { title: string; onPress: () => void };
+  deleteButton?: React.ReactNode;
   onAttach: (kind: AttachKind) => void;
   onRemoveFile: (id: string) => void;
   onRemoveSaved: (id: string) => void;
@@ -304,6 +304,7 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
         {!photo && count > 0 && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 14, paddingTop: 22 }}>{tiles()}</View>}
         {/* The rest of the page is still the page. */}
         <Pressable accessible={false} onPress={() => (photo ? title : body).current?.focus()} style={{ flexGrow: 1, minHeight: 96 }} />
+        {deleteButton && <View style={{ paddingBottom: 18 }}>{deleteButton}</View>}
       </ScrollView>
       {!!(tooMuch || error) && <ScrollView style={{ flexGrow: 0, maxHeight: windowHeight * 0.25 }} contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 6 }}><Notice error>{tooMuch || error}</Notice></ScrollView>}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingTop: 6, paddingBottom: keyboard ? 6 : Math.max(6, safeArea.bottom),
@@ -335,11 +336,9 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
             {details}
             {Platform.OS === "android" && <DateField label="Date and time" value={draft.occurred_at} onChange={(occurred_at) => change({ occurred_at })} />}
             <Copy kind="small" tone="muted">{everSaved.current ? "Draft saved privately on this device." : "Your draft stays on this device while you write."}</Copy>
-            {/* Each asks first, so each waits for the sheet to go. */}
             {/* A saved entry reopened as it was has nothing to discard; a staged photo alone is something. */}
             {canDiscard &&
               <Button variant="discard" icon="arrow-undo-outline" title={draft.existing ? "Discard changes" : "Discard draft"} disabled={busy} onPress={() => closeSheet(onDiscard)} />}
-            {!!deleting && <Button variant="delete" icon="trash-outline" title={deleting.title} disabled={busy} onPress={() => closeSheet(deleting.onPress)} />}
           </ScrollView>
           <View style={{ paddingHorizontal: 22, paddingTop: 8, paddingBottom: Math.max(14, safeArea.bottom) }}>
             <Button secondary title="Done" onPress={() => closeSheet()} />

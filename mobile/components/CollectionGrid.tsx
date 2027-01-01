@@ -16,7 +16,7 @@ function useTileWidth() {
   // One column once the phone's text size, or it and the app's together, is too big for half the width.
   const appScale = useContext(TextScaleContext);
   const large = fontScale >= 1.3 || fontScale * appScale >= 1.35;
-  return large ? content : (content - GAP) / 2;
+  return { width: large ? content : (content - GAP) / 2, large };
 }
 
 const recipeCount = (count: number) => `${count} ${count === 1 ? 'recipe' : 'recipes'}`;
@@ -42,7 +42,7 @@ function Mosaic({ thumbnails }: { thumbnails: string[] }) {
 
 export function CollectionCard({ collection, onPress }: { collection: Collection; onPress: () => void }) {
   const colors = useColors();
-  const width = useTileWidth();
+  const { width } = useTileWidth();
   const { fontScale } = useWindowDimensions();
   const thumbnails = (collection.preview_thumbnails ?? []).filter((uri): uri is string => Boolean(uri?.trim()));
   return <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`${collection.name}, ${recipeCount(collection.recipe_count)}`}
@@ -55,11 +55,18 @@ export function CollectionCard({ collection, onPress }: { collection: Collection
 
 export function NewCollectionTile({ onPress }: { onPress: () => void }) {
   const colors = useColors();
-  const width = useTileWidth();
+  const { width, large } = useTileWidth();
+  const plus = <View style={[styles.plus, { backgroundColor: colors.backgroundElevated, borderColor: colors.border }]}><Ionicons name="add" size={26} color={colors.text} /></View>;
+  // One column wide, an empty square would push every collection off the first screen, so it is a row instead.
+  if (large) return <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel="New collection" testID="new-collection"
+    style={({ pressed }) => [styles.newRow, styles.dashed, { width, borderColor: colors.border, opacity: pressed ? 0.75 : 1 }]}>
+    {plus}
+    <Text style={[styles.newRowText, { color: colors.text }]}>New collection</Text>
+  </Pressable>;
   return <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel="New collection" testID="new-collection"
     style={({ pressed }) => [{ width, opacity: pressed ? 0.75 : 1 }]}>
     <View style={[styles.cover, styles.empty, styles.dashed, { borderColor: colors.border }]}>
-      <View style={[styles.plus, { backgroundColor: colors.backgroundElevated, borderColor: colors.border }]}><Ionicons name="add" size={26} color={colors.text} /></View>
+      {plus}
     </View>
     <Text numberOfLines={1} style={[styles.title, { color: colors.text }]}>New collection</Text>
   </Pressable>;
@@ -88,6 +95,8 @@ const styles = StyleSheet.create({
   half: { flex: 1 },
   empty: { alignItems: 'center', justifyContent: 'center' },
   dashed: { borderWidth: 1, borderStyle: 'dashed' },
+  newRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 12 },
+  newRowText: { flex: 1, fontSize: 15, lineHeight: 20, fontFamily: fontFamily.semibold },
   plus: { width: 48, height: 48, borderRadius: 24, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center' },
   title: { marginTop: 10, fontSize: 15, lineHeight: 20, fontFamily: fontFamily.semibold },
   count: { fontSize: 13, lineHeight: 18 },

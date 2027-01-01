@@ -15,6 +15,7 @@ import { Figtree_700Bold } from '@expo-google-fonts/figtree/700Bold';
 import { Figtree_400Regular_Italic } from '@expo-google-fonts/figtree/400Regular_Italic';
 import { Fraunces_500Medium } from '@expo-google-fonts/fraunces/500Medium';
 import { Stack } from 'expo-router';
+import { liquidGlassHeader } from '@/components/RecipeTabStack';
 import { UsageAnalyticsScreenTracker } from '@/components/UsageAnalyticsScreenTracker';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -369,7 +370,12 @@ function RootLayoutNav() {
                   <CookTimerDoneNotice />
                   <Stack
                     screenOptions={{
+                      // Until a screen names itself, the bar would show its file name ("edit-recipe/[id]") as it slides in.
+                      title: '',
                       headerStyle: { backgroundColor: colors.headerBand },
+                      // The same as the tabs: a large title sits on the page, and the bar colours once it scrolls.
+                      headerLargeStyle: { backgroundColor: liquidGlassHeader ? 'transparent' : colors.headerBand },
+                      headerLargeTitleShadowVisible: false,
                       headerTintColor: colors.actionText,
                       headerTitleStyle: { fontSize: Math.round(17 * scale), color: colors.text, fontFamily: fontFamily.semibold },
                       headerShadowVisible: false,
@@ -383,10 +389,10 @@ function RootLayoutNav() {
                       ...headerRightOptions(() => <AccountHeaderButton />) }} />
                     <Stack.Screen name="history" options={{ headerShown: false }} />
                     <Stack.Screen name="search" options={{ title: 'Search' }} />
-                    <Stack.Screen name="pantry" options={{ headerTitle: 'My Pantry' }} />
+                    <Stack.Screen name="pantry" options={{ headerTitle: 'My pantry' }} />
                     <Stack.Screen
                       name="settings"
-                      options={{ headerTitle: 'Account & Settings' }}
+                      options={{ headerTitle: 'Account & settings' }}
                     />
                     <Stack.Screen
                       name="recipe/[id]"
@@ -399,13 +405,15 @@ function RootLayoutNav() {
                     <Stack.Screen
                       name="add-recipe"
                       options={{
-                        headerTitle: 'Add Recipe',
+                        headerTitle: 'Write your own',
                         presentation: 'modal',
+                        // A clear bar would show the sheet's own white.
+                        headerLargeStyle: { backgroundColor: colors.background },
                       }}
                     />
                     <Stack.Screen
                       name="paste-recipe"
-                      options={{ headerTitle: 'Paste Recipe Text' }}
+                      options={{ headerTitle: 'Paste recipe text' }}
                     />
                   </Stack>
                   {/* Non-blocking confirmations; rendered after the stack so it floats above screens */}

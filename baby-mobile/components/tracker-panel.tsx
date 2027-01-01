@@ -1,8 +1,8 @@
 import { maternalWeightWords } from "../lib/hospital-visit";
-import { router } from "expo-router";
 import { babyFeverLine, babyFeverUrl, babyTemperatureNote, babyIllnessUrl, cdcWarningSignsUrl, postpartumBloodPressureLine, postpartumBloodPressureRoute, postpartumBloodPressureUrl } from "../lib/medical-wording";
 import { MedicalSource } from "./medical-source";
 import { FeverCall } from "./fever-call";
+import { OverPage, useOpenHelp } from "./over-page";
 import { readingFever } from "../lib/fever-call";
 import { bodyLimit, overBy } from "../lib/text-limits";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
@@ -18,7 +18,7 @@ import { messageFor, type Child, type RecordData } from "@/lib/models";
 import { useTodayCare } from "@/lib/today-care";
 import { Button, Copy, Field, KeyboardSave, OnSurface, tap, typeScale, useColors } from "./ui";
 import { LogFields, sideWords } from "./log-fields";
-import { AmountStepper, Option, Panel, SavedRow, keepPlace, usePlaceBackOnLeaving, type useLogFlow } from "./quick-log";
+import { AmountStepper, Option, Panel, longNames, SavedRow, keepPlace, usePlaceBackOnLeaving, type useLogFlow } from "./quick-log";
 import type { PastDay } from "./quick-time";
 import { babyLabel } from "../lib/spaces";
 import { leadingGrowth } from "../lib/growth-chart";
@@ -28,6 +28,7 @@ import { useVisitInfo } from "../lib/visit-titles";
 import { doseNear } from "../lib/medicine-checks";
 import { anotherDose } from "./another-dose";
 import { feelingWhere, noteWhere } from "../lib/writing-places";
+import { wordsLimit } from "../lib/text-limit";
 
 type Flow = ReturnType<typeof useLogFlow<string>> & { /** Its sheet has saved and is closing. */ leaving?: () => boolean };
 type PanelProps = Omit<React.ComponentProps<typeof Panel>, "title" | "detail" | "children">;
@@ -62,8 +63,10 @@ const notAhead = (iso: string | null) => (iso && new Date(iso).getTime() > Date.
 /** What just saved, with Undo, wherever the panel was opened from. */
 export function SavedLog({ flow, now, day, timeZone }: { flow: Flow; now: Date; day?: PastDay; timeZone?: string | null }) {
   const { saved, setSaved, notice, setNotice, panel, amend, undo } = flow, b = useBaby();
-  // Leaving ends the fever line, so a row that fades while she's away can't bring it back when she returns.
-  usePlaceBackOnLeaving(setSaved, () => setNotice(null));
+  // Leaving ends the fever line, so a row that fades while she's away can't bring it back when she returns. In a sheet
+  // she only leaves it for Help on top, and the call line is still there when she's back.
+  const over = useContext(OverPage);
+  usePlaceBackOnLeaving((change) => { if (!over) setSaved(change); }, () => { if (!over) setNotice(null); });
   const fever = !!notice && readingFever(notice, b.state);
   return <>
     {saved && <SavedRow key={saved.key} saved={saved} compact={!!panel} now={now} day={day} timeZone={timeZone} onUndo={() => void undo()}
@@ -87,7 +90,7 @@ function FormPanel({ id, title, detail, start, panelProps, autoFocus, children, 
   hint?: (form: LogForm) => string | undefined;
   panelProps: PanelProps; saveAs: (form: LogForm) => void }) {
   // Follows `start` until she changes something, since what she last used can arrive after the panel opens.
-  const c = useColors(), { fontScale } = useWindowDimensions(), focus = useOpeningFocus(!!autoFocus), [typed, setTyped] = useState<LogForm | null>(null), [problem, setProblem] = useState(""), [fills, setFills] = useState(0), form = typed ?? start,
+  const c = useColors(), { fontScale, width } = useWindowDimensions(), focus = useOpeningFocus(!!autoFocus), [typed, setTyped] = useState<LogForm | null>(null), [problem, setProblem] = useState(""), [fills, setFills] = useState(0), form = typed ?? start,
     label = `Save ${title.toLowerCase()}`, onSave = () => { try { saveAs(form); } catch (e) { setProblem(messageFor(e)); } },
     // A new key, since the fields hold what she has typed and this replaces it.
     fill = (change: Partial<LogForm>) => { tap(); setTyped({ ...form, ...change }); setProblem(""); setFills(fills + 1); };
@@ -96,8 +99,8 @@ function FormPanel({ id, title, detail, start, panelProps, autoFocus, children, 
     {children}
     {offers?.(form, fill)}
     <OnSurface><KeyboardSave.Provider value={{ label, onPress: onSave }}><LogFields key={fills} id={id} start={form} standing={standing} autoFocus={focus.autoFocus} focusRef={focus.field} onChange={(next) => { setTyped(next); setProblem(""); }} /></KeyboardSave.Provider></OnSurface>
-    {!!hint?.(form) && <Text key={`h:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.muted }}>{hint(form)}</Text>}
-    {!!problem && <Text accessibilityLiveRegion="polite" key={fontScale} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.accentText }}>{problem}</Text>}
+    {!!hint?.(form) && <Text key={`h:${fontScale}`} maxFontSizeMultiplier={wordsLimit(12, width)} style={{ ...typeScale.caption, color: c.muted }}>{hint(form)}</Text>}
+    {!!problem && <Text accessibilityLiveRegion="polite" key={fontScale} maxFontSizeMultiplier={wordsLimit(12, width)} style={{ ...typeScale.caption, color: c.accentText }}>{problem}</Text>}
     <Button size="lg" icon="checkmark" title="Save" accessibilityLabel={label} onPress={onSave} />
   </Panel>;
 }
@@ -109,39 +112,39 @@ function PumpPanel({ start, detail, panelProps, onSave }: { start: BottleChoice;
   // Follows `start` until she changes it, since the last amount can arrive after the panel opens.
   const [changed, setAmount] = useState<AmountChoice | null>(null), amount = changed ?? { amount: start.amount, unit: start.unit },
     same = start.fromLast && amount.amount === start.amount && amount.unit === start.unit,
-    [empty, setEmpty] = useState(false), c = useColors(), { fontScale } = useWindowDimensions();
+    [empty, setEmpty] = useState(false), c = useColors(), { fontScale, width } = useWindowDimensions();
   return <Panel title="Pumping" detail={detail} {...panelProps}>
     <AmountStepper amount={amount} onChange={(next) => { setAmount(next); setEmpty(false); }} steps={pumpStep} note={same ? "Same as last time" : undefined} keep={start.fromLast ? "Same as last time" : undefined} />
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       {(["left", "right", "both"] as const).map((side) => <Option key={side} height={64} label={sideWords[side]} onPress={() => { if (amount.amount > 0 && amount.amount <= pumpMost) onSave(side, amount); else setEmpty(true); }} />)}
     </View>
-    {empty && <Text accessibilityLiveRegion="polite" key={fontScale} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.accentText }}>Enter the amount first.</Text>}
+    {empty && <Text accessibilityLiveRegion="polite" key={fontScale} maxFontSizeMultiplier={wordsLimit(12, width)} style={{ ...typeScale.caption, color: c.accentText }}>Enter the amount first.</Text>}
   </Panel>;
 }
 
 /** Where what's on this panel goes, in one quiet line. */
 function WhereItGoes({ children }: { children: string }) {
-  const c = useColors(), { fontScale } = useWindowDimensions();
-  return <Text key={fontScale} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.muted, paddingHorizontal: 2 }}>{children}</Text>;
+  const c = useColors(), { fontScale, width } = useWindowDimensions();
+  return <Text key={fontScale} maxFontSizeMultiplier={wordsLimit(12, width)} style={{ ...typeScale.caption, color: c.muted, paddingHorizontal: 2 }}>{children}</Text>;
 }
 
 function NotePanel({ detail, where, panelProps, onSave }: { detail?: string; where: string; panelProps: PanelProps; onSave: (text: string) => void }) {
-  const c = useColors(), { fontScale } = useWindowDimensions(), focus = useOpeningFocus(true), [note, setNote] = useState(""), [empty, setEmpty] = useState(false),
+  const c = useColors(), { fontScale, width } = useWindowDimensions(), focus = useOpeningFocus(true), [note, setNote] = useState(""), [empty, setEmpty] = useState(false),
     // The field says so when it's over the limit, and the words stay until she's shortened them.
     onPress = () => { const text = note.trim(); setEmpty(!text); if (text && !overBy(text, bodyLimit)) onSave(text); };
   useReportTyped(!!note.trim());
   return <Panel title="Note" detail={detail} {...panelProps}>
     <OnSurface><KeyboardSave.Provider value={{ label: "Save note", onPress }}><Field multiline label="What to remember" value={note} autoFocus={focus.autoFocus} inputRef={focus.field} onChange={(text) => { setNote(text); setEmpty(false); }} /></KeyboardSave.Provider></OnSurface>
     <WhereItGoes>{where}</WhereItGoes>
-    {empty && <Text accessibilityLiveRegion="polite" key={fontScale} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.accentText }}>Write the note first.</Text>}
+    {empty && <Text accessibilityLiveRegion="polite" key={fontScale} maxFontSizeMultiplier={wordsLimit(12, width)} style={{ ...typeScale.caption, color: c.accentText }}>Write the note first.</Text>}
     <Button size="lg" icon="checkmark" title="Save" accessibilityLabel="Save note" onPress={onPress} />
   </Panel>;
 }
 
 /** The panel's "Last" is only as good as the last look, so she hears when that didn't get through. */
 function OnThisPhone() {
-  const c = useColors(), { fontScale } = useWindowDimensions();
-  return <Text accessibilityLiveRegion="polite" key={fontScale} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.accentText }}>Showing what’s on this phone. Anything logged on another phone may be missing.</Text>;
+  const c = useColors(), { fontScale, width } = useWindowDimensions();
+  return <Text accessibilityLiveRegion="polite" key={fontScale} maxFontSizeMultiplier={wordsLimit(12, width)} style={{ ...typeScale.caption, color: c.accentText }}>Showing what’s on this phone. Anything logged on another phone may be missing.</Text>;
 }
 
 const Choices = ({ children }: { children: React.ReactNode }) => <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>{children}</View>;
@@ -164,7 +167,7 @@ export function TrackerPanel(props: TrackerPanelProps) {
 }
 
 function PanelFor({ tracker, child, now, pastDay, flow }: TrackerPanelProps) {
-  const b = useBaby(), timeZone = b.state.bootstrap!.profile.timezone, id = tracker.id, { link } = useContext(InSheet),
+  const b = useBaby(), timeZone = b.state.bootstrap!.profile.timezone, id = tracker.id, { link } = useContext(InSheet), openHelp = useOpenHelp(),
     // What she logs about herself has no baby on it, and stays with her.
     childId = tracker.about === "her" ? null : child?.id ?? null,
     // Only this kind, so another kind's logs can't push a dose out of reach, and it keeps looking while the panel is open.
@@ -215,7 +218,7 @@ function PanelFor({ tracker, child, now, pastDay, flow }: TrackerPanelProps) {
       <Copy kind="small">{babyTemperatureNote}</Copy>
       <MedicalSource source="AAP, fever in a young baby" url={babyIllnessUrl} />
       <MedicalSource source="AAP, fever and your baby" url={babyFeverUrl} />
-      <Button secondary title="Open Help" onPress={() => router.push("/help")} />
+      <Button secondary title="Open Help" onPress={openHelp} />
     </>}
     {id === "blood_pressure" && <>
       <Copy kind="small">This saves a reading without assessing it. During pregnancy, ask your care team what readings need a call and keep their plan.</Copy>
@@ -224,7 +227,7 @@ function PanelFor({ tracker, child, now, pastDay, flow }: TrackerPanelProps) {
       <Copy kind="small">{postpartumBloodPressureRoute}</Copy>
       <MedicalSource source="ACOG, after childbirth" url={postpartumBloodPressureUrl} />
       <MedicalSource source="CDC, urgent maternal warning signs" url={cdcWarningSignsUrl} />
-      <Button secondary title="Open Help" onPress={() => router.push("/help")} />
+      <Button secondary title="Open Help" onPress={openHelp} />
     </>}
     {(id === "medicine" || id === "vitamins") && <Copy kind="small" tone="muted">Past entries are records, not instructions. Check the current medicine and dose with your doctor or pharmacist.</Copy>}
     {id === "pumping" ? <PumpPanel start={pumpStart(rows, childId, lastAmountUnit(pendingRecords(b.state)) ?? volumeUnit(b.units))} detail={who} panelProps={panelProps} onSave={(side, amount) =>
@@ -237,14 +240,14 @@ function PanelFor({ tracker, child, now, pastDay, flow }: TrackerPanelProps) {
     : id === "medicine" ? <FormPanel id={id} title={tracker.label} detail={who} start={start} panelProps={panelProps} autoFocus={!recentMedicines(rows, childId).length} saveAs={(form) => saveForm(form, (data) => data.name)}
       hint={(form) => { const typed = lastDose(rows, childId, form.name); return typed && [typed.dose, lastWords(typed.at)].filter(Boolean).join(" · "); }}
       // Never one tap: half asleep, a tap could be a second dose. It fills the form, with the Last under it, and Save records it.
-      offers={(form, fill) => !!recentMedicines(rows, childId).length && <Choices>{recentMedicines(rows, childId).map((one) => <Option key={one.name.toLowerCase()} height={64} label={one.name} detail={[one.dose, lastWords(one.at)].filter(Boolean).join(" · ")}
+      offers={(form, fill) => !!recentMedicines(rows, childId).length && <Choices>{recentMedicines(rows, childId).map((one) => <Option key={one.name.toLowerCase()} height={64} wide={longNames(recentMedicines(rows, childId).map((each) => each.name))} label={one.name} detail={[one.dose, lastWords(one.at)].filter(Boolean).join(" · ")}
         strong={form.name.trim().toLowerCase() === one.name.trim().toLowerCase()} onPress={() => fill({ name: one.name, dose: "" })} />)}</Choices>} />
     : id === "vitamins" ? <FormPanel id={id} title={tracker.label} start={start} panelProps={panelProps} autoFocus={!recentVitamins(rows, childId).length} saveAs={(form) => saveForm(form, () => form.name.trim())}
       // It can hold a medicine too, so like Medicine a tap fills the form and only Save records it.
-      offers={(form, fill) => !!recentVitamins(rows, childId).length && <Choices>{recentVitamins(rows, childId).map((one) => <Option key={one.name} height={64} label={one.name} detail={lastWords(one.at)}
+      offers={(form, fill) => !!recentVitamins(rows, childId).length && <Choices>{recentVitamins(rows, childId).map((one) => <Option key={one.name} height={64} wide={longNames(recentVitamins(rows, childId).map((each) => each.name))} label={one.name} detail={lastWords(one.at)}
         strong={form.name.trim().toLowerCase() === one.name.trim().toLowerCase()} onPress={() => fill({ name: one.name })} />)}</Choices>} />
     : id === "custom" ? <FormPanel id={id} title={tracker.label} detail={who} start={start} panelProps={panelProps} autoFocus={!recentCustomLabels(rows, childId).length} saveAs={(form) => saveForm(form, (data) => data.label)}>
-      {!!recentCustomLabels(rows, childId).length && <Choices>{recentCustomLabels(rows, childId).map((label) => <Option key={label} height={64} label={label} onPress={() => void log({ label }, label, label)} />)}</Choices>}
+      {!!recentCustomLabels(rows, childId).length && <Choices>{recentCustomLabels(rows, childId).map((label) => <Option key={label} height={64} wide={longNames(recentCustomLabels(rows, childId))} label={label} onPress={() => void log({ label }, label, label)} />)}</Choices>}
     </FormPanel>
     : id === "temperature" ? <FormPanel id={id} title={tracker.label} detail={who} start={start} panelProps={panelProps} autoFocus saveAs={(form) => saveForm(form, (data) => `${data.value} °${data.unit === "c" ? "C" : "F"}`)} />
     : id === "my_weight" ? <FormPanel id={id} title={tracker.label} start={start} panelProps={panelProps} autoFocus saveAs={(form) => saveForm(form, (data) => maternalWeightWords(Number(data.value), data.unit === "kg" ? "kg" : "lb", b.units))} />

@@ -18,7 +18,7 @@ import {
 import Ionicons from '@/components/Icon';
 
 import Colors, { spacing, radius, fontSize, fontFamily, shadows, typography, lineHeightForSize, resolveFont, type ColorToken } from '@/constants/Colors';
-import { largestScale, limitFromBase } from '@/lib/largeText';
+import { largestScale, limitFromBase, PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { useColorScheme } from './useColorScheme';
 import { ScalePressable } from './Animated';
 
@@ -61,6 +61,12 @@ export const TextScaleContext = createContext(1);
 const TextMetricsContext = createContext<{ fontSize: number; lineHeight: number } | null>(null);
 
 // Nested text keeps its parent's metrics, including recipe text-size overrides.
+/**
+ * iOS draws a paragraph into the box it measured, and leaves out the last line if that box came out a hair short, which
+ * rounding does on a long page ("6 English cucumbers, thinly slic"). A line this much lower gives every box that hair back.
+ */
+const LINE_SLACK = 0.01;
+
 /** Recreate native text for Dynamic Type so Fabric refreshes its measured bounds. */
 function MeasuredText(props: DefaultText['props']) {
   const { fontScale } = useWindowDimensions();
@@ -97,7 +103,7 @@ export function Text(props: TextProps) {
     : largestScale(resolved?.fontSize ?? typography.body.fontSize, scale, fitWidth && typeof props.children === 'string' ? { text: props.children, width: fitWidth } : undefined);
   return (
     <TextMetricsContext.Provider value={{ fontSize: size, lineHeight: leading }}>
-      <MeasuredText maxFontSizeMultiplier={limit} style={[defaults, style, { fontSize: size, lineHeight: leading }, face]} {...otherProps} />
+      <MeasuredText maxFontSizeMultiplier={limit} style={[defaults, style, { fontSize: size, lineHeight: leading - LINE_SLACK }, face]} {...otherProps} />
     </TextMetricsContext.Provider>
   );
 }
@@ -247,6 +253,8 @@ export function Input({
             padding: spacing.md,
             paddingRight: showClear ? 56 : spacing.md,
             ...typography.body,
+            // On one line, iOS puts the extra line height above the letters, so they sat low in the box.
+            lineHeight: multiline ? typography.body.lineHeight : undefined,
             color: colors.text,
             fontFamily: fontFamily.regular,
             minHeight: multiline ? 100 : 44,
@@ -269,8 +277,7 @@ export function Input({
 }
 
 // Button component
-/** A bar that stays on screen keeps one line at every text size, so the page under it stays readable. */
-export const PINNED_TEXT_SCALE = 1.6;
+export { PINNED_TEXT_SCALE };
 /** For the controls over a list, so at the largest text the list itself still starts on the first screen. */
 export const LIST_HEADER_TEXT_SCALE = 2;
 
@@ -370,7 +377,7 @@ export function Button({
     >
       {loading && <ActivityIndicator color={getTextColor()} size="small" />}
       <Text
-        {...(pinned ? { numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.6, maxFontSizeMultiplier: PINNED_TEXT_SCALE } : null)}
+        {...(pinned ? { numberOfLines: 2, maxFontSizeMultiplier: PINNED_TEXT_SCALE } : null)}
         style={{
           color: getTextColor(),
           flexShrink: 1,
@@ -409,8 +416,8 @@ export function Chip({ label, selected, onPress, size = 'md', accessibilityLabel
           borderColor: selected ? colors.ink : colors.border,
           minHeight: onPress ? 44 : undefined,
           minWidth: onPress ? 44 : undefined,
+          maxWidth: '100%',
           flexDirection: 'row',
-          flexWrap: 'wrap',
           alignItems: 'center',
           justifyContent: 'center',
           gap: spacing.xs,

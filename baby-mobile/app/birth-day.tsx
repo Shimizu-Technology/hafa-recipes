@@ -2,8 +2,9 @@ import type { DisplayUnits } from "../lib/units";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Alert, ScrollView, useWindowDimensions, View } from "react-native";
 import * as Crypto from "expo-crypto";
-import { router, useLocalSearchParams } from "expo-router";
+import { Stack, router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
+import { CareActions, headerActions } from "@/components/tab-stack";
 import { same } from "../lib/same";
 import { friendlyTime } from "../lib/care-format";
 import { photoWords, waitingFiles } from "../lib/concerns";
@@ -391,10 +392,10 @@ export default function BirthDay() {
     removeUnsentText(pending);
   });
 
-  if (!child) return <Screen title="Birth day" back><Notice>{pendingText.current && awaitingChild(b.state, pendingText.current)
+  if (!child) return <Screen title="Birth day" back><Stack.Screen options={headerActions(<CareActions />)} /><Notice>{pendingText.current && awaitingChild(b.state, pendingText.current)
     ? "Syncing this baby. Stay here while we check access to your draft."
     : "This baby isn’t on this phone."}</Notice></Screen>;
-  if (!canChangeBaby(bootstrap, child)) return <Screen title="Birth day" back><Notice>Only a parent can see and change the birth day.</Notice></Screen>;
+  if (!canChangeBaby(bootstrap, child)) return <Screen title="Birth day" back><Stack.Screen options={headerActions(<CareActions />)} /><Notice>Only a parent can see and change the birth day.</Notice></Screen>;
 
   // Shared steps as Birth day shows them, reconciled with the outbox, and her own private checks under their visits.
   const born = bornAt(child, timeZone),
@@ -485,6 +486,7 @@ export default function BirthDay() {
   }
 
   return <Screen title="Birth day" back lowToasts>
+    <Stack.Screen options={headerActions(<CareActions />)} />
     <Copy tone="muted">{`${past ? "For a past birth, tap a step, then change its date and time to when it happened."
       : "Tap each one as it happens. It keeps the time now, and you can change it after."}${family ? " Both parents see this; caregivers don’t." : ""}`}</Copy>
 

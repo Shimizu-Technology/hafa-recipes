@@ -2,22 +2,25 @@
  * Modal for creating or editing a collection.
  */
 
-import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useContext, useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useAuth } from '@clerk/expo';
 import {
   Modal,
+  ScrollView,
   StyleSheet,
   TouchableOpacity,
-  TouchableWithoutFeedback,
   View as RNView,
   KeyboardAvoidingView,
   Platform,
   Alert,
+  useWindowDimensions,
 } from 'react-native';
-import Ionicons from '@/components/Icon';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { View, Text, Input, Button, useColors } from '@/components/Themed';
-import { spacing, fontSize, fontWeight, radius, fontFamily } from '@/constants/Colors';
+import { Text, TextScaleContext, Input, Button, useColors } from '@/components/Themed';
+import { TapOutside } from '@/components/TapOutside';
+import { spacing, radius, fontFamily } from '@/constants/Colors';
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { useCreateCollection, useUpdateCollection, useDeleteCollection } from '@/hooks/useCollections';
 import { Collection } from '@/types/recipe';
 import { haptics } from '@/utils/haptics';
@@ -35,7 +38,10 @@ export default function CreateCollectionModal({
   editingCollection,
   onDeleted,
 }: CreateCollectionModalProps) {
-  const colors = useColors();
+  const colors = useColors(), insets = useSafeAreaInsets();
+  const { width, fontScale } = useWindowDimensions();
+  // Side by side only where each button has room for “Create” and its spinner on one line.
+  const stacked = Math.min(width, 440) < 240 + 120 * fontScale * useContext(TextScaleContext);
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const { userId } = useAuth();
@@ -104,7 +110,7 @@ export default function CreateCollectionModal({
 
     haptics.warning();
     Alert.alert(
-      'Delete Collection',
+      'Delete collection',
       `Are you sure you want to delete "${editingCollection.name}"? The recipes won't be deleted, just removed from this collection.`,
       [
         { text: 'Cancel', style: 'cancel' },
@@ -132,182 +138,52 @@ export default function CreateCollectionModal({
     );
   };
 
+  const cancelButton = <Button key="cancel" title="Cancel" onPress={close} variant="outline" style={stacked ? undefined : styles.action} />;
+  const saveButton = <Button key="save" title={isEditing ? 'Save' : 'Create'} onPress={handleSave} disabled={!name.trim() || isPending} loading={isPending} style={stacked ? undefined : styles.action} />;
+
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={close}
-    >
-      <TouchableWithoutFeedback accessible={false} onPress={close}>
-        <RNView style={styles.overlay}>
-          <TouchableWithoutFeedback accessible={false}>
-            <KeyboardAvoidingView
-              behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-              style={styles.keyboardView}
-            >
-              <RNView style={[styles.modal, { backgroundColor: colors.background }]}>
-                {/* Header */}
-                <RNView style={styles.header}>
-                  <Text style={[styles.title, { color: colors.text }]}>
-                    {isEditing ? 'Edit Collection' : 'New Collection'}
-                  </Text>
-                  <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" onPress={close} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-                    <Ionicons name="close" size={24} color={colors.textMuted} />
-                  </TouchableOpacity>
-                </RNView>
-
-                {/* Name input */}
-                <RNView style={styles.field}>
-                  <Text style={[styles.label, { color: colors.textSecondary }]}>Name</Text>
-                  <Input
-                    value={name}
-                    onChangeText={(value) => { if (current() && !working.current) { setName(value); setError(null); } }}
-                    editable={!isPending}
-                    placeholder="e.g., Weeknight Dinners"
-                    autoFocus
-                  />
-                </RNView>
-
-                {/* Preview */}
-                <RNView style={styles.preview}>
-                  <Text style={[styles.previewLabel, { color: colors.textMuted }]}>Preview</Text>
-                  <RNView style={[styles.previewCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-                    <RNView style={[styles.previewIcon, { backgroundColor: colors.tint + '15' }]}>
-                      <Ionicons name="folder-open-outline" size={22} color={colors.actionText} />
-                    </RNView>
-                    <Text style={[styles.previewName, { color: colors.text }]} numberOfLines={1}>
-                      {name || 'Collection Name'}
-                    </Text>
-                  </RNView>
-                </RNView>
-
-                {error && <Text accessibilityRole="alert" style={{ color: colors.error, marginBottom: spacing.md }}>{error}</Text>}
-                {/* Actions */}
-                <RNView style={styles.actions}>
-                  {isEditing && (
-                    <TouchableOpacity
-                      accessibilityRole="button"
-                      style={[styles.deleteButton, { borderColor: colors.error }]}
-                      onPress={handleDelete}
-                      disabled={isPending}
-                      accessibilityLabel="Delete collection"
-                    >
-                      <Ionicons name="trash-outline" size={20} color={colors.error} />
-                    </TouchableOpacity>
-                  )}
-                  <RNView style={styles.actionsSpacer} />
-                  <Button
-                    title="Cancel"
-                    onPress={close}
-                    variant="outline"
-                    style={styles.cancelButton}
-                  />
-                  <Button
-                    title={isEditing ? 'Save' : 'Create'}
-                    onPress={handleSave}
-                    disabled={!name.trim() || isPending}
-                    loading={isPending}
-                    style={styles.saveButton}
-                  />
-                </RNView>
-              </RNView>
-            </KeyboardAvoidingView>
-          </TouchableWithoutFeedback>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={close}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.screen}>
+        {/* Beside the card, not around it, so the card scrolls from anywhere and VoiceOver reaches what's in it. */}
+        <TapOutside onPress={close} />
+        <RNView accessibilityViewIsModal style={[styles.card, { backgroundColor: colors.background, marginTop: insets.top + spacing.sm, marginBottom: spacing.sm }]}>
+          <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" bounces={false}>
+            <Text accessibilityRole="header" maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.title, { color: colors.text }]}>
+              {isEditing ? 'Edit collection' : 'New collection'}
+            </Text>
+            <Input
+              value={name}
+              onChangeText={(value) => { if (current() && !working.current) { setName(value); setError(null); } }}
+              editable={!isPending}
+              accessibilityLabel="Collection name"
+              placeholder="Collection name"
+              autoFocus
+              returnKeyType="done"
+              onSubmitEditing={() => void handleSave()}
+            />
+            {error && <Text accessibilityRole="alert" style={{ color: colors.error }}>{error}</Text>}
+            {/* Side by side, or one above the other once the words need the room. Save comes first then, nearest the field. */}
+            <RNView style={[styles.actions, stacked && styles.stacked]}>
+              {stacked ? [saveButton, cancelButton] : [cancelButton, saveButton]}
+            </RNView>
+            {isEditing && <TouchableOpacity accessibilityRole="button" onPress={handleDelete} disabled={isPending} style={styles.delete}>
+              <Text style={[styles.deleteText, { color: colors.error }]}>Delete collection</Text>
+            </TouchableOpacity>}
+          </ScrollView>
         </RNView>
-      </TouchableWithoutFeedback>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: spacing.lg,
-  },
-  keyboardView: {
-    width: '100%',
-    maxWidth: 400,
-  },
-  modal: {
-    borderRadius: radius.xl,
-    padding: spacing.lg,
-    width: '100%',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 8,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: spacing.lg,
-  },
-  title: {
-    fontSize: fontSize.xl,
-    fontFamily: fontFamily.displaySemibold,
-  },
-  field: {
-    marginBottom: spacing.md,
-  },
-  label: {
-    fontSize: fontSize.sm,
-    fontWeight: fontWeight.medium,
-    marginBottom: spacing.xs,
-  },
-  preview: {
-    marginTop: spacing.sm,
-    marginBottom: spacing.lg,
-  },
-  previewLabel: {
-    fontSize: fontSize.xs,
-    marginBottom: spacing.xs,
-  },
-  previewCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: spacing.md,
-    borderRadius: radius.lg,
-    borderWidth: 0,
-    gap: spacing.sm,
-  },
-  previewIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: radius.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  previewName: {
-    fontSize: fontSize.md,
-    fontFamily: fontFamily.semibold, fontWeight: '600',
-    flex: 1,
-  },
-  actions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  deleteButton: {
-    width: 48,
-    height: 48,
-    borderRadius: radius.md,
-    borderWidth: 0,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  actionsSpacer: {
-    flex: 1,
-  },
-  cancelButton: {
-    minWidth: 80,
-  },
-  saveButton: {
-    minWidth: 80,
-  },
+  screen: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.5)', justifyContent: 'center', paddingHorizontal: 20 },
+  card: { borderRadius: radius.xl, flexShrink: 1, maxWidth: 400, width: '100%', alignSelf: 'center', overflow: 'hidden' },
+  content: { padding: 20, gap: 16 },
+  title: { fontSize: 22, lineHeight: 28, fontFamily: fontFamily.displaySemibold },
+  actions: { flexDirection: 'row', gap: spacing.sm },
+  stacked: { flexDirection: 'column' },
+  action: { flex: 1 },
+  delete: { minHeight: 44, alignItems: 'center', justifyContent: 'center', marginVertical: -4 },
+  deleteText: { fontSize: 17, lineHeight: 22, fontWeight: '600', textAlign: 'center' },
 });

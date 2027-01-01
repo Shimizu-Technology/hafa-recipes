@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
-import { AccessibilityInfo, Alert, View, type ScrollView } from "react-native";
+import { AccessibilityInfo, Alert, View, useWindowDimensions, type ScrollView } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { friendlyDate } from "@/lib/care-format";
@@ -18,6 +18,7 @@ import { canRemove, entriesToDelete, momentDeletion, removePhotos, undoRemoval }
 import { holdLonger } from "../lib/quick-care";
 import { openAttachment } from "../lib/files";
 import { undoGrace, undoShown, undoWindow } from "../lib/running-feed";
+import { HeaderPill } from "../components/tab-stack";
 import { AlbumTile } from "../components/album-tile";
 import { SelectDrag } from "../components/select-drag";
 import { PhotoViewer, ViewerButton } from "../components/photo-viewer";
@@ -25,7 +26,7 @@ import { ActionSheet, type MenuAction } from "../components/detail-chrome";
 import { deleteWithUndo } from "../components/record-menu";
 import { VideoPlayback, videoPlaybackSupported } from "../components/video-tile";
 import { SavedThumb } from "@/components/saved-thumb";
-import { Button, Copy, Empty, FilterChips, Grouped, HeaderAction, Loading, Notice, Row, Screen, tap, useToast } from "@/components/ui";
+import { Button, Copy, Empty, FilterChips, Grouped, Loading, Notice, Row, Screen, tap, useToast } from "@/components/ui";
 import TodayPhotos from "./today-photos";
 
 /** Enough to fill a small phone's screen a few times over. More load only when she asks, so no tile below is fetched. */
@@ -56,6 +57,8 @@ function Album({ childId }: { childId?: string }) {
     flipped = useRef(0), open = useRef(viewing), hands = useRef<Hands>(null!),
     // For slide to select: the page, where it's scrolled to while she's choosing, and the footer docked over its bottom.
     scroller = useRef<ScrollView>(null), scrolled = useRef(0), dock = useRef<View>(null), [holding, setHolding] = useState(false);
+  // Side by side the two selection buttons would lose the ends of their words.
+  const stacked = useWindowDimensions().fontScale >= 1.3;
   open.current = viewing;
   const sources = (Object.keys(sourceWords) as GallerySource[]).filter((one) => items.some((item) => item.source === one)),
     // A place that's gone (its last item deleted or taken back) shows everything again rather than an empty choice.
@@ -346,14 +349,14 @@ function Album({ childId }: { childId?: string }) {
     ];
   const label = (item: GalleryItem) => `${knownVideo(item.id) ? "Video" : isPaper(item) ? "Paper" : "Photo"} from ${sourceWords[item.source]}, ${friendlyDate(recordDay(item.record.occurred_at, timeZone))}${onToday.has(item.id) ? ", on Today" : ""}`;
   return <Screen title="Photos & papers" subtitle={child.name} back scrollRef={scroller} onScrollY={picking ? (y) => { scrolled.current = y; } : undefined} scrollEnabled={!picking || !holding}
-    action={items.length ? <HeaderAction title={picking ? "Done" : "Select"} onPress={() => { selectionSession.current++; confirmed.current.clear(); removed.current.clear(); setRetryToday(undefined); setPicking(picking ? null : []); }} /> : undefined}
+    action={items.length ? <HeaderPill title={picking ? "Done" : "Select"} onPress={() => { selectionSession.current++; confirmed.current.clear(); removed.current.clear(); setRetryToday(undefined); setPicking(picking ? null : []); }} /> : undefined}
     footer={picking && <View ref={dock} style={{ gap: 8 }}>
-      <Copy kind="small" tone="muted" align="center" lines={1}>{picked.length ? `${picked.length} selected` : "Tap or slide across photos to choose them"}</Copy>
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        {todayOk && <View style={{ flex: 1, minWidth: 0 }}>
+      <Copy kind="small" tone="muted" align="center" lines={1}>{picked.length ? `${picked.length} selected` : stacked ? "Tap photos to choose" : "Tap or slide across photos to choose them"}</Copy>
+      <View style={{ flexDirection: stacked ? "column" : "row", gap: 8 }}>
+        {todayOk && <View style={stacked ? undefined : { flex: 1, minWidth: 0 }}>
           <Button secondary lines={1} maxFontSizeMultiplier={1.4} title={todayTitle} disabled={busy || !showable.length} onPress={todayPress} />
         </View>}
-        <View style={{ flex: 1, minWidth: 0 }}>
+        <View style={stacked ? undefined : { flex: 1, minWidth: 0 }}>
           <Button secondary lines={1} maxFontSizeMultiplier={1.4} title={todayOk ? "Remove…" : "Remove"}
             disabled={busy || (todayOk ? !removable.length && !showableOnToday.length : !removable.length)}
             onPress={todayOk ? () => setRemoveMenu(true) : () => remove(removable)} />

@@ -18,7 +18,7 @@ vi.mock("react-native", () => ({
 vi.mock("expo-router", async () => {
   const React = await import("react");
   scope.focus = () => { const blurs = [...scope.effects].map((effect) => effect()); return () => blurs.forEach((blur) => blur?.()); };
-  return { router: { push: scope.push }, useFocusEffect: (effect: () => () => void) => React.useEffect(() => {
+  return { router: { push: scope.push, navigate: scope.push }, useFocusEffect: (effect: () => () => void) => React.useEffect(() => {
     scope.effects.add(effect);
     return () => { scope.effects.delete(effect); };
   }, [effect]) };

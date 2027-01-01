@@ -1,3 +1,4 @@
+import { macrosAtAGlance } from './nutritionPresentation';
 import { describe, expect, it } from 'vitest';
 import { hasNutritionValues, normalizeNutritionValues, nutritionDisplay } from './nutritionPresentation';
 
@@ -136,5 +137,24 @@ describe('nutrition basis and export', () => {
     expect(nutritionStatusMessage(true, { status: 'unavailable', reason: 'Missing oil amount' })).toBe('Missing oil amount');
     expect(nutritionStatusMessage(true, { status: 'unverified' })).toContain('older nutrition');
     expect(nutritionStatusMessage(false, { status: 'current' })).toContain('needs ingredient amounts');
+  });
+});
+
+describe('macrosAtAGlance', () => {
+  const perServing = { calories: 210, protein: 0.3, carbs: 44, fat: 1 };
+  it('rounds the four and says how they are known', () => {
+    expect(macrosAtAGlance({ perServing } as any, { status: 'current', source: 'ai_estimate' })).toMatchObject({ caption: 'Per serving · estimated', outOfDate: false,
+      values: [{ key: 'calories', value: '210' }, { key: 'protein', value: '<1' }, { key: 'carbs', value: '44' }, { key: 'fat', value: '1' }] });
+    expect(macrosAtAGlance({ perServing } as any, { source: 'user_provided' })?.caption).toBe('Per serving · entered by hand');
+    expect(macrosAtAGlance({ perServing } as any, { status: 'unverified', source: 'source' })?.caption).toBe('Per serving · from the recipe');
+    expect(macrosAtAGlance({ perServing } as any)?.caption).toBe('Per serving · older estimate');
+    expect(macrosAtAGlance({ perServing } as any, { status: 'stale', source: 'source' })).toMatchObject({ caption: 'Per serving · may be out of date', outOfDate: true });
+  });
+  it('still leads to the panel when only other nutrients, a reason or assumptions are known', () => {
+    expect(macrosAtAGlance({ perServing: { fiber: 3 } } as any)).toMatchObject({ values: [], caption: 'Nutrition details' });
+    expect(macrosAtAGlance(null, { status: 'unavailable', reason: 'Amounts are missing.' })).toMatchObject({ values: [], caption: 'Nutrition couldn’t be estimated' });
+    expect(macrosAtAGlance({ assumptions: ['Salt left out.'] } as any)).toMatchObject({ values: [] });
+    expect(macrosAtAGlance(null)).toBeNull();
+    expect(macrosAtAGlance({} as any, { status: 'current' })).toBeNull();
   });
 });

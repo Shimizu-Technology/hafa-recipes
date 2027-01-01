@@ -443,7 +443,7 @@ const styles = StyleSheet.create({
     minHeight: 44,
     paddingHorizontal: spacing.sm,
   },
-  backLabel: { fontFamily: fontFamily.medium, fontWeight: '500', fontSize: fontSize.md },
+  backLabel: { flexShrink: 1, fontFamily: fontFamily.medium, fontWeight: '500', fontSize: fontSize.md },
   header: { alignItems: 'flex-start', marginBottom: 24 },
   eyebrow: {
     fontFamily: fontFamily.semibold, fontWeight: '600',

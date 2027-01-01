@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { OTHER_GROCERY_SECTION_KEY, type GrocerySection } from '@/lib/grocerySections';
+import { OLD_OTHER_GROCERY_SECTION_TITLE, OTHER_GROCERY_SECTION_KEY, type GrocerySection } from '@/lib/grocerySections';
 
 /** App builds before per-list storage kept one global array of keys or titles. */
 export const LEGACY_COLLAPSED_SECTIONS_KEY = 'grocery_collapsed_sections';
@@ -167,9 +167,13 @@ export function canonicalCollapsedKeys(
   const sectionKeys = new Set(sections.map((section) => section.key));
   const canonical: string[] = [];
   for (const key of keys) {
+    // Whatever the capitals: a title saved as "Other Items" is the group now called "Added by hand".
+    const title = key.toLowerCase();
     const matches = sectionKeys.has(key)
       ? [key]
-      : sections.filter((section) => section.title === key).map((section) => section.key);
+      : title === OLD_OTHER_GROCERY_SECTION_TITLE.toLowerCase()
+        ? [...sectionKeys].filter((sectionKey) => sectionKey === OTHER_GROCERY_SECTION_KEY)
+        : sections.filter((section) => section.title.toLowerCase() === title).map((section) => section.key);
     for (const match of matches) if (!canonical.includes(match)) canonical.push(match);
   }
   return canonical;
@@ -210,17 +214,18 @@ export function newerCollapsedSections(app: CollapsedSections, widget: Collapsed
 }
 
 /**
- * A list holding only items added by hand reads as a plain list: an "Other"
- * header with nothing to tell apart adds a tap target and no meaning. The
+ * A list holding only items added by hand reads as a plain list: a header
+ * with nothing to tell apart adds a tap target and no meaning. The
  * widget follows the same rule.
  */
 export function showsSectionHeaders(sections: readonly Pick<GrocerySection, 'key'>[]): boolean {
   return !(sections.length === 1 && sections[0].key === OTHER_GROCERY_SECTION_KEY);
 }
 
-/** "2 of 13 left", "3 left" when nothing is checked yet, or "All done". */
+/** "2 of 13 left", "3 left" when nothing is checked yet, "All done", or "None left" when someone else took them all off. */
 export function sectionProgressLabel(section: Pick<GrocerySection, 'checkedCount' | 'totalCount'>): string {
   const left = section.totalCount - section.checkedCount;
+  if (section.totalCount === 0) return 'None left';
   if (left <= 0) return 'All done';
   return section.checkedCount === 0 ? `${left} left` : `${left} of ${section.totalCount} left`;
 }

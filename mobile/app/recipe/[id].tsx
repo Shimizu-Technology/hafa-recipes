@@ -10,8 +10,8 @@ import { guestRecipeIntent, type GuestRecipeAction } from '@/lib/guestRecipeInte
 import { getIngredientAmount, getCookingNotes } from '@/lib/recipeTrust';
 import { NutritionPanel } from '@/components/NutritionPanel';
 import { useNutritionRefresh } from '@/hooks/useNutritionRefresh';
-import { useState, useMemo, useEffect, useRef } from 'react';
-import { recipeCost, recipeLoadError, recipeDetailView, recipeFacts, recipeTagLabels } from '@/lib/recipeDetailPresentation';
+import { useContext, useState, useMemo, useEffect, useRef } from 'react';
+import { recipeCost, recipeLoadError, recipeDetailView, recipeFacts, recipeTags } from '@/lib/recipeDetailPresentation';
 import { type NutritionBasisId } from '@/lib/nutritionPresentation';
 import {
   StyleSheet,
@@ -32,7 +32,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@/components/Icon';
 import { cookAmount, countedName, spokenQuantity } from '@/lib/quantityPresentation';
 
-import { Button, Text, View, Card, Divider, useColors } from '@/components/Themed';
+import { Button, Text, TextScaleContext, View, Card, Divider, useColors } from '@/components/Themed';
 import { TapOutside } from '@/components/TapOutside';
 import { RecipeDetailsReview } from '@/components/RecipeDetailsReview';
 import AddIngredientsModal from '@/components/AddIngredientsModal';
@@ -42,8 +42,13 @@ import { RecipeOrganizer } from '@/components/RecipeOrganizer';
 import { RecipeHero } from '@/components/RecipeHero';
 import { RecipeDetailFrame, RecipeDetailScroll } from '@/components/RecipeDetailChrome';
 import { RecipeCookBar } from '@/components/RecipeCookBar';
-import { AskHafaPill } from '@/components/AssistantFloatingButton';
-import { ASK_PILL_HEIGHT, OVERLAY_GAP } from '@/lib/bottomOverlay';
+import { RecipeEquipmentList } from '@/components/RecipeEquipment';
+import { usableEquipment } from '@/lib/recipeEquipment';
+import { servingsLabel, unscaledSteps } from '@/lib/servingsNote';
+import { shortList, statesAmount, unmentionedIngredients } from '@/lib/stepIngredients';
+import { RecipeServings } from '@/components/RecipeServings';
+import { RecipeMacros } from '@/components/RecipeMacros';
+import { macrosAtAGlance } from '@/lib/nutritionPresentation';
 import { RecipeDetailPreview } from '@/components/RecipeDetailPreview';
 import VersionHistoryModal from '@/components/VersionHistoryModal';
 import { SafetyActionModal } from '@/components/SafetyActionModal';
@@ -120,12 +125,14 @@ function SimilarRecipeCard({
   onPress: () => void;
   colors: ReturnType<typeof useColors>;
 }) {
+  // Wider with larger text, so a long title keeps about the same words on its three lines.
+  const width = 176 * Math.min(1.6, useWindowDimensions().fontScale * useContext(TextScaleContext));
   const metaLabel = item.total_time || getRecipeSourcePresentation(item.source_type).label;
 
   return (
     <TouchableOpacity
       accessibilityRole="button"
-      style={[styles.similarCard, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}
+      style={[styles.similarCard, { width, backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}
       onPress={onPress}
       activeOpacity={0.7}
     >
@@ -137,7 +144,7 @@ function SimilarRecipeCard({
       <RNView style={styles.similarCardContent}>
         <Text 
           style={[styles.similarCardTitle, { color: colors.text }]} 
-          numberOfLines={2}
+          numberOfLines={3}
         >
           {item.title}
         </Text>
@@ -152,27 +159,33 @@ function SimilarRecipeCard({
 /** Render a complete recipe and its connected cooking actions. */
 function RecipeDetailScreenRoute() {
   const generation = useRecipeOwnerGeneration();
-  return <RecipeDetailScreenContent key={generation} />;
+  const { id } = useLocalSearchParams<{ id: string }>();
+  // Another recipe starts fresh: a half-written note, ticks and Scale belong to the one they were for.
+  return <RecipeDetailScreenContent key={`${generation}:${id}`} />;
 }
 
 function RecipeDetailScreenContent() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, note: openNote, planned: plannedParam } = useLocalSearchParams<{ id: string; note?: string; planned?: string }>();
   const router = useRouter();
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const titleWidth = useWindowDimensions().width - layout.margin * 2;
+  const { width: windowWidth, fontScale } = useWindowDimensions();
+  const titleWidth = windowWidth - layout.margin * 2;
+  const hugeText = fontScale * useContext(TextScaleContext) >= 2;
   const scaleFontSize = (size: number) => size; // Shared Text applies the app preference.
   const [activeTab, selectTab] = useState<TabType>('ingredients');
   const [checkedIngredients, setCheckedIngredients] = useState<Set<string>>(new Set());
   const [showScale, setShowScale] = useState(false);
   const [showSourceTools, setShowSourceTools] = useState(false);
-  const [showRecipeNotes, setShowRecipeNotes] = useState(false);
   const [nutritionBasis, setNutritionBasis] = useState<NutritionBasisId | undefined>();
   const [showRelated, setShowRelated] = useState(false);
   
   const { data: recipe, isLoading, isFetching, isOffline, error, refetch, thumbnailPending, preview } = useRecipe(id);
-  const handleDelete = useRecipeDeletion(id, () => router.back());
-  const toggleSharingMutation = useToggleRecipeSharing();
+  const handleDelete = useRecipeDeletion(id, () => {
+    router.dismissTo(appRoutes.library);
+    showToast({ message: 'Recipe deleted', tone: 'success' });
+  });
+  const toggleSharingMutation = useToggleRecipeSharing(), togglingSharing = useRef(false);
   const addToGroceryMutation = useAddFromRecipe(), addingToGrocery = useRef(false);
   const extraction = useAsyncExtraction();
   const [showIngredientPicker, setShowIngredientPicker] = useState(false);
@@ -196,13 +209,8 @@ function RecipeDetailScreenContent() {
   
   useEffect(() => {
     setNutritionBasis(undefined);
-  }, [id, recipe?.content_revision]);
-  useEffect(() => {
-    setShowRelated(false);
-    setShowRecipeNotes(false);
-    setShowSourceTools(false);
-  }, [id]);
-  useEffect(() => { setCheckedIngredients(new Set()); }, [id, recipe?.content_revision]);
+  }, [recipe?.content_revision]);
+  useEffect(() => { setCheckedIngredients(new Set()); }, [recipe?.content_revision]);
 
   // Check if user is admin (from Clerk public metadata)
   const isAdmin = (user?.publicMetadata as any)?.role === 'admin';
@@ -255,11 +263,13 @@ function RecipeDetailScreenContent() {
     currentServings: storedServings,
     scaleFactor: storedScaleFactor,
     isScaled: hasStoredScale,
-  } = useScaledServings(id, originalServings);
+    isPlanned,
+  } = useScaledServings(id, originalServings, plannedParam ? Number(plannedParam) : null);
   
   const currentServings = hasKnownServings ? storedServings : 1;
   const scaleFactor = hasKnownServings ? storedScaleFactor : 1;
   const isScaled = hasKnownServings && hasStoredScale;
+  const planned = isPlanned ? Number(plannedParam) : null;
   const costSummary = recipeCost(recipe?.extracted?.totalEstimatedCost, knownServings, scaleFactor);
 
   const handleSaveNote = async (noteText: string) => {
@@ -330,7 +340,7 @@ function RecipeDetailScreenContent() {
     if (!recipe) return;
     
     if (allIngredients.length === 0) {
-      Alert.alert('No Ingredients', 'This recipe has no ingredients to add.');
+      Alert.alert('No ingredients', 'This recipe has no ingredients to add.');
       return;
     }
 
@@ -411,7 +421,7 @@ function RecipeDetailScreenContent() {
       'Sign in to report content or manage blocked contributors.',
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Sign In', onPress: () => router.push('/(auth)/sign-in') },
+        { text: 'Sign in', onPress: () => router.push('/(auth)/sign-in') },
       ],
     );
   };
@@ -447,32 +457,34 @@ function RecipeDetailScreenContent() {
     const canShowReExtract = canReExtract && (isOwner || isAdmin);
     const actions: RecipeMenuAction[] = isOwner
       ? [
-          { label: 'Add to Collection', onPress: () => requireRecipeAccount('collection', () => setShowCollectionModal(true)) },
-          { label: 'Edit Recipe', onPress: () => router.push(`/edit-recipe/${id}`) },
-          { label: 'Version History', onPress: () => setShowVersionHistory(true) },
+          { label: 'Add to collection', onPress: () => requireRecipeAccount('collection', () => setShowCollectionModal(true)) },
+          { label: 'Edit recipe', onPress: () => router.push(`/edit-recipe/${id}`) },
+          { label: 'Version history', onPress: () => setShowVersionHistory(true) },
+          ...(isSharedCopy(recipe) ? [] : [{ label: recipe.is_public ? 'Make private' : 'Make public', onPress: handleToggleSharing }]),
           ...(canReExtract ? [{ label: 'Import again with AI', onPress: handleReExtract }] : []),
           ...(recipe.moderation_status === 'hidden'
-            ? [{ label: 'Appeal Moderation Hold', onPress: () => setShowRecipeAppeal(true) }]
+            ? [{ label: 'Appeal moderation hold', onPress: () => setShowRecipeAppeal(true) }]
             : []),
-          { label: 'Delete Recipe', onPress: handleDelete, destructive: true },
+          { label: 'Delete recipe', onPress: handleDelete, destructive: true },
         ]
       : [
           { label: isSaved ? 'Remove from Library' : 'Save to Library', onPress: handleSaveToggle },
-          { label: 'Add to Collection', onPress: () => requireRecipeAccount('collection', () => setShowCollectionModal(true)) },
+          { label: 'Add to collection', onPress: () => requireRecipeAccount('collection', () => setShowCollectionModal(true)) },
           ...(canShowReExtract ? [{ label: 'Import again with AI', onPress: handleReExtract }] : []),
           ...(recipe.is_public
             ? [{
-                label: 'Report Recipe',
+                label: 'Report recipe',
                 onPress: () => requireSafetySignIn(() => setReportTarget('recipe')),
               }]
             : []),
           ...(recipe.is_public && contributorId
             ? [
                 {
-                  label: 'Report Contributor',
+                  label: 'Report contributor',
                   onPress: () => requireSafetySignIn(() => setReportTarget('contributor')),
                 },
-                { label: `Block ${contributorName}`, onPress: handleBlockContributor, destructive: true },
+                // Short, because a long name shrinks the whole line; the question that follows says who.
+                { label: 'Block contributor', onPress: handleBlockContributor, destructive: true },
               ]
             : []),
         ];
@@ -502,7 +514,8 @@ function RecipeDetailScreenContent() {
   };
 
   const handleToggleSharing = async () => {
-    if (!recipe) return;
+    if (!recipe || togglingSharing.current) return;
+    togglingSharing.current = true;
     const updateSharing = async () => {
       try {
         const result = await toggleSharingMutation.mutateAsync({ id, isPublic: !recipe.is_public });
@@ -523,7 +536,7 @@ function RecipeDetailScreenContent() {
             detail.message || 'Complete and review this recipe before publishing it to Discover.',
             [
               { text: 'Not now', style: 'cancel' },
-              { text: 'Edit Recipe', onPress: () => router.push(`/edit-recipe/${id}`) },
+              { text: 'Edit recipe', onPress: () => router.push(`/edit-recipe/${id}`) },
             ],
           );
           return;
@@ -532,21 +545,10 @@ function RecipeDetailScreenContent() {
       }
     };
 
-    if (recipe.is_public) {
-      Alert.alert(
-        'Review public recipe',
-        `${formatPublishDisclosure(getPublishDisclosure(recipe))}\n\nMaking it private means people who saved it will no longer be able to open it. Public links you’ve sent will stop opening. Previews already in chats may still show the title and photo.`,
-        [
-          { text: 'Keep public', style: 'cancel' },
-          { text: 'Make private', style: 'destructive', onPress: updateSharing },
-        ],
-      );
-      return;
-    }
-
-    if (await requestPublishing(formatPublishDisclosure(getPublishDisclosure(recipe)))) {
-      await updateSharing();
-    }
+    // Private is one tap, and the message after it says what that means. Public always goes through the publish sheet.
+    try {
+      if (recipe.is_public || await requestPublishing(formatPublishDisclosure(getPublishDisclosure(recipe)))) await updateSharing();
+    } finally { togglingSharing.current = false; }
   };
 
   const visibilityPresentation = recipe
@@ -563,7 +565,7 @@ function RecipeDetailScreenContent() {
       <RecipeDetailFrame><View style={styles.centerContainer}>
         <ActivityIndicator size="large" color={colors.actionText} />
         <Text style={[styles.loadingText, { color: colors.textSecondary }]}>
-          Loading recipe...
+          Loading recipe…
         </Text>
       </View></RecipeDetailFrame>
     );
@@ -596,12 +598,15 @@ function RecipeDetailScreenContent() {
     );
   }
 
-  const { extracted } = recipe;
+  // An old saved recipe can be missing steps the rest of the page counts on.
+  const extracted = { ...recipe.extracted, components: recipe.extracted.components.map(part => ({ ...part, steps: (part.steps ?? []).filter(step => typeof step === 'string') })) };
   const cookingNotes = getCookingNotes(extracted.notes);
+  const equipment = usableEquipment(extracted.equipment);
   const ingredientsCopyText = formatIngredientsCopyText(extracted.components, scaleFactor);
   const stepsCopyText = formatStepsCopyText(extracted.components);
-  const estimateCount = extracted.components.flatMap(component => component.ingredients).filter(ing => getIngredientAmount(ing).isEstimate).length;
   const instructionCount = countUsableInstructions(extracted.components);
+  const unmentioned = instructionCount > 0 ? unmentionedIngredients(extracted.components.flatMap(({ steps, ingredients }) => steps.map(step => ({ step, ingredients }))), allIngredients) : [];
+  const estimateCount = extracted.components.flatMap(component => component.ingredients).filter(ing => getIngredientAmount(ing).isEstimate).length;
   const reviewLabel = getRecipeReviewLabel(recipe.review_state);
   const reviewDetails = isOwner
     ? getRecipeReviewDetails(
@@ -612,12 +617,15 @@ function RecipeDetailScreenContent() {
     : null;
   const cookPresentation = getCookDraftPresentation(recipe.review_state, instructionCount);
   const facts = recipeFacts(hasKnownServings ? currentServings : null, extracted.times);
-  const tagLabels = recipeTagLabels(extracted.tags);
+  const tags = recipeTags(extracted.tags);
   const openCookMode = () => {
     captureUsageAction('cook_mode_started');
     router.push({
       pathname: `/cook-mode/${id}` as any,
-      params: isScaled ? { scaleFactor: scaleFactor.toString(), servings: currentServings.toString() } : {},
+      params: {
+        ...(isScaled && { scaleFactor: scaleFactor.toString(), servings: currentServings.toString() }),
+        ...(planned !== null && hasKnownServings && { servings: currentServings.toString(), planned: '1' }),
+      },
     });
   };
   /** Gate cook mode while keeping incomplete drafts usable. */
@@ -629,7 +637,7 @@ function RecipeDetailScreenContent() {
         isOwner
           ? [
               { text: 'Not now', style: 'cancel' },
-              { text: 'Add Instructions', onPress: () => router.push(`/edit-recipe/${id}`) },
+              { text: 'Add instructions', onPress: () => router.push(`/edit-recipe/${id}`) },
             ]
           : [{ text: 'OK' }],
       );
@@ -639,9 +647,9 @@ function RecipeDetailScreenContent() {
       Alert.alert(cookPresentation.alertTitle, cookPresentation.alertMessage, [
         { text: 'Cancel', style: 'cancel' },
         ...(hasExternalSource
-          ? [{ text: 'Open Original', onPress: handleOpenSource }]
+          ? [{ text: 'Open original', onPress: handleOpenSource }]
           : []),
-        { text: 'Cook with Draft', onPress: openCookMode },
+        { text: 'Cook with draft', onPress: openCookMode },
       ]);
       return;
     }
@@ -671,12 +679,9 @@ function RecipeDetailScreenContent() {
             { icon: 'share-outline', accessibilityLabel: 'Share recipe', onPress: () => setShowShareSheet(true) },
             { icon: 'ellipsis-horizontal', accessibilityLabel: 'More recipe options', onPress: handleMoreOptions },
           ]}
-          // Room below the last section so the Ask pill never covers it.
-          contentContainerStyle={[styles.scrollContent, { paddingBottom: spacing.lg + (ASK_PILL_HEIGHT + OVERLAY_GAP) }]}
-          floating={(collapsed) => <AskHafaPill label="Ask about this" collapsed={collapsed}
-            accessibilityHint="Opens chat about this recipe, or about all your recipes"
-            onPress={() => requireRecipeAccount('chat', () => setShowChatModal(true))} />}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: spacing.lg }]}
           dock={<RecipeCookBar
+            onAsk={() => requireRecipeAccount('chat', () => setShowChatModal(true))}
             primary={canShowRecipePrimaryAction(isOwner, cookPresentation.canCook)
               ? { title: cookPresentation.canCook ? 'Start cooking' : 'Add instructions', onPress: handleCook } : undefined}
             save={isOwner ? undefined : { saved: isSaved, busy: isSavePending || isSavedStatusLoading, onPress: handleSaveToggle }} />}
@@ -713,7 +718,7 @@ function RecipeDetailScreenContent() {
                     You can still use this recipe while the moderation hold is active.
                   </Text>
                 </RNView>
-                <TouchableOpacity onPress={() => setShowRecipeAppeal(true)} accessibilityRole="button">
+                <TouchableOpacity onPress={() => setShowRecipeAppeal(true)} accessibilityRole="button" style={styles.moderationAppeal}>
                   <Text style={[styles.moderationAppealText, { color: colors.actionText }]}>Appeal</Text>
                 </TouchableOpacity>
               </RNView>
@@ -737,24 +742,24 @@ function RecipeDetailScreenContent() {
                 </RNView>
               ))}
             </RNView>}
+            <RecipeMacros macros={macrosAtAGlance(extracted.nutrition, extracted.derivedData?.nutrition, scaleFactor, nutritionBasis, extracted.servings ?? null)}
+              expanded={activeTab === 'nutrition'} onToggle={() => selectTab(activeTab === 'nutrition' ? 'ingredients' : 'nutrition')}
+              onEstimate={isOwner && allIngredients.length > 0 ? refreshNutrition : undefined} busy={isRefreshingNutrition} error={nutritionError}>
+              {/* Mount only while open: updating a display:none Fabric subtree crashes native layout. Basis selection stays above the disclosure. */}
+              {activeTab === 'nutrition' && <NutritionPanel macrosAbove key={`nutrition-${id}`} nutrition={extracted.nutrition} metadata={extracted.derivedData?.nutrition}
+                recipeServings={extracted.servings ?? null}
+                scaleFactor={scaleFactor}
+                selectedBasisId={nutritionBasis} onBasisChange={setNutritionBasis}
+                isLoading={isRefreshingNutrition} error={nutritionError} onRefresh={isOwner ? refreshNutrition : undefined} />}
+            </RecipeMacros>
             <RNView style={styles.recipeActions}>
               <RecipeDetailAction icon="calendar-outline" title="Plan" onPress={() => requireRecipeAccount('plan', () => router.push(appRoutes.plannerRecipe(id, hasKnownServings ? currentServings : undefined)))} />
               <RecipeDetailAction icon="cart-outline" title="Groceries" onPress={handleAddToGrocery} />
               {hasKnownServings && <RecipeDetailAction icon="people-outline" title="Scale" selected={showScale} onPress={() => setShowScale(value => !value)} />}
             </RNView>
-            {showScale && hasKnownServings && <RNView style={[styles.servingsStepper, { backgroundColor: colors.backgroundSecondary }]}>
-              <TouchableOpacity style={styles.scaleButton} onPress={() => setScaledServings(Math.max(1, currentServings - 1))}
-                disabled={currentServings <= 1} accessibilityRole="button" accessibilityLabel="Decrease servings" accessibilityState={{ disabled: currentServings <= 1 }}>
-                <Ionicons name="remove" size={22} color={currentServings <= 1 ? colors.textMuted : colors.actionText} />
-              </TouchableOpacity>
-              <Text style={styles.servingsLabel}>{currentServings} {currentServings === 1 ? 'serving' : 'servings'}</Text>
-              <TouchableOpacity style={styles.scaleButton} onPress={() => setScaledServings(currentServings + 1)} accessibilityRole="button" accessibilityLabel="Increase servings">
-                <Ionicons name="add" size={22} color={colors.actionText} />
-              </TouchableOpacity>
-              {/* Reset keeps its slot before the first change, so + doesn't slide under a second tap (UI-07). */}
-              <TouchableOpacity style={styles.scaleButton} onPress={resetServings} disabled={!isScaled} accessibilityRole="button" accessibilityLabel="Reset to original servings"
-                accessibilityState={{ disabled: !isScaled }}><Ionicons name="refresh" size={20} color={isScaled ? colors.actionText : colors.textMuted} /></TouchableOpacity>
-            </RNView>}
+            {/* Picked servings are kept for next time, so a closed Scale still says so, in the same spot. */}
+            <RecipeServings servings={currentServings} written={hasKnownServings ? originalServings : null} planned={planned} open={showScale}
+              onChange={servings => { void setScaledServings(servings); }} onReset={() => { void resetServings(); }} />
 
             {(reviewDetails || reviewLabel || extracted.lowConfidence) && (
               <TouchableOpacity style={[styles.reviewBanner, { backgroundColor: `${colors.warning}1F` }]} accessibilityRole="button"
@@ -786,12 +791,6 @@ function RecipeDetailScreenContent() {
                       copiedMessage="Ingredients copied"
                     />
                   </RNView>
-                  {extracted.equipment && extracted.equipment.length > 0 && <RNView style={[styles.preparation, { borderColor: colors.hairline }]}>
-                    <Text accessibilityRole="header" style={[styles.notesTitle, { color: colors.text }]}>Equipment</Text>
-                    <Text selectable style={[styles.notesText, { color: colors.textSecondary, fontSize: scaleFontSize(fontSize.md), lineHeight: scaleFontSize(23) }]}>
-                      {extracted.equipment.join(' · ')}
-                    </Text>
-                  </RNView>}
                   {extracted.components.map((component, compIndex) => (
                     <RecipeIngredientGroup key={compIndex}
                       title={extracted.components.length > 1 ? component.name : undefined}
@@ -806,10 +805,26 @@ function RecipeDetailScreenContent() {
                         haptics.selection();
                       }} />
                   ))}
+                  {unmentioned.length > 0 && <Text style={[styles.unmentioned, { color: colors.textSecondary }]}>{`The steps don’t mention ${shortList(unmentioned, 'or')}.`}</Text>}
                   <AllTickedNote total={allIngredients.length} ticked={checkedIngredients.size} />
-                  
+                  {equipment.length > 0 && <>
+                    <Text accessibilityRole="header" style={styles.sectionTitle}>Equipment</Text>
+                    <RecipeEquipmentList equipment={equipment} selectable />
+                  </>}
+                  {equipment.length === 0 && isOwner && allIngredients.length > 0 && <TouchableOpacity onPress={() => router.push(`/edit-recipe/${id}?focus=equipment`)}
+                    style={styles.addEquipment} accessibilityRole="button" accessibilityHint="Opens this recipe to list what to get out">
+                    <Ionicons name="add" size={20} color={colors.actionText} />
+                    <Text style={{ color: colors.actionText, fontSize: 15, lineHeight: 20, fontWeight: '600', flexShrink: 1 }}>Add equipment</Text>
+                  </TouchableOpacity>}
                 </>
               )}
+
+              {/* The recipe's own notes, which everyone who can open it sees: "start the ribs the night before" is no use below the steps.
+                  What someone wrote for themselves comes from another place and stays behind Private note. */}
+              {cookingNotes && <>
+                <Text accessibilityRole="header" style={styles.sectionTitle}>Recipe notes</Text>
+                <Text selectable style={[styles.recipeNotes, { color: colors.text }]}>{cookingNotes}</Text>
+              </>}
 
               {(
 
@@ -822,6 +837,7 @@ function RecipeDetailScreenContent() {
                       copiedMessage="Steps copied"
                     />
                   </RNView>
+                  {isScaled && extracted.components.some(({ steps }) => steps.some(statesAmount)) && <Text style={[styles.stepServings, { color: colors.textSecondary }]}>{unscaledSteps(originalServings, 'the steps', currentServings, planned !== null)}</Text>}
                   {/* Steps */}
                   {extracted.components.map((component, compIndex) => component.steps.length > 0 && (
                     <RNView key={compIndex} style={styles.componentSection}>
@@ -832,14 +848,14 @@ function RecipeDetailScreenContent() {
                       )}
                       <Card noPadding style={{ overflow: 'hidden' }}>
                       {component.steps.map((step, stepIndex) => (
-                        <RNView key={stepIndex} style={styles.stepRow}>
-                          <RNView style={styles.stepNumber}>
+                        <RNView key={stepIndex} style={[styles.stepRow, hugeText && styles.stepRowHuge]}>
+                          <RNView style={[styles.stepNumber, hugeText && styles.stepNumberHuge]}>
                             <Text style={[styles.stepNumberText, { color: colors.textSecondary }]}>{extracted.components.slice(0, compIndex).reduce((sum, part) => sum + part.steps.length, 0) + stepIndex + 1}</Text>
                           </RNView>
-                          <Text selectable style={[styles.stepText, { color: colors.text, fontSize: scaleFontSize(17), lineHeight: scaleFontSize(24) }]}>
+                          <Text selectable fitWidth={titleWidth - (hugeText ? 32 : 80)} style={[styles.stepText, hugeText && styles.stepTextHuge, { color: colors.text, fontSize: scaleFontSize(17), lineHeight: scaleFontSize(24) }]}>
                             {step}
                           </Text>
-                          {stepIndex < component.steps.length - 1 && <RNView style={[styles.stepSeparator, { backgroundColor: colors.hairline }]} />}
+                          {stepIndex < component.steps.length - 1 && <RNView style={[styles.stepSeparator, hugeText && { left: 16 }, { backgroundColor: colors.hairline }]} />}
                         </RNView>
                       ))}
                       </Card>
@@ -851,14 +867,10 @@ function RecipeDetailScreenContent() {
 
               <Text accessibilityRole="header" style={styles.sectionTitle}>More</Text>
               <RNView style={{ backgroundColor: colors.backgroundSecondary, borderRadius: 12, overflow: 'hidden' }}>
-              {cookingNotes && !userId && <>
-                <RecipeDetailRow icon="document-text-outline" title="Recipe notes" onPress={() => setShowRecipeNotes(!showRecipeNotes)} accessibilityState={{ expanded: showRecipeNotes }}
-                  accessory={<Ionicons name={showRecipeNotes ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />} />
-                {showRecipeNotes && <Text selectable style={{ padding: 16, color: colors.textSecondary, fontSize: 17, lineHeight: 24 }}>{cookingNotes}</Text>}
-              </>}
             {userId && (
               <RecipeOrganizer
-                compact panels={['notes']} recipeNotes={cookingNotes}
+                compact panels={['notes']}
+                startNote={openNote === 'add'} onNoteStarted={() => router.setParams({ note: undefined })}
                 recipeTitle={extracted.title}
                 collections={recipeCollections}
                 areCollectionsLoading={isCollectionsLoading || isRecipeCollectionsLoading}
@@ -878,20 +890,6 @@ function RecipeDetailScreenContent() {
               />
             )}
 
-              <RecipeDetailRow icon="nutrition-outline" title="Nutrition"
-                accessibilityState={{ expanded: activeTab === 'nutrition' }}
-                onPress={() => selectTab(activeTab === 'nutrition' ? 'ingredients' : 'nutrition')}
-                accessory={<Ionicons name={activeTab === 'nutrition' ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />} />
-              {/* Mount only while open: updating a display:none Fabric subtree crashes native layout. Basis selection stays above the disclosure. */}
-                {activeTab === 'nutrition' && <RNView key={`nutrition-${id}`}>
-                  <NutritionPanel nutrition={extracted.nutrition} metadata={extracted.derivedData?.nutrition}
-                    recipeServings={extracted.servings ?? null}
-                    scaleFactor={scaleFactor}
-                    selectedBasisId={nutritionBasis} onBasisChange={setNutritionBasis}
-                    isLoading={isRefreshingNutrition} error={nutritionError} onRefresh={isOwner ? refreshNutrition : undefined} />
-
-                </RNView>}
-
               {costSummary && <RecipeDetailRow icon="pricetag-outline" title="Estimated cost"
                 value={`$${costSummary.total.toFixed(2)}`}
                 accessibilityValue={{ text: `$${costSummary.total.toFixed(2)}` }}
@@ -899,12 +897,12 @@ function RecipeDetailScreenContent() {
                 onPress={() => selectTab(activeTab === 'cost' ? 'ingredients' : 'cost')}
                 accessory={<Ionicons name={activeTab === 'cost' ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />} />}
               {activeTab === 'cost' && costSummary && (
-                <>
+                <RNView style={styles.costPanel}>
                   {costStatus && costStatus !== 'current' && (
                     <RNView style={[
                       styles.estimateNotice,
                       {
-                        backgroundColor: costStatus === 'stale' ? colors.warning + '14' : colors.backgroundSecondary,
+                        backgroundColor: costStatus === 'stale' ? colors.warning + '14' : colors.backgroundElevated,
                         borderColor: costStatus === 'stale' ? colors.warning : colors.border,
                       },
                     ]}>
@@ -922,20 +920,20 @@ function RecipeDetailScreenContent() {
                   {/* Cost Summary */}
                   <RNView style={styles.costSummaryCard}>
                     <RNView style={[styles.costTotalBox, { backgroundColor: colors.tint }]}>
-                      <Text style={[styles.costTotalLabel, { color: colors.onTint }]}>Estimated Total Cost</Text>
+                      <Text style={[styles.costTotalLabel, { color: colors.onTint }]}>Estimated total cost</Text>
                       <Text style={[styles.costTotalValue, { color: colors.onTint }]}>
                         ${costSummary.total.toFixed(2)}
                       </Text>
                       {isScaled && (
                         <Text style={[styles.costScaledNote, { color: colors.onTint }]}>
-                          (scaled for {currentServings} servings)
+                          for {servingsLabel(currentServings, originalServings)}
                         </Text>
                       )}
                     </RNView>
                     
                     {!hasKnownServings && <Text style={[styles.notesText, { color: colors.textSecondary }]}>For the whole recipe. A serving count was not provided.</Text>}
                     <RNView style={styles.costMetaRow}>
-                      {costSummary.perServing !== null && <RNView style={[styles.costMetaItem, { backgroundColor: colors.backgroundSecondary }]}>
+                      {costSummary.perServing !== null && <RNView style={[styles.costMetaItem, { backgroundColor: colors.backgroundElevated }]}>
                         <Text style={[styles.costMetaValue, { color: colors.text }]}>
                           ${costSummary.perServing!.toFixed(2)}
                         </Text>
@@ -943,7 +941,7 @@ function RecipeDetailScreenContent() {
                           per serving
                         </Text>
                       </RNView>}
-                      <RNView style={[styles.costMetaItem, { backgroundColor: colors.backgroundSecondary }]}>
+                      <RNView style={[styles.costMetaItem, { backgroundColor: colors.backgroundElevated }]}>
                         <RNView style={styles.costMetaValueRow}>
                           <Ionicons name="location-outline" size={16} color={colors.text} />
                           <Text style={[styles.costMetaValue, { color: colors.text, marginBottom: 0 }]}>
@@ -958,9 +956,9 @@ function RecipeDetailScreenContent() {
                   </RNView>
 
                   {/* Cost Breakdown */}
-                  <RNView style={[styles.costBreakdownSection, { paddingHorizontal: 16 }]}>
+                  <RNView style={styles.costBreakdownSection}>
                     <Text style={[styles.costBreakdownTitle, { color: colors.text }]}>
-                      Ingredient Costs
+                      Ingredient costs
                     </Text>
                     {extracted.components.map((component, compIndex) => (
                       <RNView key={compIndex}>
@@ -985,7 +983,7 @@ function RecipeDetailScreenContent() {
                                   <Text style={[styles.costItemName, { color: colors.text }]}>
                                     {countedName(ing.name, scaledQty, unit)}
                                   </Text>
-                                  {scaledQty && (
+                                  {scaledQty && !(amount.isSaid && ing.name.toLowerCase().includes(scaledQty.toLowerCase())) && (
                                     <Text accessibilityLabel={spokenQuantity(`${scaledQty}${unit ? ` ${unit}` : ''}${amount.isEstimate ? ' · AI estimate' : ''}`)} style={[styles.costItemQty, { color: colors.textMuted }]}>
                                       {scaledQty}{unit ? ` ${unit}` : ''}{amount.isEstimate ? ' · AI estimate' : ''}
                                     </Text>
@@ -1000,7 +998,7 @@ function RecipeDetailScreenContent() {
                       </RNView>
                     ))}
                   </RNView>
-                </>
+                </RNView>
               )}
             {userId && (
               <RecipeOrganizer
@@ -1066,8 +1064,13 @@ function RecipeDetailScreenContent() {
               onPress={() => router.push({ pathname: '/recipe-source-pages', params: { id } })} />}
             </RNView>
             </RNView>
-            {tagLabels.length > 0 && <RNView style={styles.tags} accessibilityLabel={`Tags: ${tagLabels.join(', ')}`} accessible>
-              {tagLabels.map((tag) => <Text key={tag} style={[styles.tag, { color: colors.tagForeground, backgroundColor: colors.tagBackground }]}>{tag}</Text>)}
+            {tags.length > 0 && <RNView style={styles.tags}>
+              {/* Your own recipe's tag finds more in your Library; someone else's finds more in Discover. */}
+              {tags.map(({ tag, label }) => <TouchableOpacity key={tag} style={styles.tagTarget} accessibilityRole="button" accessibilityLabel={`More with the tag ${label}`}
+                accessibilityHint={isOwner ? 'Opens your Library' : 'Opens Discover'}
+                onPress={() => router.dismissTo(isOwner ? appRoutes.recipesTag(tag) : appRoutes.discoverTag(tag))}>
+                <Text style={[styles.tag, { color: colors.tagForeground, backgroundColor: colors.tagBackground }]}>{label}</Text>
+              </TouchableOpacity>)}
             </RNView>}
 
 
@@ -1136,6 +1139,7 @@ function RecipeDetailScreenContent() {
           isVisible={showChatModal}
           onClose={() => setShowChatModal(false)}
           recipe={recipe}
+          servings={isScaled ? { making: currentServings, written: originalServings } : undefined}
         />
       )}
       
@@ -1270,17 +1274,20 @@ const styles = StyleSheet.create({
   sectionHeaderTitle: { marginTop: 0, marginBottom: 0, flexShrink: 1 },
   source: { fontSize: 15, lineHeight: 20, marginBottom: 16 },
   facts: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 8, rowGap: 8, marginBottom: 20 },
-  fact: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10, borderWidth: 1 },
-  factText: { fontSize: 14, lineHeight: 19 },
+  fact: { maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10, borderWidth: 1 },
+  factText: { flexShrink: 1, fontSize: 14, lineHeight: 19 },
   factValue: { fontWeight: '600' },
+  unmentioned: { fontSize: 15, lineHeight: 20, marginTop: -4, marginBottom: 12 },
+  recipeNotes: { fontSize: 17, lineHeight: 24 },
   recipeActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  servingsStepper: { flexDirection: 'row', alignItems: 'center', borderRadius: 12, paddingHorizontal: 4, marginTop: 8 },
-  servingsLabel: { flex: 1, textAlign: 'center', fontSize: 17, lineHeight: 22, fontWeight: '600' },
+  stepServings: { fontSize: 15, lineHeight: 20, marginTop: -4, marginBottom: 12 },
+  addEquipment: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'flex-start' },
   reviewBanner: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, minHeight: 48, marginTop: 16 },
   reviewBannerCopy: { flex: 1, gap: 2 },
   reviewBannerTitle: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
   reviewBannerText: { fontSize: 13, lineHeight: 18 },
-  tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 16 },
+  tags: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 8, marginTop: 8 },
+  tagTarget: { minHeight: 44, maxWidth: '100%', justifyContent: 'center', paddingVertical: 4 },
   tag: { fontSize: 13, lineHeight: 18, fontWeight: '600', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10, overflow: 'hidden' },
   body: { paddingHorizontal: layout.margin },
   container: {
@@ -1308,6 +1315,7 @@ const styles = StyleSheet.create({
   moderationNoticeCopy: { flex: 1, gap: 2 },
   moderationNoticeTitle: { fontSize: fontSize.sm, fontWeight: fontWeight.semibold },
   moderationNoticeText: { fontSize: fontSize.xs, lineHeight: 17 },
+  moderationAppeal: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' },
   moderationAppealText: { fontSize: fontSize.sm, fontWeight: fontWeight.semibold },
   optionsBackdrop: {
     flex: 1,
@@ -1361,6 +1369,7 @@ const styles = StyleSheet.create({
     padding: spacing.xl,
   },
   loadingText: {
+    textAlign: 'center',
     marginTop: spacing.md,
     fontSize: fontSize.md,
   },
@@ -1611,6 +1620,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
   },
+  // Beside its number a step had room for one word a line.
+  stepRowHuge: { flexDirection: 'column' },
+  stepNumberHuge: { minWidth: 0, marginRight: 0 },
+  stepTextHuge: { flex: 0, alignSelf: 'stretch' },
   stepSeparator: { position: 'absolute', left: 60, right: 16, bottom: 0, height: StyleSheet.hairlineWidth },
   stepNumber: {
     minWidth: 32,
@@ -1827,8 +1840,9 @@ const styles = StyleSheet.create({
     fontSize: fontSize.sm,
   },
   // Cost tab styles
+  costPanel: { paddingHorizontal: 16, paddingTop: 4 },
   costSummaryCard: {
-    marginBottom: spacing.xl,
+    marginBottom: spacing.lg,
   },
   costTotalBox: {
     padding: spacing.xl,
@@ -1853,15 +1867,18 @@ const styles = StyleSheet.create({
   },
   costMetaRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.sm,
   },
   costMetaItem: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: 130,
     padding: spacing.md,
     borderRadius: radius.md,
     alignItems: 'center',
   },
   costMetaValue: {
+    flexShrink: 1,
     fontSize: fontSize.lg,
     fontWeight: fontWeight.semibold,
     marginBottom: spacing.xs,
@@ -1920,7 +1937,6 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   similarCard: {
-    width: 160,
     borderRadius: 14,
     borderWidth: 0,
     overflow: 'hidden',

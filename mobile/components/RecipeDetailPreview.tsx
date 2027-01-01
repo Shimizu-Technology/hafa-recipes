@@ -85,7 +85,7 @@ const styles = StyleSheet.create({
   metaRow: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 8, rowGap: 8, marginTop: spacing.md, marginBottom: spacing.md },
   metaItem: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10, borderWidth: 1 },
   metaValue: { fontWeight: fontWeight.semibold },
-  metaLabel: { fontSize: 14, lineHeight: 19 },
+  metaLabel: { flexShrink: 1, fontSize: 14, lineHeight: 19 },
   body: { marginTop: spacing.md, gap: spacing.md },
   tabRow: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.sm },
   lineRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },

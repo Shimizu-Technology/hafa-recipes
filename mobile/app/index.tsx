@@ -30,11 +30,12 @@ import { useAuth } from '@clerk/expo';
 import * as ImagePicker from 'expo-image-picker';
 import { ShareIntentModule } from 'expo-share-intent';
 
-import { IconButton, Text, Input, Button, useColors } from '@/components/Themed';
+import { Card, IconButton, Text, Input, Button, useColors } from '@/components/Themed';
 import ExtractionProgress from '@/components/ExtractionProgress';
 import { StableLabel } from '@/components/StableLabel';
 import { ImportSettingsPanel, ImportHelpPanel } from '@/components/ImportPanels';
 import RecipeChatModal from '@/components/RecipeChatModal';
+import { AskHafaPill } from '@/components/AssistantFloatingButton';
 import { SignInBanner } from '@/components/SignInBanner';
 import { useExtractionJobs, useLocations, useCheckDuplicate, useSaveCapturedRecipe, useRecipe, useToggleRecipeSharing } from '@/hooks/useRecipes';
 import { showToast } from '@/lib/toast';
@@ -53,6 +54,8 @@ import { importInbox, type ImportInboxEntry } from '@/lib/importInbox';
 import { useImportInbox } from '@/hooks/useImportInbox';
 import { RecipeVisibilitySelector } from '@/components/RecipeVisibilitySelector';
 import { CaptureAccountChangedError, saveCaptureOrRecover } from '@/lib/captureSave';
+import { OCR_PUBLISH_DISCLOSURE } from '@/lib/ocrReview';
+import { formatPublishDisclosure } from '@/lib/recipePublishing';
 import { usePublishingDisclosure } from '@/hooks/usePublishingDisclosure';
 import {
   getImageImportFailurePresentation,
@@ -160,6 +163,9 @@ function ExtractScreenContent() {
     setIsOcrExtracting(false); setOcrProgress('');
     setSelectedImages([]); setShowImageGallery(false); setSelectedInboxId(null);
   }, [inbox.ownerId]);
+  const manualDraft = usePrivateRecipeDraft<{ title?: string } | null>(isSignedIn ? inbox.ownerId : null, 'manual', null, false, () => {});
+  const manualDraftTitle = typeof manualDraft.available?.title === 'string' ? manualDraft.available.title.trim() : '';
+  const manualDraftLabel = manualDraftTitle ? `Continue: ${manualDraftTitle}` : 'Continue your recipe';
   const scanDraft = usePrivateRecipeDraft(inbox.ownerId, 'scan', { selectedImages, isPublic, selectedLocation, selectedInboxId }, selectedImages.length > 0, saved => {
     setSelectedImages(saved.selectedImages); chooseVisibility(saved.isPublic); setSelectedLocation(saved.selectedLocation);
     setSelectedInboxId(saved.selectedInboxId); setShowImageGallery(true);
@@ -200,6 +206,8 @@ function ExtractScreenContent() {
 
   const { data: locationsData } = useLocations();
   const extraction = useAsyncExtraction();
+  // A finished import has nothing more to say unless something needs a look.
+  const hasImportDetails = !extraction.isComplete || Boolean(extraction.lowConfidence && extraction.confidenceWarning);
   const completedRecipe = useRecipe(extraction.recipeId || '', Boolean(isSignedIn && extraction.isComplete && extraction.recipeId));
   const importStatus = getImportStatusPresentation(extraction, completedRecipe.data);
   // Imports save public by default, so the Saved message offers one tap back to private.
@@ -340,15 +348,15 @@ function ExtractScreenContent() {
   // Handle photo selection/capture for OCR
   const handleScanRecipe = async () => {
     Alert.alert(
-      'Import Recipe Images',
+      'Import recipe images',
       'Håfa keeps your original pages privately so you can check them later. You can remove them anytime.\n\nTake a photo or choose up to 10 screenshots, recipe cards, or cookbook pages.',
       [
         {
-          text: 'Take Photo',
+          text: 'Take photo',
           onPress: () => pickImage('camera'),
         },
         {
-          text: 'Choose Screenshots or Photos',
+          text: 'Choose screenshots or photos',
           onPress: () => pickImage('library'),
         },
         { text: 'Cancel', style: 'cancel' },
@@ -360,12 +368,12 @@ function ExtractScreenContent() {
     const imageOwner = inbox.ownerId;
     if (!imageOwner || !latestPreferences.current.ready || !scanDraft.ready || !recoveryDraft.ready) return;
     if (scanDraft.available) {
-      Alert.alert('Finish or discard your previous scan', 'Use Resume draft or Discard draft below before selecting new pages.');
+      Alert.alert('Finish or delete your previous scan', 'Use Resume draft or Delete draft below before you choose new pages.');
       return;
     }
     const lease = privateRecipeDrafts.lease(imageOwner);
     if (await privateRecipeDrafts.read(lease, 'recovery')) {
-      Alert.alert('Finish or discard your previous scan', 'Use Resume draft or Discard draft below before selecting new pages.');
+      Alert.alert('Finish or delete your previous scan', 'Use Resume draft or Delete draft below before you choose new pages.');
       return;
     }
     const guard = () => {
@@ -436,25 +444,25 @@ function ExtractScreenContent() {
   };
 
   const clearImages = () => {
-    Alert.alert('Discard scan draft?', 'These selected pages will be removed from this draft.', [
+    Alert.alert('Delete this draft?', 'The pages you chose are deleted for good.', [
       { text: 'Keep draft', style: 'cancel', onPress: () => { void scanDraft.flush().then(() => { scanDraft.pause(); setShowImageGallery(false); }); } },
-      { text: 'Discard', style: 'destructive', onPress: () => { void scanDraft.finish().then(() => { setSelectedImages([]); setShowImageGallery(false); setSelectedInboxId(null); restoreComposerPreferences(); }); } },
+      { text: 'Delete draft', style: 'destructive', onPress: () => { void scanDraft.finish().then(() => { setSelectedImages([]); setShowImageGallery(false); setSelectedInboxId(null); restoreComposerPreferences(); }); } },
     ]);
 
   };
 
   const extractFromImages = async () => {
-    if (recoveryDraft.available) { Alert.alert('Finish your saved draft', 'Resume or discard the recipe recovery before starting another scan.'); return; }
+    if (recoveryDraft.available) { Alert.alert('Finish your saved draft', 'Resume or delete the recipe draft before starting another scan.'); return; }
     if (!scanDraft.ready || scanDraft.available || selectedImages.length === 0 || imageImportInFlight.current || isCheckingDisclosure) return;
     const originalOwner = inbox.ownerId;
-    if (!originalOwner) { Alert.alert('Sign In to Import', 'Please sign in and wait for your recipe library to load.'); return; }
+    if (!originalOwner) { Alert.alert('Sign in to import', 'Please sign in and wait for your recipe library to load.'); return; }
     const guardOwner = () => {
       if (!captureOwner.current.mounted || captureOwner.current.ownerId !== originalOwner) throw new CaptureAccountChangedError();
     };
     imageImportInFlight.current = true;
     let requestedPublic = isPublic;
     if (requestedPublic) {
-      const allowed = await requestPublishing(undefined, { agreementOnly: true });
+      const allowed = await requestPublishing(formatPublishDisclosure(OCR_PUBLISH_DISCLOSURE), { agreementOnly: true });
       if (!captureOwner.current.mounted || captureOwner.current.ownerId !== originalOwner) return;
       if (!allowed) {
         if (!didChoosePrivate()) { imageImportInFlight.current = false; return; }
@@ -509,7 +517,7 @@ function ExtractScreenContent() {
         Alert.alert(failure.title, failure.message, failure.offersManualEntry
           ? [
               {
-                text: 'Use Image & Enter Manually',
+                text: 'Use image & enter manually',
                 onPress: () => {
                   try { guardOwner(); } catch { return; }
                   router.push({ pathname: '/edit-capture', params: {
@@ -519,7 +527,7 @@ function ExtractScreenContent() {
                   } });
                 },
               },
-              { text: 'Review Images', style: 'cancel' },
+              { text: 'Review images', style: 'cancel' },
             ]
           : [{ text: 'OK' }]);
         setShowImageGallery(true); // Show gallery again to retry
@@ -619,10 +627,10 @@ function ExtractScreenContent() {
         if (duplicate.owned_by_user) {
           // User already has this recipe
           Alert.alert(
-            'Recipe Already Saved',
+            'Recipe already saved',
             `You already have "${duplicate.title}" in your recipes.`,
             [
-              { text: 'View Recipe', onPress: () => router.push(`/recipe/${duplicate.recipe_id}`) },
+              { text: 'View recipe', onPress: () => router.push(`/recipe/${duplicate.recipe_id}`) },
               { text: 'Cancel', style: 'cancel' },
             ]
           );
@@ -633,7 +641,7 @@ function ExtractScreenContent() {
             `"${duplicate.title}" is already in Discover. You can open it now instead of importing it again.`,
             [
               {
-                text: 'View Recipe',
+                text: 'View recipe',
                 onPress: () => router.push(`/recipe/${duplicate.recipe_id}`),
                 style: 'default',
               },
@@ -724,7 +732,7 @@ function ExtractScreenContent() {
           <RNView style={[styles.ocrProgressCard, { backgroundColor: colors.backgroundElevated, borderColor: colors.hairline }]}>
             <Ionicons name="scan" size={48} color={colors.actionText} />
             <Text style={[styles.ocrProgressTitle, { color: colors.text }]}>
-              Scanning Recipe
+              Scanning recipe
             </Text>
             <Text style={[styles.ocrProgressMessage, { color: colors.textSecondary }]}>
               {ocrProgress}
@@ -752,7 +760,7 @@ function ExtractScreenContent() {
               <Ionicons name="arrow-back" size={24} color={colors.text} />
             </TouchableOpacity>
             <Text style={[styles.galleryTitle, { color: colors.text }]}>
-              {selectedImages.length} {selectedImages.length === 1 ? 'Image' : 'Images'} Selected
+              {selectedImages.length} {selectedImages.length === 1 ? 'image' : 'images'} selected
             </Text>
             <RNView style={{ width: 40 }} />
           </RNView>
@@ -792,7 +800,7 @@ function ExtractScreenContent() {
                 onPress={handleScanRecipe}
               >
                 <Ionicons name="add" size={32} color={colors.actionText} />
-                <Text style={[styles.galleryAddText, { color: colors.textMuted }]}>Add Page</Text>
+                <Text style={[styles.galleryAddText, { color: colors.textMuted }]}>Add page</Text>
               </TouchableOpacity>
             )}
           </ScrollView>
@@ -816,7 +824,7 @@ function ExtractScreenContent() {
 
           {/* The cook timer pill goes in this gap, never over the choice above it. */}
           <RNView onLayout={galleryBar.onLayout} style={[styles.galleryBottomBar, { marginTop: pillRoom, backgroundColor: colors.background, borderTopColor: colors.border }]}>
-            <Button title={`Import Recipe from ${selectedImages.length} ${selectedImages.length === 1 ? 'Image' : 'Images'}`}
+            <Button title={`Import recipe from ${selectedImages.length} ${selectedImages.length === 1 ? 'image' : 'images'}`}
               onPress={extractFromImages} disabled={!isSignedIn || !preferences.ready || isLoading || isCheckingDisclosure} size="lg" />
           </RNView>
         </RNView>
@@ -835,13 +843,13 @@ function ExtractScreenContent() {
             style={styles.linkComposer}>
             <RNView style={[styles.composerLabelRow, fontScale >= 1.3 && { flexDirection: 'column', alignItems: 'flex-start' }] }>
               <Text style={[styles.composerLabel, { color: colors.text }]}>Recipe link</Text>
-              <TouchableOpacity style={[styles.textAction, fontScale >= 1.3 && { flexWrap: 'wrap' }]} disabled={isLoading} accessibilityRole="button"
+              <TouchableOpacity style={styles.textAction} disabled={isLoading} accessibilityRole="button"
                 accessibilityLabel="Paste recipe link" onPress={() => {
                   const draft = currentDraft.current;
                   void Clipboard.getStringAsync().then((value) => {
                     if (!captureOwner.current.mounted || currentDraft.current.ownerId !== draft.ownerId || currentDraft.current.url !== draft.url) return;
                     if (value.trim()) setUrl(value.trim());
-                    else Alert.alert('Nothing to Paste', 'Copy a recipe link first, then paste it here.');
+                    else Alert.alert('Nothing to paste', 'Copy a recipe link first, then paste it here.');
                   }).catch(() => {
                     if (captureOwner.current.mounted && currentDraft.current.ownerId === draft.ownerId)
                       Alert.alert('Couldn’t paste', 'Try pasting directly into the recipe link field.');
@@ -860,26 +868,140 @@ function ExtractScreenContent() {
               }}
               onBlur={() => { linkFocused.current = false; }} />
             <Text style={[styles.supportedSources, { color: colors.textMuted }]}>TikTok, Instagram, YouTube & recipe websites</Text>
-            <TouchableOpacity style={[styles.textAction, fontScale >= 1.3 && { flexWrap: 'wrap' }]} onPress={() => { Keyboard.dismiss(); setPanel('settings'); }}
+            <TouchableOpacity style={styles.textAction} onPress={() => { Keyboard.dismiss(); setPanel('settings'); }}
               disabled={!preferences.ready || isLoading || isCheckingDisclosure} accessibilityRole="button" accessibilityLabel={`Cost estimates: ${selectedLocation}${notes.trim() ? '. Notes added' : ''}`}
-              accessibilityHint={`Opens location, notes and who can see it. ${isPublic ? 'Public in Discover. Anyone can find this recipe.' : 'Private. Only you can open this recipe.'}`}>
+              accessibilityHint="Opens cost estimate location and personal notes.">
               <Ionicons name="options-outline" size={16} color={colors.textSecondary} />
               <Text style={[styles.smallActionText, { color: colors.textSecondary }]}>Cost estimates: {selectedLocation}{notes.trim() ? ' · Notes added' : ''}</Text>
             </TouchableOpacity>
             <RecipeVisibilitySelector compact value={isPublic ? 'public' : 'private'}
               onChange={(value) => chooseVisibility(value === 'public')}
               disabled={!preferences.ready || isLoading || isCheckingDisclosure} />
-            <Button title={!isSignedIn ? 'Sign In to Import' : isPreparingImports ? 'Preparing Imports...' : isChecking ? 'Checking...' : extraction.isExtracting ? 'Add to Queue' : 'Import Recipe'}
+            <Button title={!isSignedIn ? 'Sign in to import' : isPreparingImports ? 'Preparing imports...' : isChecking ? 'Checking...' : extraction.isExtracting ? 'Import another' : 'Import recipe'}
               onPress={!isSignedIn ? signInToImport : () => { Keyboard.dismiss(); return handleExtract(); }}
               disabled={Boolean(isSignedIn) && (!preferences.ready || isPreparingImports || isLoading || isCheckingDisclosure || !url.trim())}
               loading={isChecking} size="md" />
           </RNView>
 
+          {(extraction.isExtracting || extraction.isComplete || extraction.isFailed) && (
+            <Card noPadding style={styles.activeImportCard}>
+              <RNView style={styles.compactProgress}>
+                <RNView style={styles.pendingShareCopy}>
+                  {extraction.isExtracting ? <ActivityIndicator color={colors.actionText} /> : <Ionicons
+                    name={extraction.isFailed ? 'alert-circle-outline' : 'checkmark-circle-outline'} size={22} color={extraction.isFailed ? colors.error : colors.actionText} />}
+                  <RNView style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={{ color: colors.text, fontFamily: fontFamily.semibold, fontWeight: '600' }} accessibilityRole="header">
+                      {importStatus.title}
+                      {extraction.sourceUrl ? ` · ${importSourceLabel(extraction.sourceUrl)}` : ''}
+                    </Text>
+                    <Text style={[styles.hint, { color: extraction.isFailed ? colors.textSecondary : colors.textMuted }]} numberOfLines={extraction.isFailed ? undefined : 2}>
+                      {extraction.sourceUrl ? `${importSourceDetail(extraction.sourceUrl)} · ` : ''}{importStatus.description}
+                    </Text>
+                  </RNView>
+                  {hasImportDetails && <TouchableOpacity style={styles.detailsAction} onPress={() => setShowProgressDetails(!showProgressDetails)} accessibilityRole="button" accessibilityLabel="Import details" accessibilityState={{ expanded: showProgressDetails }}>
+                    <Ionicons name={showProgressDetails ? 'chevron-up' : 'chevron-down'} size={20} color={colors.actionText} />
+                  </TouchableOpacity>}
+                </RNView>
+                {extraction.isExtracting && <RNView style={[styles.progressTrack, { backgroundColor: colors.hairline }]}
+                  accessibilityRole="progressbar" accessibilityLabel="Recipe import progress"
+                  accessibilityValue={{ min: 0, max: 100, now: importStatus.progress }}>
+                  <RNView style={{ width: `${importStatus.progress}%`, height: 3, backgroundColor: colors.tint }} />
+                </RNView>}
 
+                {showProgressDetails && hasImportDetails && <ExtractionProgress
+                  progress={extraction.progress}
+                  currentStep={extraction.currentStep}
+                  message={extraction.message}
+                  elapsedTime={extraction.elapsedTime}
+                  error={extraction.error}
+                  terminalStatus={extraction.terminalStatus}
+                  connectionNotice={extraction.connectionNotice}
+                  isRetrying={extraction.isRetrying}
+                  nextAttemptAt={extraction.nextAttemptAt}
+                  attemptCount={extraction.attemptCount}
+                  maxAttempts={extraction.maxAttempts}
+                  isWebsite={extraction.sourceUrl ? extraction.isWebsiteExtraction : extractingAsWebsite}
+                  lowConfidence={extraction.lowConfidence}
+                  confidenceWarning={extraction.confidenceWarning}
+                />}
+                {extraction.isComplete && extraction.recipeId ? (
+                  <RNView style={styles.statusActions}>
+                    <Button
+                      title="Open recipe"
+                      onPress={handleReviewCompletedRecipe}
+                      size="md"
+                      style={styles.openRecipeAction}
+                    />
+                    {completedRecipe.data?.is_public && <TouchableOpacity style={styles.textAction} onPress={handleMakePrivate}
+                      disabled={makePrivate.isPending} accessibilityRole="button" accessibilityLabel="Make this recipe private" accessibilityState={{ busy: makePrivate.isPending }}>
+                      <StableLabel style={[styles.smallActionText, { color: colors.actionText }]} label={makePrivate.isPending ? 'Making private…' : 'Make private'}
+                        states={['Make private', 'Making private…']} />
+                    </TouchableOpacity>}
+                    <TouchableOpacity style={styles.textAction} onPress={clearCompletedExtraction} accessibilityRole="button" accessibilityLabel="Dismiss saved import">
+                      <Text style={[styles.smallActionText, { color: colors.textSecondary }]}>Dismiss</Text>
+                    </TouchableOpacity>
+                  </RNView>
+                ) : extraction.isFailed ? (
+                  <>
+                    {extraction.canSaveDraft && (
+                      <RNView style={styles.buttonRow}>
+                        <Button
+                          title="Keep source as draft"
+                          onPress={handleKeepSourceDraft}
+                          loading={isSavingSourceDraft}
+                          disabled={isSavingSourceDraft}
+                          size="md"
+                        />
+                      </RNView>
+                    )}
+                    <RNView style={styles.buttonRow}>
+                      <Button
+                        title={extraction.canRetryStart ? 'Reconnect' : 'Retry import'}
+                        onPress={extraction.canRetryStart ? extraction.retryPendingStart : handleRetry}
+                        disabled={isSavingSourceDraft}
+                        variant={extraction.canSaveDraft ? 'secondary' : 'primary'}
+                        size="md"
+                      />
+                    </RNView>
+                    {extraction.jobId && !extraction.recipeId && !extraction.canRetryStart && <TouchableOpacity
+                      style={styles.textAction} onPress={() => handleCancel()} disabled={isSavingSourceDraft}
+                      accessibilityRole="button" accessibilityLabel="Remove unfinished import">
+                      <Text style={[styles.smallActionText, { color: colors.textSecondary }]}>Remove unfinished import</Text>
+                    </TouchableOpacity>}
+                  </>
+                ) : (
+                  <RNView style={styles.statusActions}>
+                    <Text style={[styles.hint, { color: colors.textMuted, flex: 1 }]}>You can leave Håfa while this imports.</Text>
+                    <TouchableOpacity style={styles.textAction} onPress={() => handleCancel()} accessibilityRole="button" accessibilityLabel="Cancel import">
+                      <Text style={[styles.smallActionText, { color: colors.textSecondary }]}>Cancel import</Text>
+                    </TouchableOpacity>
+                  </RNView>
+                )}
+              </RNView>
+            </Card>
+          )}
 
           {inbox.storageError && <Text style={{ color: colors.error }}>{inbox.storageError}</Text>}
           {preferences.error && <Text style={{ color: colors.error }}>{preferences.error}</Text>}
 
+          {isSignedIn && Boolean(inbox.ownerId) && Boolean(manualDraft.available) && (
+            <RNView style={[styles.alternateMethods, { backgroundColor: colors.backgroundElevated, borderColor: colors.hairline }]}>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel={manualDraftLabel}
+                onPress={() => router.push({ pathname: '/add-recipe', params: { isPublic: isPublic ? 'true' : 'false' } })}
+                disabled={!preferences.ready || isLoading}
+                activeOpacity={0.7}
+                style={styles.alternateRow}
+              >
+                <Ionicons name="create-outline" size={21} color={colors.actionText} />
+                <Text style={[styles.alternateTitle, { color: colors.text, fontFamily: fontFamily.semibold }]} maxFontSizeMultiplier={2.2}>
+                  {manualDraftLabel}
+                </Text>
+                <Ionicons name="chevron-forward" size={17} color={colors.textMuted} />
+              </TouchableOpacity>
+            </RNView>
+          )}
 
           {Platform.OS === 'web' && (entry === 'photos' || entry === 'scan') && <Button title={entry === 'photos' ? 'Choose photos' : 'Take photo'} onPress={() => { void pickImage(entry === 'scan' ? 'camera' : 'library'); }} disabled={!preferences.ready || !scanDraft.ready || !recoveryDraft.ready || !!scanDraft.available || !!recoveryDraft.available} />}
           <Text style={[styles.otherWaysLabel, { color: colors.text }]}>Other ways to add</Text>
@@ -893,7 +1015,8 @@ function ExtractScreenContent() {
                 onPress={method.onPress} disabled={!isSignedIn || !preferences.ready || isLoading} activeOpacity={0.7}
                 style={[styles.alternateRow, index > 0 && { borderTopColor: colors.hairline, borderTopWidth: StyleSheet.hairlineWidth }]}>
                 <Ionicons name={method.icon} size={21} color={colors.text} />
-                <Text style={[styles.alternateTitle, { color: colors.text }]}>{method.title}</Text>
+                {/* Cap below 2.2x so "screenshots" stays intact at AX5 instead of breaking mid-word. */}
+                <Text maxFontSizeMultiplier={2.2} style={[styles.alternateTitle, { color: colors.text }]}>{method.title}</Text>
                 <Ionicons name="chevron-forward" size={17} color={colors.textMuted} />
               </TouchableOpacity>
             ))}
@@ -901,6 +1024,7 @@ function ExtractScreenContent() {
           <RecipeDraftNotice draft={scanDraft} />
           <RecipeDraftNotice draft={recoveryDraft} />
           <ImportActivityCard jobs={isSignedIn ? recentImports.data || [] : []}
+            excludeJobId={extraction.jobId}
             captures={[...(pendingShares > 0 ? [{ id: 'native-waiting', createdAt: 0, content: <RNView style={[styles.pendingShareNotice, { borderColor: colors.border }]}>
             <Text style={{ color: colors.text }}>{pendingShares} shared {pendingShares === 1 ? 'recipe' : 'recipes'} waiting to sync</Text>
             <TouchableOpacity disabled={isOpeningNextShare} onPress={() => {
@@ -928,127 +1052,21 @@ function ExtractScreenContent() {
               {entry.state !== 'submitting' && !entry.submissionClaimed && !(extraction.canRetryStart && extraction.requestKey === `share:${entry.id}`) && <TouchableOpacity onPress={() => { if (captureOwner.current.ownerId !== inbox.ownerId) return; void importInbox.removeWaiting(entry.id, entry.ownerId === null ? null : inbox.ownerId).catch((error: Error) => Alert.alert('Couldn’t remove import', error.message)); }} accessibilityRole="button" accessibilityLabel="Remove waiting import"><Ionicons name="close" size={18} color={colors.textMuted} /></TouchableOpacity>}
             </RNView>,
             }))]}
-            active={(extraction.isExtracting || extraction.isComplete || extraction.isFailed) ? {
-              id: extraction.jobId || 'active',
-              createdAt: Date.parse(recentImports.data?.find((job) => job.id === extraction.jobId)?.created_at || '') || 0,
-              content: (extraction.isExtracting || extraction.isComplete || extraction.isFailed) && (
-            <RNView style={styles.compactProgress}>
-              <RNView style={styles.pendingShareCopy}>
-                {extraction.isExtracting ? <ActivityIndicator color={colors.actionText} /> : <Ionicons
-                  name={extraction.isFailed ? 'alert-circle-outline' : 'checkmark-circle-outline'} size={22} color={extraction.isFailed ? colors.error : colors.actionText} />}
-                <RNView style={{ flex: 1 }}>
-                  <Text style={{ color: colors.text, fontFamily: fontFamily.semibold, fontWeight: '600' }} accessibilityRole="header">
-                    {importStatus.title}
-                    {extraction.sourceUrl ? ` · ${importSourceLabel(extraction.sourceUrl)}` : ''}
-                  </Text>
-                  <Text style={[styles.hint, { color: colors.textMuted }]} numberOfLines={2}>
-                    {extraction.sourceUrl ? `${importSourceDetail(extraction.sourceUrl)} · ` : ''}{importStatus.description}
-                  </Text>
-                </RNView>
-                <TouchableOpacity style={styles.detailsAction} onPress={() => setShowProgressDetails(!showProgressDetails)} accessibilityRole="button" accessibilityLabel="Import details" accessibilityState={{ expanded: showProgressDetails }}>
-                  <Ionicons name={showProgressDetails ? 'chevron-up' : 'chevron-down'} size={20} color={colors.actionText} />
-                </TouchableOpacity>
-              </RNView>
-              {extraction.isExtracting && <RNView style={[styles.progressTrack, { backgroundColor: colors.hairline }]}
-                accessibilityRole="progressbar" accessibilityLabel="Recipe import progress"
-                accessibilityValue={{ min: 0, max: 100, now: importStatus.progress }}>
-                <RNView style={{ width: `${importStatus.progress}%`, height: 3, backgroundColor: colors.tint }} />
-              </RNView>}
-
-              {showProgressDetails && <ExtractionProgress
-            progress={extraction.progress}
-            currentStep={extraction.currentStep}
-            message={extraction.message}
-            elapsedTime={extraction.elapsedTime}
-            error={extraction.error}
-            terminalStatus={extraction.terminalStatus}
-            connectionNotice={extraction.connectionNotice}
-            isRetrying={extraction.isRetrying}
-            nextAttemptAt={extraction.nextAttemptAt}
-            attemptCount={extraction.attemptCount}
-            maxAttempts={extraction.maxAttempts}
-            isWebsite={extraction.sourceUrl ? extraction.isWebsiteExtraction : extractingAsWebsite}
-            lowConfidence={extraction.lowConfidence}
-            confidenceWarning={extraction.confidenceWarning}
-          />}
-          {extraction.isComplete && extraction.recipeId ? (
-            <>
-              <RNView style={styles.statusActions}>
-                <Button
-                  title="Open Recipe"
-                  onPress={handleReviewCompletedRecipe}
-                  size="md"
-                  style={styles.openRecipeAction}
-                />
-                {completedRecipe.data?.is_public && <TouchableOpacity style={[styles.textAction, fontScale >= 1.3 && { flexWrap: 'wrap' }]} onPress={handleMakePrivate}
-                  disabled={makePrivate.isPending} accessibilityRole="button" accessibilityLabel="Make this recipe private" accessibilityState={{ busy: makePrivate.isPending }}>
-                  <StableLabel style={[styles.smallActionText, { color: colors.actionText }]} label={makePrivate.isPending ? 'Making private…' : 'Make private'}
-                    states={['Make private', 'Making private…']} />
-                </TouchableOpacity>}
-                <TouchableOpacity style={[styles.textAction, fontScale >= 1.3 && { flexWrap: 'wrap' }]} onPress={clearCompletedExtraction} accessibilityRole="button" accessibilityLabel="Dismiss saved import">
-                  <Text style={[styles.smallActionText, { color: colors.textSecondary }]}>Dismiss</Text>
-                </TouchableOpacity>
-              </RNView>
-            </>
-          ) : extraction.isFailed ? (
-            <>
-              {extraction.canSaveDraft && (
-                <RNView style={styles.buttonRow}>
-                  <Button
-                    title="Keep Source as Draft"
-                    onPress={handleKeepSourceDraft}
-                    loading={isSavingSourceDraft}
-                    disabled={isSavingSourceDraft}
-                    size="md"
-                  />
-                </RNView>
-              )}
-              <RNView style={styles.buttonRow}>
-                <Button
-                  title={extraction.canRetryStart ? 'Reconnect' : 'Retry Import'}
-                  onPress={extraction.canRetryStart ? extraction.retryPendingStart : handleRetry}
-                  disabled={isSavingSourceDraft}
-                  variant={extraction.canSaveDraft ? 'secondary' : 'primary'}
-                  size="md"
-                />
-              </RNView>
-              {extraction.jobId && !extraction.recipeId && !extraction.canRetryStart && <TouchableOpacity
-                style={[styles.textAction, fontScale >= 1.3 && { flexWrap: 'wrap' }]} onPress={() => handleCancel()} disabled={isSavingSourceDraft}
-                accessibilityRole="button" accessibilityLabel="Remove unfinished import">
-                <Text style={[styles.smallActionText, { color: colors.textSecondary }]}>Remove unfinished import</Text>
-              </TouchableOpacity>}
-            </>
-          ) : (
-            <RNView style={styles.statusActions}>
-              <Text style={[styles.hint, { color: colors.textMuted, flex: 1 }]}>You can leave Håfa while this imports.</Text>
-              <TouchableOpacity style={[styles.textAction, fontScale >= 1.3 && { flexWrap: 'wrap' }]} onPress={() => handleCancel()} accessibilityRole="button" accessibilityLabel="Cancel import">
-                <Text style={[styles.smallActionText, { color: colors.textSecondary }]}>Cancel import</Text>
-              </TouchableOpacity>
-            </RNView>
-          )}
-
-
-            </RNView>
-          ),
-            } : null}
+            active={null}
             onOpenRecipe={(job) => { if (job.recipe_id) router.push(`/recipe/${job.recipe_id}`); }}
             onRestore={extraction.restoreJob} onCancel={handleCancel} />
           <RNView style={styles.helpActions}>
-            <TouchableOpacity style={[styles.textAction, fontScale >= 1.3 && { flexWrap: 'wrap' }]} onPress={() => { Keyboard.dismiss(); setPanel('help'); }}
+            <TouchableOpacity style={styles.textAction} onPress={() => { Keyboard.dismiss(); setPanel('help'); }}
               accessibilityRole="button" accessibilityLabel="Import help">
               <Ionicons name="help-circle-outline" size={18} color={colors.textMuted} />
               <Text style={[styles.smallActionText, { color: colors.textSecondary }]}>Import help</Text>
             </TouchableOpacity>
-            {isSignedIn && <TouchableOpacity style={[styles.textAction, fontScale >= 1.3 && { flexWrap: 'wrap' }]} accessibilityRole="button" accessibilityLabel="Ask Håfa"
-              onPress={() => { Keyboard.dismiss(); setHasOpenedChat(true); setShowChat(true); }}>
-              <Ionicons name="sparkles" size={18} color={colors.actionText} />
-              <Text style={[styles.smallActionText, { color: colors.text }]}>Ask Håfa</Text>
-            </TouchableOpacity>}
+            {isSignedIn && <AskHafaPill onPress={() => { Keyboard.dismiss(); setHasOpenedChat(true); setShowChat(true); }} />}
           </RNView>
         </ScrollView>
       </KeyboardAvoidingView>
       <ImportSettingsPanel visible={panel === 'settings'} onClose={() => setPanel(null)}
-        isPublic={isPublic} onVisibilityChange={chooseVisibility} location={selectedLocation}
+        location={selectedLocation}
         locations={locationsData?.locations || []} onLocationChange={(value) => { setSelectedLocation(value); rememberImportSettings({ location: value }); }}
         notes={notes} onNotesChange={setNotes} disabled={!preferences.ready || isLoading || isCheckingDisclosure} />
       <ImportHelpPanel visible={panel === 'help'} onClose={() => setPanel(null)} onWebsiteSupport={handleWebsiteSupportPress} />
@@ -1059,7 +1077,8 @@ function ExtractScreenContent() {
 
 const styles = StyleSheet.create({
   // A flat form on the page (no card around the field): label row, field, sources, settings, visibility, Import.
-  linkComposer: { marginBottom: spacing.xl, gap: spacing.sm },
+  linkComposer: { marginBottom: spacing.lg, gap: spacing.sm },
+  activeImportCard: { marginBottom: spacing.lg, overflow: 'hidden' },
   detailsAction: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' },
   progressTrack: { height: 3, borderRadius: 2, overflow: 'hidden' },
   statusActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
@@ -1067,7 +1086,7 @@ const styles = StyleSheet.create({
   composerLabelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.xs },
   composerLabel: { fontSize: 20, lineHeight: 25, fontFamily: fontFamily.bold },
   textAction: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 44, paddingHorizontal: spacing.xs },
-  smallActionText: { fontSize: fontSize.sm, fontFamily: fontFamily.medium, fontWeight: '500' },
+  smallActionText: { flexShrink: 1, fontSize: fontSize.sm, fontFamily: fontFamily.medium, fontWeight: '500' },
   supportedSources: { fontSize: fontSize.xs, lineHeight: 18 },
   settingsSummary: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.sm, minHeight: 56 },
   settingsCopy: { flex: 1 },
@@ -1145,6 +1164,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   ocrProgressTitle: {
+    flexShrink: 1,
     fontSize: fontSize.xl,
     fontWeight: fontWeight.bold,
     marginTop: spacing.lg,
@@ -1232,6 +1252,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   galleryAddText: {
+    flexShrink: 1,
     fontSize: fontSize.xs,
     marginTop: spacing.xs,
   },

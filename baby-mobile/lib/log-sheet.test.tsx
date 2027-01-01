@@ -27,9 +27,11 @@ vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, router: { push: s
   // The page's focus callbacks, run when a sheet over it closes.
   useFocusEffect: (effect: () => void) => { scope.focus.add(effect); },
   useNavigation: () => scope.navigation }));
+/** Help on top of the sheet, and what waits for it to close. */
+const covered = { by: "", back: [] as (() => void)[] };
 // One navigation object for the sheet's route, as the real one is.
-scope.navigation = { dispatch: scope.dispatch, goBack: scope.back, canGoBack: () => true, addListener: (event: string, listener: any) => {
-  const list = event === "transitionEnd" ? scope.arrive : event === "beforeRemove" ? scope.removals : [];
+scope.navigation = { dispatch: scope.dispatch, goBack: scope.back, canGoBack: () => true, isFocused: () => !covered.by, addListener: (event: string, listener: any) => {
+  const list = event === "transitionEnd" ? scope.arrive : event === "beforeRemove" ? scope.removals : event === "focus" ? covered.back : [];
   list.push(listener);
   return () => { const at = list.indexOf(listener); if (at >= 0) list.splice(at, 1); };
 } };
@@ -64,7 +66,8 @@ const ui = await vi.hoisted(async () => {
   const React = await import("react");
   return {
     undoSettle: 0, KeyboardSave: { Provider: "KeyboardSave" }, KeyboardDone: "KeyboardDone", PressTarget: "Pressable", Icon: "Icon", Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty",
-    Grouped: "Grouped", Row: "Row", QuietRow: "QuietRow", Notice: "Notice", OnSurface: "OnSurface", Field: "Field", Chips: "Chips", TopBar: "TopBar",
+    Grouped: "Grouped", Row: "Row", QuietRow: "QuietRow", Notice: "Notice", OnSurface: "OnSurface", Field: "Field", Chips: "Chips", // Help is drawn beside Close, so what the bar was given stays plain data.
+    TopBar: ({ help, ...rest }: { help?: React.ReactNode }) => React.createElement("TopBar", rest, help),
     space: { xs: 4, sm: 8, md: 12, gutter: 16, header: 16, card: 22, section: 26 }, easeOut: () => 0, fonts: {}, radii: {}, typeScale: { footnote: {}, caption: {}, headline: {} },
     useColors: () => ({}), useToast: () => scope.toast, tap: () => undefined, Segmented: "Segmented", sectionHeadingLimit: 2.2,
     // A page that asks to be scrolled gets a scroller that remembers it.
@@ -89,7 +92,7 @@ for (const [path, names] of Object.entries({ "@/components/child-filter": ["Chil
   "@/components/tips": ["PregnancyHero", "TipSection", "WeekDetails"], "@/components/age-card": ["AgeCard"], "../components/date-field": ["DateField"],
   "@/components/tracker-month": ["TrackerMonth"], "@/components/calendar-day": ["CalendarDay"], "@/components/tracker-stats": ["TrackerStats"] }))
   vi.doMock(path, () => Object.fromEntries(names.map((name) => [name, name])));
-const tabStack = vi.hoisted(() => ({ HeaderPill: "HeaderPill", HeaderIconButton: "HeaderIconButton", CareActions: "CareActions", TabActions: "TabActions", headerActions: () => ({}) }));
+const tabStack = vi.hoisted(() => ({ HelpButton: "HelpButton", SearchButton: "SearchButton", HeaderPill: "HeaderPill", HeaderIconButton: "HeaderIconButton", CareActions: "CareActions", TabActions: "TabActions", headerActions: () => ({}) }));
 vi.mock("@/components/tab-stack", () => tabStack);
 vi.mock("../components/tab-stack", () => tabStack);
 vi.mock("@/components/tracker-day", () => ({ OrderToggle: "OrderToggle", TimelineRow: "TimelineRow", WeekStrip: "WeekStrip", dayTitle: () => "Today" }));
@@ -147,7 +150,7 @@ async function open(label: string) {
 beforeEach(() => {
   vi.useFakeTimers({ now });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  Page = Today; scope.params = {}; scope.focus.clear(); scope.keyboard = false; scope.hidden = []; scope.focused = null; scope.alerts = []; scope.prevent = false; scope.onPrevent = null; scope.platform.OS = "ios"; scope.removals.length = 0; scope.arrive.length = 0;
+  Page = Today; scope.params = {}; scope.focus.clear(); scope.keyboard = false; scope.hidden = []; scope.focused = null; scope.alerts = []; scope.prevent = false; scope.onPrevent = null; scope.platform.OS = "ios"; scope.removals.length = 0; covered.by = ""; covered.back.length = 0; scope.arrive.length = 0;
   for (const spy of [scope.toast, scope.push, scope.back, scope.replace, scope.scrollTo, scope.dismiss, scope.dispatch]) spy.mockReset();
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
@@ -411,6 +414,42 @@ describe("the log sheet", () => {
     expect(all("Pressable").some((n) => String(n.props.accessibilityLabel).startsWith("Undo"))).toBe(true);
     // The form is done, so it's gone rather than asking for the reading again.
     expect(all("Field").find((n) => n.props.label === "Temperature")).toBeUndefined();
+  });
+
+  it("has Help at the top, and Open Help opens over the form, so what she typed is still there", async () => {
+    setup([newborn]);
+    await sheet("temperature", newborn);
+    expect(all("TopBar")[0].findAll((n) => String(n.type) === "HelpButton")).toHaveLength(1);
+    await type("Temperature", "99.1");
+    await act(async () => all("Button").find((n) => n.props.title === "Open Help")!.props.onPress());
+    expect(scope.push).toHaveBeenCalledExactlyOnceWith("/help-sheet");
+    expect(scope.back).not.toHaveBeenCalled();
+    expect(all("Field").find((n) => n.props.label === "Temperature")!.props.value).toBe("99.1");
+  });
+
+  it("leaves Help up when a save finishes under it, and closes once it's closed", async () => {
+    const b = setup([newborn]);
+    await sheet("temperature", newborn);
+    await type("Temperature", "99.1");
+    covered.by = "help-sheet";
+    await save("Save temperature");
+    expect(b.state.outbox).toHaveLength(1);
+    expect(scope.back).not.toHaveBeenCalled();
+    covered.by = "";
+    await act(async () => { [...covered.back].forEach((heard) => heard()); });
+    expect(scope.back).toHaveBeenCalledOnce();
+  });
+
+  it("still says to call after Help is opened from a fever reading and closed", async () => {
+    setup([newborn]);
+    const blurs: (() => void)[] = [];
+    await sheet("temperature", newborn);
+    await type("Temperature", "100.4");
+    await save("Save temperature");
+    expect(texts()).toContain("Call your pediatrician now");
+    await act(async () => scope.focus.forEach((focused) => { const blurred = (focused as unknown as () => (() => void) | void)(); if (blurred) blurs.push(blurred); }));
+    await act(async () => blurs.forEach((blurred) => blurred()));
+    expect(texts()).toContain("Call your pediatrician now");
   });
 
   it("ignores future growth for both Last and the default measurement units", async () => {

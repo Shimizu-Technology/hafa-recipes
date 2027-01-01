@@ -12,6 +12,7 @@ import { Monogram, SavedPostRow, safeThumbnail } from "./saved-post-row";
 import { FadeUp } from "./motion";
 import { weekContent } from "@/lib/weekly-content";
 import { WeekFacts, weekWaiting } from "./week-facts";
+import { wordsLimit } from "../lib/text-limit";
 
 const weekStyle = { fontFamily: fonts.display, fontSize: 40, lineHeight: 46, fontVariant: ["tabular-nums" as const] };
 const dayStyle = { fontFamily: fonts.displayItalic, fontSize: 20, lineHeight: 26 };
@@ -19,7 +20,7 @@ const TOTAL_WEEKS = 40;
 
 /** A saved tip as a compact row inside the hero: photo (or monogram on the card colour), title and topic. */
 function MiniTip({ row, topic }: { row: BabyRecord; topic: string }) {
-  const c = useColors(), { fontScale } = useWindowDimensions(), title = sourceTitle(row), stacked = fontScale >= 2,
+  const c = useColors(), { fontScale, width } = useWindowDimensions(), title = sourceTitle(row), stacked = fontScale >= 2,
     thumbnail = safeThumbnail(row), [broken, setBroken] = useState(false);
   return <PressTarget accessibilityRole="button" accessibilityLabel={[title, topic].filter(Boolean).join(". ")}
     onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id } })}
@@ -31,7 +32,7 @@ function MiniTip({ row, topic }: { row: BabyRecord; topic: string }) {
         cachePolicy="memory" transition={150} onError={() => setBroken(true)} />}
     </View>
     <View style={{ flex: stacked ? undefined : 1, minWidth: 0, gap: 2 }}>
-      <Text key={fontScale} maxFontSizeMultiplier={0} numberOfLines={fontScale >= 1.3 ? undefined : 2}
+      <Text key={fontScale} maxFontSizeMultiplier={wordsLimit(16, width)} numberOfLines={fontScale >= 1.3 ? undefined : 2}
         style={{ fontFamily: fonts.semibold, fontSize: 16, lineHeight: 21, color: c.text }}>{title}</Text>
       {!!topic && <Copy kind="small" tone="muted" lines={fontScale >= 1.3 ? undefined : 1}>{topic}</Copy>}
     </View>
@@ -66,7 +67,7 @@ export function PregnancyHero({ child, now }: { child: Child; now: Date }) {
         <View style={{ height: 8, borderRadius: 4, backgroundColor: c.progressTrack, overflow: "hidden" }}>
           <View style={{ width: `${fraction * 100}%`, height: 8, borderRadius: 4, backgroundColor: c.progressFill }} />
         </View>
-        <Text key={`due:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.footnote, fontFamily: fonts.medium, color: c.text, fontVariant: ["tabular-nums"] }}>{due}</Text>
+        <Text key={`due:${fontScale}`} maxFontSizeMultiplier={wordsLimit(14, width)} style={{ ...typeScale.footnote, fontFamily: fonts.medium, color: c.text, fontVariant: ["tabular-nums"] }}>{due}</Text>
       </View>
       {!weekContent(progress.week) && <Copy kind="small" tone="muted">{weekWaiting}</Copy>}
     </View>
@@ -90,11 +91,11 @@ export function WeekDetails({ child, now, tips = [] }: { child: Child; now: Date
 }
 
 function SeeAll({ view, title }: { view: string; title: string }) {
-  const c = useColors(), { fontScale } = useWindowDimensions();
+  const c = useColors(), { fontScale, width } = useWindowDimensions();
   return <PressTarget accessibilityRole="link" accessibilityLabel={`See all, ${title}`} hitSlop={8}
     onPress={() => router.navigate({ pathname: "/library", params: { view, at: String(Date.now()) } })}
     style={{ minHeight: 44, minWidth: 44, justifyContent: "center", alignItems: "flex-end" }}>
-    <Text key={fontScale} maxFontSizeMultiplier={0} style={{ ...typeScale.subhead, fontFamily: fonts.semibold, color: c.accentText }}>See all</Text>
+    <Text key={fontScale} maxFontSizeMultiplier={wordsLimit(15, width)} style={{ ...typeScale.subhead, fontFamily: fonts.semibold, color: c.accentText }}>See all</Text>
   </PressTarget>;
 }
 
@@ -114,7 +115,7 @@ export function TipSection({ title, rows, view, empty, showTiming }: { title: st
 export function SuggestionLine({ record, busy, isNew, onAccept, onDismiss }: {
   record: BabyRecord; busy: boolean; isNew: boolean; onAccept: () => void; onDismiss: () => void;
 }) {
-  const c = useColors(), { fontScale } = useWindowDimensions(), suggestion = pendingSuggestion(record), title = sourceTitle(record);
+  const c = useColors(), { fontScale, width } = useWindowDimensions(), suggestion = pendingSuggestion(record), title = sourceTitle(record);
   if (!suggestion) return null;
   const name = suggestion.name + (isNew ? " (new)" : "");
   return <View style={{ flexDirection: fontScale >= 1.3 ? "column" : "row", alignItems: fontScale >= 1.3 ? "flex-start" : "center",
@@ -126,11 +127,11 @@ export function SuggestionLine({ record, busy, isNew, onAccept, onDismiss }: {
       <PressTarget accessibilityRole="button" accessibilityLabel={`Add “${title}” to ${suggestion.name}${isNew ? " (new category)" : ""}`} accessibilityState={{ disabled: busy, busy }}
         disabled={busy} onPress={onAccept}
         style={{ minHeight: 36, paddingHorizontal: 14, borderRadius: 999, backgroundColor: c.soft, justifyContent: "center", opacity: busy ? 0.5 : 1 }}
-        hitSlop={4}>
-        <Text key={fontScale} maxFontSizeMultiplier={0} style={{ ...typeScale.subhead, fontFamily: fonts.semibold, color: c.action }}>Add</Text>
+        hitSlop={{ top: 4, bottom: 4, left: 4 }}>
+        <Text key={fontScale} maxFontSizeMultiplier={wordsLimit(15, width)} style={{ ...typeScale.subhead, fontFamily: fonts.semibold, color: c.action }}>Add</Text>
       </PressTarget>
       <PressTarget accessibilityRole="button" accessibilityLabel={`Not ${suggestion.name} for “${title}”`} accessibilityHint="Keeps this post in Needs a category without a suggestion"
-        disabled={busy} onPress={onDismiss} hitSlop={4}
+        disabled={busy} onPress={onDismiss}
         style={{ minHeight: 44, minWidth: 44, alignItems: "center", justifyContent: "center" }}>
         <Icon name="close" size={18} color={c.muted} />
       </PressTarget>

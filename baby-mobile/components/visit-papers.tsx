@@ -12,27 +12,25 @@ import { addMutation, pendingRecords } from "@/lib/outbox";
 import { paperChange, paperProblems, paperTooBig, stuckPaper, takeOffWaiting, visitPapers } from "../lib/visit-papers";
 import { birthRecords, newBirthRecord } from "../lib/birth";
 import { canChangeBaby } from "../lib/spaces";
-import { ActionSheet } from "./detail-chrome";
+import { PaperPickerSheet, type PaperKind } from "./paper-picker-sheet";
 import { PrivateAttachment } from "./private-attachment";
 import { Button, Card, Copy, Notice, tap, useToast } from "./ui";
 import { chooseVideo, offersVideo } from "../lib/video-upload";
 import { VideoUploadStatus, videoQuality } from "./video-upload-status";
 
-type PaperKind = "camera" | "photo" | "document";
 const cameraOff = "Camera access is off. You can turn it on in Settings, or choose a photo you already took.";
 
 /**
  * A camera shot, photos or files, kept on this phone until they upload. Papers are pictures or PDFs the API will take.
- * `quiet`: a camera that can't open (a simulator's) is taken as none, so the caller can offer photos and files instead.
  */
-async function pickPapers(owner: string, kind: PaperKind, name?: string, quiet = false): Promise<LocalFile[]> {
+async function pickPapers(owner: string, kind: PaperKind, name?: string): Promise<LocalFile[]> {
   let files: LocalFile[] = [];
   if (kind === "document") {
     const result = await DocumentPicker.getDocumentAsync({ type: ["image/*", "application/pdf"], multiple: true, copyToCacheDirectory: true });
     if (!result.canceled) files = await Promise.all(result.assets.map((asset) => preserveFile(owner, asset)));
   } else {
     if (kind === "camera" && !(await ImagePicker.requestCameraPermissionsAsync()).granted) throw Error(cameraOff);
-    const result = kind === "camera" ? await ImagePicker.launchCameraAsync({ quality: 0.8 }).catch((e) => { if (quiet) return { canceled: true as const, assets: null }; throw e; })
+    const result = kind === "camera" ? await ImagePicker.launchCameraAsync({ quality: 0.8 })
       : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], allowsMultipleSelection: true, quality: 0.8, selectionLimit: 4 });
     // Each made the size it's sent, one at a time, then kept.
     if (!result.canceled) for (const picked of result.assets) {
@@ -120,13 +118,8 @@ export function useVisitPapers(event: BabyRecord, on: PaperHolder = "visit") {
       toast(typeof message === "function" ? message() : message);
     } catch (e) { setError(messageFor(e)); } finally { setBusy(false); }
   }
-  /**
-   * `none` hears that the camera brought nothing back (cancelled or unavailable) or wasn't allowed, so the visit can offer
-   * its photos and files. A photo too big, or one this phone couldn't keep, says so and offers nothing more.
-   */
-  const add = (kind: PaperKind, name?: string, none?: () => void) => void change(async () => {
-    const files = await pickPapers(b.owner, kind, name, !!none).catch((e) => { if (e instanceof Error && e.message === cameraOff) none?.(); throw e; });
-    if (!files.length) none?.();
+  const add = (kind: PaperKind, name?: string) => void change(async () => {
+    const files = await pickPapers(b.owner, kind, name);
     return files.length ? { add: files } : undefined;
   }, () => online.current ? "Saved." : `Added to ${words.the}. It will sync when a connection is available.`, true);
   const addVideo = () => videoQuality(original => void change(async () => {
@@ -175,10 +168,7 @@ export function VisitPapers({ event, adding = true, on = "visit" }: { event: Bab
         : <Copy kind="small" tone="muted">Saved on this phone. Waiting to sync.</Copy>}
       <Button variant="ghost" title={`Remove from ${words.the}`} onPress={() => problems[file.id] ? dropWaiting(file.id) : confirm(() => dropWaiting(file.id))} />
     </Card>)}
-    <ActionSheet visible={sheet} title="Add a paper or photo" onClose={() => setSheet(false)} actions={[
-      { title: "Take a photo", icon: "camera-outline", detail: words.camera, onPress: () => add("camera") },
-      { title: "Choose from photos", icon: "images-outline", onPress: () => add("photo") },
-      { title: "Choose a file", icon: "document-outline", detail: words.file, onPress: () => add("document") },
-    ]} />
+    <PaperPickerSheet visible={sheet} title="Add a paper or photo" onClose={() => setSheet(false)}
+      cameraDetail={words.camera} fileDetail={words.file} add={add} />
   </View>;
 }

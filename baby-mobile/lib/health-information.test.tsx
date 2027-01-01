@@ -9,6 +9,7 @@ vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", Screen: "Scr
 vi.mock("@/components/medical-source", () => ({ MedicalSource: "MedicalSource" }));
 vi.mock("@/components/disclosure", () => ({ Disclosure: "Disclosure" }));
 import { HealthNote } from "../components/health-note";
+import { OverPage } from "../components/over-page";
 import HealthInformation from "../app/health-information";
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); calls.push.mockClear(); });
 it("opens the source/limits page from the short uncapped line", async () => {
@@ -21,6 +22,13 @@ it("opens the source/limits page from the short uncapped line", async () => {
   await act(async () => target.props.onPress());
   expect(calls.push).toHaveBeenCalledWith("/health-information");
   expect(view!.root.findByType("Copy" as never).props.limit).toBeUndefined();
+  await act(async () => view!.unmount());
+});
+it("only says so over a log form, where the page can't open", async () => {
+  let view: ReturnType<typeof create>;
+  await act(async () => { view = create(<OverPage.Provider value><HealthNote /></OverPage.Provider>); });
+  expect(JSON.stringify(view!.toJSON())).toContain("General information, not medical advice. Check with your doctor.");
+  expect(view!.root.findAllByType("PressTarget" as never)).toHaveLength(0);
   await act(async () => view!.unmount());
 });
 it("leads with 911 and states the review truth with inspectable sources", async () => {

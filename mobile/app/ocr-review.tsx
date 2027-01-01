@@ -34,7 +34,7 @@ import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import { useSaveCapturedRecipe } from '@/hooks/useRecipes';
 import { usePublishingDisclosure } from '@/hooks/usePublishingDisclosure';
 import { formatPublishDisclosure } from '@/lib/recipePublishing';
-import { getOcrPublishDisclosure } from '@/lib/ocrReview';
+import { OCR_PUBLISH_DISCLOSURE } from '@/lib/ocrReview';
 import { CaptureAccountChangedError, captureSaveFailure } from '@/lib/captureSave';
 
 function OCRReviewScreenContent() {
@@ -112,7 +112,7 @@ function OCRReviewContent({ originalOwner }: { originalOwner: string | null }) {
 
   const publishingConfirmed = useRef(false);
 
-  const publishPreview = () => formatPublishDisclosure(getOcrPublishDisclosure(recipe || {}));
+  const publishPreview = () => formatPublishDisclosure(OCR_PUBLISH_DISCLOSURE);
 
   const handleVisibilityChange = async (visibility: RecipeVisibility) => {
     if (!canEdit || saveInFlight.current) return;
@@ -149,7 +149,7 @@ function OCRReviewContent({ originalOwner }: { originalOwner: string | null }) {
 
   const doSave = async () => {
     if (!recipe || !canRetry || saveInFlight.current || isCheckingDisclosure) return;
-    try { guardOwner(); } catch (error) { Alert.alert('Account Changed', (error as Error).message); return; }
+    try { guardOwner(); } catch (error) { Alert.alert('Account changed', (error as Error).message); return; }
     saveInFlight.current = true;
 
     let publish = isPublic;
@@ -219,7 +219,7 @@ function OCRReviewContent({ originalOwner }: { originalOwner: string | null }) {
 
   const handleEdit = () => {
     if (!canEdit || saveInFlight.current) return;
-    try { guardOwner(); } catch (error) { Alert.alert('Account Changed', (error as Error).message); return; }
+    try { guardOwner(); } catch (error) { Alert.alert('Account changed', (error as Error).message); return; }
     // Replace review with add-recipe screen, preserving the capture origin.
     // Using replace so user doesn't come back to this screen after saving
     router.replace({
@@ -240,7 +240,7 @@ function OCRReviewContent({ originalOwner }: { originalOwner: string | null }) {
       <RNView style={[styles.container, { backgroundColor: colors.background }]}>
         <Stack.Screen
           options={{
-            title: 'Save Recipe',
+            title: 'Save recipe',
             headerBackTitle: 'Back',
           }}
         />
@@ -271,7 +271,7 @@ function OCRReviewContent({ originalOwner }: { originalOwner: string | null }) {
     <RNView style={[styles.container, { backgroundColor: colors.background }]}>
       <Stack.Screen
         options={{
-          title: 'Save Recipe',
+          title: 'Save recipe',
           headerBackTitle: 'Cancel',
         }}
       />
@@ -312,7 +312,7 @@ function OCRReviewContent({ originalOwner }: { originalOwner: string | null }) {
         {/* Title */}
         <RNView style={styles.section}>
           <Text style={[styles.sectionLabel, { color: colors.textMuted }]}>Title</Text>
-          <Text style={[styles.title, { color: colors.text }]}>{recipe.title || 'Untitled Recipe'}</Text>
+          <Text style={[styles.title, { color: colors.text }]}>{recipe.title || 'Untitled recipe'}</Text>
         </RNView>
 
         {/* Quick Info */}
@@ -428,7 +428,7 @@ function OCRReviewContent({ originalOwner }: { originalOwner: string | null }) {
           {/* Save Button */}
           {canRetry && <RNView style={styles.saveButtonContainer}>
             <Button
-              title={isSaving ? 'Saving...' : failure ? 'Retry Save' : isPublic ? 'Publish' : 'Save private'}
+              title={isSaving ? 'Saving...' : failure ? 'Retry save' : isPublic ? 'Publish' : 'Save private'}
               onPress={doSave}
               disabled={isSaving || isCheckingDisclosure}
               loading={isSaving}
@@ -533,6 +533,7 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
   },
   quickInfoText: {
+    flexShrink: 1,
     fontSize: fontSize.sm,
     fontWeight: fontWeight.medium,
   },
@@ -608,6 +609,7 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
   },
   editButtonText: {
+    flexShrink: 1,
     fontSize: fontSize.md,
     fontWeight: fontWeight.semibold,
   },

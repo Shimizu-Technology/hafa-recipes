@@ -8,7 +8,8 @@ import { emptyState, type BabyRecord, type ChildDetails, type DeviceState } from
 const m = vi.hoisted(() => ({ seq: 0, focus: [] as (() => void)[], account: null as any, rows: [] as unknown[], push: vi.fn(), params: {} as { child?: string }, now: new Date("2027-02-10T02:00:00.000Z"), fontScale: 1 }));
 vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: m.fontScale }) }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Line: "Line", Path: "Path", Text: "SvgText" }));
-vi.mock("expo-router", () => ({ router: { push: m.push, setParams: vi.fn() }, useLocalSearchParams: () => m.params, useFocusEffect: (effect: () => void) => { m.focus.push(effect); } }));
+vi.mock("expo-router", () => ({ Stack: { Screen: "StackScreen" }, router: { push: m.push, setParams: vi.fn() }, useLocalSearchParams: () => m.params, useFocusEffect: (effect: () => void) => { m.focus.push(effect); } }));
+vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", headerActions: (element: unknown) => ({ headerRight: () => element }) }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.account }));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: unknown) => ({ all: m.rows, answer: { seq: m.seq }, rows: [], error: "", options }) }));
 vi.mock("@/lib/care-format", () => import("./care-format"));

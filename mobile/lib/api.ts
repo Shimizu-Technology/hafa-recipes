@@ -471,6 +471,7 @@ class ApiClient {
     tags?: string[],
     signal?: AbortSignal,
     ownership?: 'own' | 'saved' | 'all',
+    mealType?: string,
   ): Promise<PaginatedRecipes> {
     const { data } = await this.client.get('/api/recipes/search', {
       signal,
@@ -482,6 +483,7 @@ class ApiClient {
         time_filter: timeFilter || undefined,
         tags: tags?.join(',') || undefined,
         ownership,
+        meal_type: mealType || undefined,
       },
     });
     return data;
@@ -695,6 +697,8 @@ class ApiClient {
         quantityEstimate?: QuantityEstimate | null;
       }>;
       steps: string[];
+      /** The same, kept in the recipe's parts. */
+      components?: ReturnType<typeof import('./recipeEditor').componentsToSave>;
       equipment?: string[];
       notes?: string | null;
       tags?: string[] | null;
@@ -807,7 +811,7 @@ class ApiClient {
     return data;
   }
 
-  async getPopularTags(scope: 'user' | 'public' = 'user', limit = 10): Promise<{ tag: string; count: number }[]> {
+  async getPopularTags(scope: 'user' | 'public' = 'user', limit = 20): Promise<{ tag: string; count: number }[]> {
     const { data } = await this.client.get('/api/recipes/tags/popular', {
       params: { scope, limit },
     });
@@ -1526,6 +1530,8 @@ class ApiClient {
       notes?: string | null;
       tags?: string[] | null;
       is_public?: boolean;
+      /** Takes the saved photo away. A new photo is sent instead of this. */
+      remove_photo?: boolean;
       nutrition?: NutritionEstimateValues | null;
       nutrition_total?: NutritionEstimateValues | null;
       nutrition_serving_basis?: 'source' | 'recipe_servings' | 'whole_recipe';

@@ -96,7 +96,7 @@ function singular(word: string): string {
 
 function tokenize(text: string): Token[] {
   const tokens: Token[] = [];
-  const plain = text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’']/g, '');
+  const plain = (text ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’']/g, '');
   let end = 0;
   for (const match of plain.matchAll(/[a-z]+|\d+(?:[./]\d+)?|[⅛¼⅓⅜½⅝⅔¾⅞]/g)) {
     const between = plain.slice(end, match.index);
@@ -108,7 +108,7 @@ function tokenize(text: string): Token[] {
 
 /** "green onions, thinly sliced" → green onion; "zest of 1 orange" → orange zest; "butter at room temperature" → butter. */
 function nameWords(name: string): string[] {
-  const core = name.replace(/\([^)]*\)/g, ' ').split(/[,;:–—]| - | (?:for|to taste|plus|at|with|cut (?:into|in|on)|into|from|such|like) /i)[0];
+  const core = (name ?? '').replace(/\([^)]*\)/g, ' ').split(/[,;:–—]| - | (?:for|to taste|plus|at|with|cut (?:into|in|on)|into|from|such|like) /i)[0];
   const list = tokenize(core).map((token) => token.word).filter((word) => !NUMBER.test(word));
   return /^(?:zest|juice|rind|peel)$/.test(list[0]) && list[1] === 'of' ? [...list.slice(2), list[0]] : list;
 }
@@ -139,11 +139,17 @@ function describe(ingredient: Ingredient): Listed {
 
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((word, i) => word === b[i]);
 
+/** "Salt the cucumbers" and "pepper the steak" use the salt and the pepper as surely as "add the salt" does. */
+const seasons = (tokens: Token[], at: number) => /^(salt|pepper)$/.test(tokens[at].word) && tokens[at].sentenceStart
+  && /^(the|each|both)$/.test(tokens[at + 1]?.word ?? '') && !/^(rim|pan|board|glass)$/.test(tokens[at + 2]?.word ?? '');
+
 /** Whether a word that is also a verb stands here as a thing: "with salt and pepper", not "salt and pepper the steak". */
 function isThing(tokens: Token[], at: number, listed: Listed, others: Listed[]): boolean {
   const after = tokens[at + 1]?.breakBefore ? undefined : tokens[at + 1]?.word;
   const before = tokens[at].breakBefore ? undefined : tokens[at - 1]?.word;
   if (before && before !== 'and' && before !== 'plus') {
+    // "Add the achiote water and salt": water made with something on the list is still a thing, so salt is next in that list.
+    if (others.some((other) => other !== listed && other.core.includes(before))) return true;
     if (/^(the|your|of|with|some)$/.test(before) || listed.full.includes(before) || AMOUNT_WORDS.has(before) || isNumber(before)) return true;
     if (VERBS.has(before)) return !(after && DETERMINERS.has(after) && after !== 'a' && after !== 'all');
     return ((DESCRIBING.has(before) && !before.endsWith('ly')) || /^(in|into|until|when|once|as)$/.test(before)) && !(after && DETERMINERS.has(after));
@@ -219,7 +225,7 @@ function findPlain(tokens: Token[], phrase: string[], listed: Listed, others: Li
     if (MEATS.has(phrase[0]) && after && OWN_CUTS.has(after) && !listed.all.has(after) && [...listed.all].some((word) => OWN_CUTS.has(word))) continue;
     if (phrase.length === 1) {
       const [word] = phrase;
-      if ((VERB_TOO.has(word) || VERBS.has(word)) && !isThing(tokens, start, listed, others)) continue;
+      if ((VERB_TOO.has(word) || VERBS.has(word)) && !seasons(tokens, start) && !isThing(tokens, start, listed, others)) continue;
       if (AMOUNT_WORDS.has(word) && (after === 'of' || (before && isNumber(before)))) continue;
       if (word === 'water' && !plainWater(tokens, listed)) continue;
     }
@@ -233,6 +239,10 @@ function findPlain(tokens: Token[], phrase: string[], listed: Listed, others: Li
 
 /** Only the water of the list: not a pot of water, or water to rinse, steam or seal with. */
 function plainWater(tokens: Token[], listed: Listed): boolean {
+  // "Soak the achiote seeds in the water" is the listed water, unless it's poured off after.
+  const soaks = tokens.some(({ word }, i) => word === 'in' && tokens[i + 1]?.word === 'the' && tokens[i + 2]?.word === 'water')
+    && !tokens.some(({ word }) => /^(drain|discard|throw|pour|rinse)$/.test(word));
+  if (soaks) tokens = tokens.filter(({ word }) => word !== 'soak');
   if (tokens.some(({ word }) => /^(rinse|rinsing|drain|run|wash|soak|pot|kettle|wok|steamer|pasta|noodle|ice|bath|fill|submerge|poach|dip|finger|seal|steam|blanch|cover)$/.test(word))) return false;
   return tokens.every((token, i) => token.word !== 'water' || token.breakBefore
     || (i > 0 && (/^(the|and|add|pour|stir|whisk|mix)$/.test(tokens[i - 1].word) || listed.full.includes(tokens[i - 1].word))));
@@ -323,3 +333,38 @@ export function ingredientsByStep(steps: StepSource[], hasAmount: (ingredient: I
     return [{ ingredient, isTotal: usedElsewhere || divided || part[stepIndex] }];
   }));
 }
+
+/** Whether a step says an amount that scaling doesn't change: "add 2 cups", but not "rest 15 minutes" or "at 300°F". */
+export const statesAmount = (step: string) => tokenize(step).some(({ word }, i, all) => {
+  const after = all[i + 1];
+  return isNumber(word) && after !== undefined && !after.breakBefore && !isNumber(after.word) && !NOT_AN_AMOUNT.has(after.word);
+});
+
+/**
+ * Names of the ingredients no step mentions at all, such as salt "to taste" that the steps forgot. A list beside the steps
+ * that left them out would look complete and not be. Nothing when a step says to use everything.
+ */
+export function unmentionedIngredients(steps: StepSource[], ingredients: Ingredient[]): string[] {
+  const tokens = steps.map(({ step }) => tokenize(step));
+  const said = new Set(tokens.flat().map(({ word }) => word));
+  if (said.has('ingredient') || said.has('everything')) return [];
+  const ownWords = (core: string[]) => core.filter((word) => !GENERAL.has(word) && word !== 'and' && word !== 'or');
+  const listed = ingredients.map((ingredient) => describe(ingredient).core);
+  const names = ingredients.filter((_, index) => {
+    const core = listed[index];
+    const own = ownWords(core);
+    if (core.length === 0 || (own.length ? own : core).some((word) => said.has(word))) return false;
+    // "Garlic, pepper and chiles" may well be the black pepper, so saying the steps leave it out would be wrong.
+    // "Soy sauce" says nothing about the fish sauce.
+    const others = new Set(listed.flatMap((other, i) => i === index ? [] : ownWords(other)));
+    return !tokens.some((step) => step.some((token, i) => core.includes(token.word) && GENERAL.has(token.word)
+      && !(i > 0 && !token.breakBefore && others.has(step[i - 1].word))));
+  }).map(({ name }) => (name ?? '').replace(/\([^)]*\)/g, ' ').split(/[,;:–—]| - | to taste/i)[0].replace(/\s+/g, ' ').trim());
+  return names.filter((name, index) => name && names.findIndex((other) => other.toLowerCase() === name.toLowerCase()) === index);
+}
+
+/** "salt", "salt and pepper", "salt, pepper, oil and 4 more". */
+export const shortList = (names: string[], joining: 'and' | 'or' = 'and') => {
+  const shown = names.length > 6 ? [...names.slice(0, 5), `${names.length - 5} more`] : names;
+  return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} ${joining} ${shown[shown.length - 1]}` : shown[0] ?? '';
+};

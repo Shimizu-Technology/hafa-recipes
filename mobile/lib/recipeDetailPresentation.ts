@@ -56,14 +56,61 @@ export function recipeFacts(servings: number | null, times: { prep?: string | nu
   ];
 }
 
-/** Turn stored tag slugs ("peanut-butter-cookies") into readable chips ("Peanut butter cookies"), once each. */
-export function recipeTagLabels(tags: readonly string[] | null | undefined): string[] {
+/** Turn a stored tag ("gluten-free-option", "chamoru") into a readable label without altering its stored value. */
+export function formatTagLabel(tag: string): string {
+  const words = String(tag).replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!words) return '';
+  return (words.charAt(0).toUpperCase() + words.slice(1)).replace(/\bchamoru\b/gi, 'CHamoru');
+}
+
+/** A recipe's tags once each: the stored one to filter by, and what it reads as ("peanut-butter-cookies", "Peanut butter cookies"). */
+export function recipeTags(tags: readonly string[] | null | undefined): { tag: string; label: string }[] {
   const seen = new Set<string>();
   return (tags ?? []).flatMap((tag) => {
-    const words = String(tag).replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
-    const key = words.toLowerCase();
-    if (!words || seen.has(key)) return [];
+    const label = formatTagLabel(tag);
+    const key = label.toLowerCase();
+    if (!label || seen.has(key)) return [];
     seen.add(key);
-    return [words.charAt(0).toUpperCase() + words.slice(1)];
+    return [{ tag, label }];
   });
+}
+
+/** Combine server popular tags with every tag on loaded recipes and any active route tags, keeping stored tag strings intact. */
+export function mergeFilterTags(
+  popularTags: readonly { tag: string; count: number }[] | undefined,
+  recipes: readonly { tags?: readonly string[] }[] | undefined,
+  selectedTags: readonly string[] = [],
+): { tag: string; count: number }[] {
+  const byKey = new Map<string, { tag: string; count: number }>();
+  for (const item of popularTags ?? []) {
+    const raw = item.tag?.trim();
+    const key = raw?.toLowerCase();
+    if (!raw || !key) continue;
+    const existing = byKey.get(key);
+    if (!existing || item.count > existing.count) byKey.set(key, { tag: raw, count: item.count });
+  }
+  const localCounts = new Map<string, { tag: string; count: number }>();
+  for (const recipe of recipes ?? []) {
+    const seenInRecipe = new Set<string>();
+    for (const rawTag of recipe.tags ?? []) {
+      const raw = rawTag?.trim();
+      const key = raw?.toLowerCase();
+      if (!raw || !key || seenInRecipe.has(key)) continue;
+      seenInRecipe.add(key);
+      const entry = localCounts.get(key);
+      if (entry) entry.count += 1;
+      else localCounts.set(key, { tag: raw, count: 1 });
+    }
+  }
+  for (const [key, local] of localCounts) {
+    const existing = byKey.get(key);
+    if (existing) existing.count = Math.max(existing.count, local.count);
+    else byKey.set(key, local);
+  }
+  for (const rawTag of selectedTags) {
+    const raw = rawTag?.trim();
+    const key = raw?.toLowerCase();
+    if (raw && key && !byKey.has(key)) byKey.set(key, { tag: raw, count: 0 });
+  }
+  return [...byKey.values()].sort((a, b) => b.count - a.count || formatTagLabel(a.tag).localeCompare(formatTagLabel(b.tag)));
 }

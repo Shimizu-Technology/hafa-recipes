@@ -6,10 +6,14 @@ vi.mock('@/hooks/useRecipeQuery', async () => {
 });
 vi.mock('@/lib/importInbox', () => ({ importInbox: { patch: vi.fn(async () => undefined) } }));
 vi.mock('expo-crypto', () => ({ randomUUID: () => 'capture-id' }));
-vi.mock('@/hooks/useRecipes', () => ({ invalidateCreatedRecipeQueries: (client: any, id: string) => { client.invalidateQueries({ queryKey: ['recipes'] }); client.invalidateQueries({ queryKey: ['discover'] }); } }));
+vi.mock('@/hooks/useRecipes', () => ({ recipeKeys: { details: () => ['recipes', 'detail'] }, invalidateCreatedRecipeQueries: (client: any, id: string) => { client.invalidateQueries({ queryKey: ['recipes'] }); client.invalidateQueries({ queryKey: ['discover'] }); } }));
 vi.mock('@/hooks/useImportInbox', () => ({ useImportInbox: () => ({ ownerId: 'stable-a', entries: [{ id: 'capture-id', ownerId: 'stable-a' }] }) }));
 vi.mock('@/lib/privateRecipeDrafts', () => ({ preserveDraftImage: vi.fn(async (_owner: string, uri: string) => uri), privateRecipeDrafts: { assert: vi.fn(), lease: (owner: string) => ({ owner }), write: vi.fn(async () => undefined), remove: vi.fn(async () => undefined) } }));
-vi.mock('@/hooks/usePrivateRecipeDraft', () => ({ usePrivateRecipeDraft: () => ({ available: null, ready: true, error: null, flush: vi.fn(), leave: vi.fn(async () => undefined), finish: vi.fn(async () => undefined), resume: vi.fn(), discard: vi.fn() }) }));
+const kept = vi.hoisted(() => ({ kind: '', value: null as any, isOffered: false, finish: vi.fn(async () => undefined) }));
+vi.mock('@/hooks/usePrivateRecipeDraft', () => ({ usePrivateRecipeDraft: (_owner: string, kind: string, value: unknown, hasContent: boolean) => {
+  Object.assign(kept, { kind, value, isOffered: hasContent });
+  return { available: null, ready: true, error: null, flush: vi.fn(), leave: vi.fn(async () => undefined), finish: kept.finish, resume: vi.fn(), discard: vi.fn() };
+} }));
 import React from 'react';
 import * as disclosureHook from '@/hooks/usePublishingDisclosure';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -19,7 +23,7 @@ import type { Recipe } from '@/types/recipe';
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const mocks = vi.hoisted(() => ({
   requestPublishing: vi.fn(),
-  captureSave: vi.fn(async (_input: unknown) => ({ id: 'saved-capture' })), replace: vi.fn(), editRecipe: vi.fn(), close: vi.fn(), alert: vi.fn(), setQueryData: vi.fn(), invalidateQueries: vi.fn(),
+  captureSave: vi.fn(async (_input: unknown) => ({ id: 'saved-capture' })), replace: vi.fn(), editRecipe: vi.fn(), close: vi.fn(), alert: vi.fn(), choose: vi.fn(), setQueryData: vi.fn(), invalidateQueries: vi.fn(),
   mutationOptions: [] as Array<{ onSuccess?: (recipe: Recipe) => void }>,
   editorRecipe: null as Recipe | null, editorSubmit: vi.fn(), owner: 'owner-a', routeId: 'r1',
 }));
@@ -30,11 +34,11 @@ vi.mock('react-native', async () => {
   const ReactModule = await import('react');
   const host = (name: string) => (props: Record<string, unknown>) => ReactModule.createElement(name, props, props.children as React.ReactNode);
   return {
-    Alert: { alert: mocks.alert }, KeyboardAvoidingView: host('KeyboardAvoidingView'),
+    Alert: { alert: mocks.alert }, AccessibilityInfo: { announceForAccessibility: vi.fn() }, ActionSheetIOS: { showActionSheetWithOptions: mocks.choose }, KeyboardAvoidingView: host('KeyboardAvoidingView'),
     Modal: host('Modal'), Platform: { OS: 'ios' }, ScrollView: host('ScrollView'),
     StyleSheet: { create: <T,>(styles: T) => styles }, TextInput: host('TextInput'),
     TouchableOpacity: host('TouchableOpacity'), View: host('View'),
-    ActivityIndicator: host('ActivityIndicator'), Image: host('Image'), Keyboard: { dismiss: vi.fn() },
+    ActivityIndicator: host('ActivityIndicator'), Image: host('Image'), Keyboard: { dismiss: vi.fn(), addListener: () => ({ remove: vi.fn() }) }, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
   };
 });
 const leaving = vi.hoisted(() => ({ prevent: false, ask: null as null | ((event: { data: { action: unknown } }) => void), dispatch: vi.fn() }));
@@ -57,10 +61,11 @@ vi.mock('expo-router', async () => {
     Stack: { Screen: ({ options }: any) => ReactModule.createElement('StackScreen', {}, options.headerRight?.()) },
   };
 });
-vi.mock('expo-image-picker', () => ({}));
+vi.mock('expo-image-picker', () => ({ MediaTypeOptions: {} }));
 vi.mock('@/components/NutritionPanel', () => ({ NutritionPanel: () => null }));
 vi.mock('@/hooks/usePublishingDisclosure', () => ({ usePublishingDisclosure: () => ({ requestPublishing: mocks.requestPublishing, didChoosePrivate: () => true, isCheckingDisclosure: false }) }));
 vi.mock('@/lib/api', () => ({ api: { editRecipe: mocks.editRecipe, saveCapturedRecipe: mocks.captureSave } }));
+vi.mock('@/components/UnitPicker', () => ({ UnitPicker: 'UnitPicker' }));
 vi.mock('@/components/Themed', async () => {
   const ReactModule = await import('react');
   return { TextInput: 'TextInput', TextScaleContext: (await import('react')).createContext(1),
@@ -75,68 +80,68 @@ import * as publishing from '@/lib/recipePublishing';
 import { RecipeDetailsReview } from '@/components/RecipeDetailsReview';
 import EditRecipeScreen, { EditRecipeForm } from '../app/edit-recipe/[id]';
 
+/** What the buttons that save say, in the top bar and at the end. */
+const savingWords = (tree: ReactTestRenderer) => host(tree, 'Text').map(node => node.props.children).filter(text => ['Save', 'Save changes', 'Publish'].includes(text as string));
+
 describe('recipe editor draft preservation', () => {
   it('saves an already-public recipe without asking to publish again', async () => {
     mocks.editorRecipe = { ...recipe, is_public: true };
     let tree!: ReactTestRenderer;
     await act(async () => { tree = create(<EditRecipeScreen />); });
     try {
+      expect(savingWords(tree)).toEqual(['Save', 'Save changes']);
       await act(async () => host(tree, 'TouchableOpacity')[0].props.onPress());
       expect(mocks.requestPublishing).not.toHaveBeenCalled();
       expect(mocks.editorSubmit).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ is_public: true }) }));
     } finally { await act(async () => tree.unmount()); }
   });
-  it('asks before Back drops typed edits, and not when nothing changed or once saved', async () => {
+  it('keeps typed edits as this recipe’s own draft, and none when nothing changed', async () => {
     mocks.editorRecipe = { ...recipe, is_public: false };
     mocks.alert.mockClear(); leaving.dispatch.mockClear(); mocks.mutationOptions = [];
     let tree!: ReactTestRenderer;
     await act(async () => { tree = create(<EditRecipeScreen />); });
     try {
-      expect(leaving.prevent).toBe(false);
+      expect([kept.kind, kept.isOffered]).toEqual(['edit:r1', false]);
       // One box for the recipe, not one in every ingredient.
       expect(host(tree, 'TextInput', p => p.accessibilityLabel === 'Equipment, one item per line')).toHaveLength(1);
+      // Opening and closing rows isn't a change, and neither is a line that was never typed on.
+      await openRow(tree, 'Ingredient 1');
+      await act(async () => host(tree, 'TouchableOpacity', p => p.accessibilityLabel === 'Add ingredient')[0].props.onPress());
+      expect(kept.isOffered).toBe(false);
       await act(async () => host(tree, 'TextInput', p => p.accessibilityLabel === 'Equipment, one item per line')[0].props.onChangeText('- Large pot\n\nWooden spoon '));
-      expect(leaving.prevent).toBe(true);
-      const action = { type: 'GO_BACK' };
-      leaving.ask!({ data: { action } });
-      const [asked, , choices] = mocks.alert.mock.calls.at(-1)!;
-      expect([asked, choices.map((one: { text: string }) => one.text)]).toEqual(['Discard your changes?', ['Keep editing', 'Discard changes']]);
-      expect(leaving.dispatch).not.toHaveBeenCalled();
-      // Saving sends one piece a line, and then leaves without asking.
+      expect([kept.isOffered, kept.value.revision, kept.value.equipment]).toEqual([true, 5, '- Large pot\n\nWooden spoon ']);
+      // Saving sends one piece a line, lets the draft go and leaves.
       await act(async () => host(tree, 'TouchableOpacity')[0].props.onPress());
       expect(mocks.editorSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ equipment: ['Large pot', 'Wooden spoon'] }) }));
-      await act(async () => choices[1].onPress());
-      expect(leaving.prevent).toBe(false);
-      expect(leaving.dispatch).toHaveBeenCalledExactlyOnceWith(action);
+      await act(async () => { await (mocks.mutationOptions.at(-2) as any).onSuccess(recipe); });
+      expect(kept.finish).toHaveBeenCalledOnce();
+      expect(mocks.close).toHaveBeenCalledOnce();
     } finally { await act(async () => tree.unmount()); }
   });
-  it('carries toggle confirmation through Save', async () => {
+  it('carries toggle confirmation through, under buttons that say Publish', async () => {
     mocks.editorRecipe = { ...recipe, is_public: false };
     let tree!: ReactTestRenderer;
     await act(async () => { tree = create(<EditRecipeScreen />); });
     try {
-      await act(async () => host(tree, 'TouchableOpacity', p => p.accessibilityLabel === 'Private recipe. Tap to publish.')[0].props.onPress());
+      expect(savingWords(tree)).toEqual(['Save', 'Save changes']);
+      await act(async () => host(tree, 'TouchableOpacity', p => p.accessibilityLabel === 'Public in Discover')[0].props.onPress());
+      expect(savingWords(tree)).toEqual(['Publish', 'Publish']);
       await act(async () => host(tree, 'TouchableOpacity')[0].props.onPress());
       expect(mocks.requestPublishing).toHaveBeenCalledTimes(1);
       expect(mocks.editorSubmit).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ is_public: true }) }));
     } finally { await act(async () => tree.unmount()); }
   });
-  it('confirms the changed preview after approving a different title', async () => {
+  it('asks once before publishing, and not again at Save while others would see the same things', async () => {
     mocks.editorRecipe = { ...recipe, is_public: false };
     let tree!: ReactTestRenderer;
     await act(async () => { tree = create(<EditRecipeScreen />); });
     try {
       const title = () => host(tree, 'TextInput', p => p.placeholder === 'Recipe name')[0];
-      await act(async () => title().props.onChangeText('A'));
-      await act(async () => host(tree, 'TouchableOpacity', p => p.accessibilityLabel === 'Private recipe. Tap to publish.')[0].props.onPress());
-      expect(mocks.requestPublishing).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('“A”'));
+      await act(async () => host(tree, 'TouchableOpacity', p => p.accessibilityLabel === 'Public in Discover')[0].props.onPress());
+      expect(mocks.requestPublishing).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('They’ll see the title'));
       await act(async () => title().props.onChangeText('B'));
-      let approve!: (value: boolean) => void;
-      mocks.requestPublishing.mockImplementationOnce(() => new Promise<boolean>(resolve => { approve = resolve; }));
       await act(async () => { void host(tree, 'TouchableOpacity')[0].props.onPress(); });
-      expect(mocks.requestPublishing).toHaveBeenLastCalledWith(expect.stringContaining('“B”'));
-      expect(mocks.editorSubmit).not.toHaveBeenCalled();
-      await act(async () => approve(true));
+      expect(mocks.requestPublishing).toHaveBeenCalledOnce();
       expect(mocks.editorSubmit).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ title: 'B', is_public: true }) }));
     } finally { await act(async () => tree.unmount()); }
   });
@@ -148,16 +153,18 @@ describe('recipe editor draft preservation', () => {
       const input = (placeholder: string) => host(tree, 'TextInput', props => props.placeholder === placeholder)[0];
       await act(async () => {
         input('Recipe name').props.onChangeText('My rice');
-        input('Ingredient name').props.onChangeText('Brown rice');
-        input('Describe this step...').props.onChangeText('Simmer gently.');
-        input('Additional notes, tips, or variations...').props.onChangeText('My private draft');
+        input('Tips, swaps or variations').props.onChangeText('My private draft');
       });
+      await openRow(tree, 'Ingredient 1');
+      await act(async () => input('Ingredient name').props.onChangeText('Brown rice'));
+      await openRow(tree, 'Step 1');
+      await act(async () => input('Describe this step').props.onChangeText('Simmer gently.'));
       mocks.editorRecipe = { ...structuredClone(recipe), thumbnail_url: 'https://example.test/new-cover.webp', is_public: false };
       await act(async () => tree.update(<EditRecipeScreen />));
       expect(input('Recipe name').props.value).toBe('My rice');
-      expect(input('Ingredient name').props.value).toBe('Brown rice');
-      expect(input('Describe this step...').props.value).toBe('Simmer gently.');
-      expect(input('Additional notes, tips, or variations...').props.value).toBe('My private draft');
+      expect(host(tree, 'TouchableOpacity', p => p.accessibilityLabel === 'Ingredient 1, 2 cups Brown rice')).toHaveLength(1);
+      expect(input('Describe this step').props.value).toBe('Simmer gently.');
+      expect(input('Tips, swaps or variations').props.value).toBe('My private draft');
       await act(async () => host(tree, 'TouchableOpacity')[0].props.onPress());
       expect(mocks.editorSubmit).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
         title: 'My rice', review_content_revision: 5,
@@ -209,16 +216,18 @@ describe('recipe editor draft preservation', () => {
     await act(async () => { tree = create(<EditRecipeScreen />); });
     const save = mocks.mutationOptions.at(-2)!;
     await act(async () => tree.unmount());
-    const saved = { ...recipe, content_revision: 6, is_public: isPublic };
+    const saved = { ...recipe, content_revision: 6, is_public: isPublic, thumbnail_url: null };
     // Model the query cache while its invalidation/refetch is still pending.
-    cacheMocks.setQueriesData.mockImplementation((_filter, data) => { mocks.editorRecipe = data; });
+    const page: any[] = [];
+    cacheMocks.setQueriesData.mockImplementation((filter, data) => { if (filter.queryKey[0] === 'recipe') mocks.editorRecipe = data; else page.push([filter.queryKey, data({ ...recipe, thumbnail_url: 'https://old.example/photo.jpg', is_saved: true }), data(undefined)]); });
     try {
       await act(async () => { await save.onSuccess?.(saved); });
       expect(cacheMocks.cancelQueries).toHaveBeenCalledWith({ queryKey: ['recipe', 'r1'] });
+      // The recipe's page behind it has the saved words and no photo at once, keeps what only it knows, and isn't made up if it was never opened.
+      expect(page).toEqual([[['recipes', 'detail', 'r1'], expect.objectContaining({ content_revision: 6, thumbnail_url: null, is_saved: true }), undefined]]);
       await act(async () => { tree = create(<EditRecipeScreen />); });
-      const visibility = host(tree, 'TouchableOpacity', props => props.accessibilityLabel?.includes('Tap to'))[0];
-      expect(visibility.props.accessibilityLabel).toBe(isPublic
-        ? 'Public in Discover. Tap to make private.' : 'Private recipe. Tap to publish.');
+      const visibility = host(tree, 'TouchableOpacity', props => props.accessibilityState?.checked)[0];
+      expect(visibility.props.accessibilityLabel).toBe(isPublic ? 'Public in Discover' : 'Private');
       mocks.editorRecipe = structuredClone(saved); // Delayed GET now completes.
       await act(async () => tree.update(<EditRecipeScreen />));
       await act(async () => host(tree, 'TouchableOpacity')[0].props.onPress());
@@ -277,6 +286,11 @@ async function render(inputRecipe = recipe) {
   await act(async () => { tree = create(<RecipeDetailsReview recipe={inputRecipe} onClose={mocks.close} onEdit={() => {}} />); });
   return tree;
 }
+/** One line opens at a time; the others are read from their labels. */
+async function openRow(tree: ReactTestRenderer, name: string) {
+  await act(async () => host(tree, 'TouchableOpacity', props => props.accessibilityLabel?.startsWith(`${name},`))[0].props.onPress());
+}
+const rowLabel = (tree: ReactTestRenderer, name: string) => host(tree, 'TouchableOpacity', props => props.accessibilityLabel?.startsWith(`${name},`))[0]?.props.accessibilityLabel;
 function host(tree: ReactTestRenderer, type: string, predicate: (props: any) => boolean = () => true) {
   return tree.root.findAll(node => node.type === type && predicate(node.props));
 }
@@ -411,7 +425,7 @@ it('saves a rejected multi-component capture through the canonical editor with i
   captured.extracted.components = [1, 2, 3].map(i => ({ name: `Part ${i}`, notes: `Family note ${i}`, ingredients: [{ name: `Ingredient ${i}`, quantity: '1', unit: 'cup', notes: `Note ${i}` }], steps: [`Cook ${i}`] }));
   let tree!: ReactTestRenderer;
   await act(async () => { tree = create(<EditRecipeForm owner="subject-a" capture={{ id: 'capture-id', ownerId: 'stable-a', recipe: captured, guard: vi.fn() }} />); });
-  const save = tree.root.findAllByType('TouchableOpacity' as any).find(node => node.findAllByType('Text' as any).some(text => text.props.children === 'Save'));
+  const save = tree.root.findAllByType('TouchableOpacity' as any).find(node => node.findAllByType('Text' as any).some(text => ['Save', 'Publish'].includes(text.props.children as string)));
   // Invoke the immutable snapshot through the existing mutation harness.
   await act(async () => save!.props.onPress());
   const snapshot = mocks.editorSubmit.mock.calls.at(-1)![0];
@@ -429,9 +443,9 @@ it('keeps the exact Private capture request through a failed save and relaunched
   let tree!: ReactTestRenderer;
   await act(async () => { tree = create(<EditRecipeForm owner="subject-a" capture={{ id: 'capture-id', ownerId: 'stable-a', recipe: captured, guard: vi.fn() }} />); });
   try {
-    await act(async () => host(tree, 'TouchableOpacity', props => props.accessibilityLabel === 'Public in Discover. Tap to make private.')[0].props.onPress());
-    await act(async () => mocks.alert.mock.calls.at(-1)![2].find((button: any) => button.text === 'Make private').onPress());
-    const save = tree.root.findAllByType('TouchableOpacity' as any).find(node => node.findAllByType('Text' as any).some(text => text.props.children === 'Save'));
+    await act(async () => host(tree, 'TouchableOpacity', props => props.accessibilityLabel === 'Private')[0].props.onPress());
+    expect(mocks.alert).not.toHaveBeenCalled();
+    const save = tree.root.findAllByType('TouchableOpacity' as any).find(node => node.findAllByType('Text' as any).some(text => ['Save', 'Publish'].includes(text.props.children as string)));
     await act(async () => save!.props.onPress());
     const snapshot = mocks.editorSubmit.mock.calls.at(-1)![0];
     expect(snapshot.data.is_public).toBe(false);
@@ -468,13 +482,14 @@ it('invalidates library and picker queries and acknowledges the inbox after cano
 });
 
 it('lets long part and ingredient notes wrap and preserves their text on save', async () => {
-  mocks.editorRecipe = { ...recipe, is_public: false };
+  mocks.editorRecipe = { ...recipe, is_public: false, extracted: { ...recipe.extracted, components: [{ ...recipe.extracted.components[0], name: 'Rice' }] } };
   let tree!: ReactTestRenderer;
   await act(async () => { tree = create(<EditRecipeScreen />); });
   try {
     const field = (label: string) => host(tree, 'TextInput', props => props.accessibilityLabel === label)[0];
     const notes = 'Keep refrigerated until serving. Pack the sauce separately so the vegetables stay crisp.';
-    for (const label of ['Notes for recipe part 1', 'Ingredient 1 notes']) {
+    for (const [row, label] of [['Part 1', 'Notes for recipe part 1'], ['Ingredient 1', 'Ingredient 1 notes']]) {
+      await openRow(tree, row);
       expect(field(label).props.multiline).toBe(true);
       await act(async () => field(label).props.onChangeText(notes));
       expect(field(label).props.value).toBe(notes);
@@ -492,9 +507,12 @@ it.each([true, false])('confirms an unsaved public capture and saves the chosen 
   let tree!: ReactTestRenderer;
   await act(async () => { tree = create(<EditRecipeForm owner="subject-a" capture={{ id: 'capture-id', ownerId: 'stable-a', recipe: captured, guard: vi.fn() }} />); });
   try {
-    const save = tree.root.findAllByType('TouchableOpacity' as any).find(node => node.findAllByType('Text' as any).some(text => text.props.children === 'Save'))!;
-    await act(async () => save.props.onPress());
+    const save = tree.root.findAllByType('TouchableOpacity' as any).find(node => node.findAllByType('Text' as any).some(text => ['Save', 'Publish'].includes(text.props.children as string)))!;
+    await act(async () => { save.props.onPress(); save.props.onPress(); });
     expect(mocks.requestPublishing).toHaveBeenCalledTimes(1);
+    // Nothing about a photo or a link: a capture's pages are never published.
+    expect(mocks.requestPublishing).toHaveBeenCalledWith('They’ll see the title, ingredients, steps, recipe notes and your contributor name. Your personal notes stay private. You can make it private again later.');
+    expect(mocks.editorSubmit).toHaveBeenCalledTimes(1);
     const snapshot = mocks.editorSubmit.mock.calls.at(-1)![0];
     expect(snapshot.data.is_public).toBe(approved);
     expect(snapshot.captureRequest.is_public).toBe(approved);
@@ -507,7 +525,7 @@ it('does not reuse a stale Keep private choice when the edit has no publishing p
   let tree!: ReactTestRenderer;
   await act(async () => { tree = create(<EditRecipeForm owner="subject-a" capture={{ id: 'capture-id', ownerId: 'stable-a', recipe: captured, guard: vi.fn() }} />); });
   try {
-    const save = tree.root.findAllByType('TouchableOpacity' as any).find(node => node.findAllByType('Text' as any).some(text => text.props.children === 'Save'))!;
+    const save = tree.root.findAllByType('TouchableOpacity' as any).find(node => node.findAllByType('Text' as any).some(text => ['Save', 'Publish'].includes(text.props.children as string)))!;
     await act(async () => save.props.onPress());
     expect(mocks.requestPublishing).not.toHaveBeenCalled();
     expect(mocks.editorSubmit).not.toHaveBeenCalled();
@@ -599,7 +617,9 @@ describe('optional AI estimate suggestion beside blank amount', () => {
       const unitInput = () => host(tree, 'TextInput', props => props.accessibilityLabel === 'Ingredient 2 unit')[0];
       const useSuggestion = () => host(tree, 'TouchableOpacity', props => props.accessibilityLabel === 'Use AI estimate for Water');
 
-      // Starts blank — never auto-filled.
+      // Starts blank, never filled in, and the closed line says an amount is waiting.
+      expect(rowLabel(tree, 'Ingredient 2')).toBe('Ingredient 2, Water, Suggested: 3 cups');
+      await openRow(tree, 'Ingredient 2');
       expect(amountInput().props.value).toBe('');
       expect(unitInput().props.value).toBe('');
       expect(useSuggestion()).toHaveLength(1);
@@ -632,6 +652,7 @@ describe('optional AI estimate suggestion beside blank amount', () => {
       const amountInput = () => host(tree, 'TextInput', props => props.accessibilityLabel === 'Ingredient 2 amount')[0];
       const unitInput = () => host(tree, 'TextInput', props => props.accessibilityLabel === 'Ingredient 2 unit')[0];
 
+      await openRow(tree, 'Ingredient 2');
       expect(amountInput().props.value).toBe('');
       await act(async () => {
         amountInput().props.onChangeText('2.5');
@@ -665,6 +686,7 @@ describe('optional AI estimate suggestion beside blank amount', () => {
         props => props.accessibilityLabel === "Confirm this recipe doesn't give an amount for Water",
       );
 
+      await openRow(tree, 'Ingredient 2');
       expect(amountInput().props.value).toBe('');
       expect(useSuggestion()).toHaveLength(1);
       expect(confirmNoAmount()).toHaveLength(1);
@@ -708,6 +730,7 @@ describe('optional AI estimate suggestion beside blank amount', () => {
         props => props.accessibilityLabel === "Confirm this recipe doesn't give an amount for Water",
       );
 
+      await openRow(tree, 'Ingredient 2');
       expect(useSuggestion()).toHaveLength(1);
       expect(confirmNoAmount()).toHaveLength(0);
       expect(JSON.stringify(tree.toJSON())).not.toContain('This recipe doesn’t give an amount');
@@ -786,6 +809,8 @@ describe('linked-site amount suggestion beside blank amount', () => {
     try {
       const amount = (n: number) => host(tree, 'TextInput', props => props.accessibilityLabel === `Ingredient ${n} amount`)[0];
       const unit = (n: number) => host(tree, 'TextInput', props => props.accessibilityLabel === `Ingredient ${n} unit`)[0];
+      expect(rowLabel(tree, 'Ingredient 2')).toBe('Ingredient 2, Water, Suggested: 3 cups');
+      await openRow(tree, 'Ingredient 2');
       expect(JSON.stringify(tree.toJSON())).toContain(`From ${site} · 3 cups`);
       expect(JSON.stringify(tree.toJSON())).not.toContain('9 cups');
       expect(amount(2).props.value).toBe('');
@@ -794,7 +819,7 @@ describe('linked-site amount suggestion beside blank amount', () => {
       await act(async () => useWater(tree).props.onPress());
       expect(skeleton(tree)).toEqual(before);
       expect([amount(2).props.value, unit(2).props.value]).toEqual(['3', 'cups']);
-      expect(amount(3).props.value).toBe('');
+      expect(rowLabel(tree, 'Ingredient 3')).toBe('Ingredient 3, Salt, Suggested: 1 tsp');
       expect(useWater(tree).props.accessibilityState.checked).toBe(true);
 
       await act(async () => host(tree, 'TouchableOpacity')[0].props.onPress());
@@ -817,6 +842,7 @@ describe('linked-site amount suggestion beside blank amount', () => {
     try {
       const amount = () => host(tree, 'TextInput', props => props.accessibilityLabel === 'Ingredient 2 amount')[0];
       const unit = () => host(tree, 'TextInput', props => props.accessibilityLabel === 'Ingredient 2 unit')[0];
+      await openRow(tree, 'Ingredient 2');
       await act(async () => useWater(tree).props.onPress());
       expect(unit().props.value).toBe('cups');
       await act(async () => useWater(tree).props.onPress());
@@ -838,6 +864,7 @@ describe('linked-site amount suggestion beside blank amount', () => {
     let tree!: ReactTestRenderer;
     await act(async () => { tree = create(<EditRecipeScreen />); });
     try {
+      await openRow(tree, 'Ingredient 2');
       const name = host(tree, 'TextInput', props => props.accessibilityLabel === 'Ingredient 2 name')[0];
       await act(async () => name.props.onChangeText('Stock'));
       expect(JSON.stringify(tree.toJSON())).not.toContain(`From ${site} · 3 cups`);
@@ -864,6 +891,7 @@ describe('linked-site amount suggestion beside blank amount', () => {
   it('re-entering the same unit or amount keeps undo exact', async () => {
     const tree = await openEditor(makeLinkedRecipe());
     try {
+      await openRow(tree, 'Ingredient 2');
       await act(async () => useWater(tree).props.onPress());
       await act(async () => field(tree, 'Ingredient 2 unit').props.onChangeText('cups'));
       await act(async () => field(tree, 'Ingredient 2 amount').props.onChangeText('3'));
@@ -881,6 +909,7 @@ describe('linked-site amount suggestion beside blank amount', () => {
     const tree = await openEditor(value);
     const use = () => host(tree, 'TouchableOpacity', props => props.accessibilityRole === 'checkbox' && props.accessibilityLabel === `Use 1 from ${site} for Water`)[0];
     try {
+      await openRow(tree, 'Ingredient 2');
       await act(async () => use().props.onPress());
       expect([field(tree, 'Ingredient 2 amount').props.value, field(tree, 'Ingredient 2 unit').props.value]).toEqual(['1', '']);
       expect((await saveEditor(tree)).components[0].ingredients[1]).toMatchObject({ quantity: '1', unit: null });
@@ -896,6 +925,7 @@ describe('linked-site amount suggestion beside blank amount', () => {
     value.extracted.components[0].ingredients[1].quantity = 'unknown';
     const tree = await openEditor(value);
     try {
+      await openRow(tree, 'Ingredient 2');
       expect(JSON.stringify(tree.toJSON())).toContain(`From ${site} · 3 cups`);
       expect((await saveEditor(tree)).components[0].ingredients[1].siteSuggestion).toEqual({ quantity: '3', unit: 'cups', site });
     } finally {
@@ -940,17 +970,18 @@ describe('linked-site amount suggestion beside blank amount', () => {
     value.extracted.components.push({ name: 'Sauce', steps: ['Stir.'], ingredients: [{ name: 'Soy', quantity: '1', unit: 'tbsp' }] } as any);
     const tree = await openEditor(value);
     try {
+      await openRow(tree, 'Ingredient 2');
       expect(JSON.stringify(tree.toJSON())).toContain(`From ${site} · 3 cups`);
-      const pill = host(tree, 'TouchableOpacity', props => props.accessibilityLabel === 'Recipe part: Main')[1]; // Water
-      await act(async () => pill.props.onPress());
-      const [, , buttons] = mocks.alert.mock.calls.at(-1)!;
-      await act(async () => buttons.find((button: { text: string }) => button.text === 'Sauce').onPress());
+      await act(async () => host(tree, 'TouchableOpacity', props => props.accessibilityLabel === 'Part: Main. Move ingredient 2 to another part')[0].props.onPress());
+      const [sheet, choose] = mocks.choose.mock.calls.at(-1)!;
+      expect(sheet.options).toEqual(['Sauce', 'Cancel']);
+      await act(async () => choose(0));
       expect(JSON.stringify(tree.toJSON())).not.toContain(`From ${site} · 3 cups`);
-      expect(JSON.stringify(tree.toJSON())).toContain(`From ${site} · 1 tsp`); // Salt stays in Main.
+      expect(rowLabel(tree, 'Ingredient 2')).toBe('Ingredient 2, Salt, Suggested: 1 tsp'); // Salt stays in Main.
       const saved = await saveEditor(tree);
       const water = saved.components.flatMap((component: any) => component.ingredients).find((item: any) => item.name === 'Water');
       expect(water).toMatchObject({ quantity: null, siteSuggestion: null });
-      expect(saved.components[1].ingredients.map((item: any) => item.name)).toEqual(['Water', 'Soy']);
+      expect(saved.components[1].ingredients.map((item: any) => item.name)).toEqual(['Soy', 'Water']);
     } finally {
       await act(async () => tree.unmount());
     }

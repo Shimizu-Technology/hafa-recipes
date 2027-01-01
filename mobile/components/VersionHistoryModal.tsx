@@ -1,3 +1,4 @@
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { loadFailed } from '@/lib/loadFailed';
 import React, { useState } from 'react';
 import {
@@ -40,7 +41,7 @@ export default function VersionHistoryModal({
 
   const handleRestore = (version: { id: string; version_number: number; title: string | null }) => {
     Alert.alert(
-      'Restore Version',
+      'Restore version',
       `Restore to version ${version.version_number}?\n\nThis will save your current recipe as a new version before restoring.`,
       [
         { text: 'Cancel', style: 'cancel' },
@@ -115,9 +116,9 @@ export default function VersionHistoryModal({
             <Ionicons name="close" size={24} color={colors.text} />
           </TouchableOpacity>
           <RNView style={styles.headerCenter}>
-            <Text style={[styles.headerTitle, { color: colors.text }]}>Version History</Text>
+            <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.headerTitle, { color: colors.text }]}>Version history</Text>
             {currentTitle && (
-              <Text style={[styles.headerSubtitle, { color: colors.textMuted }]} numberOfLines={1}>
+              <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.headerSubtitle, { color: colors.textMuted }]} numberOfLines={1}>
                 {currentTitle}
               </Text>
             )}
@@ -142,13 +143,13 @@ export default function VersionHistoryModal({
             <Button title={isFetching ? 'Trying again…' : 'Try again'} disabled={isFetching} onPress={() => { void refetch(); }} />
           </ScrollView>
         ) : !versions || versions.length === 0 ? (
-          <RNView style={styles.emptyContainer}>
+          <ScrollView contentContainerStyle={[styles.emptyContainer, { paddingBottom: insets.bottom + spacing.xl }]}>
             <Ionicons name="time-outline" size={48} color={colors.textMuted} />
-            <Text style={[styles.emptyTitle, { color: colors.text }]}>No Version History</Text>
+            <Text style={[styles.emptyTitle, { color: colors.text }]}>No version history</Text>
             <Text style={[styles.emptyText, { color: colors.textMuted }]}>
               Versions are created when you edit a recipe or import it again
             </Text>
-          </RNView>
+          </ScrollView>
         ) : (
           <ScrollView 
             style={styles.scrollView}
@@ -257,6 +258,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   headerTitle: {
+    textAlign: 'center',
     fontSize: fontSize.lg,
     fontWeight: fontWeight.semibold,
   },
@@ -284,6 +286,7 @@ const styles = StyleSheet.create({
     gap: spacing.md,
   },
   emptyTitle: {
+    textAlign: 'center',
     fontSize: fontSize.lg,
     fontWeight: fontWeight.semibold,
   },
@@ -307,6 +310,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
   },
   currentNoticeText: {
+    flexShrink: 1,
     fontSize: fontSize.sm,
     fontWeight: fontWeight.medium,
   },
@@ -318,11 +322,14 @@ const styles = StyleSheet.create({
   },
   versionHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: spacing.sm,
   },
   versionBadge: {
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
@@ -331,6 +338,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
   },
   versionBadgeText: {
+    flexShrink: 1,
     fontSize: fontSize.xs,
     fontWeight: fontWeight.medium,
   },
@@ -372,6 +380,7 @@ const styles = StyleSheet.create({
     borderWidth: 0,
   },
   restoreButtonText: {
+    flexShrink: 1,
     fontSize: fontSize.sm,
     fontWeight: fontWeight.medium,
   },

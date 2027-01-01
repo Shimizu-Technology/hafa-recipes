@@ -11,12 +11,12 @@ export function useKeepEdits(changed: boolean) {
   const left = useRef(leaving);
   left.current = leaving;
   useEffect(() => { if (leaving) waiting.current.splice(0).forEach(resolve => resolve()); }, [leaving]);
-  /** Resolves once leaving is allowed: after a save, or when the changes are discarded. */
+  /** Resolves once leaving is allowed: after a save, or when the changes are deleted. */
   const allowLeave = () => left.current ? Promise.resolve() : new Promise<void>(resolve => { waiting.current.push(resolve); setLeaving(true); });
   usePreventRemove(changed && !leaving, ({ data }) => {
-    Alert.alert('Discard your changes?', 'This recipe has edits you haven’t saved.', [
+    Alert.alert('Delete your changes?', 'This recipe has edits you haven’t saved.', [
       { text: 'Keep editing', style: 'cancel' },
-      { text: 'Discard changes', style: 'destructive', onPress: () => { void allowLeave().then(() => navigation.dispatch(data.action)); } },
+      { text: 'Delete changes', style: 'destructive', onPress: () => { void allowLeave().then(() => navigation.dispatch(data.action)); } },
     ]);
   });
   return { allowLeave };

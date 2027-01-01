@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest';
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 vi.mock('react-native', () => ({
+  useWindowDimensions: () => ({ width: 393, height: 852, fontScale: 1 }), 
   Modal: 'Modal', ScrollView: 'ScrollView', TouchableOpacity: 'TouchableOpacity', Pressable: 'Pressable',
   View: 'View', ActivityIndicator: 'ActivityIndicator', KeyboardAvoidingView: 'KeyboardAvoidingView',
   Platform: { OS: 'ios' }, Keyboard: { dismiss: vi.fn() }, StyleSheet: { create: (styles: unknown) => styles },

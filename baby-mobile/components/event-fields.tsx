@@ -12,6 +12,7 @@ import { Button, Choice, Copy, Field, FilterChips, Icon, Notice, PressTarget, fo
 import { babiesFor, babyLabel, choiceFor, familySpaces, fittingChild, generationOf, spaceForNew } from "../lib/spaces";
 import { eventNoteWhere } from "../lib/writing-places";
 import { parentsKey, readParents, visitMember, visitPeople } from "../lib/visits";
+import { wordsLimit } from "../lib/text-limit";
 
 const familyId = (bootstrap: NonNullable<ReturnType<typeof useBaby>["state"]["bootstrap"]>) => familySpaces(bootstrap)[0]?.id;
 const frequencies: EventRecurrence["frequency"][] = ["daily", "weekly", "monthly", "yearly"];
@@ -30,11 +31,11 @@ function useParents(b: ReturnType<typeof useBaby>, family: BabySpace | undefined
 
 /** On the date's own row, the same height as it. A switch to VoiceOver, and a pill to the eye. */
 function AllDay({ on, onPress }: { on: boolean; onPress: () => void }) {
-  const c = useColors(), { fontScale } = useWindowDimensions();
+  const c = useColors(), { fontScale, width } = useWindowDimensions();
   return <PressTarget accessibilityRole="switch" accessibilityLabel="All day" accessibilityState={{ checked: on }} onPress={() => { tap(); onPress(); }}
     style={{ minHeight: 44, minWidth: 44, paddingHorizontal: 14, borderRadius: 999, flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: on ? c.action : c.soft }}>
     {on && <Icon name="checkmark" size={16} color={c.onAction} />}
-    <Text key={fontScale} maxFontSizeMultiplier={0} style={{ ...typeScale.subhead, fontFamily: fonts.semibold, color: on ? c.onAction : c.text }}>All day</Text>
+    <Text key={fontScale} maxFontSizeMultiplier={wordsLimit(15, width)} style={{ ...typeScale.subhead, fontFamily: fonts.semibold, color: on ? c.onAction : c.text }}>All day</Text>
   </PressTarget>;
 }
 

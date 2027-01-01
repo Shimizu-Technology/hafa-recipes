@@ -28,6 +28,7 @@ from app.plan_schema import (
 )
 from app.recipe_review import review_response_fields
 from app.routers.grocery import _lock_grocery_list, get_or_create_user_list
+from app.services.storage import storage_service
 
 router = APIRouter(prefix="/api/meal-plans", tags=["meal-plans"])
 
@@ -150,10 +151,11 @@ def meal_plan_entry_response(
     entry: MealPlanEntry,
     recipe: Recipe,
 ) -> MealPlanEntryResponse:
-    """Attach current recipe readiness without persisting a stale snapshot."""
-    return MealPlanEntryResponse.model_validate(entry).model_copy(
-        update={"recipe_review_state": review_response_fields(recipe, include_evidence=False)["review_state"]}
-    )
+    """Attach the recipe's readiness and photo as they are now, not as they were when it was planned."""
+    return MealPlanEntryResponse.model_validate(entry).model_copy(update={
+        "recipe_review_state": review_response_fields(recipe, include_evidence=False)["review_state"],
+        "recipe_thumbnail": storage_service.thumbnail_delivery_url(recipe.thumbnail_url, variant="list"),
+    })
 
 
 def organize_by_day(
@@ -206,7 +208,7 @@ def _recipe_plan_entries_statement(
         select(MealPlanEntry, Recipe)
         .options(load_only(
             Recipe.review_state, Recipe.extracted, Recipe.extraction_evidence,
-            Recipe.source_type, Recipe.extraction_method, Recipe.content_revision,
+            Recipe.source_type, Recipe.extraction_method, Recipe.content_revision, Recipe.thumbnail_url,
         ))
         .join(Recipe, Recipe.id == MealPlanEntry.recipe_id)
         .where(
@@ -243,7 +245,7 @@ async def get_week_plan(
         select(MealPlanEntry, Recipe)
         .options(load_only(
             Recipe.review_state, Recipe.extracted, Recipe.extraction_evidence,
-            Recipe.source_type, Recipe.extraction_method, Recipe.content_revision,
+            Recipe.source_type, Recipe.extraction_method, Recipe.content_revision, Recipe.thumbnail_url,
         ))
         .join(Recipe, Recipe.id == MealPlanEntry.recipe_id)
         .where(
@@ -280,7 +282,7 @@ async def get_day_plan(
         select(MealPlanEntry, Recipe)
         .options(load_only(
             Recipe.review_state, Recipe.extracted, Recipe.extraction_evidence,
-            Recipe.source_type, Recipe.extraction_method, Recipe.content_revision,
+            Recipe.source_type, Recipe.extraction_method, Recipe.content_revision, Recipe.thumbnail_url,
         ))
         .join(Recipe, Recipe.id == MealPlanEntry.recipe_id)
         .where(

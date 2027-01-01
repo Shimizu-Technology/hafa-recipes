@@ -22,10 +22,11 @@ import Ionicons from '@/components/Icon';
 
 import { View, Text, Button, useColors } from '@/components/Themed';
 import CreateCollectionModal from '@/components/CreateCollectionModal';
-import { HeaderIconButton, headerRightOptions } from '@/components/chrome/HeaderButton';
-import { useCollectionRecipes, useCollections, useRemoveFromCollection } from '@/hooks/useCollections';
+import RecipePickerModal from '@/components/RecipePickerModal';
+import { HeaderMenuButton, headerRightOptions } from '@/components/chrome/HeaderButton';
+import { useAddToCollection, useCollectionRecipes, useCollections, useRemoveFromCollection } from '@/hooks/useCollections';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
-import { CollectionRecipe, Collection } from '@/types/recipe';
+import { CollectionRecipe, RecipeListItem } from '@/types/recipe';
 import { layout, spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import { haptics } from '@/utils/haptics';
@@ -57,6 +58,7 @@ export function RecipeCard({
 }) {
   const { label: sourceLabel } = getRecipeSourcePresentation(recipe.source_type);
   const width = useCardWidth();
+  const titleLines = useWindowDimensions().fontScale >= 1.6 ? 5 : 2;
   const facts = [
     recipe.total_time ? { icon: 'time-outline' as const, text: recipe.total_time } : null,
     recipe.servings ? { icon: 'people-outline' as const, text: String(recipe.servings) } : null,
@@ -87,7 +89,7 @@ export function RecipeCard({
           accessibilityLabel={`${recipe.title} photo`}
         />
         <RNView style={styles.cardBody}>
-        <Text style={[styles.cardTitle, { color: colors.text }]} numberOfLines={2}>
+        <Text style={[styles.cardTitle, { color: colors.text }]} numberOfLines={titleLines}>
           {recipe.title}
         </Text>
         {(facts.length > 0 || Boolean(sourceLabel)) && <RNView style={styles.metaRow}>
@@ -117,9 +119,15 @@ export function RecipeCard({
 }
 
 export default function CollectionDetailScreen() {
-  const router = useRouter();
   const { id: idParam } = useLocalSearchParams<{ id: string | string[] }>();
   const id = typeof idParam === 'string' && idParam.trim() ? idParam : '';
+  const { userId } = useAuth();
+  // Another collection or account starts over, so a sheet opened for this one never stays open on it.
+  return <CollectionDetailContent key={`${userId}:${id}`} id={id} />;
+}
+
+function CollectionDetailContent({ id }: { id: string }) {
+  const router = useRouter();
   const { userId } = useAuth();
   const committedScope = useMemo(() => ({ userId, id }), [userId, id]);
   const scope = useRef<typeof committedScope | null>(null);
@@ -133,6 +141,7 @@ export default function CollectionDetailScreen() {
   const largeText = useWindowDimensions().fontScale >= 1.3;
 
   const [showEditModal, setShowEditModal] = useState(false);
+  const [showAddRecipes, setShowAddRecipes] = useState(false);
 
   // Get collection details
   const collectionsQuery = useCollections(!!id);
@@ -154,11 +163,29 @@ export default function CollectionDetailScreen() {
     () => Promise.all([collectionsQuery.refetch(), refetch()]),
   );
 
+  const addToCollection = useAddToCollection();
   const removeFromCollection = useRemoveFromCollection();
+  const existingRecipeIds = useMemo(() => new Set((recipes ?? []).map(r => r.id)), [recipes]);
+
+  const handleAddRecipes = useCallback(async (selected: RecipeListItem[]) => {
+    const failed: RecipeListItem[] = [];
+    for (const item of selected) {
+      // Signed out or on another collection meanwhile: there is no one left here to tell.
+      if (scope.current !== committedScope) return [];
+      try {
+        await addToCollection.mutateAsync({ collectionId: id, recipeId: item.id });
+      } catch {
+        failed.push(item);
+      }
+    }
+    if (scope.current !== committedScope) return [];
+    if (failed.length === 0) haptics.success();
+    return failed;
+  }, [addToCollection, committedScope, id]);
 
   const handleRemoveRecipe = useCallback((recipeId: string, recipeTitle: string) => {
     Alert.alert(
-      'Remove from Collection',
+      'Remove from collection',
       `Remove "${recipeTitle}" from this collection?`,
       [
         { text: 'Cancel', style: 'cancel' },
@@ -208,9 +235,9 @@ export default function CollectionDetailScreen() {
         No recipes yet
       </Text>
       <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
-        Open a recipe and choose Collections to add it here.
+        Pick recipes from your library to add them here.
       </Text>
-      <Button title="Find a recipe" onPress={() => router.push('/(tabs)/recipes')} style={{ marginTop: spacing.lg }} />
+      <Button title="Add recipes" onPress={() => setShowAddRecipes(true)} style={{ marginTop: spacing.lg }} />
     </RNView>
   );
 
@@ -242,7 +269,15 @@ export default function CollectionDetailScreen() {
       <Stack.Screen
         options={{
           headerTitle: 'Collection', headerLargeTitleEnabled: false,
-          ...headerRightOptions(() => <HeaderIconButton icon="ellipsis-horizontal" accessibilityLabel="Collection options" onPress={() => setShowEditModal(true)} />),
+          ...headerRightOptions(() => (
+            <HeaderMenuButton
+              accessibilityLabel="Collection options"
+              actions={[
+                { title: 'Add recipes', onPress: () => setShowAddRecipes(true) },
+                { title: 'Edit collection', onPress: () => setShowEditModal(true) },
+              ]}
+            />
+          )),
         }}
       />
 
@@ -252,6 +287,16 @@ export default function CollectionDetailScreen() {
         onClose={() => setShowEditModal(false)}
         editingCollection={collection}
         onDeleted={leaveCollection}
+      />
+
+      {/* Add Recipes from Library Modal */}
+      <RecipePickerModal
+        visible={showAddRecipes}
+        onClose={() => setShowAddRecipes(false)}
+        title={`Add to “${collection.name}”`}
+        scopes={['all', 'mine', 'saved']}
+        alreadyAddedIds={existingRecipeIds}
+        onAddSelected={handleAddRecipes}
       />
 
       <FlatList contentInsetAdjustmentBehavior="automatic"
@@ -359,6 +404,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   metaText: {
+    flexShrink: 1,
     fontSize: 13,
     lineHeight: 18,
   },

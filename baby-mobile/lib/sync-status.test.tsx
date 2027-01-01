@@ -5,7 +5,7 @@ import { emptyState, type DeviceState, type Mutation } from "./models";
 
 const scope = vi.hoisted(() => ({ account: null as any, fontScale: 1 }));
 vi.mock("expo-router", () => ({ router: { push: vi.fn() } }));
-vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: scope.fontScale }) }));
+vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ width: 375, fontScale: scope.fontScale }) }));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("../components/ui", () => ({ Copy: "Copy", PressTarget: "PressTarget", Row: "Row", Icon: "Icon", useColors: () => ({}) }));
 import { heldUpgradeNotice } from "./outbox";

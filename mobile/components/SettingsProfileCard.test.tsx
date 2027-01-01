@@ -75,7 +75,7 @@ describe('SettingsProfileCard', () => {
         <SettingsProfileCard
           isLoaded={false}
           isSignedIn={false}
-          profileName="Guest User"
+          profileName="Guest user"
           user={null}
           onPress={onPress}
         />,

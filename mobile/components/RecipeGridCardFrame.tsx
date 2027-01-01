@@ -38,7 +38,8 @@ export function RecipeGridCardFrame({
   selected, fullWidth = false, accessibilityActions, onAccessibilityAction,
 }: RecipeGridCardFrameProps) {
   const { width, fontScale } = useWindowDimensions();
-  const titleSlotHeight = Math.ceil(40 * fontScale);
+  // Two lines kept for every title so neighbours line up; a card on its own row has none.
+  const titleSlotHeight = fullWidth ? 0 : Math.ceil(40 * fontScale);
   const footerHeight = Math.ceil(18 * fontScale);
   const contentWidth = Math.min(width, 720) - layout.margin * 2;
   const cardWidth = fullWidth || fontScale >= 1.3 ? contentWidth : (contentWidth - RECIPE_GRID_GAP) / 2;
@@ -66,7 +67,7 @@ export function RecipeGridCardFrame({
       <RNView style={[styles.content, { minHeight: 22 + titleSlotHeight + 2 + footerHeight }]}>
         <Text
           style={[styles.title, { color: colors.text, minHeight: titleSlotHeight }]}
-          numberOfLines={2}
+          numberOfLines={fontScale >= 1.6 ? 5 : 2}
         >
           {title}
         </Text>

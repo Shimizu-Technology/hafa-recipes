@@ -9,8 +9,8 @@ import { useCookTimerRunning } from '@/contexts/CookTimerRunning';
 
 /** Space between a floating overlay and the chrome below it. */
 export const OVERLAY_GAP = 12;
-/** Height of the timer pill docked above the tab bar. */
-export const DOCKED_TIMER_HEIGHT = 40;
+/** Height of the timer's button in its strip; the strip adds `OVERLAY_GAP` around it. */
+export const DOCKED_TIMER_HEIGHT = 44;
 
 let tabScreenBottomInset = 0;
 const listeners = new Set<() => void>();
@@ -37,7 +37,7 @@ const getTabDock = () => (screenDock?.place === 'tab' ? screenDock.height : 0);
 const getWindowDock = () => (screenDock?.place === 'window' ? screenDock.height : 0);
 
 /**
- * Record what the focused screen keeps at its bottom (a pinned bar, its own Ask pill) so floating things sit above it;
+ * Record what the focused screen keeps at its bottom (a pinned bar) so floating things sit above it;
  * 0 when it leaves. A tab measures from the tab bar ("tab"), any other screen from the window bottom ("window").
  */
 export function reportScreenDock(owner: object, height: number, place: DockPlace = 'tab') {
@@ -51,20 +51,6 @@ export function reportScreenDock(owner: object, height: number, place: DockPlace
 export function useScreenDockHeight(place: DockPlace = 'tab'): number {
   const get = place === 'tab' ? getTabDock : getWindowDock;
   return useSyncExternalStore(subscribe, get, get);
-}
-
-let recipeWithoutPhoto: object | null = null;
-const getRecipeWithoutPhoto = () => recipeWithoutPhoto !== null;
-
-/** Record that the recipe on screen has no photo at its top; false when it leaves. */
-export function reportRecipeWithoutPhoto(owner: object, bare: boolean) {
-  if (!bare && recipeWithoutPhoto !== owner) return;
-  recipeWithoutPhoto = bare ? owner : null;
-  listeners.forEach((listener) => listener());
-}
-
-export function useRecipeWithoutPhoto(): boolean {
-  return useSyncExternalStore(subscribe, getRecipeWithoutPhoto, getRecipeWithoutPhoto);
 }
 
 /** The tab bar is on screen whenever the root route is the tab group. */
@@ -90,23 +76,19 @@ export function overlayBottom({ inTabs, tabInset, windowInset, clearance, stacke
   return Math.max(windowInset + clearance, dock && dock + OVERLAY_GAP) + stacked;
 }
 
-/** Height of the floating Ask Håfa pill (kept here so lists can clear it without importing UI). */
-export const ASK_PILL_HEIGHT = 48;
-
 /**
  * Bottom padding for a tab screen's scroll content. Tab screens end at the top of
- * the opaque tab bar, so only the screen's own spacing, a docked cook timer pill
- * and the floating Ask pill need room for the last row to scroll clear.
+ * the opaque tab bar, so only the screen's own spacing and a docked cook timer pill
+ * need room for the last row to scroll clear.
  */
-export function scrollEndPadding(base: number, timerDocked = false, askPill = false): number {
+export function scrollEndPadding(base: number, timerDocked = false): number {
   return base
-    + (timerDocked ? DOCKED_TIMER_HEIGHT + OVERLAY_GAP : 0)
-    + (askPill ? ASK_PILL_HEIGHT + OVERLAY_GAP : 0);
+    + (timerDocked ? DOCKED_TIMER_HEIGHT + OVERLAY_GAP : 0);
 }
 
-/** `scrollEndPadding` for a tab screen, with room for a running timer and, where shown, the Ask pill. */
-export function useTabScrollEndPadding(base: number, { askPill = false }: { askPill?: boolean } = {}): number {
-  return scrollEndPadding(base, useCookTimerRunning(), askPill);
+/** `scrollEndPadding` for a tab screen, with room for a running timer. */
+export function useTabScrollEndPadding(base: number): number {
+  return scrollEndPadding(base, useCookTimerRunning());
 }
 
 /** Room a screen outside the tabs leaves after its last row for the cook timer pill at the bottom of the window. */
@@ -114,20 +96,19 @@ export function useTimerPillRoom(): number {
   return useCookTimerRunning() ? DOCKED_TIMER_HEIGHT + OVERLAY_GAP : 0;
 }
 
-export type CookTimerPlacement = 'hidden' | 'dock' | 'top' | 'bottom';
+export type CookTimerPlacement = 'hidden' | 'dock' | 'bottom';
 
-/**
- * Where the cook timer pill shows: above the tab bar, or at the bottom of any other screen, so it never covers a title.
- * A recipe opens on its photo and keeps its own buttons at the bottom, so there the pill goes under the header. Without
- * a photo the title is right there, so it goes above those buttons instead.
- */
-export function cookTimerPlacement({ running, segments, withoutPhoto = false }: {
-  running: boolean;
-  segments: readonly string[];
-  /** From `useRecipeWithoutPhoto`. */
-  withoutPhoto?: boolean;
-}): CookTimerPlacement {
+/** Where the cook timer shows: in its own strip above the tab bar, or above whatever any other screen keeps at its bottom. */
+export function cookTimerPlacement({ running, segments }: { running: boolean; segments: readonly string[] }): CookTimerPlacement {
   if (!running) return 'hidden';
-  if (isTabRoute(segments)) return 'dock';
-  return segments[0] === 'recipe' && !withoutPhoto ? 'top' : 'bottom';
+  return isTabRoute(segments) ? 'dock' : 'bottom';
+}
+
+/** The strip sits flush on the bar below it; with no bar it runs to the window's edge, past the home indicator. */
+export function cookTimerStrip({ inTabs, tabInset, windowInset, dock }: {
+  inTabs: boolean; tabInset: number; windowInset: number; dock: number;
+}): { bottom: number; paddingBottom: number } {
+  const below = (inTabs ? tabInset : 0) + dock;
+  // One point over the bar, whose own height is rounded: no line of the page shows between them.
+  return { bottom: Math.max(below - 1, 0), paddingBottom: OVERLAY_GAP / 2 + (below > 0 ? 0 : windowInset) };
 }

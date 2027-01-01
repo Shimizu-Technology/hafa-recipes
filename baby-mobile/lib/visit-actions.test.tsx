@@ -91,17 +91,17 @@ it("gives Leon no Numbers on a visit he booked for Kami, nor on hers from before
   expect(visitParts([mia], { id: "v", child_id: null, data: { for_member: "kami" } }, "2026-12-01", "2026-12-08", "kami").parts).toEqual(["numbers", "said", "paper"]);
   expect(visitParts([mia], { id: "v", child_id: null, data: { for_member: "kami" } }, "2026-12-01", "2026-12-08", "leon").parts).toEqual(["said", "paper"]);
 });
-it("opens the camera for a paper, and offers photos and files when it brings none back", async () => {
+it("offers camera, photos and file together before opening a picker", async () => {
   await mount();
   await act(async () => { all("Button")[3].props.onPress(); });
-  expect(m.add).toHaveBeenCalledWith("camera", undefined, expect.any(Function));
-  expect(all("ActionSheet")[0].props.visible).toBe(false);
-  await act(async () => { m.add.mock.calls[0][2](); });
+  expect(m.add).not.toHaveBeenCalled();
   const sheet = all("ActionSheet")[0];
   expect(sheet.props.visible).toBe(true);
-  expect(sheet.props.actions.map((a: { title: string }) => a.title)).toEqual(["Choose from photos", "Choose a file"]);
-  await act(async () => { sheet.props.actions[1].onPress(); });
-  expect(m.add).toHaveBeenLastCalledWith("document");
+  expect(sheet.props.actions.map((a: { title: string }) => a.title)).toEqual(["Take a photo", "Choose from photos", "Choose a file"]);
+  for (const [index, kind] of ["camera", "photo", "document"].entries()) {
+    await act(async () => { sheet.props.actions[index].onPress(); });
+    expect(m.add).toHaveBeenLastCalledWith(kind);
+  }
 });
 it("gives a caregiver none of them", async () => {
   m.papers.caregiver = true;
@@ -126,7 +126,7 @@ it.each([1, 1.5])("on a baby's checkup still to come, shows Measurements and Sho
   await act(async () => { button("What they said").props.onPress(); });
   expect(m.push).toHaveBeenCalledWith({ pathname: "/visit/[part]", params: { part: "said", id: "visit", at: later.occurred_at } });
   await act(async () => { button("Photo of a paper").props.onPress(); });
-  expect(m.add).toHaveBeenCalledWith("camera", undefined, expect.any(Function));
+  expect(all("ActionSheet")[0].props.visible).toBe(true);
   const rows = all("View").filter((n) => n.props.style?.flexDirection).map((n) => n.props.style.flexDirection);
   expect(rows).toEqual(scale >= 1.5 ? ["column", "column"] : ["row", "row"]);
   // The day comes: Numbers and Shots turn on where they were, the line says what they're for, and nothing moves.
@@ -162,7 +162,6 @@ it("opening a sheet, a paper's choices or a camera problem moves nothing on the 
   await expectNothingAboveMoves(renderer!, below, () => all("Button")[0].props.onPress());
   await expectNothingAboveMoves(renderer!, (root) => root.findAll((n) => String(n.type) === "Button" && n.props.title === "Photo of a paper")[0], async () => {
     all("Button")[3].props.onPress();
-    m.add.mock.calls.at(-1)![2]();
     m.papers.error = "Camera access is off. You can turn it on in Settings, or choose a photo you already took.";
     renderer!.update(page());
   });

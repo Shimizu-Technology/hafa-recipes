@@ -9,14 +9,15 @@ import { profileToday, timingChild, trackerStage } from "@/lib/timing";
 import { listedFor, listedWhileOn, trackerOnForChild, trackersFor, trackingKey, type Tracker } from "../lib/trackers";
 import { babyLabel, canAddBaby, canChangeBaby, remindersOn } from "../lib/spaces";
 import { hiddenOnToday, withHidden } from "../lib/this-week";
+import { wordsLimit } from "../lib/text-limit";
 
 function Line({ tracker, on, onChange }: { tracker: Pick<Tracker, "icon" | "label">; on: boolean; onChange: (on: boolean) => void }) {
-  const c = useColors(), { fontScale } = useWindowDimensions();
+  const c = useColors(), { fontScale, width } = useWindowDimensions();
   // At the largest sizes a long name needs the whole row, so the switch goes under it.
   const stacked = fontScale >= 2;
   return <View style={{ flexDirection: stacked ? "column" : "row", alignItems: stacked ? "flex-start" : "center", gap: stacked ? 8 : 12, minHeight: 56, paddingVertical: 8, paddingHorizontal: 16 }}>
     {!stacked && <Icon name={tracker.icon} size={20} color={c.placeholderInk} />}
-    <Text key={fontScale} maxFontSizeMultiplier={0} style={{ ...(stacked ? {} : { flex: 1, minWidth: 0 }), ...typeScale.headline, fontFamily: fonts.semibold, color: c.text }}>{tracker.label}</Text>
+    <Text key={fontScale} maxFontSizeMultiplier={wordsLimit(17, width)} style={{ ...(stacked ? {} : { flex: 1, minWidth: 0 }), ...typeScale.headline, fontFamily: fonts.semibold, color: c.text }}>{tracker.label}</Text>
     <Switch accessibilityLabel={tracker.label} value={on} onValueChange={onChange} trackColor={{ true: c.action }} />
   </View>;
 }

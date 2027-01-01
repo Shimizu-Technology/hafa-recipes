@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import Ionicons from '@/components/Icon';
 import { Text, useColors } from '@/components/Themed';
 import { fontFamily, fontSize, radius, spacing } from '@/constants/Colors';
@@ -7,16 +7,24 @@ import type { DerivedValueMetadata, Nutrition } from '@/types/recipe';
 import {
   nutritionAssumptions, nutritionBases, nutritionProvenance, nutritionStatusMessage,
   selectNutritionBasis, type NutritionBasisId,
+  nutrientNumber,
 } from '@/lib/nutritionPresentation';
 
 export function NutritionPanel({ nutrition, metadata, scaleFactor = 1, isLoading = false, error,
-  onRefresh, selectedBasisId, onBasisChange, recipeServings }: {
+  onRefresh, selectedBasisId, onBasisChange, recipeServings, macrosAbove = false, titleAbove = false, staleAbove = false }: {
   nutrition?: Nutrition | null; metadata?: Partial<DerivedValueMetadata>; scaleFactor?: number;
   isLoading?: boolean; error?: string | null; onRefresh?: () => void;
   selectedBasisId?: NutritionBasisId; onBasisChange?: (basisId: NutritionBasisId) => void;
   recipeServings?: number | null;
+  /** Calories and macros are already shown right above, for the same basis. */
+  macrosAbove?: boolean;
+  /** "Nutrition" is already the heading right above. */
+  titleAbove?: boolean;
+  /** That it's out of date is already said right above. */
+  staleAbove?: boolean;
 }) {
   const colors = useColors();
+  const oneAcross = useWindowDimensions().fontScale >= 2;
   const scaleFontSize = (size: number) => size; // Shared Text applies the app preference.
   const [localBasisId, setLocalBasisId] = useState<NutritionBasisId>();
   const [detailsExpanded, setDetailsExpanded] = useState(false);
@@ -38,19 +46,20 @@ export function NutritionPanel({ nutrition, metadata, scaleFactor = 1, isLoading
   const assumptionsKey = JSON.stringify(assumptions);
   useEffect(() => { setDetailsExpanded(false); }, [assumptionsKey]);
 
+  const hidesTitle = titleAbove && !!basis;
   return <View style={styles.container}>
-    <View style={styles.header}>
-      <Text accessibilityRole="header" style={[styles.title, textStyles.title, { color: colors.text }]}>
+    {(!hidesTitle || onRefresh) && <View style={[styles.header, hidesTitle && styles.headerEnd]}>
+      {!hidesTitle && <Text accessibilityRole={titleAbove ? undefined : 'header'} style={[styles.title, textStyles.title, { color: colors.text }]}>
         {isLoading ? 'Updating nutrition…' : basis ? 'Nutrition' : 'Nutrition unavailable'}
-      </Text>
+      </Text>}
       {onRefresh && <TouchableOpacity onPress={onRefresh} disabled={isLoading} style={styles.action}
         accessibilityRole="button" accessibilityLabel={basis ? 'Refresh nutrition' : 'Estimate nutrition'}
         accessibilityState={{ disabled: isLoading, busy: isLoading }}>
         {isLoading ? <ActivityIndicator color={actionColor} /> : <Text style={[textStyles.body, { color: actionColor, fontFamily: fontFamily.semibold, fontWeight: '600' }]}>
           {basis ? 'Refresh' : 'Estimate'}</Text>}
       </TouchableOpacity>}
-    </View>
-    {statusMessage && <View style={[styles.notice, { backgroundColor: colors.backgroundSecondary,
+    </View>}
+    {statusMessage && !(staleAbove && metadata?.status === 'stale') && <View style={[styles.notice, { backgroundColor: colors.backgroundSecondary,
       borderColor: metadata?.status === 'stale' ? colors.warning : colors.border }]}>
       <Text style={[textStyles.body, { color: metadata?.status === 'stale' ? colors.warning : colors.textSecondary }]}>{statusMessage}</Text>
     </View>}
@@ -70,22 +79,22 @@ export function NutritionPanel({ nutrition, metadata, scaleFactor = 1, isLoading
         </TouchableOpacity>)}
       </View> : <Text style={[textStyles.body, { color: colors.text, fontFamily: fontFamily.semibold, fontWeight: '600' }]}>{basis.label}</Text>}
       {basis.detail && <Text style={[textStyles.body, { color: colors.textSecondary }]}>{basis.detail}</Text>}
-      <View style={styles.primaryGrid}>
+      {!macrosAbove && <View style={styles.primaryGrid}>
         {basis.values.filter((item) => ['calories', 'protein', 'carbs', 'fat'].includes(item.key)).map((item) =>
-          <View key={item.key} style={[styles.primaryCell, { backgroundColor: colors.backgroundSecondary }]}
-            accessible accessibilityLabel={`${item.label}: ${item.value} ${item.unit}`}>
-            <Text style={[styles.value, textStyles.value, { color: colors.text }]}>{item.value} <Text style={textStyles.body}>{item.unit}</Text></Text>
+          <View key={item.key} style={[styles.primaryCell, oneAcross && { flexBasis: '100%' }, { backgroundColor: colors.backgroundSecondary }]}
+            accessible accessibilityLabel={`${item.label}: ${nutrientNumber(item.value)} ${item.unit}`}>
+            <Text style={[styles.value, textStyles.value, { color: colors.text }]}>{nutrientNumber(item.value)} <Text style={textStyles.body}>{item.unit}</Text></Text>
             <Text style={[textStyles.body, { color: colors.textSecondary }]}>{item.label}</Text>
           </View>)}
-      </View>
+      </View>}
       {basis.values.filter((item) => ['fiber', 'sugar', 'sodium'].includes(item.key)).map((item) =>
         <View key={item.key} style={[styles.nutrientRow, { borderBottomColor: colors.border }]}
-          accessible accessibilityLabel={`${item.label}: ${item.value} ${item.unit}`}>
+          accessible accessibilityLabel={`${item.label}: ${nutrientNumber(item.value)} ${item.unit}`}>
           <Text style={[textStyles.body, { color: colors.textSecondary }]}>{item.label}</Text>
-          <Text style={[textStyles.body, { color: colors.text, fontFamily: fontFamily.semibold, fontWeight: '600' }]}>{item.value} {item.unit}</Text>
+          <Text style={[textStyles.body, { color: colors.text, fontFamily: fontFamily.semibold, fontWeight: '600' }]}>{nutrientNumber(item.value)} {item.unit}</Text>
         </View>)}
     </>}
-    <Text style={[textStyles.body, { color: colors.textSecondary }]}>{provenance}</Text>
+    {basis && <Text style={[textStyles.body, { color: colors.textSecondary }]}>{provenance}</Text>}
     {assumptions.length > 0 && <View style={[styles.details, { borderTopColor: colors.border }]}>
       <TouchableOpacity onPress={() => setDetailsExpanded(!detailsExpanded)} style={styles.detailsToggle}
         accessibilityRole="button" accessibilityLabel={`Calculation details. ${assumptions.length} ${assumptions.length === 1 ? 'assumption' : 'assumptions'}`}
@@ -107,7 +116,8 @@ export function NutritionPanel({ nutrition, metadata, scaleFactor = 1, isLoading
 const styles = StyleSheet.create({
   container: { gap: spacing.sm, marginBottom: spacing.lg },
   header: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, justifyContent: 'space-between' },
-  title: { fontFamily: fontFamily.semibold, fontWeight: '600', flex: 1, minWidth: 140 },
+  headerEnd: { justifyContent: 'flex-end' },
+  title: { fontFamily: fontFamily.semibold, fontWeight: '600', flexGrow: 1, flexShrink: 1 },
   action: { minHeight: 44, minWidth: 44, paddingHorizontal: spacing.sm, justifyContent: 'center', alignItems: 'center' },
   notice: { borderWidth: 1, borderRadius: radius.md, padding: spacing.sm },
   bases: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },

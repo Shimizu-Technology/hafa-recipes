@@ -319,16 +319,14 @@ describe("on the baby's birth record (#986)", () => {
 describe("Photo of a paper's camera, from the visit's grid (D3a)", () => {
   let papers: ReturnType<typeof useVisitPapers>;
   const Grid = () => { papers = useVisitPapers(visit()); return null; };
-  const shoot = async (none: () => void) => { setup(); await act(async () => { renderer = create(<Grid />); }); await act(async () => { papers.add("camera", undefined, none); await new Promise((done) => setTimeout(done, 0)); }); };
+  const shoot = async () => { setup(); await act(async () => { renderer = create(<Grid />); }); await act(async () => { papers.add("camera"); await new Promise((done) => setTimeout(done, 0)); }); };
   it.each([
     ["she cancels the camera", () => mock.camera.mockResolvedValueOnce({ canceled: true, assets: null }), ""],
-    ["the phone has no camera", () => mock.camera.mockRejectedValueOnce(Error("Camera not available on simulator")), ""],
+    ["the phone has no camera", () => mock.camera.mockRejectedValueOnce(Error("Camera not available on simulator")), "Camera not available on simulator"],
     ["camera access is off", () => mock.permission.mockResolvedValueOnce({ granted: false }), "Camera access is off. You can turn it on in Settings, or choose a photo you already took."],
-  ])("offers photos and files when %s", async (_, given, said) => {
+  ])("handles the camera result when %s", async (_, given, said) => {
     given();
-    const none = vi.fn();
-    await shoot(none);
-    expect(none).toHaveBeenCalledTimes(1);
+    await shoot();
     expect(papers.error).toBe(said);
   });
   it.each([
@@ -339,9 +337,7 @@ describe("Photo of a paper's camera, from the visit's grid (D3a)", () => {
     }],
   ])("only says why, and offers nothing more, when %s", async (_, given) => {
     await given();
-    const none = vi.fn();
-    await shoot(none);
-    expect(none).not.toHaveBeenCalled();
+    await shoot();
     expect(papers.error).toBeTruthy();
   });
 });

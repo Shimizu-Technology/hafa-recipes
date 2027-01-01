@@ -1,5 +1,5 @@
 vi.mock('@/components/chrome/SearchField', () => ({ SearchLauncher: 'SearchLauncher', SearchRow: ({ children }: any) => <>{children}</>, SearchField: 'SearchField', FilterButton: ({ onPress, count }: any) => React.createElement('button', { accessibilityLabel: 'Filter recipes', onPress, count }) }));
-vi.mock('@/components/chrome/Chips', () => ({ ChipRow: ({ children }: any) => <>{children}</>, Chip: ({ label, accessibilityLabel, onPress, selected }: any) => React.createElement('button', { accessibilityLabel: accessibilityLabel ?? label, onPress, accessibilityState: selected === undefined ? undefined : { selected } }) }));
+vi.mock('@/components/chrome/Chips', () => ({ ChipRow: ({ children, wrap, accessibilityLabel }: any) => React.createElement('ChipRow', { wrap, accessibilityLabel }, children), Chip: ({ label, accessibilityLabel, onPress, selected }: any) => React.createElement('button', { accessibilityLabel: accessibilityLabel ?? label, onPress, accessibilityState: selected === undefined ? undefined : { selected } }) }));
 vi.mock('@/components/RecipeBrowseHeader', () => ({ RecipeBrowseHeader: ({ actions }: any) => <>{actions.map((action: any) => React.createElement('button', { key: action.title, accessibilityLabel: action.title, onPress: action.onPress }))}</>, showBrowseMenu: vi.fn() }));
 import React from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
@@ -10,9 +10,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   signedIn: true, searching: false, focused: true, feedEnabled: false, loading: true,
-  push: vi.fn(),
+  push: vi.fn(), setParams: vi.fn(), params: {} as { tag?: string },
   save: vi.fn(), unsave: vi.fn(),
   searchArgs: [] as unknown[],
+  availableMealTypes: ['breakfast', 'lunch', 'dinner', 'snack', 'dessert'] as string[] | undefined,
 }));
 
 vi.mock('expo-router/react-navigation', () => ({ useIsFocused: () => mocks.focused }));
@@ -39,7 +40,7 @@ vi.mock('react-native', async () => {
   };
 });
 vi.mock('expo-linear-gradient', () => ({ LinearGradient: () => null }));
-vi.mock('expo-router', () => ({ useRouter: () => ({ push: mocks.push }) }));
+vi.mock('expo-router', () => ({ useRouter: () => ({ push: mocks.push, setParams: mocks.setParams }), useLocalSearchParams: () => mocks.params }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: () => null }));
 vi.mock('@clerk/expo', () => ({ useAuth: () => ({ userId: mocks.signedIn ? 'user-1' : null, isSignedIn: mocks.signedIn }) }));
@@ -48,6 +49,7 @@ vi.mock('@/components/Themed', async () => {
   const host = (name: string) => (props: Record<string, unknown>) =>
     ReactModule.createElement(name, props, props.children as React.ReactNode);
   return {
+    PINNED_TEXT_SCALE: 1.6,
     Chip: host('Chip'),
     Input: host('Input'),
     Text: host('ThemedText'),
@@ -128,6 +130,7 @@ vi.mock('@/hooks/useRecipes', () => {
     useSaveRecipe: () => ({ mutate: mocks.save }),
     useUnsaveRecipe: () => ({ mutate: mocks.unsave }),
     usePopularTags: () => ({ data: [] }),
+    useAvailableMealTypes: () => ({ data: mocks.availableMealTypes, isLoading: false }),
     useTopContributors: () => ({ data: [{ user_id: 'maria', contributor_id: 'maria', display_name: 'Maria', recipe_count: 1 }] }),
     filterRecipesLocally: () => [],
   };
@@ -160,15 +163,73 @@ function byText(renderer: ReactTestRenderer, text: string) {
 
 const flatStyle = (style: unknown): Record<string, unknown> => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
 
-const SOURCE_LABELS = ['All Sources', 'TikTok', 'YouTube', 'Instagram', 'Website', 'Written in Håfa'];
+const SOURCE_LABELS = ['All sources', 'TikTok', 'YouTube', 'Instagram', 'Website', 'Written in Håfa'];
 
 describe('Discover accessibility', () => {
   beforeEach(() => {
     mocks.searchArgs = [];
     mocks.loading = true;
+    mocks.params = {};
+    mocks.availableMealTypes = ['breakfast', 'lunch', 'dinner', 'snack', 'dessert'];
     mocks.push.mockClear();
+    mocks.setParams.mockClear();
     vi.mocked(Alert.alert).mockClear();
     vi.mocked(api.getRandomRecipe).mockReset();
+  });
+
+  it('offers only Surprise meal kinds that have recipes', async () => {
+    mocks.availableMealTypes = ['dinner'];
+    let renderer!: ReactTestRenderer;
+    await act(async () => { renderer = create(<DiscoverScreen />); });
+    try {
+      await act(async () => renderer.root.findAllByType('button' as any).find(n => n.props.accessibilityLabel === 'Surprise me')!.props.onPress());
+      expect(byText(renderer, 'Anything! (fully random)')).toBeDefined();
+      expect(byText(renderer, 'Random dinner')).toBeDefined();
+      expect(byText(renderer, 'Random dessert')).toBeUndefined();
+      expect(byText(renderer, 'Random breakfast')).toBeUndefined();
+    } finally { await act(async () => renderer.unmount()); }
+  });
+
+  it('offers every Surprise meal kind when they couldn’t be checked, from a card whose top stays put', async () => {
+    mocks.availableMealTypes = undefined;
+    let renderer!: ReactTestRenderer;
+    await act(async () => { renderer = create(<DiscoverScreen />); });
+    try {
+      await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Surprise me' }).props.onPress());
+      for (const kind of ['Breakfast', 'Lunch', 'Dinner', 'Snack', 'Dessert']) expect(byText(renderer, `Random ${kind.toLowerCase()}`)).toBeDefined();
+      const behind = renderer.root.findAll(node => typeof node.type === 'string' && flatStyle(node.props.style).backgroundColor === 'rgba(0,0,0,0.5)' && textOf(node).startsWith('Surprise me'))[0];
+      expect(flatStyle(behind.props.style).justifyContent).toBe('flex-start');
+    } finally { await act(async () => renderer.unmount()); }
+  });
+
+  it('opens Discover filtered by a route tag param, displays CHamoru properly, and wraps Discover chips', async () => {
+    mocks.loading = false;
+    mocks.params = { tag: 'chamoru' };
+    let renderer!: ReactTestRenderer;
+    await act(async () => { renderer = create(<DiscoverRoute />); });
+    try {
+      expect(mocks.searchArgs.at(-1)).toEqual(expect.objectContaining({ tags: ['chamoru'] }));
+      const chipRow = renderer.root.findByProps({ accessibilityLabel: 'Discover tools' });
+      expect(chipRow.props.wrap).toBe(true);
+      expect(textOf(renderer.root)).toContain('CHamoru');
+    } finally { mocks.params = {}; await act(async () => renderer.unmount()); }
+  });
+
+  it('renders an active contributor filter as a chip with a 44pt clear target', async () => {
+    mocks.loading = false;
+    let renderer!: ReactTestRenderer;
+    await act(async () => { renderer = create(<DiscoverScreen />); });
+    try {
+      await act(async () => renderer.root.findAllByType('button' as any).find(n => n.props.accessibilityLabel === 'Top contributors')!.props.onPress());
+      const contributors = renderer.root.findByType('AllContributorsModal' as any);
+      await act(async () => contributors.props.onSelectContributor({ contributor_id: 'maria', display_name: 'Maria' }));
+      const clearContributor = byLabel(renderer, 'Remove Maria filter')!;
+      expect(clearContributor).toBeDefined();
+      expect(Number(flatStyle(clearContributor.props.style).minWidth ?? 0)).toBeGreaterThanOrEqual(44);
+      expect(Number(flatStyle(clearContributor.props.style).minHeight ?? 0)).toBeGreaterThanOrEqual(44);
+      await act(async () => clearContributor.props.onPress());
+      expect(byLabel(renderer, 'Remove Maria filter')).toBeUndefined();
+    } finally { await act(async () => renderer.unmount()); }
   });
 
   it('keeps a single Surprise request in flight and shows progress until navigation', async () => {
@@ -184,7 +245,7 @@ describe('Discover accessibility', () => {
       expect(pool('Discover').props.accessibilityState).toEqual({ selected: true });
       await act(async () => pool('From my recipes').props.onPress());
       expect(pool('From my recipes').props.accessibilityState).toEqual({ selected: true });
-      const option = byText(renderer, 'Random Dinner');
+      const option = byText(renderer, 'Random dinner');
       await act(async () => { void option.props.onPress(); void option.props.onPress(); });
       expect(api.getRandomRecipe).toHaveBeenCalledExactlyOnceWith('dinner', undefined, 'library');
       expect(renderer.root.findAllByType('ActivityIndicator' as any).some(n => n.props.accessibilityLabel === 'Finding a recipe')).toBe(true);
@@ -204,9 +265,9 @@ describe('Discover accessibility', () => {
       if (!signedIn) {
         expect(renderer.root.findAllByProps({ accessibilityLabel: 'From my recipes' })).toHaveLength(0);
       }
-      await act(async () => byText(renderer, 'Anything! (Fully Random)').props.onPress());
+      await act(async () => byText(renderer, 'Anything! (fully random)').props.onPress());
       expect(api.getRandomRecipe).toHaveBeenCalledExactlyOnceWith(undefined, undefined);
-      expect(Alert.alert).toHaveBeenCalledWith('No Recipes Found', expect.any(String));
+      expect(Alert.alert).toHaveBeenCalledWith('No recipes found', expect.any(String));
     } finally {
       mocks.signedIn = true;
       await act(async () => renderer.unmount());
@@ -214,8 +275,8 @@ describe('Discover accessibility', () => {
   });
 
   it.each([
-    ['Anything! (Fully Random)', 'Your library is empty'],
-    ['Random Dinner', 'No matching recipes'],
+    ['Anything! (fully random)', 'Your library is empty'],
+    ['Random dinner', 'No matching recipes'],
   ])('offers a path to add a recipe on a library 404 for %s', async (option, title) => {
     vi.mocked(api.getRandomRecipe).mockRejectedValueOnce({ response: { status: 404 } });
     let renderer!: ReactTestRenderer;

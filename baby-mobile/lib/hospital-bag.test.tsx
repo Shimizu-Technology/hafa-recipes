@@ -14,7 +14,8 @@ vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
 /** The sheet over the page, drawn only while it's open, as a Modal is. */
 vi.mock("@/components/sheet", () => ({ Sheet: ({ visible, children, ...props }: { visible: boolean; children?: React.ReactNode }) => visible ? React.createElement("Sheet", props, children) : null,
   SheetProblem: ({ children }: { children: string }) => children ? React.createElement("SheetProblem", null, children) : null }));
-vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", HeaderAction: "HeaderAction",
+vi.mock("../components/tab-stack", () => ({ HeaderPill: "HeaderPill" }));
+vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", 
   Icon: "Icon", Notice: "Notice", PressTarget: "PressTarget", Screen: "Screen", Section: "Section", tap: vi.fn(), useColors: () => ({}), useToast: () => m.toast }));
 import HospitalBag from "../app/hospital-bag";
 
@@ -145,6 +146,8 @@ describe("the screen", () => {
     expect(lines()).toHaveLength(starterItems().length);
     expect(new Set(lines())).toEqual(new Set(["PressTarget"]));
     expect(all("PressTarget")[0].props.style).toMatchObject({ paddingVertical: 13, minHeight: 50, gap: 12 });
+    // Its words allow for the icon as Choice's do, so a long one is the same size in both.
+    expect(all("PressTarget")[0].findAll((node) => String(node.type) === "Copy")[0].props.inside).toBe(34);
     expect(all("Field")).toEqual([]);
     expect(all("Screen")[0].props.footer.props.title).toBe("Add something");
     // At the largest text it stays one line, docked, with the list above it (#1051 walk).

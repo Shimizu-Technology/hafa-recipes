@@ -138,6 +138,8 @@ export function Routes({ retry, resume, pace }: { retry: (resume: boolean) => vo
         {/* One log form over the page, which stays exactly where it was. It slides up to full height in one motion and stays there:
             no half-height stop that jumps up again when the keyboard comes. Close, or a swipe down, takes it away. */}
         <Stack.Screen name="log/[tracker]" options={{ presentation: "formSheet", sheetAllowedDetents: [1], sheetGrabberVisible: true }} />
+        {/* Help over either sheet, with its own Close. */}
+        <Stack.Screen name="help-sheet" options={{ presentation: "modal", headerShown: true, title: "Help" }} />
         {/* A visit's Numbers, Shots and What they said, the same way over the visit's page. */}
         <Stack.Screen name="visit/[part]" options={{ presentation: "formSheet", sheetAllowedDetents: [1], sheetGrabberVisible: true }} />
         <Stack.Screen name="edit" />

@@ -62,17 +62,18 @@ export default function ChatComposer({
   const { fontScale } = useWindowDimensions();
   // At larger text the field gets its own row so the placeholder stays readable.
   const largeText = fontScale >= 1.3;
-  // The placeholder follows the text actually drawn (system × in-app size); the layout gate stays system-only.
-  // UIPasteControl hides its icon when its frame is smaller than the scaled glyph,
-  // which left a blank tinted square at larger text; size it, and the buttons
-  // beside it, to the font scale.
-  const controlSize = Math.max(44, Math.ceil(44 * fontScale));
+  // At the accessibility sizes only the field and its buttons stay pinned, so an answer has room.
+  const hugeText = fontScale >= 1.6;
+  // UIPasteControl hides its icon when its frame is smaller than the scaled glyph, which left a blank
+  // square at larger text; size it, and the buttons beside it, to the font scale. Past 64 pt the
+  // buttons stop growing and Paste moves under +.
+  const controlSize = Math.min(64, Math.max(44, Math.ceil(44 * fontScale)));
   const controlFrame = { width: controlSize, height: controlSize };
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
   const areAttachmentsDisabled = isUnavailable || isListening;
   const canSend = Boolean(text.trim() || attachedImageUri) && !isUnavailable && !isListening;
   const canPressPrimary = isSending || canSend;
-  const showNativePaste = Platform.OS === 'ios' && Clipboard.isPasteButtonAvailable;
+  const showNativePaste = Platform.OS === 'ios' && Clipboard.isPasteButtonAvailable && !hugeText;
 
   useEffect(() => {
     setAttachmentsOpen(false);
@@ -95,8 +96,8 @@ export default function ChatComposer({
             ? 'Listening…'
             : isGeneralMode
               // Short enough to stay on one line beside +, paste and the mic at every text size.
-              ? 'Ask about cooking…'
-              : 'Ask about this recipe…'}
+              ? hugeText ? 'Ask…' : 'Ask about cooking…'
+              : hugeText ? 'Ask…' : 'Ask about this recipe…'}
         placeholderTextColor={isListening ? colors.actionText : colors.textMuted}
         multiline
         maxLength={CHAT_MESSAGE_MAX_CHARS}
@@ -122,6 +123,38 @@ export default function ChatComposer({
     </RNView>
   );
 
+  const sendButton = (
+    <TouchableOpacity
+      onPress={isSending ? onCancel : onSend}
+      disabled={!canPressPrimary}
+      accessibilityRole="button"
+      accessibilityLabel={isSending ? 'Stop generating' : 'Send message'}
+      accessibilityState={{ disabled: !canPressPrimary, busy: isSending }}
+      hitSlop={4}
+      style={[
+        styles.sendButton,
+        controlFrame,
+        {
+          backgroundColor: isSending
+            ? colors.error
+            : canSend
+              ? colors.tint
+              : colors.surface2,
+        },
+      ]}
+    >
+      {isSending ? (
+        <Ionicons name="stop" size={18} color={colors.onError} />
+      ) : (
+        <Ionicons
+          name="arrow-up"
+          size={21}
+          color={canSend ? colors.onTint : colors.textMuted}
+        />
+      )}
+    </TouchableOpacity>
+  );
+
   return (
     <RNView
       style={[
@@ -133,7 +166,7 @@ export default function ChatComposer({
         },
       ]}
     >
-      {context}
+      {!hugeText && context}
       {attachedImageUri && (
         <RNView
           style={[
@@ -212,7 +245,7 @@ export default function ChatComposer({
       {/* One field holds +, the message, paste and the mic; Send sits beside it as the only accent. */}
       <RNView style={styles.inputRow}>
       <RNView style={[styles.field, { backgroundColor: colors.backgroundElevated, borderColor: isListening ? colors.tint : colors.border }]}>
-      {largeText && <RNView style={[styles.inputRow, styles.largeTextInputRow]}>{messageInput}</RNView>}
+      {largeText && <RNView style={[styles.inputRow, styles.largeTextInputRow, hugeText && styles.hugeTextInputRow]}>{messageInput}</RNView>}
       <RNView style={styles.fieldRow}>
         <TouchableOpacity
           onPress={() => {
@@ -281,44 +314,23 @@ export default function ChatComposer({
             color={isListening ? colors.onTint : colors.textSecondary}
           />
         </TouchableOpacity>
+        {hugeText && sendButton}
       </RNView>
       </RNView>
 
-        <TouchableOpacity
-          onPress={isSending ? onCancel : onSend}
-          disabled={!canPressPrimary}
-          accessibilityRole="button"
-          accessibilityLabel={isSending ? 'Stop generating' : 'Send message'}
-          accessibilityState={{ disabled: !canPressPrimary, busy: isSending }}
-          hitSlop={4}
-          style={[
-            styles.sendButton,
-            controlFrame,
-            {
-              backgroundColor: isSending
-                ? colors.error
-                : canSend
-                  ? colors.tint
-                  : colors.surface2,
-            },
-          ]}
-        >
-          {isSending ? (
-            <Ionicons name="stop" size={18} color={colors.onError} />
-          ) : (
-            <Ionicons
-              name="arrow-up"
-              size={21}
-              color={canSend ? colors.onTint : colors.textMuted}
-            />
-          )}
-        </TouchableOpacity>
+        {!hugeText && sendButton}
       </RNView>
-      <Text style={[styles.aiNote, { color: colors.textMuted }]}>
-        Håfa can make mistakes. Double-check food-safety guidance.
-      </Text>
+      {!hugeText && <ChatCaution />}
     </RNView>
   );
+}
+
+/** Beside the field; at the accessibility text sizes the chat shows it in the scrolling page instead. */
+export function ChatCaution() {
+  const colors = useColors(), hugeText = useWindowDimensions().fontScale >= 1.6;
+  return <Text style={[styles.aiNote, { color: colors.textMuted }]}>
+    {hugeText ? 'Håfa can be wrong. Check food safety.' : 'Håfa can make mistakes. Double-check food-safety guidance.'}
+  </Text>;
 }
 
 interface AttachmentActionProps {
@@ -404,6 +416,7 @@ const styles = StyleSheet.create({
   },
   attachmentTray: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: radius.md,
     padding: spacing.sm,
@@ -492,6 +505,7 @@ const styles = StyleSheet.create({
   largeTextInputRow: {
     marginBottom: spacing.sm,
   },
+  hugeTextInputRow: { paddingHorizontal: spacing.md, paddingTop: spacing.xs },
   inputColumnFullWidth: {
     flexBasis: '100%',
   },

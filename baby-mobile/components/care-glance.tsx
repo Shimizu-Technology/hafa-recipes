@@ -9,6 +9,7 @@ import { bottleLeftover, expiredShowsFor, leftoverLine, leftoverRoom, leftoverSp
 import { Card, Copy, PressTarget, fonts, typeScale, useColors } from "./ui";
 import { HeldLine } from "./held-line";
 import { activeInterval, activeTimeoutAt } from "../lib/active-timers";
+import { wordsLimit, wordsScale } from "../lib/text-limit";
 
 /**
  * Keep elapsed care times current while Today is open, and the moment the app comes back. It rests while the app isn't in
@@ -53,7 +54,7 @@ export function CareGlance({ child, rows, now, running, timeZone, sides = true, 
   sides?: boolean;
   /** "You" or "Leon" in a family, from `loggedWord`; nothing in her own space. */
   whoLogged?: (row: BabyRecord) => string }) {
-  const c = useColors(), { fontScale } = useWindowDimensions(),
+  const c = useColors(), { fontScale, width } = useWindowDimensions(),
     feed = careGlance(rows, child.id, now, timeZone).lastFeed,
     // The leftover formula, counting down by the minute with this card's clock, and changing right on the hour, never after
     // it (`useBoundaryClock`). No notification: it's here when she looks.
@@ -83,17 +84,17 @@ export function CareGlance({ child, rows, now, running, timeZone, sides = true, 
       whoLogged?.(feed),
     ].filter(Boolean).join(" · ") : "Log a feed below.",
     stacked = fontScale >= 1.5,
-    eyebrow = (text: string) => <Text key={`${text}:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: c.accentText }}>{text}</Text>;
+    eyebrow = (text: string) => <Text key={`${text}:${fontScale}`} maxFontSizeMultiplier={wordsLimit(14, width)} style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: c.accentText }}>{text}</Text>;
   // Starting or ending a feed never moves the page (UI-07). The side to suggest comes and goes, so the top of the card is
   // always as tall as it, and the words about the feed go under both, on the same width with a side or without. They're one
   // line that shrinks to fit, or two lines' room at larger text. Stacked, the side keeps its own room instead.
   // The line under the side is one height whether it has the two letters or how long ago, at every text size.
   const under = Math.max(24, Math.ceil(typeScale.footnote.lineHeight * Math.min(fontScale, underLimit))),
-    top = held && !stacked ? { minHeight: typeScale.footnote.lineHeight * fontScale + 46 * Math.min(fontScale, 1.4) + under + 2 * 2 } : undefined,
+    top = held && !stacked ? { minHeight: typeScale.footnote.lineHeight * wordsScale(typeScale.footnote.fontSize, fontScale, width) + 46 * Math.min(fontScale, 1.4) + under + 2 * 2 } : undefined,
     roomy = !stacked && fontScale > 1.15,
     about = side ? `Started ${friendlyTime(running!.started_at, now, timeZone)} · ${active} active` : detail,
     facts = <>
-      <View style={roomy ? { minHeight: 2 * typeScale.footnote.lineHeight * fontScale } : undefined}><Copy fit={!stacked && !roomy} lines={roomy ? 2 : undefined} numeric kind="small" tone="muted">{about}</Copy></View>
+      <View style={roomy ? { minHeight: 2 * typeScale.footnote.lineHeight * wordsScale(typeScale.footnote.fontSize, fontScale, width) } : undefined}><Copy fit={!stacked && !roomy} lines={roomy ? 2 : undefined} numeric kind="small" tone="muted">{about}</Copy></View>
       {bottleRoom && <HeldLine text={bottle ? leftoverLine(bottle) : ""} room={leftoverRoom} tone={bottle?.expired ? "accent" : undefined} />}
     </>;
   const content = <Card tone="hero" style={{ gap: stacked ? 12 : 8 }}>

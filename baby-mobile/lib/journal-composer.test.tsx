@@ -550,52 +550,47 @@ it("says who can see a saved entry too, even one only just fetched, and where a 
   expect(renderer!.root.findAll((node) => String(node.type) === "Copy").map((node) => node.props.children)).toContain("Goes in your Journal. Only you can see it.");
 });
 
-it("puts a saved entry's Delete last in its details, and closes them as it asks (#1054)", async () => {
+it("puts Delete at the bottom of the saved entry, outside Details", async () => {
   setup([entry()]);
   scope.deleting = { title: "Delete entry", ask: vi.fn(), sheet: null };
   scope.params = { kind: "journal", id: "old" };
   await open();
-  await act(async () => control("Details").props.onPress());
-  const sheet = renderer!.root.findAll((node) => String(node.type) === "ScrollView").at(-1)!,
-    titles = sheet.findAll((node) => String(node.type) === "Button").map((node) => node.props.title);
-  expect(titles.at(-1)).toBe("Delete entry");
-  await act(async () => sheet.findAll((node) => String(node.type) === "Button" && node.props.title === "Delete entry")[0].props.onPress());
-  // Not while the sheet is still closing: iOS would drop the alert, and the entry couldn't be deleted (#1056).
-  expect(renderer!.root.findAll((node) => String(node.type) === "Modal")[0].props.visible).toBe(false);
-  expect(scope.deleting.ask).not.toHaveBeenCalled();
-  // iOS didn't say it had gone: it asks just after anyway, once.
-  await act(async () => { vi.advanceTimersByTime(400); });
+  const page = renderer!.root.findAll((node) => String(node.type) === "ScrollView")[0];
+  const remove = page.findAll((node) => String(node.type) === "Button" && node.props.variant === "delete");
+  expect(remove.map(node => node.props.title)).toEqual(["Delete entry"]);
+  await act(async () => remove[0].props.onPress());
   expect(scope.deleting.ask).toHaveBeenCalledOnce();
-  expect(control("Close details")).toBeUndefined();
+  await act(async () => control("Details").props.onPress());
+  const sheet = renderer!.root.findAll((node) => String(node.type) === "Modal")[0];
+  expect(sheet.findAll((node) => node.props.title === "Delete entry")).toEqual([]);
 });
 describe("the details sheet's wait (#1056 review)", () => {
-  const deleteIn = () => renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === "Delete entry")[0];
-  const openSaved = async () => {
+  const press = (title: string) => renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === title)[0].props.onPress();
+  const openChanged = async () => {
     setup([entry()]);
-    scope.deleting = { title: "Delete entry", ask: vi.fn(), sheet: null };
     scope.params = { kind: "journal", id: "old" };
     await open();
+    await type("Your entry", "A note about Juniper");
     await act(async () => control("Details").props.onPress());
   };
-  it("asks nothing from an editor she has left before the sheet's wait was over", async () => {
-    await openSaved();
-    await act(async () => deleteIn().props.onPress());
+  it("asks nothing from an editor she left while the sheet was closing", async () => {
+    await openChanged();
+    await act(async () => press("Discard changes"));
     await act(async () => renderer!.unmount());
     renderer = undefined;
     await act(async () => { vi.advanceTimersByTime(1000); });
-    expect(scope.deleting!.ask).not.toHaveBeenCalled();
+    expect(scope.alerts).toHaveLength(0);
   });
   it("doesn't let the last close's wait run the next close's choice early", async () => {
-    await openSaved();
-    await act(async () => renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === "Done")[0].props.onPress());
+    await openChanged();
+    await act(async () => press("Done"));
     await act(async () => { vi.advanceTimersByTime(200); });
     await act(async () => control("Details").props.onPress());
-    await act(async () => deleteIn().props.onPress());
-    // 400 ms after the first close, but only 200 after this one: still closing.
+    await act(async () => press("Discard changes"));
     await act(async () => { vi.advanceTimersByTime(200); });
-    expect(scope.deleting!.ask).not.toHaveBeenCalled();
+    expect(scope.alerts).toHaveLength(0);
     await act(async () => { vi.advanceTimersByTime(200); });
-    expect(scope.deleting!.ask).toHaveBeenCalledOnce();
+    expect(scope.alerts.map(alert => alert.title)).toEqual(["Discard your changes?"]);
   });
 });
 it.each(["parent", "other"])("offers original-word removal on a shared moment only to its contributor (%s)", async (creator) => {
@@ -2858,7 +2853,7 @@ describe("Save, Discard and Delete on a saved record (#1236)", () => {
     await act(async () => renderer!.update(<Edit />));
     expect(button("Discard changes")).toBeDefined();
   });
-  it("in a saved journal entry's details, offers Discard changes only once it differs, above its outlined Delete", async () => {
+  it("in a saved journal entry's details, offers Discard changes only once it differs, keeping Delete on the page", async () => {
     setup([entry()], {}, baby);
     deleting("Delete journal entry");
     scope.params = { id: "old", kind: "journal" };
@@ -2866,6 +2861,6 @@ describe("Save, Discard and Delete on a saved record (#1236)", () => {
     await act(async () => control("Details").props.onPress());
     expect(actions()).toEqual([["Delete journal entry", "delete"]]);
     await type("Your entry", "First day felt good, and we napped");
-    expect(actions()).toEqual([["Discard changes", "discard"], ["Delete journal entry", "delete"]]);
+    expect(actions()).toEqual([["Delete journal entry", "delete"], ["Discard changes", "discard"]]);
   });
 });

@@ -10,6 +10,7 @@ import { categoryName } from "@/lib/events";
 import { addDays, dayKey, keyDate, weekOf, type CareDay } from "@/lib/tracker";
 import { dots, friendlyDate } from "@/lib/care-format";
 import { Copy, Icon, Notice, PressTarget, fonts, useColors } from "./ui";
+import { wordsLimit } from "../lib/text-limit";
 
 const letters = ["S", "M", "T", "W", "T", "F", "S"];
 const monthKey = (key: string) => key.slice(0, 7);
@@ -32,7 +33,7 @@ export function stepMonth(month: string, by: number) {
 export function TrackerMonth({ today, day, childId, birthDate, onPick, onOpen, children }: { today: string; day: string; childId: string | null; birthDate?: string | null; onPick: (key: string) => void;
   /** First log and Born go straight to their day. */
   onOpen: (key: string) => void; children?: React.ReactNode }) {
-  const b = useBaby(), c = useColors(), { fontScale } = useWindowDimensions(), timezone = b.state.bootstrap!.profile.timezone,
+  const b = useBaby(), c = useColors(), { fontScale, width } = useWindowDimensions(), timezone = b.state.bootstrap!.profile.timezone,
     [month, setMonth] = useState(monthKey(day)), [remote, setRemote] = useState<Record<string, { days: Record<string, CareDay>; others: ReadonlyMap<string, readonly string[]>; asked?: KnownRows }>>({}), [error, setError] = useState(false),
     [firstDay, setFirstDay] = useState<string | undefined>(undefined),
     latest = useRef(b), grid = useMemo(() => monthGrid(month), [month]), cacheKey = JSON.stringify([month, childId, b.state.bootstrap?.generation]);
@@ -117,7 +118,7 @@ export function TrackerMonth({ today, day, childId, birthDate, onPick, onOpen, c
       {jumps.map((jump) => <PressTarget key={jump.label} accessibilityRole="button" accessibilityLabel={`${jump.label}, ${friendlyDate(jump.key)}`} accessibilityHint="Opens that day" onPress={() => onOpen(jump.key)}
         style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6 }}>
         <Icon name={jump.label === "Born" ? "heart-outline" : "flag-outline"} size={16} color={c.accentText} />
-        <Text key={fontScale} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.medium, fontSize: 14, lineHeight: 19, color: c.muted, fontVariant: ["tabular-nums"] }}>{dots(`${jump.label} · ${friendlyDate(jump.key)}`)}</Text>
+        <Text key={fontScale} maxFontSizeMultiplier={wordsLimit(14, width)} style={{ fontFamily: fonts.medium, fontSize: 14, lineHeight: 19, color: c.muted, fontVariant: ["tabular-nums"] }}>{dots(`${jump.label} · ${friendlyDate(jump.key)}`)}</Text>
       </PressTarget>)}
     </View>}
   </View>;

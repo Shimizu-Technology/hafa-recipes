@@ -11,6 +11,7 @@ import { dayOfLife, hiddenOnToday, todoDone, weekPlan, withHidden, type Sourced,
 import { MedicalSource } from "./medical-source";
 import { useExpectingVoice } from "./expecting-voice";
 import { Button, Copy, Grouped, PressTarget, Row, Section, fonts, typeScale, useColors, useToast } from "./ui";
+import { wordsLimit } from "../lib/text-limit";
 
 /** "Hide", top right of the section, with Undo. Buttons & cards brings it back, unless `said` names where else it is. */
 export function useHide(card: TodayCard, words: string, said = `${words} hidden. Buttons & cards brings it back.`) {
@@ -22,10 +23,10 @@ export function useHide(card: TodayCard, words: string, said = `${words} hidden.
   };
 }
 export function HideLink({ label, onPress }: { label: string; onPress: () => void }) {
-  const c = useColors(), { fontScale } = useWindowDimensions();
+  const c = useColors(), { fontScale, width } = useWindowDimensions();
   return <PressTarget accessibilityRole="button" accessibilityLabel={label} hitSlop={8} onPress={onPress}
     style={{ minHeight: 44, minWidth: 44, justifyContent: "center", alignItems: "flex-end" }}>
-    <Text key={fontScale} maxFontSizeMultiplier={0} style={{ ...typeScale.subhead, fontFamily: fonts.semibold, color: c.accentText }}>Hide</Text>
+    <Text key={fontScale} maxFontSizeMultiplier={wordsLimit(15, width)} style={{ ...typeScale.subhead, fontFamily: fonts.semibold, color: c.accentText }}>Hide</Text>
   </PressTarget>;
 }
 function Lines({ lines }: { lines: Sourced[] }) {

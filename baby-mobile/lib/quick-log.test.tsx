@@ -49,7 +49,7 @@ vi.mock("../components/ui", () => ({ PressTarget: "Pressable", KeyboardDone: "Ke
       React.createElement("Pressable", { key: option.value, accessibilityLabel: option.label, accessibilityState: { selected: value === option.value }, onPress: () => onChange(option.value) }))),
   get undoSettle() { return scope.settle; }, fonts: {}, sectionHeadingLimit: 2, radii: {}, typeScale: { footnote: { fontSize: 14, lineHeight: 19 } }, useColors: () => ({ action: "action", accentTint: "accentTint", tile: "tile", surface: "surface" }), useToast: () => scope.toast, tap: (kind = "select") => scope.taps.push(kind) }));
 vi.mock("../components/motion", () => ({ useReducedMotion: () => false }));
-import { QuickLog, abandonDraft, draftUnsent, newDraft, quickTarget, resetDraft, savedRowFits, savedWords, sendDraft, statusTextLimit, twoAcrossTextLimit } from "../components/quick-log";
+import { QuickLog, abandonDraft, draftUnsent, longNames, newDraft, quickTarget, resetDraft, savedRowFits, savedWords, sendDraft, statusTextLimit, twoAcrossTextLimit } from "../components/quick-log";
 import type { Tracker } from "./trackers";
 import { amendCare, careWrite } from "./quick-care";
 import { router } from "expo-router";
@@ -3880,5 +3880,14 @@ describe("what she types on a saved row (Draft)", () => {
     const writes: string[] = [];
     expect(await sendDraft(draft, (text) => { writes.push(text); return true; })).toBe(true);
     expect(writes).toEqual(["seedy"]);
+  });
+});
+
+describe("names she typed on the log buttons", () => {
+  it("gives each a whole row once one would split or stand tall in a third of it", () => {
+    expect(longNames(["Tylenol", "Vitamin D", "Iron"])).toBe(false);
+    expect(longNames(["Tylenol", "Cholecalciferol", "Iron"])).toBe(true);
+    expect(longNames(["Tylenol", "Vitamin D drops, one a day", "Iron"])).toBe(true);
+    expect(longNames(["Cholecalciferol"])).toBe(false);
   });
 });

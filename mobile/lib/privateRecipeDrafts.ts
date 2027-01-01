@@ -2,7 +2,8 @@ import { assertRecipeScope, recipeScope } from './recipeQueryScope';
 import { offlineRecipes } from './offlineRecipes';
 import { IMPORT_INBOX_STORAGE_KEY } from './importInboxStorage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-export type RecipeDraftKind = 'manual' | 'paste' | 'scan' | 'recovery';
+/** `edit:<recipe id>` is the changes to one saved recipe. */
+export type RecipeDraftKind = 'manual' | 'paste' | 'scan' | 'recovery' | `edit:${string}`;
 export type DraftLease = { owner: string; epoch: number; scope: string };
 const PREFIX = 'hafa_private_recipe_draft_v1:';
 
@@ -20,15 +21,15 @@ export function createPrivateRecipeDrafts(storage: typeof AsyncStorage) {
   return {
     assert: valid,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    preserveImage: (lease: DraftLease, uri: string, guard: () => void) => run(async () => {
+    preserveImage: (lease: DraftLease, uri: string, guard: () => void, purpose: 'scan' | 'photo' = 'scan') => run(async () => {
       const check = () => { valid(lease); guard(); };
       check();
       const { File, Directory, Paths } = await import('expo-file-system'); check();
       const { randomUUID } = await import('expo-crypto'); check();
       const root = new Directory(Paths.document, 'private-recipe-drafts', encodeURIComponent(lease.owner));
       if (uri.startsWith(root.uri)) return uri;
-      if (await storage.getItem(key(lease, 'recovery'))) {
-        throw new Error('Finish or discard your previous scan before starting another scan.');
+      if (purpose === 'scan' && await storage.getItem(key(lease, 'recovery'))) {
+        throw new Error('Finish or delete your previous scan before starting another scan.');
       }
       check();
       root.create({ idempotent: true, intermediates: true });
@@ -49,7 +50,7 @@ export function createPrivateRecipeDrafts(storage: typeof AsyncStorage) {
         if (kind === 'scan' || kind === 'recovery') {
           const recovery = await storage.getItem(key(lease, 'recovery')); valid(lease);
           if (recovery && (kind === 'scan' || JSON.parse(recovery).captureId !== (value as any)?.captureId)) {
-            throw new Error('Finish or discard your previous scan before starting another scan.');
+            throw new Error('Finish or delete your previous scan before starting another scan.');
           }
         }
         const raw = JSON.stringify(value);
@@ -116,7 +117,7 @@ export function createPrivateRecipeDrafts(storage: typeof AsyncStorage) {
 }
 export const privateRecipeDrafts = createPrivateRecipeDrafts(AsyncStorage);
 
-/** Copy picked images out of OS cache before promising a durable draft. */
-export function preserveDraftImage(lease: DraftLease, uri: string, guard: () => void): Promise<string> {
-  return privateRecipeDrafts.preserveImage(lease, uri, guard);
+/** Copy picked images out of OS cache before promising a durable draft. An unfinished scan only stands in the way of another scan. */
+export function preserveDraftImage(lease: DraftLease, uri: string, guard: () => void, purpose: 'scan' | 'photo' = 'scan'): Promise<string> {
+  return privateRecipeDrafts.preserveImage(lease, uri, guard, purpose);
 }

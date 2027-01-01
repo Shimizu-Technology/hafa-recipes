@@ -271,7 +271,8 @@ export default function SignInScreen() {
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
-        <ScrollView {...reveal.scrollProps} contentInsetAdjustmentBehavior="automatic"
+        {/* Each step starts at its own top, not where the last one was scrolled to. */}
+        <ScrollView key={verification ? 'code' : 'sign-in'} {...reveal.scrollProps} contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={[
             styles.scrollContent,
             { paddingTop: layout.underHeader, paddingBottom: insets.bottom + spacing.xl + pillRoom }
@@ -457,7 +458,7 @@ export default function SignInScreen() {
             </RNView>
 
             <Button
-              title={isLoading ? 'Signing in...' : 'Sign In'}
+              title={isLoading ? 'Signing in...' : 'Sign in'}
               onPress={handleEmailSignIn}
               disabled={isLoading || !email.trim() || !password.trim()}
               loading={isLoading}
@@ -510,7 +511,7 @@ export default function SignInScreen() {
             </Text>
             <Link href={{ pathname: '/(auth)/sign-up', params: entry ? { entry } : {} } as any} asChild>
               <TouchableOpacity disabled={isLoading}>
-                <Text style={[styles.footerLink, { color: colors.actionText }]}>Sign Up</Text>
+                <Text style={[styles.footerLink, { color: colors.actionText }]}>Sign up</Text>
               </TouchableOpacity>
             </Link>
           </RNView>
@@ -543,6 +544,7 @@ const styles = StyleSheet.create({
     marginBottom: spacing.lg,
   },
   backButtonText: {
+    flexShrink: 1,
     fontSize: fontSize.md,
     fontWeight: fontWeight.medium,
     marginLeft: 2,
@@ -582,6 +584,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   oauthButtonText: {
+    flexShrink: 1,
     fontSize: fontSize.md,
     fontWeight: fontWeight.medium,
   },

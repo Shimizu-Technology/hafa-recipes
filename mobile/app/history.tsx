@@ -7,16 +7,17 @@ import CreateCollectionModal from '@/components/CreateCollectionModal';
 import { useCollections } from '@/hooks/useCollections';
 import Ionicons from '@/components/Icon';
 import { Redirect, useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Keyboard, RefreshControl, ScrollView, View as RNView, StyleSheet, TouchableOpacity, useWindowDimensions } from 'react-native';
 
-import { AnimatedListItem, useInitialListEntrance } from '@/components/Animated';
+import { AnimatedListItem, ScalePressable, useInitialListEntrance } from '@/components/Animated';
 import BulkAddToCollectionModal from '@/components/BulkAddToCollectionModal';
 import FilterBottomSheet, { FilterState, OwnershipFilter, SourceFilter, TimeFilter } from '@/components/FilterBottomSheet';
 import { RECIPE_GRID_GAP, RecipeGridCardFrame, } from '@/components/RecipeGridCardFrame';
+import { RecipeThumbnail } from '@/components/RecipeThumbnail';
 import { SignInBanner } from '@/components/SignInBanner';
 import { SkeletonRecipeList } from '@/components/Skeleton';
-import { Button, Text, useColors, View } from '@/components/Themed';
+import { Button, Text, TextScaleContext, useColors, View } from '@/components/Themed';
 import { EmptyState } from '@/components/EmptyState';
 import { fontFamily, fontSize, fontWeight, layout, radius, spacing } from '@/constants/Colors';
 import { useCurrentUserIdentity, filterRecipesLocally, SearchFilters, usePopularTags, useRecipes, useSavedRecipes, useSearchRecipes, } from '@/hooks/useRecipes';
@@ -27,11 +28,10 @@ import { haptics } from '@/utils/haptics';
 import { useDebouncedSearchQuery } from '@/hooks/useDebouncedSearchQuery';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useViewPreference } from '@/hooks/useViewPreference';
-import { canRetainRecipeOnError } from '@/lib/recipeDetailPresentation';
+import { canRetainRecipeOnError, formatTagLabel, mergeFilterTags } from '@/lib/recipeDetailPresentation';
 import { recipeCardAccessibilityLabel } from '@/lib/recipeCardLabel';
 import { useAuth } from '@clerk/expo';
 import { useTabScrollEndPadding } from '@/lib/bottomOverlay';
-import { useAskPillScroll } from '@/lib/askPill';
 import { useTabScrollToTop } from '@/lib/tabScrollToTop';
 import { useLibraryOffline } from '@/hooks/useLibraryOffline';
 import { Chip } from '@/components/chrome/Chips';
@@ -40,7 +40,7 @@ const SOURCE_LABELS: Record<Exclude<SourceFilter, 'all'>, string> = { tiktok: 'T
 
 const ITEMS_PER_PAGE = 20;
 
-/** Render a library recipe as a compact list card. */
+/** Render a library recipe as a compact horizontal list row: small photo, title, and time. */
 export function RecipeCard({
   recipe,
   onPress,
@@ -57,7 +57,47 @@ export function RecipeCard({
   selected?: boolean;
   opensOffline?: boolean;
 }) {
-  return <GridRecipeCard recipe={recipe} onPress={onPress} colors={colors} isSavedRecipe={isSavedRecipe} selected={selected} opensOffline={opensOffline} fullWidth />;
+  const { label: sourceLabel } = getRecipeSourcePresentation(recipe.source_type);
+  // At the largest text two lines hold two words, and "Cooked…" doesn't say which recipe it is.
+  const { width, fontScale } = useWindowDimensions();
+  const titleLines = fontScale >= 1.6 ? 5 : 2;
+
+  return (
+    <ScalePressable
+      style={[styles.listRow, { backgroundColor: colors.backgroundElevated, borderColor: colors.hairline }]}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={recipeCardAccessibilityLabel({
+        title: recipe.title,
+        reviewState: recipe.review_state,
+        totalTime: recipe.total_time,
+        sourceLabel,
+        saved: isSavedRecipe,
+        opensOffline,
+      })}
+      accessibilityState={selected === undefined ? undefined : { selected }}
+    >
+      <RecipeThumbnail
+        uri={recipe.thumbnail_url}
+        style={[styles.listThumbnail, { backgroundColor: colors.surface2 }]}
+        accessibilityLabel={`${recipe.title} photo`}
+        placeholderIconSize={24}
+      />
+      <RNView style={styles.listRowBody}>
+        <Text fitWidth={width - layout.margin * 2 - 24 - 64 - 12} style={[styles.listRowTitle, { color: colors.text }]} numberOfLines={titleLines}>
+          {recipe.title}
+        </Text>
+        {opensOffline ? (
+          <RNView style={styles.offlineFooter}>
+            <Ionicons name="arrow-down-circle" size={16} color={colors.actionText} />
+            <Text style={[styles.cardFooter, { color: colors.text }]} numberOfLines={2}>Opens offline</Text>
+          </RNView>
+        ) : recipe.total_time ? (
+          <Text style={[styles.cardFooter, { color: colors.textSecondary }]} numberOfLines={1}>{recipe.total_time}</Text>
+        ) : null}
+      </RNView>
+    </ScalePressable>
+  );
 }
 
 /** Render a library recipe with the same grid structure used in Discover. */
@@ -106,13 +146,13 @@ export function GridRecipeCard({
   );
 }
 
-export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
+export function HistoryScreen({ active = true, initialTag }: { active?: boolean; initialTag?: string } = {}) {
   const router = useRouter();
   const colors = useColors();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width } = useWindowDimensions();
+  const appScale = useContext(TextScaleContext);
   const largeText = fontScale >= 1.3;
-  const endPadding = useTabScrollEndPadding(spacing.xl, { askPill: true });
-  const onAskPillScroll = useAskPillScroll();
+  const endPadding = useTabScrollEndPadding(spacing.xl);
   const listRef = useRef<FlatList<RecipeListItem>>(null);
   const collectionsRef = useRef<ScrollView>(null);
   const { isSignedIn } = useAuth();
@@ -140,8 +180,23 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
   // Filter state
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [timeFilter, setTimeFilter] = useState<TimeFilter>('all');
-  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [selectedTags, setSelectedTags] = useState<string[]>(() => initialTag ? [initialTag] : []);
   const [ownershipFilter, setOwnershipFilter] = useState<OwnershipFilter>('all'); // all, own, or saved only
+
+  const routerRef = useRef(router);
+  routerRef.current = router;
+  useEffect(() => {
+    if (!initialTag) return;
+    setSegment('recipes');
+    setNeedsCheckOnly(false);
+    setSearchQuery('');
+    setSourceFilter('all');
+    setTimeFilter('all');
+    setOwnershipFilter('all');
+    setSelectedTags([initialTag]);
+    setDisplayCount(ITEMS_PER_PAGE);
+    routerRef.current.setParams?.({ tag: undefined });
+  }, [initialTag]);
 
 
 
@@ -313,7 +368,7 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
   const hasMoreServer = useMemo(() => {
     if (hasActiveFilters) return isServerSearchCurrent && hasMoreSearchResults;
     if (ownershipFilter === 'saved') {
-      return hasMoreSaved; // Only check saved when in "Saved Only" mode
+      return hasMoreSaved; // Only check saved when in "Saved only" mode
     } else if (ownershipFilter === 'own') {
       return hasActiveFilters ? hasMoreSearchResults : hasMoreRecipes; // Only check own recipes
     } else {
@@ -547,7 +602,7 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
         activeOpacity={0.8}
       >
         <Ionicons name={couldntLoad ? 'refresh-outline' : 'close-circle-outline'} size={20} color={colors.onTint} />
-        <Text style={[styles.emptyButtonText, { color: colors.onTint }]}>{couldntLoad ? 'Try Again' : 'Clear search and filters'}</Text>
+        <Text style={[styles.emptyButtonText, { color: colors.onTint }]}>{couldntLoad ? 'Try again' : 'Clear search and filters'}</Text>
       </TouchableOpacity>
       {disconnected && offline.ids.size > 0 && <TouchableOpacity accessibilityRole="button" onPress={() => router.push('/offline-recipes')} style={styles.emptySecondary}>
         <Text style={[styles.emptyButtonText, { color: colors.actionText }]}>{`Open offline recipes · ${offline.ids.size}`}</Text>
@@ -576,7 +631,7 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
           ) : (
             <>
               <Text style={[styles.loadMoreText, { color: colors.text }]}>
-                Load More
+                Load more
               </Text>
               <Ionicons name="chevron-down" size={18} color={colors.textMuted} />
             </>
@@ -586,9 +641,17 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
     );
   };
 
+  // Merge server popular tags with all tags present on loaded own/saved recipes so Filters never stop at 10.
+  const allFilterTags = useMemo(
+    () => mergeFilterTags(popularTags, [...(recipes ?? []), ...(savedRecipes ?? [])], selectedTags),
+    [popularTags, recipes, savedRecipes, selectedTags],
+  );
+
   // One row; the chip drops below the switch when large text or a narrow phone leaves no room for both.
+  // Sized to the longer "Collections" label so it wraps to full width instead of shrinking beside "Recipes".
+  const switchScale = Math.min(1.6, fontScale * appScale);
   const librarySwitch = isSignedIn && !isSelectionMode ? <RNView style={styles.switchRow}>
-    <RNView style={[styles.switch, { flexBasis: Math.ceil(176 * fontScale) }]}>
+    <RNView style={[styles.switch, { minWidth: Math.min(Math.ceil(208 * switchScale), width - 2 * layout.margin) }]}>
       <SegmentedControl accessibilityLabel="Library view" value={segment} onChange={setSegment}
         options={[{ value: 'recipes', label: 'Recipes' }, { value: 'collections', label: 'Collections' }]} />
     </RNView>
@@ -601,14 +664,15 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
 
   return (
     // No touchable around the page: it would stop a drag that starts between two cards (see TapOutside).
-    <View style={styles.container}>
+    // Not collapsable: iOS only shrinks the large title for a list inside this view, not beside it.
+    <View style={styles.container} collapsable={false}>
       {/* Filter Bottom Sheet */}
       <FilterBottomSheet
         visible={active && showFilterModal}
         onClose={() => setShowFilterModal(false)}
         onApply={handleApplyFilters}
         initialFilters={{ sourceFilter, timeFilter, selectedTags, ownershipFilter }}
-        popularTags={popularTags}
+        popularTags={allFilterTags}
         showOwnershipFilter
       />
 
@@ -631,7 +695,6 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
       {segment === 'collections' ? (
         <ScrollView ref={collectionsRef} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.listContent, { paddingBottom: endPadding }]}
           {...tabScroll}
-          onScroll={onAskPillScroll} scrollEventThrottle={32}
           refreshControl={<RefreshControl refreshing={collectionsPull.isPullRefreshing} onRefresh={collectionsPull.onPullRefresh} tintColor={colors.tint} />}>
           {librarySwitch}
           {collections.isLoading && <ActivityIndicator accessibilityLabel="Loading collections" color={colors.tint} style={{ marginVertical: 24 }} />}
@@ -692,13 +755,13 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
                     activeOpacity={0.8}
                   >
                     <Ionicons name="folder-outline" size={18} color={colors.onTint} />
-                    <Text style={[styles.addToCollectionButtonText, { color: colors.onTint }]}>Add to Collection</Text>
+                    <Text style={[styles.addToCollectionButtonText, { color: colors.onTint }]}>Add to collection</Text>
                   </TouchableOpacity>
                 </RNView>
               </RNView>
             )}
             {activeFilterCount > 0 && <RNView style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 12, marginTop: -8, marginBottom: 12 }}>
-              <Text style={{ flexShrink: 1, fontSize: 15, lineHeight: 20, color: colors.textSecondary }}>{`Showing: ${[sourceFilter !== 'all' && SOURCE_LABELS[sourceFilter], timeFilter !== 'all' && (timeFilter === 'quick' ? 'Under 30 min' : timeFilter === 'medium' ? '30–60 min' : '60+ min'), ...selectedTags, ownershipFilter !== 'all' && (ownershipFilter === 'own' ? 'My recipes' : 'Saved')].filter(Boolean).join(', ')}`}</Text>
+              <Text style={{ flexShrink: 1, fontSize: 15, lineHeight: 20, color: colors.textSecondary }}>{`Showing: ${[sourceFilter !== 'all' && SOURCE_LABELS[sourceFilter], timeFilter !== 'all' && (timeFilter === 'quick' ? 'Under 30 min' : timeFilter === 'medium' ? '30–60 min' : '60+ min'), ...selectedTags.map(formatTagLabel), ownershipFilter !== 'all' && (ownershipFilter === 'own' ? 'My recipes' : 'Saved')].filter(Boolean).join(', ')}`}</Text>
               <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear library filters" onPress={clearSearchAndFilters} hitSlop={{ left: 8, right: 8 }} style={{ minHeight: 44, justifyContent: 'center' }}>
                 <Text style={{ fontSize: 15, lineHeight: 20, color: colors.actionText }}>Clear</Text>
               </TouchableOpacity>
@@ -715,8 +778,6 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           onScrollBeginDrag={event => { tabScroll.onScrollBeginDrag(event); Keyboard.dismiss(); }}
-          onScroll={onAskPillScroll}
-          scrollEventThrottle={32}
           refreshControl={
             <RefreshControl
               refreshing={isPullRefreshing}
@@ -746,6 +807,30 @@ const styles = StyleSheet.create({
   switchRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: -5, marginBottom: 7 },
   switch: { flexGrow: 1, flexShrink: 1 },
   makeChip: { maxWidth: '100%' },
+  listRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 12,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    marginBottom: spacing.sm,
+  },
+  listThumbnail: {
+    width: 64,
+    height: 64,
+    borderRadius: 10,
+  },
+  listRowBody: {
+    flex: 1,
+    minWidth: 0,
+    gap: 4,
+  },
+  listRowTitle: {
+    fontSize: 15,
+    fontFamily: fontFamily.semibold,
+    lineHeight: 20,
+  },
   cardFooter: { fontSize: 13, lineHeight: 18, flexShrink: 1 },
   offlineFooter: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   titleRow: {
@@ -795,6 +880,7 @@ const styles = StyleSheet.create({
   emptyWrite: { minWidth: 220 },
   emptySecondary: { minHeight: 44, justifyContent: 'center', marginTop: spacing.sm },
   emptyButtonText: {
+    flexShrink: 1,
     fontSize: fontSize.md,
     fontFamily: fontFamily.semibold, fontWeight: '600',
   },
@@ -895,6 +981,7 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
   },
   addToCollectionButtonText: {
+    flexShrink: 1,
     fontSize: fontSize.md,
     fontWeight: fontWeight.semibold,
   },

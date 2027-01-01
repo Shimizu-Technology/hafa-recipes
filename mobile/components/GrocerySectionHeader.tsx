@@ -2,9 +2,11 @@ import { useContext, useEffect, useRef } from 'react';
 import Ionicons from '@/components/Icon';
 import { ActionSheetIOS, Alert, Animated, Easing, Platform, Pressable, StyleSheet, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { Text, TextScaleContext, useColors } from '@/components/Themed';
+import { layout } from '@/constants/Colors';
 import { useReduceMotion } from '@/hooks/useReduceMotion';
 import { sectionProgressLabel } from '@/lib/groceryCollapse';
-import { OTHER_GROCERY_SECTION_KEY, type GrocerySection } from '@/lib/grocerySections';
+import { iconSize } from '@/lib/largeText';
+import type { GrocerySection } from '@/lib/grocerySections';
 
 type MenuAction = { text: string; onPress?: () => void; style?: 'cancel' | 'destructive' };
 type Props = {
@@ -30,13 +32,17 @@ type Props = {
 export function GrocerySectionHeader({ section, isCollapsed, isCollapsible = true, onToggle, onOpenRecipe, onClearSection, onShowMenu, first = false, last = false }: Props) {
   const colors = useColors();
   const reduceMotion = useReduceMotion();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width } = useWindowDimensions();
   const textScale = useContext(TextScaleContext);
   // At accessibility sizes the count moves under the title instead of squeezing it.
   const stacked = fontScale * textScale >= 1.35;
-  const title = section.key === OTHER_GROCERY_SECTION_KEY ? 'Other' : section.title;
+  const glyph = iconSize(20, fontScale * textScale);
+  // Tall accessibility-size headers keep their controls beside the middle of the title's first line, which long words hold to about 2.6x.
+  const pinTop = { alignSelf: 'flex-start' as const, minHeight: Math.max(44, 22 * Math.min(fontScale * textScale, 2.6)) };
+  const { title } = section;
   const progress = sectionProgressLabel(section);
   const folded = isCollapsible && isCollapsed;
+  const room = Math.max(section.room ?? 0, section.totalCount);
 
   const rotation = useRef(new Animated.Value(folded ? 0 : 1)).current;
   useEffect(() => {
@@ -60,9 +66,15 @@ export function GrocerySectionHeader({ section, isCollapsed, isCollapsible = tru
   };
 
   const label = <View style={[styles.labelRow, stacked && styles.labelStacked]}>
-    {/* A long word at the largest sizes wraps instead of truncating. */}
-    <Text numberOfLines={stacked ? undefined : 2} style={[styles.title, { color: colors.text }]}>{title}</Text>
-    <Text numberOfLines={1} style={[styles.count, { color: colors.accent, backgroundColor: colors.accentSoft }, !stacked && styles.countInline]}>{progress}</Text>
+    {/* At the largest sizes the title takes the lines it needs, and stops growing where its longest word would break:
+        beside it are the page margins, the chevron column and the "…" button. */}
+    <Text numberOfLines={stacked ? undefined : 2} fitWidth={stacked ? width - layout.margin * 2 - 64 - 44 : undefined} style={[styles.title, { color: colors.text }]}>{title}</Text>
+    <View style={!stacked && styles.countInline}>
+      {/* "13 left" turns into "12 of 13 left" on the first tick. The longer one's room is kept from the start, so the
+          title never wraps to a second line and moves the rows under the finger, also when someone else takes items off. */}
+      {!stacked && <Text numberOfLines={1} accessibilityElementsHidden importantForAccessibility="no" style={[styles.count, styles.held]}>{`${room} of ${room} left`}</Text>}
+      <Text numberOfLines={1} style={[styles.count, { color: colors.accent, backgroundColor: colors.accentSoft }, !stacked && styles.countOver]}>{progress}</Text>
+    </View>
   </View>;
 
   return <View style={[styles.row, { backgroundColor: colors.sectionBand },
@@ -75,21 +87,21 @@ export function GrocerySectionHeader({ section, isCollapsed, isCollapsible = tru
         accessibilityLabel={`${title}, ${progress}`}
         accessibilityHint={folded ? 'Shows these items' : 'Hides these items'}
         style={({ pressed }) => [styles.toggle, pressed && { backgroundColor: colors.surface2 }]}>
-        <View style={[styles.chevron, stacked && styles.pinTop]}>
+        <View style={[styles.chevron, stacked && pinTop]}>
           <Animated.View style={{ transform: [{ rotate }] }}>
-            <Ionicons name="chevron-down" size={20} color={colors.textSecondary} />
+            <Ionicons name="chevron-down" size={glyph} color={colors.textSecondary} />
           </Animated.View>
         </View>
         {label}
       </Pressable>
       : <View accessible accessibilityRole="header" accessibilityLabel={`${title}, ${progress}`} style={styles.toggle}>
-        <View style={[styles.chevron, stacked && styles.pinTop]} />
+        <View style={[styles.chevron, stacked && pinTop]} />
         {label}
       </View>}
     {/* Every header keeps this column so the counts line up. */}
     {hasMenu
-      ? <TouchableOpacity onPress={openMenu} accessibilityRole="button" accessibilityLabel={`More actions for ${title}`} style={[styles.menu, stacked && styles.pinTop]}>
-        <Ionicons name="ellipsis-horizontal" size={20} color={colors.textSecondary} />
+      ? <TouchableOpacity onPress={openMenu} accessibilityRole="button" accessibilityLabel={`More actions for ${title}`} style={[styles.menu, stacked && pinTop]}>
+        <Ionicons name="ellipsis-horizontal" size={glyph} color={colors.textSecondary} />
       </TouchableOpacity>
       : <View style={styles.menu} />}
   </View>;
@@ -105,9 +117,10 @@ const styles = StyleSheet.create({
   labelRow: { flex: 1, flexDirection: 'row', alignItems: 'center' },
   labelStacked: { flexDirection: 'column', alignItems: 'flex-start', gap: 4 },
   title: { flexShrink: 1, fontSize: 17, lineHeight: 22, fontWeight: '600' },
-  count: { fontSize: 13, lineHeight: 18, fontWeight: '600', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, overflow: 'hidden' },
-  countInline: { marginLeft: 'auto', flexShrink: 0 },
-  // Tall accessibility-size headers keep their controls beside the first line.
-  pinTop: { alignSelf: 'flex-start', minHeight: 44 },
+  // Digits of one width, so "2 of 3 left" fits the room "3 of 3 left" holds.
+  count: { fontSize: 13, lineHeight: 18, fontWeight: '600', fontVariant: ['tabular-nums'], paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, overflow: 'hidden' },
+  countInline: { marginLeft: 'auto', paddingLeft: 8, flexShrink: 0 },
+  countOver: { position: 'absolute', right: 0 },
+  held: { opacity: 0, paddingHorizontal: 9 },
   menu: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
 });

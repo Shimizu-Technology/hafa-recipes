@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const state = vi.hoisted(() => ({ textScale: 1, dark: false }));
-vi.mock('react-native', () => ({ ActivityIndicator: 'ActivityIndicator', View: 'View', TouchableOpacity: 'TouchableOpacity',
+vi.mock('react-native', () => ({ useWindowDimensions: () => ({ width: 393, height: 852, fontScale: 1 }), ActivityIndicator: 'ActivityIndicator', View: 'View', TouchableOpacity: 'TouchableOpacity',
   StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 0.5 } }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: 'Ionicons' }));
 vi.mock('@/components/Themed', async () => ({ TextInput: 'TextInput', TextScaleContext: (await import('react')).createContext(1),  Text: 'Text', useColors: () => ({
@@ -42,6 +42,37 @@ describe('NutritionPanel', () => {
       expect(panel.text()).toContain('For the scaled recipe');
       expect(panel.text()).not.toContain('A serving count was not provided.');
     } finally { await act(async () => panel.renderer.unmount()); }
+  });
+  it('leaves its heading to the page when "Nutrition" is already right above', async () => {
+    const panel = renderPanel({ titleAbove: true });
+    const headings = () => panel.renderer.container.queryAll(node => node.props.accessibilityRole === 'header').length;
+    try {
+      await act(async () => panel.render());
+      expect(panel.byLabel('Calories: 100 cal')).toHaveLength(1);
+      expect(headings()).toBe(0);
+    } finally { await act(async () => panel.renderer.unmount()); }
+  });
+  it('keeps Refresh without its heading, and one heading when there is nothing to show', async () => {
+    const withRefresh = renderPanel({ titleAbove: true, onRefresh: () => undefined });
+    try { await act(async () => withRefresh.render()); expect(withRefresh.byLabel('Refresh nutrition')).toHaveLength(1); expect(withRefresh.text()).not.toMatch(/^Nutrition /); }
+    finally { await act(async () => withRefresh.renderer.unmount()); }
+    const empty = renderPanel({ titleAbove: true, nutrition: null });
+    try {
+      await act(async () => empty.render());
+      expect(empty.text()).toContain('Nutrition unavailable');
+      expect(empty.renderer.container.queryAll(node => node.props.accessibilityRole === 'header')).toHaveLength(0);
+    } finally { await act(async () => empty.renderer.unmount()); }
+  });
+  it('says once that it is out of date', async () => {
+    const said = async (staleAbove: boolean, status: 'stale' | 'unverified' = 'stale') => {
+      const panel = renderPanel({ metadata: { ...metadata, status }, staleAbove });
+      try { await act(async () => panel.render()); return /may no longer match|has not been verified/.test(panel.text()); }
+      finally { await act(async () => panel.renderer.unmount()); }
+    };
+    expect(await said(false)).toBe(true);
+    expect(await said(true)).toBe(false);
+    // Anything else it has to say still shows.
+    expect(await said(true, 'unverified')).toBe(true);
   });
   it('shows one basis at a time and changes totals without losing zero or fractional values', async () => {
     const panel = renderPanel({ scaleFactor: 2 });

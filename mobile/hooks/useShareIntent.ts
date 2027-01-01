@@ -101,7 +101,7 @@ export function useHandleShareIntent() {
         // durable, unassigned captures that require an explicit account choice.
         const action = resolveShareIntent(shareIntent, true);
         if (action.kind === 'sign-in-required') {
-          Alert.alert('Could Not Import Share', 'Please sign in to finish importing this recipe.');
+          Alert.alert('Could not import share', 'Please sign in to finish importing this recipe.');
           // This is recoverable after authentication. Keep the native capture
           // and its identity unprocessed so signing in can retry its intake.
           if (currentPayloadRef.current === shareIntent) resetShareIntent(false);
@@ -124,7 +124,7 @@ export function useHandleShareIntent() {
           }
           shouldDrain = Platform.OS === 'ios';
           if (currentPayloadRef.current === shareIntent) resetShareIntent(Platform.OS !== 'ios');
-          if (mountedRef.current) Alert.alert('Could Not Import Share', action.message);
+          if (mountedRef.current) Alert.alert('Could not import share', action.message);
           return;
         }
         let id = native?.captureId || payloadIds.current.get(shareIntent);
@@ -183,7 +183,7 @@ export function useHandleShareIntent() {
           }
         }
       } catch (error) {
-        if (mountedRef.current) Alert.alert('Shared Recipe Saved for Later', error instanceof Error
+        if (mountedRef.current) Alert.alert('Shared recipe saved for later', error instanceof Error
           ? error.message : 'Please reopen Håfa to finish importing.');
       } finally {
         processingRef.current = false;

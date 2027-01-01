@@ -6,7 +6,7 @@ import {
   View as RNView,
 } from 'react-native';
 
-import { Text, useColors } from '@/components/Themed';
+import { Button, Text, useColors } from '@/components/Themed';
 import { fontSize, fontWeight, radius, spacing } from '@/constants/Colors';
 import type { MealPlanEntry } from '@/types/recipe';
 
@@ -46,26 +46,7 @@ export function RecipeMealPlanCard({
   const remainingCount = entries.length - visibleEntries.length;
 
   return (
-    <RNView style={[
-      styles.container,
-      { backgroundColor: colors.backgroundSecondary, borderColor: colors.border },
-    ]}>
-      <RNView style={styles.header}>
-        <RNView style={styles.titleRow}>
-          <Ionicons name="calendar-outline" size={19} color={colors.actionText} />
-          <Text style={[styles.title, { color: colors.text }]}>Meal plan</Text>
-        </RNView>
-        <TouchableOpacity
-          onPress={onPlanRecipe}
-          style={[styles.openButton, { backgroundColor: colors.tint + '15' }]}
-          accessibilityRole="link"
-          accessibilityLabel="Plan this recipe"
-        >
-          <Ionicons name="calendar-outline" size={15} color={colors.actionText} />
-          <Text style={[styles.openText, { color: colors.actionText }]}>Plan</Text>
-        </TouchableOpacity>
-      </RNView>
-
+    <RNView style={styles.container}>
       {isLoading ? (
         <RNView style={styles.loadingRow}>
           <ActivityIndicator size="small" color={colors.actionText} />
@@ -131,54 +112,22 @@ export function RecipeMealPlanCard({
           This recipe is not on your upcoming plan yet.
         </Text>
       )}
+      <Button variant="secondary" onPress={onPlanRecipe} accessibilityLabel="Plan this recipe"
+        title={entries.length > 0 ? 'Plan another day' : 'Plan this recipe'} />
     </RNView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    borderWidth: 0,
-    borderRadius: radius.md,
-    padding: spacing.md,
-    marginBottom: spacing.md,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  title: {
-    fontSize: fontSize.md,
-    fontWeight: fontWeight.semibold,
-  },
-  openButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-    borderRadius: radius.full,
-  },
-  openText: {
-    fontSize: fontSize.sm,
-    fontWeight: fontWeight.semibold,
-  },
+  container: { gap: spacing.md },
   loadingRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    marginTop: spacing.md,
   },
   supportingText: {
     fontSize: fontSize.sm,
     lineHeight: 20,
-    marginTop: spacing.sm,
   },
   errorRow: {
     alignItems: 'flex-start',
@@ -190,7 +139,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
-    minHeight: 40,
+    minHeight: 44,
     paddingHorizontal: spacing.md,
     borderWidth: 0,
     borderRadius: radius.full,
@@ -201,7 +150,6 @@ const styles = StyleSheet.create({
   },
   entryLinks: {
     gap: spacing.sm,
-    marginTop: spacing.md,
   },
   entryLink: {
     flexDirection: 'row',

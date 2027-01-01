@@ -161,7 +161,7 @@ export function IngredientMatchCard({
               ? 'Adding…'
               : isAdded
                 ? 'Added to Grocery'
-                : `Add ${missingCount} Missing`}
+                : `Add ${missingCount} missing`}
           </Text>
         </TouchableOpacity>
       )}
@@ -216,6 +216,7 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
   },
   statusLabel: {
+    flexShrink: 1,
     fontSize: fontSize.xs,
     fontWeight: fontWeight.semibold,
   },

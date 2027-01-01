@@ -4,6 +4,8 @@ import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useBaby } from "@/lib/context";
 import { occurrenceAt } from "@/lib/events";
+import { OverPage, onceOnTop } from "../../components/over-page";
+import { HelpButton } from "@/components/tab-stack";
 import { Copy, Notice, TopBar, space, useColors } from "@/components/ui";
 import { keyboardGone, useArrived } from "../../components/form-sheet";
 import { VisitMeasurements } from "@/components/visit-measurements";
@@ -35,15 +37,15 @@ export default function VisitSheet() {
   const leave = (then?: () => void) => {
     if (closing.current || removed.current) return;
     closing.current = true;
-    void keyboardGone().then(() => {
+    void keyboardGone().then(() => onceOnTop(navigation as never, () => {
       if (removed.current) return;
       removed.current = true;
-      if (navigation.canGoBack()) navigation.goBack(); else router.back();
+      if (navigation.canGoBack()) navigation.goBack(); else router.replace("/(tabs)/(today)");
       then?.();
-    });
+    }));
   };
-  return <View collapsable={false} style={{ flex: 1, backgroundColor: c.background }}>
-    <View style={{ paddingTop: space.md }}><TopBar back={false} close onClose={() => leave()} /></View>
+  return <OverPage.Provider value><View collapsable={false} style={{ flex: 1, backgroundColor: c.background }}>
+    <View style={{ paddingTop: space.md }}><TopBar back={false} close help={<HelpButton />} onClose={() => leave()} /></View>
     <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
       contentContainerStyle={{ paddingHorizontal: space.gutter, paddingTop: space.header, paddingBottom: space.section + insets.bottom, gap: space.md, width: "100%", maxWidth: 720, alignSelf: "center" }}>
       <Copy kind="title">{titles[part] ?? "Visit"}</Copy>
@@ -54,5 +56,5 @@ export default function VisitSheet() {
         : part === "question" ? <VisitQuestions visit={visit} arrived={arrived} onSaved={() => leave()} open={(go) => leave(go)} />
         : <VisitSaid visit={visit} onSaved={() => leave()} open={(go) => leave(go)} />}
     </ScrollView>
-  </View>;
+  </View></OverPage.Provider>;
 }

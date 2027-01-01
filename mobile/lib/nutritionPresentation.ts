@@ -46,6 +46,16 @@ function equalValues(left: NutritionBasis['values'], right: NutritionBasis['valu
     item.key === right[index]?.key && item.value === right[index]?.value);
 }
 
+/** One serving is the same size however much of the recipe is made, so a scaled recipe says so. */
+function perServingDetail(servingsUsed: number | null | undefined, scaleFactor: number) {
+  if (!servingsUsed) return undefined;
+  const size = servingsUsed === 1 ? 'The recipe as written is 1 serving' : `One of the ${servingsUsed} servings in the recipe as written`;
+  return scaleFactor === 1 ? size : `${size}, however much you make`;
+}
+
+/** 14,208 rather than 14208. */
+export const nutrientNumber = (value: number) => value.toLocaleString('en-US');
+
 export function nutritionBases(nutrition: Nutrition | null | undefined, scaleFactor = 1,
   recipeServings?: number | null): NutritionBasis[] {
   const display = nutritionDisplay(nutrition, scaleFactor);
@@ -59,7 +69,7 @@ export function nutritionBases(nutrition: Nutrition | null | undefined, scaleFac
   if (display.perServing.length > 0) {
     bases.push(nutrition?.servingBasis === 'source'
       ? { id: 'source_serving', label: 'Source serving', detail: nutrition.sourceServingSize || 'Portion stated by the source', values: display.perServing }
-      : { id: 'recipe_serving', label: 'Per serving', detail: nutrition?.servingsUsed ? `Based on ${nutrition.servingsUsed} recipe servings` : undefined, values: display.perServing });
+      : { id: 'recipe_serving', label: 'Per serving', detail: perServingDetail(nutrition?.servingsUsed, scaleFactor), values: display.perServing });
   }
   if (display.total.length > 0) bases.push({ id: 'whole_recipe', label: 'Whole recipe',
     detail: wholeDetails,
@@ -80,6 +90,30 @@ export function selectNutritionBasis(bases: NutritionBasis[], selectedBasisId?: 
     ?? bases.find((basis) => basis.id === 'recipe_serving')
     ?? bases.find((basis) => basis.id === 'whole_recipe')
     ?? bases[0];
+}
+
+const MACROS = ['calories', 'protein', 'carbs', 'fat'] as const;
+
+/**
+ * Calories and the three macros for one line on the recipe page, in whole numbers, with a caption that says what they
+ * are for and how they're known. Without those four, just a caption when the full panel still has something to say, and
+ * null when it doesn't. Uses the same basis as the full panel.
+ */
+export function macrosAtAGlance(nutrition?: Nutrition | null, metadata?: Partial<DerivedValueMetadata>,
+  scaleFactor = 1, selectedBasisId?: NutritionBasisId, recipeServings?: number | null) {
+  const basis = selectNutritionBasis(nutritionBases(nutrition, scaleFactor, recipeServings), selectedBasisId);
+  const values = MACROS.flatMap((key) => basis?.values.filter((item) => item.key === key) ?? [])
+    .map((item) => ({ key: item.key, label: item.label, unit: item.unit, value: item.value > 0 && item.value < 0.5 ? '<1' : Math.round(item.value).toLocaleString('en-US') }));
+  if (!basis || values.length === 0) {
+    if (!basis && metadata?.status !== 'unavailable' && nutritionAssumptions(nutrition, metadata).length === 0) return null;
+    return { values, caption: basis ? 'Nutrition details' : 'Nutrition couldn’t be estimated', outOfDate: metadata?.status === 'stale' };
+  }
+  const known = metadata?.status === 'stale' ? 'may be out of date'
+    : metadata?.source === 'source' ? 'from the recipe'
+    : metadata?.source === 'user_provided' ? 'entered by hand'
+    : metadata?.status === 'unverified' || !metadata?.status ? 'older estimate'
+    : metadata.source === 'source_and_ai_estimate' ? 'partly estimated' : 'estimated';
+  return { values, caption: `${basis.label} · ${known}`, outOfDate: metadata?.status === 'stale' };
 }
 
 /** Preserve both stores: an empty metadata array must not conceal saved assumptions. */
@@ -115,7 +149,7 @@ export function formatNutritionAsText(nutrition?: Nutrition | null, metadata?: P
   const assumptions = nutritionAssumptions(nutrition, metadata);
   return [
     `NUTRITION — ${basis.label}${basis.detail ? ` (${basis.detail})` : ''}`,
-    basis.values.map((item) => `${item.label}: ${item.value} ${item.unit}`).join(' | '),
+    basis.values.map((item) => `${item.label}: ${nutrientNumber(item.value)} ${item.unit}`).join(' | '),
     nutritionProvenance(metadata),
     ...(status ? [status] : []),
     ...(assumptions.length ? ['Estimate assumptions:', ...assumptions.map((item) => `• ${item}`)] : []),

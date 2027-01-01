@@ -23,6 +23,7 @@ import { growthChange, measuredOn } from "../lib/growth-chart";
 import { useVisitInfo } from "../lib/visit-titles";
 import type { useGrowthCare } from "../lib/growth-care";
 import { useOpenOnce } from "./more-logs";
+import { wordsLimit, wordsScale } from "../lib/text-limit";
 
 const words = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 const nothing = "–", barHint = "Shows this day's totals";
@@ -30,12 +31,12 @@ const nothing = "–", barHint = "Shows this day's totals";
 /** `spoken` names the tile out of its section, for labels like "Per day" that repeat across sections. */
 function Tile({ label, spoken, value, note, open }: { open: () => void; label: string; spoken?: string; value: string; note?: string }) {
   // At large text a tile is a label and value on one row, so a number doesn't take a third of the screen.
-  const c = useColors(), { fontScale } = useWindowDimensions(), row = fontScale >= 1.5;
+  const c = useColors(), { fontScale, width } = useWindowDimensions(), row = fontScale >= 1.5;
   return <Pressable accessibilityRole="button" onPress={open} accessibilityLabel={[`${spoken ?? label}: ${value}`, note && spokenAverageNote(note)].filter(Boolean).join(", ")} style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1, minHeight: 44, flexGrow: 1, flexBasis: row ? "100%" : "40%", minWidth: row ? undefined : 124 * Math.min(fontScale, 2), gap: 1 })}>
     <View style={row ? { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", justifyContent: "space-between", columnGap: 12 } : { gap: 1 }}>
       <Copy kind={row ? "label" : "small"} tone={row ? undefined : "muted"}>{label}</Copy>
       {/* In a row it may shrink and wrap, so a long value at the largest text stays on screen. */}
-      <Text key={fontScale} maxFontSizeMultiplier={0} style={{ flexShrink: row ? 1 : undefined, fontFamily: fonts.semibold, fontSize: row ? 17 : 24, lineHeight: row ? 22 : 30, color: c.text, fontVariant: ["tabular-nums"] }}>{value}</Text>
+      <Text key={fontScale} maxFontSizeMultiplier={wordsLimit(row ? 17 : 24, width)} style={{ flexShrink: row ? 1 : undefined, fontFamily: fonts.semibold, fontSize: row ? 17 : 24, lineHeight: row ? 22 : 30, color: c.text, fontVariant: ["tabular-nums"] }}>{value}</Text>
     </View>
     {!!note && <Copy numeric kind="small" tone="muted">{note}</Copy>}
   </Pressable>;
@@ -69,7 +70,9 @@ function GrowthStats({ child, care, today, now, open }: { child: Child; care: Gr
     timeZone = b.state.bootstrap!.profile.timezone,
     records = care.all.filter(row => row.child_id === child.id && Date.parse(row.occurred_at) <= now.getTime()),
     visitInfo = useVisitInfo(b, records.map(row => row.data.event_id as string | undefined), care.answer?.seq),
-    textWidth = (Math.min(width, 720) - 2 * (space.gutter + space.card)) / fontScale,
+    // The label's lines and the smaller ones under it stop growing at their own sizes.
+    labelScale = wordsScale(typeScale.headline.fontSize, fontScale, width), noteScale = wordsScale(typeScale.footnote.fontSize, fontScale, width),
+    across = Math.min(width, 720) - 2 * (space.gutter + space.card), textWidth = across / labelScale, noteWidth = across / noteScale,
     stacked = textWidth < 280,
     partial = care.incomplete || care.stale || !!care.error,
     loading = !care.read && !partial,
@@ -90,10 +93,10 @@ function GrowthStats({ child, care, today, now, open }: { child: Child; care: Gr
     hasReadings = readings.some(({ latest }) => latest),
     // Reserve room for wrapped labels, values, and cross-year comparisons even during loading (UI-07).
     labelLines = !stacked ? 1 : textWidth >= 175 ? 2 : textWidth >= 110 ? 3 : 5,
-    noteLines = textWidth >= 220 ? 2 : textWidth >= 155 ? 3 : textWidth >= 110 ? 4 : 6,
-    rowHeight = Math.max(44, Math.ceil(fontScale * (typeScale.headline.lineHeight * labelLines + typeScale.footnote.lineHeight * noteLines)) + 8),
-    statusLines = textWidth >= 250 ? 1 : textWidth >= 145 ? 2 : textWidth >= 100 ? 3 : 4,
-    statusHeight = Math.ceil(typeScale.footnote.lineHeight * fontScale * statusLines) + 4;
+    noteLines = noteWidth >= 220 ? 2 : noteWidth >= 155 ? 3 : noteWidth >= 110 ? 4 : 6,
+    rowHeight = Math.max(44, Math.ceil(labelScale * typeScale.headline.lineHeight * labelLines + noteScale * typeScale.footnote.lineHeight * noteLines) + 8),
+    statusLines = noteWidth >= 250 ? 1 : noteWidth >= 145 ? 2 : noteWidth >= 100 ? 3 : 4,
+    statusHeight = Math.ceil(typeScale.footnote.lineHeight * noteScale * statusLines) + 4;
   return <StatSection title="Growth" open={open}>
     <Card>
       <View testID="growth-readings" style={{ height: readings.length * rowHeight + statusHeight }}>
@@ -113,7 +116,7 @@ function GrowthStats({ child, care, today, now, open }: { child: Child; care: Gr
           {partial && <Copy kind="small" tone="muted">Some measurements may be missing.</Copy>}
         </>}
       </View>
-      <Button secondary icon="add" title="Add measurement" onPress={() => add(trackerRoute(growthTracker, { child: child.id }))} />
+      <Button secondary icon="add" title="Add a measurement" onPress={() => add(trackerRoute(growthTracker, { child: child.id }))} />
     </Card>
   </StatSection>;
 }
@@ -229,7 +232,7 @@ export function TrackerStats({ answer, lately, view, today, childId, on, now, gr
     quiet = stats && logged ? nothingYet(stats, on, blank) : "",
     averages = !single && days.some((day) => !day.partial),
     hasPartial = days.some((day) => day.partial),
-    longest = stats ? longestSleep(stats, single, timezone, rows) : { minutes: 0, clipped: false },
+    longest = stats ? longestSleep(stats, single, timezone, rows) : { minutes: 0, clipped: false, crosses: false },
     // The count of each kind of feed leads; formula against breast milk by bottle is for an API that can't count nursing yet.
     milk = stats && !feedingMix(stats.feeding) ? bottleSplit(stats.feeding) : null,
     fullDays = days.filter((day) => !day.partial),

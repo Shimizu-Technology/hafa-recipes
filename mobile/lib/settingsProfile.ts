@@ -9,7 +9,7 @@ export function resolveSettingsProfileName(
   isSignedIn: boolean | undefined,
   user: SettingsProfileUser | null | undefined,
 ): string {
-  if (!isSignedIn) return 'Guest User';
+  if (!isSignedIn) return 'Guest user';
   return user?.firstName || user?.primaryEmailAddress?.emailAddress?.split('@')[0] || 'User';
 }
 

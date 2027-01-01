@@ -12,6 +12,7 @@ import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
 import { useRecipeCount, useSearchRecipes, useSearchPublicRecipes, useSavedRecipes } from '@/hooks/useRecipes';
 import { useDebouncedSearchQuery } from '@/hooks/useDebouncedSearchQuery';
 import { layout, typography } from '@/constants/Colors';
+import { searchBarColors } from '@/lib/searchBarColors';
 import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import type { RecipeListItem } from '@/types/recipe';
 import { getRecipeSourcePresentation } from '@/lib/recipeSource';
@@ -66,7 +67,7 @@ function LibrarySearch() {
     return null;
   };
   return <>
-    {Platform.OS !== 'web' && <Stack.SearchBar ref={bar} autoFocus placement="stacked" placeholder={placeholder} hideWhenScrolling={false} onChangeText={event => setQuery(event.nativeEvent.text)} onSearchButtonPress={remember} onCancelButtonPress={() => setQuery('')} />}
+    {Platform.OS !== 'web' && <Stack.SearchBar ref={bar} {...searchBarColors(colors)} autoFocus placement="stacked" placeholder={placeholder} hideWhenScrolling={false} onChangeText={event => setQuery(event.nativeEvent.text)} onSearchButtonPress={remember} onCancelButtonPress={() => setQuery('')} />}
     <FlatList<SearchRow>
       contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled"
       style={{ flex: 1, backgroundColor: colors.background }} contentContainerStyle={{ width: '100%', maxWidth: 720, alignSelf: 'center', padding: layout.margin, gap: 12, paddingBottom: 32 + pillRoom }}

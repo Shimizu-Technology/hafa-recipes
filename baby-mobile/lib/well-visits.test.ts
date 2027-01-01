@@ -102,6 +102,12 @@ describe("babyVisits (#909 Q4)", () => {
     expect(visits.done.map(item => item.event_id)).toEqual(["test"]);
     expect(visits.booked.map(item => item.event_id)).toEqual(["next"]);
   });
+  it("lists booked visits by the day shown, in any time zone", () => {
+    // In Los Angeles the 6 PM visit on March 11 is later on the clock than the all-day one kept from Guam for March 12.
+    const visits = babyVisits([event("all-day", "2027-03-11T14:00:00Z", { all_day: true }), event("evening", "2027-03-12T01:00:00Z", { timezone: "America/Los_Angeles" })],
+      "kid", "2027-01-20", "2027-03-10", "America/Los_Angeles");
+    expect(visits.booked.map((item) => item.event_id)).toEqual(["evening", "all-day"]);
+  });
   it("counts a visit that doesn't repeat on its own date, however far off, and a repeating one over the next 400 days", () => {
     const visits = babyVisits([event("five-year", "2032-01-22T23:00:00Z"), event("monthly", "2027-03-20T23:00:00Z", { recurrence: { frequency: "monthly" } })], "kid", "2027-01-20", "2027-03-10", "Pacific/Guam");
     expect(visits.booked.filter((item) => item.event_id === "five-year")).toHaveLength(1);

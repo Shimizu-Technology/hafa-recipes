@@ -29,7 +29,7 @@ export function SignInRequiredView({ icon, title, message }: SignInRequiredViewP
         activeOpacity={0.8}
       >
         <Ionicons name="log-in-outline" size={20} color={colors.onTint} />
-        <Text style={[styles.signInButtonText, { color: colors.onTint }]}>Sign In</Text>
+        <Text style={[styles.signInButtonText, { color: colors.onTint }]}>Sign in</Text>
       </TouchableOpacity>
       <TouchableOpacity
         accessibilityRole="button" 
@@ -82,6 +82,7 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   signInButtonText: {
+    flexShrink: 1,
     fontSize: 17,
     fontWeight: '600',
   },

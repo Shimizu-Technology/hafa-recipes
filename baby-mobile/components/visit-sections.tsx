@@ -1,4 +1,5 @@
-import { Fragment, useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
+import { Fragment, useCallback, useContext, useEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
+import { OverPage } from "./over-page";
 import { View, useWindowDimensions, type TextInput } from "react-native";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import * as Crypto from "expo-crypto";
@@ -7,7 +8,7 @@ import { eventWhen } from "@/lib/events";
 import { messageFor, type BabyRecord, type EventOccurrence, type RecordWrite } from "@/lib/models";
 import { useUpcomingEvents } from "@/lib/use-events";
 import { useVisitEvent, useVisitRecords } from "@/lib/use-visit";
-import { looseQuestions, nextAppointment, nextFitting, withoutVisitWords, onVisit, questionDefault, questionFits, questionVisits, questionWords, visitNotes, visitQuestions, visitCapture, checkupZone, visitBaby, visitDayOf, visitIsSeries, visitMember, visitReturn, visitStage } from "@/lib/visits";
+import { looseQuestions, nextAppointment, nextFitting, withoutVisitWords, onVisit, questionDefault, questionFits, questionVisits, questionWords, visitNotes, visitQuestions, visitCapture, checkupZone, visitBaby, visitDayOf, visitIsSeries, visitMember, visitReturn, visitStage, visitSummary } from "@/lib/visits";
 import { dayKey, keyDate } from "@/lib/tracker";
 import { olderChild } from "../lib/child-home";
 import { profileToday } from "@/lib/timing";
@@ -61,7 +62,13 @@ function VisitCapture({ visit, kind, onSaved, open, inputRef }: { visit: Visit; 
     box = useVisitWords(b, kind, visit, defaultShared, offered), setShared = box.choose, shared = family?.role === "caregiver" ? false : box.shared, current = useRef(box);
   current.current = box;
   useEffect(() => { if (offered && family?.role === "caregiver") current.current.choose(false); }, [offered, family?.role, target]);
-  useFocusEffect(useCallback(() => { if (!current.current.text.trim()) current.current.choose(defaultShared); }, [target, defaultShared]));
+  // In a sheet, coming back is from Help on top of it, and who sees this stays as she chose.
+  const over = useContext(OverPage), chosenFor = useRef<string | null>(null);
+  useFocusEffect(useCallback(() => {
+    if (over && chosenFor.current === target) return;
+    chosenFor.current = target;
+    if (!current.current.text.trim()) current.current.choose(defaultShared);
+  }, [target, defaultShared]));
   if (!offered) return null;
   /** The doctor's words with photos, in Journal's editor: what she's typed so far goes along, with the same sharing. */
   async function withPhotos() {
@@ -196,7 +203,8 @@ export function VisitSections({ visit, detached = false, children: nextSteps }: 
   const visitOnly = !detached && !visit.child_id && visitMember(visit, b.owner) !== b.owner;
   // Growth only for the born baby this visit is for, in the visit's own family: never a detached visit's or a sibling's.
   const baby = detached ? undefined : visitBaby(children, visit, today);
-  const summary = (child?: string) => router.push({ pathname: "/doctor-summary", params: { child, ...(detached ? { detached: "1" } : {}), ...(visitOnly ? { visitOnly: "1" } : {}), visit: visit.id, visitTitle: visit.title, at: visit.occurred_at, visitAt: returnAt, series: visit.data?.recurrence ? "1" : undefined, allDay: visit.data?.all_day ? "1" : undefined, ...(visit.data?.completed_test ? { completedTest: "1" } : {}), eventZone: visit.data?.timezone } });
+  const summary = (child?: string) => router.push(visitSummary({ id: visit.id, title: visit.title, at: visit.occurred_at, returnAt, zone: visit.data?.timezone,
+    repeats: !!visit.data?.recurrence, allDay: visit.data?.all_day, completedTest: visit.data?.completed_test }, { child, detached, visitOnly }));
   // A long list of saved questions waits behind one row, so it never buries what comes after it.
   const shownLoose = allSaved ? loose : loose.slice(0, 3);
   const questions = <Fragment key="questions">

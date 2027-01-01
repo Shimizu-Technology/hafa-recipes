@@ -22,7 +22,7 @@ function item(overrides: Partial<GroceryItem> & Pick<GroceryItem, 'id' | 'name'>
 }
 
 describe('groupGroceryItems', () => {
-  it('orders recipe sections by title, keeps API item order, and puts manual items last', () => {
+  it('orders recipe sections by title, keeps API item order, and puts hand-added items on top', () => {
     const sections = groupGroceryItems([
       item({ id: 'b2', name: 'Basil', recipe_id: 'recipe-b', recipe_title: 'Ziti' }),
       item({ id: 'manual', name: 'Soap' }),
@@ -30,9 +30,9 @@ describe('groupGroceryItems', () => {
       item({ id: 'b1', name: 'Pasta', recipe_id: 'recipe-b', recipe_title: 'Ziti' }),
     ]);
 
-    expect(sections.map((section) => section.title)).toEqual(['Adobo', 'Ziti', 'Other Items']);
-    expect(sections[1].data.map((entry) => entry.id)).toEqual(['b2', 'b1']);
-    expect(sections[2].key).toBe(OTHER_GROCERY_SECTION_KEY);
+    expect(sections.map((section) => section.title)).toEqual(['Added by hand', 'Adobo', 'Ziti']);
+    expect(sections[2].data.map((entry) => entry.id)).toEqual(['b2', 'b1']);
+    expect(sections[0].key).toBe(OTHER_GROCERY_SECTION_KEY);
   });
 
   it('does not merge different recipes that have the same title', () => {

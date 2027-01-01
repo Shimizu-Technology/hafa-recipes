@@ -575,6 +575,23 @@ describe('RecipeChatModal conversation isolation', () => {
     }
   });
 
+  it('asks about a photo sent without words, for the servings on screen, which the heading keeps showing', async () => {
+    mocks.recipeMutate.mockResolvedValueOnce({ response: 'Rice.' });
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    const making = () => renderer.container.queryAll((node) => node.type === 'Text' && node.props.children === 'Making 8 servings, up from 4').length;
+    try {
+      await act(async () => renderer.render(React.createElement(RecipeChatModal, { isVisible: true, onClose: vi.fn(), recipe: recipe('first'), servings: { making: 8, written: 4 } })));
+      expect(making()).toBe(1);
+      const paste = renderer.container.queryAll((node) => node.type === 'ClipboardPasteButton')[0];
+      await act(async () => paste.props.onPress({ type: 'image', data: 'data:image/jpeg;base64,/9j/cGhvdG8=', size: { width: 9, height: 9 } }));
+      await act(async () => { void renderer.container.queryAll((node) => node.type === 'TextInput')[0].props.onSubmitEditing(); await Promise.resolve(); });
+      expect(mocks.recipeMutate.mock.lastCall![0]).toMatchObject({ message: expect.stringMatching(/^\[I'm making 8 servings[^]*What do you see in this image\? How does it relate to this recipe\?$/) });
+      expect(making()).toBe(1);
+    } finally {
+      await act(async () => renderer.unmount());
+    }
+  });
+
   it('restores only the active conversation draft', async () => {
     mocks.storageValues.set(
       'hafa.chat.v2.stable-user.recipe.first.draft',
@@ -823,7 +840,7 @@ describe('RecipeChatModal conversation isolation', () => {
       await act(async () => mic.props.onPress());
       await act(async () => mocks.speechListeners.get('error')?.({ error: 'network' }));
       expect(mocks.alert).toHaveBeenCalledWith(
-        'Voice Connection Issue',
+        'Voice connection issue',
         expect.stringContaining('Check your connection'),
         [{ text: 'OK' }],
       );
@@ -1071,7 +1088,7 @@ describe('RecipeChatModal conversation isolation', () => {
       await act(async () => confirmation.onPress());
       await vi.waitFor(() => {
         expect(mocks.alert).toHaveBeenCalledWith(
-          'Chat Cleared',
+          'Chat cleared',
           expect.stringContaining('retrying'),
         );
       });
@@ -1383,11 +1400,11 @@ function flattenStyle(style: unknown): Record<string, unknown> {
 it('keeps the general cooking prompt short at every text size', async () => {
   const renderer = createRoot({ textComponentTypes: ['Text'] });
   try {
-    for (const fontScale of [1, 1.4, 2]) {
+    for (const [fontScale, expected] of [[1, 'Ask about cooking…'], [1.4, 'Ask about cooking…'], [2, 'Ask…']] as const) {
       mocks.fontScale = fontScale;
       await act(async () => renderer.render(React.createElement(RecipeChatModal, { isVisible: true, onClose: vi.fn() })));
       expect(renderer.container.queryAll(node => node.type === 'TextInput')[0].props.placeholder)
-        .toBe('Ask about cooking…');
+        .toBe(expected);
     }
   } finally { mocks.fontScale = 1; await act(async () => renderer.unmount()); }
 });

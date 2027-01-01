@@ -59,7 +59,7 @@ export default function Support() {
 
         <h3>How do I delete my account?</h3>
         <p>
-          You can delete your account through the app's Settings page. If you no longer have the app, <a href="/delete-account">request account deletion here</a>.
+          You can delete your account through the app's Settings page. If you no longer have the app, <a href="/delete-account">request account deletion here</a>. This also deletes what you saved in other Håfa apps with the same account.
         </p>
 
         <h3>Is there an Android version?</h3>

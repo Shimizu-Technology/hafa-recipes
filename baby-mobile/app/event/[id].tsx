@@ -19,8 +19,8 @@ import { useUpcomingEvents } from "@/lib/use-events";
 import { parentsVisit, parentsVisitLine, visitAfter, visitFollowUps, visitMember } from "@/lib/visits";
 import { familySpaces, generationOf, isCaregiver } from "../../lib/spaces";
 import { askV2Active } from "../../lib/ask-sources";
-import { CareActions, headerActions } from "../../components/tab-stack";
-import { ActionSheet, AskButton, MenuButton, type MenuAction } from "../../components/detail-chrome";
+import { AskButton, CareActions, headerActions } from "../../components/tab-stack";
+import { ActionSheet, MenuButton, type MenuAction } from "../../components/detail-chrome";
 import { EditButton } from "../../components/record-menu";
 import { addToPhoneCalendar, phoneCalendarAvailable, phoneEvent, phoneEventLine } from "@/lib/phone-calendar";
 
@@ -127,34 +127,34 @@ export default function EventDetail() {
     // A visit has Add a follow-up under Next steps; an event that kept follow-up words from before keeps it here.
     ...(medical && !appointment && row.data.follow_up && holdsSpace(b.state.bootstrap, row.space_id, row.generation) ? [{ title: "Make a follow-up calendar item", icon: "arrow-redo-outline" as const, onPress: () => void followUp(row).catch((e) => toast(messageFor(e))) }] : []),
   ];
-  const headerButtons = (actions.length > 0 || !parentsOnly) && <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+  const askable = !isCaregiver(b.state.bootstrap) && medical && askV2Active(b.state.bootstrap);
+  const visitPage = medical && appointment, barTitle = visitPage ? "Visit" : eventKindName(shown) || "Event";
+  const headerButtons = (askable || actions.length > 0 || !parentsOnly) && <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+    {askable && <AskButton title={barTitle} menu={actions.length > 0} hint="Opens Ask about this event, with a switch to everything"
+      onPress={() => router.push({ pathname: "/ask-entry", params: { record_id: row.id } })} />}
     {actions.length > 0 && <MenuButton label="More actions" onPress={() => setMenu(true)} />}
     {!parentsOnly && <EditButton onPress={() => repeating && !birthRecord ? setAsking(true) : edit()} />}
   </View>;
   // On the page, not behind More actions, where nobody found it (#909 Q9). What goes, and what doesn't, under it.
-  const visitPage = medical && appointment, calendar = phoneCalendarAvailable() && <View style={{ gap: 6 }}>
+  const calendar = phoneCalendarAvailable() && <View style={{ gap: 6 }}>
     <Button secondary icon="phone-portrait-outline" title="Add to my phone’s calendar" onPress={() => void addToPhone()} />
     <Copy kind="small" tone="muted">{phoneEventLine(row, shown, today)}</Copy>
   </View>;
-  const askable = !isCaregiver(b.state.bootstrap) && medical && askV2Active(b.state.bootstrap);
   // A visit holds the questions field. On iOS 26 the keyboard scrolls it into view without the drag that settles a large
   // title, which then stops halfway under Back and Edit with no bar behind it, so a visit keeps the bar's own title,
   // in one word, since "Doctor’s appointment" is cut off beside Help and Edit.
-  return <Screen title={visitPage ? "Visit" : eventKindName(shown) || "Event"} back compactTitle={visitPage}
-    floating={askable && <AskButton hint="Opens Ask about this event, with a switch to everything"
-      onPress={() => router.push({ pathname: "/ask-entry", params: { record_id: row.id } })} />}>
+  return <Screen title={barTitle} back compactTitle={visitPage}>
     {/* Edit, in words, for whoever can change it. A caregiver on a birth record can't, and nothing to do shows no button.
-        A visit has Help before it, as the care pages do (#909 Q9), so a caregiver on a parent's visit still has Help. */}
-    <Stack.Screen options={appointment ? headerActions(<CareActions action={headerButtons} />)
-      : headerButtons ? headerActions(headerButtons) : { unstable_headerRightItems: () => [], headerRight: () => null }} />
+        Help comes before it, as on the care pages (#909 Q9), so a caregiver who can't change the event still has Help. */}
+    <Stack.Screen options={headerActions(<CareActions action={headerButtons} />)} />
     <ActionSheet visible={menu} title={shown.title} actions={actions} onClose={() => setMenu(false)} />
     <ActionSheet visible={asking} title="This event repeats. What should change?" actions={scopes} cancelTitle="Keep as it is" onClose={() => setAsking(false)} />
     {pending && <Notice>Saved on this phone. It will sync when a connection is available.</Notice>}
     <Card tone="hero" style={{ gap: 8 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
         <CategoryTile category={shown.category} size={44} />
         {/* Capped like a section heading, so a title never breaks mid-word beside its tile at the largest text. */}
-        <View style={{ flex: 1 }}><Copy kind="heading" limit={sectionHeadingLimit}>{shown.title}</Copy></View>
+        <View style={{ flex: 1, minHeight: 44, justifyContent: "center" }}><Copy kind="heading" limit={sectionHeadingLimit}>{shown.title}</Copy></View>
       </View>
       <Copy numeric>{when}</Copy>
       {!!shown.location && <Copy>{shown.location}</Copy>}

@@ -1,4 +1,5 @@
 vi.mock('@/contexts/PublishingConfirmation', () => ({ PublishingConfirmationProvider: ({ children }: { children: React.ReactNode }) => children }));
+vi.mock('@/hooks/useKeepEdits', () => ({ useKeepEdits: vi.fn() }));
 vi.mock('@/hooks/useOfflineLease', () => ({ useRecipeOwnerGeneration: () => JSON.stringify(['subject', mocks.ownerId, 'fixture', 0]) }));
 vi.mock('@/hooks/useRecipeQuery', async () => {
   const query = await import('@tanstack/react-query');
@@ -49,6 +50,9 @@ vi.mock('react-native', async () => {
     ActivityIndicator: host('ActivityIndicator'),
     Alert: { alert: mocks.alert },
     Image: host('Image'),
+    AccessibilityInfo: { announceForAccessibility: vi.fn() }, ActionSheetIOS: { showActionSheetWithOptions: vi.fn() },
+    Keyboard: { dismiss: vi.fn(), addListener: () => ({ remove: vi.fn() }) },
+    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
     KeyboardAvoidingView: host('KeyboardAvoidingView'),
     Platform: { OS: 'ios' },
     ScrollView: host('ScrollView'),
@@ -95,6 +99,7 @@ vi.mock('@tanstack/react-query', () => ({
   }),
   useQueryClient: () => ({}),
 }));
+vi.mock('@/components/UnitPicker', () => ({ UnitPicker: 'UnitPicker' }));
 vi.mock('@/components/Themed', async () => {
   const ReactModule = await import('react');
   const host = (name: string) => (props: Record<string, unknown>) =>
@@ -138,6 +143,7 @@ vi.mock('@/components/RecipeVisibilitySelector', async () => {
   };
 });
 vi.mock('@/constants/Colors', () => ({
+  layout: { margin: 20 },
   fontSize: { xs: 10, sm: 12, md: 14, lg: 18, xl: 24 },
   fontWeight: { medium: '500', semibold: '600', bold: '700' },
   radius: { sm: 4, md: 8, lg: 12 },
@@ -165,6 +171,7 @@ vi.mock('@/lib/recipePublishing', () => ({
 }));
 
 vi.mock('@/components/NutritionPanel', () => ({ NutritionPanel: () => null }));
+import { getToast } from '@/lib/toast';
 import AddRecipeScreen from '../app/add-recipe';
 
 /** Render a valid imported recipe so the test can focus on visibility behavior. */
@@ -180,6 +187,13 @@ async function renderRecipe(): Promise<ReactTestRenderer> {
 function visibilityOption(renderer: ReactTestRenderer, label: string) {
   return renderer.root.findAllByType('TouchableOpacity' as unknown as React.ComponentType)
     .find((node) => node.props.accessibilityLabel === label)!;
+}
+
+/** Rows open one at a time: taps the closed one that starts with these words. */
+async function openRow(renderer: ReactTestRenderer, label: string) {
+  const row = renderer.root.findAllByType('TouchableOpacity' as unknown as React.ComponentType)
+    .find((node) => node.props.accessibilityState?.expanded === false && `${node.props.accessibilityLabel},`.startsWith(`${label},`))!;
+  await act(async () => row.props.onPress());
 }
 
 /** Find the header save action by its current public/private label. */
@@ -210,27 +224,36 @@ describe('AddRecipeScreen visibility', () => {
     mocks.requestPublishing.mockResolvedValue(true);
   });
 
-  it('uses the tint foreground for numbered manual steps', async () => {
-    const renderer = await renderRecipe();
-    try {
-      const number = renderer.root.findAllByType('ThemedText' as unknown as React.ComponentType).find(node => node.props.children === 1 && Object.assign({}, ...[node.props.style].flat(Infinity)).fontWeight === '600')!;
-      expect(Object.assign({}, ...[number.props.style].flat(Infinity)).color).toBe('#00261F');
-    } finally { await act(async () => renderer.unmount()); }
-  });
-
   it('keeps the Estimate pill the same size while its spinner shows (UI-07)', async () => {
     const { api } = await import('@/lib/api');
     vi.mocked(api.estimateNutrition).mockReturnValue(new Promise(() => {}) as never);
     const renderer = await renderRecipe();
     try {
       const pill = () => renderer.root.findAllByType('TouchableOpacity' as unknown as React.ComponentType)
-        .find((node) => node.props.accessibilityLabel === 'Estimate')!;
+        .find((node) => node.props.accessibilityLabel === 'Estimate nutrition')!;
       const label = () => pill().findAllByType('ThemedText' as unknown as React.ComponentType).map((node) => node.props.children);
       expect(label()).toEqual(['Estimate']);
       await act(async () => { void pill().props.onPress(); });
       expect(pill().findAllByType('ActivityIndicator' as unknown as React.ComponentType)).toHaveLength(1);
       // The label stays laid out (hidden) under the spinner, so the pill keeps its width.
       expect(label()).toEqual(['Estimate']);
+    } finally { await act(async () => renderer.unmount()); }
+  });
+
+  it('has Save in the top bar, which says what is missing and opens it, and saves nothing from the gray examples', async () => {
+    mocks.params.initialData = undefined as never; mocks.params.captureSource = undefined as never;
+    const renderer = await renderRecipe();
+    try {
+      const bar = () => renderer.root.findAllByType('StackScreen' as unknown as React.ComponentType)[0].findAllByType('TouchableOpacity' as unknown as React.ComponentType);
+      expect(bar().map(node => node.props.accessibilityLabel)).toContain('Save');
+      await act(async () => bar().find(node => node.props.accessibilityLabel === 'Save')!.props.onPress());
+      expect(mocks.alert).toHaveBeenCalledTimes(1);
+      expect(mocks.alert.mock.calls[0][0]).toMatch(/title/i);
+      expect(mocks.createManualRecipe).not.toHaveBeenCalled();
+      for (const label of ['Servings', 'Prep time', 'Cook time', 'Total time']) {
+        const field = renderer.root.findAll(node => node.props.accessibilityLabel === label && node.props.placeholder)[0];
+        expect(field.props).toMatchObject({ value: '', placeholder: expect.stringMatching(/^e\.g\. /) });
+      }
     } finally { await act(async () => renderer.unmount()); }
   });
 
@@ -321,6 +344,7 @@ describe('AddRecipeScreen visibility', () => {
     const estimate = { quantity: '2', unit: 'cups', reason: 'For this batch.' };
     mocks.params.initialData = JSON.stringify({ title: 'Rice', ingredients: [{ name: 'rice', quantity: null, unit: null, quantityEstimate: estimate }], steps: ['Cook.'] });
     const renderer = await renderRecipe();
+    await openRow(renderer, 'Ingredient 1');
     const input = renderer.root.findAllByType('TextInput' as unknown as React.ComponentType).find(node => node.props.placeholder === 'Ingredient name')!;
     await act(async () => input.props.onChangeText('brown rice'));
     await act(async () => headerAction(renderer, 'Save private').props.onPress());
@@ -395,6 +419,18 @@ describe('AddRecipeScreen visibility', () => {
     } finally { mocks.accountDefault = { ready: true, isPublic: true }; }
   });
 
+  it('saves once however fast Save is tapped, and can be tapped again after it fails', async () => {
+    mocks.createManualRecipe.mockRejectedValueOnce(new Error('Offline'));
+    const renderer = await renderRecipe();
+    const save = headerAction(renderer, 'Save private');
+    await act(async () => { save.props.onPress(); save.props.onPress(); });
+    expect(mocks.createManualRecipe).toHaveBeenCalledTimes(1);
+    expect(mocks.alert).toHaveBeenCalledWith('Couldn’t save your recipe', 'Offline');
+    await act(async () => { save.props.onPress(); save.props.onPress(); });
+    expect(mocks.createManualRecipe).toHaveBeenCalledTimes(2);
+    await act(async () => renderer.unmount());
+  });
+
   it('asks only for the agreement on a public save, with Save private instead as the way out', async () => {
     mocks.params.isPublic = 'true';
     mocks.requestPublishing.mockResolvedValueOnce(false);
@@ -431,31 +467,83 @@ describe('AddRecipeScreen accessibility', () => {
   it('labels the icon-only photo, ingredient, unit, and step controls', async () => {
     const renderer = await renderRecipe();
 
-    for (const label of [
-      'Add recipe photo',
-      'Remove ingredient 1',
-      'Remove ingredient 2',
-      'Choose unit for ingredient 1',
-      'Choose unit for ingredient 2',
-      'Remove step 1',
-    ]) {
+    expect(button(renderer, 'Add recipe photo')?.props.accessibilityRole).toBe('button');
+    await openRow(renderer, 'Ingredient 2');
+    for (const label of ['Move ingredient 2 up', 'Move ingredient 2 down', 'Remove ingredient 2', 'Choose a unit for ingredient 2', 'Done with ingredient 2']) {
       expect(button(renderer, label)?.props.accessibilityRole, label).toBe('button');
     }
-    // The only step cannot be removed, and assistive tech is told so.
-    expect(button(renderer, 'Remove step 1')!.props.disabled).toBe(true);
-    expect(button(renderer, 'Remove step 1')!.props.accessibilityState).toEqual({ disabled: true });
+    // The last one can't go further down, and assistive tech is told so.
+    expect(button(renderer, 'Move ingredient 2 down')!.props).toMatchObject({ disabled: true, accessibilityState: { disabled: true } });
+    // The only step has nothing to move past, and a recipe keeps one.
+    await openRow(renderer, 'Step 1');
+    expect(button(renderer, 'Move step 1 up')).toBeUndefined();
+    expect(button(renderer, 'Remove step 1')).toBeUndefined();
 
     const save = headerAction(renderer, 'Save private');
     expect(save.props.accessibilityRole).toBe('button');
     expect(save.props.accessibilityState).toEqual({ disabled: false, busy: false });
   });
 
-  it('enables step removal once there is more than one step', async () => {
+  it('names the missing part before the publishing question, and leads to it', async () => {
+    mocks.params.initialData = JSON.stringify({ title: 'Rice', ingredients: [{ name: 'rice' }], steps: [] });
+    mocks.requestPublishing.mockClear(); mocks.createManualRecipe.mockClear(); mocks.alert.mockClear();
+    const renderer = await renderRecipe();
+    await act(async () => visibilityOption(renderer, 'Public in Discover').props.onPress());
+    await act(async () => headerAction(renderer, 'Publish').props.onPress());
+    expect(mocks.alert).toHaveBeenCalledWith('Add a step', expect.any(String), expect.any(Array));
+    expect(mocks.requestPublishing).not.toHaveBeenCalled();
+    expect(mocks.createManualRecipe).not.toHaveBeenCalled();
+  });
+
+  it('opens one line at a time, and puts a chosen unit on the right one', async () => {
+    const renderer = await renderRecipe();
+    const inputs = () => renderer.root.findAllByType('TextInput' as unknown as React.ComponentType).map(node => node.props.accessibilityLabel).filter(label => /name$/.test(label));
+    expect(inputs()).toEqual([]);
+    await act(async () => button(renderer, 'Add ingredient')!.props.onPress());
+    expect(inputs()).toEqual(['Ingredient 3 name']);
+    await openRow(renderer, 'Ingredient 1');
+    // The line that was added and never typed on is gone again.
+    expect(inputs()).toEqual(['Ingredient 1 name']);
+    await act(async () => button(renderer, 'Choose a unit for ingredient 1')!.props.onPress());
+    const picker = () => renderer.root.findByType('UnitPicker' as unknown as React.ComponentType).props;
+    expect(picker()).toMatchObject({ visible: true, value: 'cups' });
+    await act(async () => { picker().onChoose('dash'); picker().onClose(); });
+    expect(picker().visible).toBe(false);
+    mocks.createManualRecipe.mockClear();
+    await act(async () => headerAction(renderer, 'Save private').props.onPress());
+    expect(mocks.createManualRecipe).toHaveBeenCalledWith(expect.objectContaining({ ingredients: [expect.objectContaining({ name: 'rice', unit: 'dash' }), expect.objectContaining({ name: 'achiote', unit: 'tbsp' })] }), null, expect.any(Function));
+  });
+
+  it('saves a part for the sauce with its own ingredients and steps, and the whole recipe beside them', async () => {
+    const renderer = await renderRecipe();
+    const input = (label: string) => renderer.root.findAllByType('TextInput' as unknown as React.ComponentType).find(node => node.props.accessibilityLabel === label)!;
+    await act(async () => button(renderer, 'Add a part, for a sauce, filling or side')!.props.onPress());
+    await act(async () => input('Name for recipe part 2').props.onChangeText('Finadene'));
+    // Named and left empty: said, rather than dropped.
+    mocks.createManualRecipe.mockClear(); mocks.alert.mockClear();
+    await act(async () => headerAction(renderer, 'Save private').props.onPress());
+    expect(mocks.alert).toHaveBeenCalledWith('“Finadene” is empty', expect.any(String), expect.any(Array));
+    expect(mocks.createManualRecipe).not.toHaveBeenCalled();
+    await act(async () => button(renderer, 'Add ingredient to Finadene')!.props.onPress());
+    await act(async () => input('Ingredient 3 name').props.onChangeText('soy sauce'));
+    await act(async () => button(renderer, 'Add step to Finadene')!.props.onPress());
+    await act(async () => input('Step 2').props.onChangeText('Stir.'));
+    await act(async () => headerAction(renderer, 'Save private').props.onPress());
+    const sent = mocks.createManualRecipe.mock.calls[0][0] as any;
+    expect(sent.components.map((part: any) => [part.name, part.ingredients.map((item: any) => item.name), part.steps])).toEqual([['Main', ['rice', 'achiote'], ['Cook the rice.']], ['Finadene', ['soy sauce'], ['Stir.']]]);
+    expect([sent.ingredients.map((item: any) => item.name), sent.steps]).toEqual([['rice', 'achiote', 'soy sauce'], ['Cook the rice.', 'Stir.']]);
+  });
+
+  it('removes a step once there is more than one, and puts it back with Undo', async () => {
     mocks.params.initialData = JSON.stringify({ title: 'Rice', ingredients: [], steps: ['Rinse.', 'Cook.'] });
     const renderer = await renderRecipe();
-
-    expect(button(renderer, 'Remove step 1')!.props.accessibilityState).toEqual({ disabled: false });
-    expect(button(renderer, 'Remove step 2')!.props.accessibilityState).toEqual({ disabled: false });
+    await openRow(renderer, 'Step 1');
+    await act(async () => button(renderer, 'Remove step 1')!.props.onPress());
+    expect(button(renderer, 'Step 1, Cook.')).toBeDefined();
+    expect(getToast()).toMatchObject({ message: 'Step removed', actionLabel: 'Undo' });
+    await act(async () => getToast()!.onAction!());
+    expect(button(renderer, 'Step 1, Rinse.')).toBeDefined();
+    expect(button(renderer, 'Step 2, Cook.')).toBeDefined();
   });
 
   it('labels the photo control as a change once a photo is attached', async () => {

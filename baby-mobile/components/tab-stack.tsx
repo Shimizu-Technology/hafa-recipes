@@ -3,6 +3,7 @@ import { Icon, NativeHeaderContext, PressTarget, TabScreenContext, fonts, typeSc
 import { Platform, Text, View, useWindowDimensions, type ViewProps } from "react-native";
 import type { NativeStackNavigationOptions } from "expo-router/native-stack";
 import { useBaby } from "@/lib/context";
+import { useOpenHelp } from "./over-page";
 
 /**
  * Header actions as one custom item. On iOS 26 this hides the shared Liquid Glass capsule, so
@@ -16,7 +17,11 @@ export function headerActions(actions: React.ReactElement): NativeStackNavigatio
 
 const liquidGlass = Platform.OS === "ios" && parseInt(String(Platform.Version), 10) >= 26;
 
-export function TabStack({ title }: { title: string }) {
+/**
+ * `action` is the first page's own, from the start: a header that gets it a moment later keeps the width it first had on
+ * iOS 18, and the account circle ends up past the edge of the phone.
+ */
+export function TabStack({ title, action }: { title: string; action?: ViewProps["children"] }) {
   const c = useColors();
   return <NativeHeaderContext.Provider value={true}><TabScreenContext.Provider value={true}>
     <Stack screenOptions={{
@@ -30,27 +35,32 @@ export function TabStack({ title }: { title: string }) {
       headerTitleStyle: { color: c.text, fontFamily: fonts.semibold },
       headerLargeTitleStyle: { color: c.text, fontFamily: fonts.display, fontSize: 36 },
       contentStyle: { backgroundColor: c.background },
-      ...headerActions(<TabActions />),
+      ...headerActions(<TabActions action={action} />),
     }} />
   </TabScreenContext.Provider></NativeHeaderContext.Provider>;
 }
 
 /** The one header button shape: a 36pt tonal circle inside a 44pt target (every header control keeps 44×44). */
-export function HeaderIconButton({ icon, label, onPress, disabled = false }: { icon: IconName; label: string; onPress: () => void; disabled?: boolean }) {
+export function HeaderIconButton({ icon, label, hint, onPress, disabled = false, color }: {
+  icon: IconName; label: string; hint?: string; onPress: () => void; disabled?: boolean; color?: string;
+}) {
   const c = useColors();
-  return <PressTarget accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress} style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}>
+  return <PressTarget accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress} style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}>
     <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: c.headerFill, alignItems: "center", justifyContent: "center" }}>
-      <Icon name={icon} size={20} color={c.text} />
+      <Icon name={icon} size={20} color={color ?? c.text} />
     </View>
   </PressTarget>;
 }
 
 /** A text action (Select, History) in the same tonal fill, so it never reads as bare text. */
-export function HeaderPill({ title, onPress, disabled = false }: { title: string; onPress: () => void; disabled?: boolean }) {
+export function HeaderPill({ title, icon, label = title, hint, onPress, disabled = false }: {
+  title: string; icon?: IconName; label?: string; hint?: string; onPress: () => void; disabled?: boolean;
+}) {
   const c = useColors(), { fontScale } = useWindowDimensions();
-  return <PressTarget accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
+  return <PressTarget accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
     style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}>
-    <View style={{ minHeight: 36, paddingVertical: 6, paddingHorizontal: 14, borderRadius: 18, backgroundColor: c.headerFill, justifyContent: "center" }}>
+    <View style={{ minHeight: 36, paddingVertical: 6, paddingHorizontal: 14, borderRadius: 18, backgroundColor: c.headerFill, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 }}>
+      {icon && <Icon name={icon} size={17} color={c.accentText} />}
       <Text key={fontScale} numberOfLines={1} maxFontSizeMultiplier={1.4} style={{ ...typeScale.subhead, fontFamily: fonts.semibold, color: c.text }}>{title}</Text>
     </View>
   </PressTarget>;
@@ -80,7 +90,33 @@ export function AccountButton() {
  * bar runs out of room its other buttons become icons (Ask's New chat and History).
  */
 export function HelpButton() {
-  return <HeaderPill title="Help" onPress={() => router.push("/help")} />;
+  return <HeaderPill title="Help" onPress={useOpenHelp()} />;
+}
+
+/**
+ * Whether a detail page's bar has room for Ask's word, next to Help, More actions (`menu`) and Edit, without cutting off the
+ * page's own title: about 8 points a letter, and the back button with the gaps and edges around it, which are wider on
+ * iOS 26. The pills' words grow up to 1.4x, and Edit is its pencil alone from 1.5x.
+ */
+export function askWordFits({ width, fontScale, title, menu = false }: { width: number; fontScale: number; title: string; menu?: boolean }) {
+  const scale = Math.min(fontScale, 1.4), pills = 32 + 34 * scale + 55 + 28 * scale + (menu ? 48 : 0) + (fontScale >= 1.5 ? 44 : 28 + 28 * scale);
+  return pills + (liquidGlass ? 84 : 76) + title.length * 8 <= width;
+}
+
+/**
+ * Ask about the page she's on, in its header, so it never covers a button on the page: a sparkle and the word, so it isn't
+ * taken for Help beside it, or the sparkle alone where the word doesn't fit.
+ */
+export function AskButton({ hint, onPress, ...bar }: { hint: string; onPress: () => void; title: string; menu?: boolean }) {
+  const c = useColors(), { fontScale, width } = useWindowDimensions();
+  return askWordFits({ width, fontScale, ...bar })
+    ? <HeaderPill icon="sparkles" title="Ask" label="Ask about this" hint={hint} onPress={onPress} />
+    : <HeaderIconButton icon="sparkles" color={c.accentText} label="Ask about this" hint={hint} onPress={onPress} />;
+}
+
+/** One search over everything, in the same place on Today and Tracker. `child` opens its places on that baby. */
+export function SearchButton({ child }: { child?: string }) {
+  return <HeaderIconButton icon="search" label="Search everything" onPress={() => router.push(child ? { pathname: "/search", params: { child } } : "/search")} />;
 }
 
 /** Help on every tab, then a screen's contextual action, then the account circle; Add lives in the tab bar. */
@@ -93,7 +129,7 @@ export function TabActions({ action }: { action?: ViewProps["children"] }) {
   </View>;
 }
 
-/** A pushed care page's header: Help, then the page's own action (⋯ or Search). Not on forms, whose header is Cancel and Save. */
+/** A pushed care page's header: Help, then the page's own actions (Ask, ⋯, Edit or Search). Not on forms, whose header is Cancel and Save. */
 export function CareActions({ action }: { action?: ViewProps["children"] }) {
   return <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
     <HelpButton />

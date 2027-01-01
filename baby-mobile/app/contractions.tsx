@@ -2,7 +2,7 @@ import { HealthNote } from "../components/health-note";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Share, Text, View, useWindowDimensions } from "react-native";
 import * as Clipboard from "expo-clipboard";
-import { router } from "expo-router";
+import { Stack, router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { breaksLeftOut, callSheet, clockWords, stretchBreakMs, fewestForAverage, fullWords, lasted, lengthWords, minutesNumber, minutesWords, nowStats, notesWords, stickyPosition, strengthWords, strongWords, type Position, type Strength, callSheetLine, coverage, currentSession, doctorNote, isContractionTiming, onceEach, ownContractions, runningContractions, runningGap, secondsWords, sessionCutOff, sessionWords, sinceLastContraction, spreadWords, trendWords, type CallSheet, type NowStats, type Spread } from "@/lib/contractions";
 import { aboutApart, aboutApartSpoken, aboutLong, aboutLongSpoken, breakSpoken, breakWords, daysPerPage, earlierGroups, hourGroups, hourOpen, oneListItems, roughMinutes, roughSeconds, rowDuration, ruleBeside, shortSeconds, spacingPoints, spacingSummary, timingHint, type Break, type HourGroup, type HourItem, type ListItem, type Listed, type Part } from "../lib/contraction-stats";
@@ -30,7 +30,7 @@ import { callSheetLines, pinnedCall, type CallLine } from "../lib/contacts";
 import { CallContact, PinnedCall } from "@/components/call-contact";
 import { MedicalSource } from "@/components/medical-source";
 import { SyncStatus } from "@/components/sync-status";
-import { HelpButton } from "@/components/tab-stack";
+import { CareActions, headerActions } from "@/components/tab-stack";
 import { BirthDaySteps, WaterRow } from "@/components/birth-day";
 import { canChangeBaby } from "../lib/spaces";
 import { birthDayDue, bornAt } from "../lib/birth-day";
@@ -228,8 +228,8 @@ export default function Contractions() {
     setOlderIds((ids) => { const known = new Set(ids), fresh = older.all.filter((row) => !known.has(row.id)).map((row) => row.id); return fresh.length ? [...ids, ...fresh] : ids; });
   }, [older.read, older.all]);
   // Started and Stopped, with Undo, sit at the bottom edge rather than over this session's numbers.
-  return <Screen title={support?.name ? `${support.name}’s contractions` : "Contractions"} back compactTitle={small} lowToasts
-    action={<HelpButton />}>
+  return <Screen title={support?.name ? `${support.name}’s contractions` : "Contractions"} back compactTitle={small} lowToasts>
+    <Stack.Screen options={headerActions(<CareActions />)} />
     {/* The timer, what to do before any math, and this session's numbers, together on the first screen. */}
     <View style={{ gap: small ? 8 : 12 }}>
       <PressTarget accessibilityRole="button" accessibilityLabel={running ? [`Stop. Timing, ${elapsed}, started ${friendlyTime(running.occurred_at, minute, timeZone)}`, subline].filter(Boolean).join(". ") : subline ? `Start. ${subline}` : "Start"} accessibilityHint="Saves straight away" onPress={() => void toggle()}

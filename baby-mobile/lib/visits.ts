@@ -14,6 +14,12 @@ export const madeBy = (row: { created_by?: string | null }, owner: string) => (r
  */
 export const visitMember = (visit: Pick<Visit, "child_id" | "data" | "created_by">, owner: string) =>
   visit.child_id ? undefined : visit.data?.for_member || madeBy(visit, owner);
+/** The doctor summary for one visit, from the visit's own page and from Today. */
+export const visitSummary = (visit: { id: string; title?: string | null; at?: string; returnAt?: string; zone?: string | null; repeats?: boolean; allDay?: boolean; completedTest?: boolean },
+  whose: { child?: string; detached?: boolean; visitOnly?: boolean }) => ({ pathname: "/doctor-summary" as const, params: {
+  child: whose.child, ...(whose.detached ? { detached: "1" } : {}), ...(whose.visitOnly ? { visitOnly: "1" } : {}),
+  visit: visit.id, visitTitle: visit.title, at: visit.at, visitAt: visit.returnAt, series: visit.repeats ? "1" : undefined,
+  allDay: visit.allDay ? "1" : undefined, ...(visit.completedTest ? { completedTest: "1" } : {}), eventZone: visit.zone } });
 /** A doctor's appointment, or a series with a date that one date's change made one (a cancelled date isn't one). */
 export const anAppointment = (data: Partial<RecordData> | undefined) => data?.category === "appointment" ||
   !!data?.exceptions?.some((item) => !item.cancelled && item.overrides?.category === "appointment");

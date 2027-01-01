@@ -3,8 +3,9 @@ import { AccessibilityInfo, Platform, View } from "react-native";
 import { customProblem } from "../lib/care-stats";
 import { atLatest, customDraft, setStatsChoice, stepView, useStatsChoice, viewAround, viewDays, viewTitle, type StatsUnit, type StatsView } from "../lib/stats-choice";
 import { dayKey, keyDate } from "../lib/tracker";
-import { Copy, FilterChips, HeaderAction, Icon, Notice, PressTarget, useColors } from "./ui";
+import { Copy, FilterChips, Icon, Notice, PressTarget, useColors } from "./ui";
 import { DateField, DatePicker } from "./date-field";
+import { HeaderPill } from "./tab-stack";
 
 const units = [{ label: "Day", value: "day" }, { label: "Week", value: "week" }, { label: "Month", value: "month" }, { label: "Choose dates", value: "custom" }];
 const spans = { day: "day", week: "7 days", month: "30 days" } as const;
@@ -51,8 +52,8 @@ function Stepper({ view, today, choose }: { view: Exclude<StatsView, { unit: "cu
     arrow = (by: -1 | 1) => <PressTarget accessibilityRole="button" accessibilityLabel={`${by < 0 ? "Previous" : "Next"} ${span}`} disabled={by > 0 && latest} fadeDisabled={false}
       accessibilityState={{ disabled: by > 0 && latest }} onPress={() => go(stepView(view, today, by))}
       style={{ width: 52, minHeight: 56, alignItems: "center", justifyContent: "center" }}>
-      {/* Muted by color alone: PressTarget's fade on top of it lost the arrow in the dark. */}
-      <Icon name={by < 0 ? "chevron-back" : "chevron-forward"} size={24} color={by > 0 && latest ? c.muted : c.text} />
+      {/* Stopped, it's plainly paler than ‹ and still there in the dark, where PressTarget's own fade lost it. */}
+      <Icon name={by < 0 ? "chevron-back" : "chevron-forward"} size={24} color={by > 0 && latest ? `${c.muted}73` : c.text} />
     </PressTarget>;
   return <View>
     <View style={{ flexDirection: "row", alignItems: "center", borderRadius: 16, backgroundColor: c.surface }}>
@@ -68,7 +69,7 @@ function Stepper({ view, today, choose }: { view: Exclude<StatsView, { unit: "cu
     {/* The way back keeps its room while she's on today. */}
     <View style={{ minHeight: 44, flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", columnGap: 8 }}>
       <Copy kind="small" tone="muted">{words.note}</Copy>
-      {!latest && <HeaderAction title="Back to today" onPress={() => go({ unit: view.unit, day: null })} />}
+      {!latest && <HeaderPill title="Back to today" onPress={() => go({ unit: view.unit, day: null })} />}
     </View>
     {picking && <DatePicker label="Go to a day" value={keyDate(view.day ?? viewDays(view, today).to)} maximumDate={keyDate(today)}
       onPick={(date) => choose(viewAround(view.unit, dayKey(date), today))} onClose={() => setPicking(false)} />}

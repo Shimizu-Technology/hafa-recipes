@@ -41,6 +41,7 @@ vi.mock("expo-router", () => ({
   useFocusEffect: (callback: () => void) => useEffect(callback, [callback]),
   router: {
     push: (route: any) => { mock.stack.push(route); mock.params = route.params ?? {}; },
+    navigate: (route: any) => { if (mock.stack.at(-1) !== route) mock.stack.push(route); },
     canGoBack: () => mock.stack.length > 1,
     back: () => { mock.stack.pop(); mock.params = mock.stack.at(-1)?.params ?? {}; },
     replace: (route: any) => { mock.stack[mock.stack.length - 1] = route; },
@@ -327,13 +328,12 @@ describe("signing out from the recovery screen", () => {
 });
 describe("a caregiver and Ask", () => {
   const caregiver = () => { mock.baby.state = { ...mock.baby.state, bootstrap: { ...mock.baby.state.bootstrap, spaces: [{ id: "own", kind: "personal", role: "owner" }, { id: "fam", kind: "family", role: "caregiver" }] } }; };
-  const said = () => renderer!.root.findAll((n) => typeof n.props.children === "string" || typeof n.props.title === "string").map((n) => n.props.title ?? n.props.children).join(" | ");
+  const said = () => renderer!.root.findAll((n) => typeof n.props.children === "string" || typeof n.props.title === "string" || typeof n.props.accessibilityLabel === "string").map((n) => [n.props.accessibilityLabel, n.props.title ?? n.props.children].filter((words) => typeof words === "string").join(" | ")).join(" | ");
   it("isn't offered Ask on an entry", async () => {
     caregiver();
     mock.params = { id: "Saved source" };
     await mount(<RecordDetail />);
     expect(said()).not.toContain("Ask about this");
-    expect(renderer!.root.findByType(Screen).props.floating).toBeFalsy();
     expect(said()).toContain("Edit");
   });
   it("gets a plain explanation if a link lands on it, without opening a chat", async () => {
@@ -356,7 +356,7 @@ describe("a caregiver and Ask", () => {
   });
 });
 describe("Birth day step details and Ask", () => {
-  const said = () => renderer!.root.findAll((n) => typeof n.props.children === "string" || typeof n.props.title === "string").map((n) => n.props.title ?? n.props.children).join(" | ");
+  const said = () => renderer!.root.findAll((n) => typeof n.props.children === "string" || typeof n.props.title === "string" || typeof n.props.accessibilityLabel === "string").map((n) => [n.props.accessibilityLabel, n.props.title ?? n.props.children].filter((words) => typeof words === "string").join(" | ")).join(" | ");
   const addStep = (id: string, title: string, data: Record<string, unknown>, body = "") => {
     mock.baby.records.push({
       id, kind: "journal", title, body, child_id: null, occurred_at: "2026-10-01T12:00:00Z", revision: 1, data,
@@ -383,7 +383,6 @@ describe("Birth day step details and Ask", () => {
     mock.params = { id };
     await mount(<RecordDetail />);
     expect(said()).not.toContain("Ask about this");
-    expect(renderer!.root.findByType(Screen).props.floating).toBeFalsy();
     expect(said()).toContain("Edit");
   });
   it("keeps Ask available on ordinary journal entries and preserves Back navigation", async () => {
@@ -443,7 +442,6 @@ describe("Birth day step details and Ask", () => {
     expect(said()).toContain("Rested");
     expect(said()).toContain("Edit");
     expect(said()).not.toContain("Ask about this");
-    expect(renderer!.root.findByType(Screen).props.floating).toBeFalsy();
   });
 });
 it("pushes focused Ask from a saved entry and its real Back control returns to that entry", async () => {
@@ -510,11 +508,12 @@ describe("an entry's ⋯ menu", () => {
     expect(sheet().props.visible).toBe(false);
     expect(mock.stack.at(-1)).toEqual({ pathname: "/edit", params: { id: "Journal observation", kind: "journal" } });
   });
-  it("floats Ask at the bottom right for a parent, and leaves room under the page for it", async () => {
+  it("has Ask in the header between Help and Edit, over nothing on the page", async () => {
     mock.params = { id: "Journal observation" };
     await mount(<RecordDetail />);
-    expect(renderer!.root.findByType(Screen).props.floating).toBeTruthy();
-    expect(getDockedFooterHeight()).toBeGreaterThan(52);
+    const labels = renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).map((n) => n.props.accessibilityLabel);
+    expect(labels.filter((label) => ["Help", "Ask about this", "Edit"].includes(label))).toEqual(["Help", "Ask about this", "Edit"]);
+    expect(getDockedFooterHeight()).toBe(0);
   });
 });
 describe("Ask opened on an entry", () => {

@@ -21,6 +21,7 @@ import Ionicons from '@/components/Icon';
 import { Text, useColors } from '@/components/Themed';
 import { TapOutside } from '@/components/TapOutside';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { useAllContributors, Contributor } from '@/hooks/useRecipes';
 
 interface AllContributorsModalProps {
@@ -117,15 +118,19 @@ export default function AllContributorsModal({
               styles.sheet, 
               { 
                 backgroundColor: colors.background,
-                paddingTop: insets.top + spacing.md,
                 paddingBottom: insets.bottom + spacing.md,
               }
             ]}
           >
+          {/* Handle bar */}
+          <RNView style={styles.handleContainer}>
+            <RNView style={[styles.handle, { backgroundColor: colors.border }]} />
+          </RNView>
+
           {/* Header */}
           <RNView style={styles.header}>
-            <Text style={[styles.title, { color: colors.text }]}>Top contributors</Text>
-            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close contributors" onPress={onClose} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+            <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.title, { color: colors.text }]}>Top contributors</Text>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close contributors" onPress={onClose} style={styles.closeButton}>
               <Ionicons name="close" size={24} color={colors.textMuted} />
             </TouchableOpacity>
           </RNView>
@@ -143,7 +148,7 @@ export default function AllContributorsModal({
               autoCorrect={false}
             />
             {searchQuery.length > 0 && (
-              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear contributor search" onPress={() => setSearchQuery('')}>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear contributor search" hitSlop={13} onPress={() => setSearchQuery('')}>
                 <Ionicons name="close-circle" size={18} color={colors.textMuted} />
               </TouchableOpacity>
             )}
@@ -196,6 +201,21 @@ const styles = StyleSheet.create({
     maxHeight: '80%',
     minHeight: '50%',
   },
+  handleContainer: {
+    alignItems: 'center',
+    paddingVertical: spacing.sm,
+  },
+  handle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+  },
+  closeButton: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -204,6 +224,7 @@ const styles = StyleSheet.create({
     marginBottom: spacing.md,
   },
   title: {
+    flexShrink: 1,
     fontSize: fontSize.xl,
     fontWeight: fontWeight.bold,
   },

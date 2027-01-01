@@ -13,7 +13,8 @@ vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/care-format", () => import("./care-format"));
 vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter", everyBaby: "all" }));
 vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
-vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Choice: "Choice", Copy: "Copy", Empty: "Empty", HeaderAction: "HeaderAction",
+vi.mock("../components/tab-stack", () => ({ HeaderPill: "HeaderPill" }));
+vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Choice: "Choice", Copy: "Copy", Empty: "Empty", 
   Notice: "Notice", Row: "Row", Screen: "Screen", Section: "Section" }));
 import Routines from "../app/routines";
 

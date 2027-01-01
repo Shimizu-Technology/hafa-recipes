@@ -33,7 +33,7 @@ import Ionicons from '@/components/Icon';
 import { useAuth } from '@clerk/expo';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 
-import { IconButton, View, Text, TextScaleContext, Button, LIST_HEADER_TEXT_SCALE, PINNED_TEXT_SCALE, useColors } from '@/components/Themed';
+import { IconButton, View, Text, TextScaleContext, Button, LIST_HEADER_TEXT_SCALE, useColors } from '@/components/Themed';
 import { SignInBanner } from '@/components/SignInBanner';
 import { AnimatedListItem, ScalePressable } from '@/components/Animated';
 import RecipePickerModal from '@/components/RecipePickerModal';
@@ -58,8 +58,10 @@ import {
 import { MealPlanEntry, MealType, RecipeListItem } from '@/types/recipe';
 import { useRecipe } from '@/hooks/useRecipes';
 import { layout, spacing, fontSize, fontWeight, radius, fontFamily } from '@/constants/Colors';
+import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { reportScreenDock, useTabScrollEndPadding } from '@/lib/bottomOverlay';
-import { useAskPillScroll } from '@/lib/askPill';
+import { openAskHafa } from '@/lib/askHafa';
+import { AskBarButton } from '@/components/RecipeCookBar';
 import { mealServings, shoppingDays, shoppingDaysLabel, spokenDays } from '@/lib/planGroceries';
 import { useToday } from '@/hooks/useToday';
 import { useTabScrollToTop } from '@/lib/tabScrollToTop';
@@ -195,7 +197,7 @@ export function MealSlot({
   colors: ReturnType<typeof useColors>;
   onAdd: () => void;
   onChange: (entry: MealPlanEntry) => void;
-  onViewRecipe: (recipeId: string) => void;
+  onViewRecipe: (entry: MealPlanEntry) => void;
   pendingRecipeTitle?: string;
   isAdding: boolean;
   isAddDisabled: boolean;
@@ -256,7 +258,7 @@ export function MealSlot({
               ]}
             >
               {/* At the largest text sizes the title needs the photo's width. */}
-              {textScale < 1.6 && <TouchableOpacity onPress={() => onViewRecipe(entry.recipe_id)} accessible={false}>
+              {textScale < 1.6 && <TouchableOpacity onPress={() => onViewRecipe(entry)} accessible={false}>
               <RecipeThumbnail
                 uri={entry.recipe_thumbnail}
                 style={styles.mealThumbnail}
@@ -266,7 +268,7 @@ export function MealSlot({
               <RNView style={styles.mealCardContent}>
                 {/* Two 44pt targets side by side, or one above the other when the title needs the width. */}
                 <RNView style={stacked(entry) ? null : styles.mealCardRow}>
-                  <ScalePressable onPress={() => onViewRecipe(entry.recipe_id)} style={[{ minHeight: 44, justifyContent: 'center' }, !stacked(entry) && { flex: 1 }]}
+                  <ScalePressable onPress={() => onViewRecipe(entry)} style={[{ minHeight: 44, justifyContent: 'center' }, !stacked(entry) && { flex: 1 }]}
                     accessibilityRole="button" accessibilityLabel={`Open ${entry.recipe_title}, ${mealType.label}`}>
                     <Text style={[styles.mealCardTitle, { color: colors.text }]}>{entry.recipe_title}</Text>
                     <Text style={[styles.mealCardLabel, { color: colors.textSecondary }]}>{mealType.label}</Text>
@@ -348,9 +350,9 @@ function PlannerScreenContent() {
     servings?: string;
   }>();
   const insets = useSafeAreaInsets();
-  const { fontScale } = useWindowDimensions();
-  const endPadding = useTabScrollEndPadding(spacing.xl, { askPill: true });
-  const onAskPillScroll = useAskPillScroll();
+  const { width, fontScale } = useWindowDimensions();
+  const pinnedScale = Math.min(fontScale * useContext(TextScaleContext), PINNED_TEXT_SCALE);
+  const endPadding = useTabScrollEndPadding(spacing.xl);
   const colors = useColors();
   const { isSignedIn, isLoaded, userId, sessionId } = useAuth();
 
@@ -535,8 +537,13 @@ function PlannerScreenContent() {
     setSelectedDate(today);
   }, [showEarlier, weekOfStr, headerHeight, weekPlan, isLoading, insets.bottom]);
 
+  // A second tap can land before the first has disabled the buttons.
+  const mealWrite = useRef(false);
+
   const addRecipeToMeal = useCallback(
     async (recipe: MealPlanRecipe, mealType: MealType, date = selectedDate) => {
+      if (mealWrite.current) return;
+      mealWrite.current = true;
       setAddingMealType(mealType);
       try {
         await addMeal.mutateAsync(buildMealPlanEntry(
@@ -548,10 +555,12 @@ function PlannerScreenContent() {
         if (requestedRecipeId) {
           router.replace(appRoutes.plannerDate(formatDateForApi(date)));
         }
-      } catch {
+      } catch (error) {
+        if (error instanceof CaptureAccountChangedError) return;
         // User-facing alert is sufficient
         Alert.alert('Couldn’t add to meal plan', 'This recipe wasn’t added. Please try again.');
       } finally {
+        mealWrite.current = false;
         setAddingMealType(null);
       }
     },
@@ -583,9 +592,6 @@ function PlannerScreenContent() {
     router.replace(appRoutes.plannerDate(formatDateForApi(selectedDate)));
   }, [router, selectedDate]);
 
-  // A second tap can land before the first has disabled the buttons.
-  const mealWrite = useRef(false);
-
   const removeMeal = async (entryId: string) => {
     if (mealWrite.current) return;
     mealWrite.current = true;
@@ -593,6 +599,7 @@ function PlannerScreenContent() {
       await deleteMeal.mutateAsync(entryId);
       setChangingMeal(current => current?.id === entryId ? null : current);
       successHaptic();
+      showToast({ message: 'Removed from your plan. Groceries you added for it stay on your list.', tone: 'success', actionLabel: 'View list', onAction: () => router.push('/(tabs)/grocery') });
     } catch (error) {
       // Signed out or switched meanwhile: it's no longer this person's plan to say anything about.
       if (error instanceof CaptureAccountChangedError) return;
@@ -669,8 +676,9 @@ function PlannerScreenContent() {
 
   // View recipe detail
   const handleViewRecipe = useCallback(
-    (recipeId: string) => {
-      router.push(`/recipe/${recipeId}`);
+    // Meals planned before servings could be changed have none of their own, and open as the recipe is, like their groceries.
+    (entry: MealPlanEntry) => {
+      router.push(appRoutes.plannedRecipe(entry.recipe_id, entry.planned_servings));
     },
     [router]
   );
@@ -700,11 +708,16 @@ function PlannerScreenContent() {
   const daysLabel = days ? shoppingDaysLabel(days, today) : '';
   // An addition that lost its connection can be finished from any week.
   const unfinished = pendingReview.current !== null;
-  const showDock = isSignedIn === true && (unfinished || (Boolean(weekPlan) && days !== null));
+  const shopsThisWeek = unfinished || days !== null;
+  const showGroceries = shopsThisWeek && (unfinished || Boolean(weekPlan));
+  // Ask is always here, so nothing floats over a meal. A week that has passed has nothing to shop for, and only Ask.
+  const showDock = isSignedIn === true;
+  // On a narrow phone or in larger text Ask is only its sparkles and the cart gives up its room, so the days always fit.
+  const tightDock = shopsThisWeek && width < 152 + 193 * pinnedScale;
   const canShop = unfinished || mealsToShopFor > 0;
   const dockLabel = unfinished ? `Finish adding, ${reviewDays.label}` : canShop ? `Add groceries, ${daysLabel}` : `No meals to shop for, ${daysLabel}`;
 
-  // The bar's height lifts the Ask button, the cook timer and toasts while Plan is on screen.
+  // The bar's height lifts the cook timer and toasts while Plan is on screen.
   const dockHeight = useRef(0);
   const focused = useRef(false);
   useFocusEffect(useCallback(() => {
@@ -831,8 +844,6 @@ function PlannerScreenContent() {
           onLayout={event => { scrollSize.current.height = event.nativeEvent.layout.height; scrollToRequestedDay(); }}
           onContentSizeChange={(_width, height) => { scrollSize.current.contentHeight = height; scrollToRequestedDay(); }}
           onScrollBeginDrag={event => { tabScroll.onScrollBeginDrag(event); pendingScrollDate.current = null; }}
-          onScroll={onAskPillScroll}
-          scrollEventThrottle={32}
           onScrollToTop={() => { pendingScrollDate.current = null; }}
           contentInsetAdjustmentBehavior="automatic"
         style={[styles.content, { backgroundColor: colors.groupedBackground }]}
@@ -914,7 +925,7 @@ function PlannerScreenContent() {
                 <RNView style={styles.dayHeader}>
                   <Text accessibilityRole="header" accessibilityLabel={dateStr === todayStr ? `Today, ${formatFullDayLabel(date)}` : undefined}
                     style={[styles.dayTitle, { color: colors.text }]}>
-                    {dateStr === todayStr && <Text style={[styles.dayTitle, { color: colors.actionText }]}>Today  </Text>}{formatFullDayLabel(date)}
+                    {dateStr === todayStr && <Text style={[styles.dayTitle, { color: colors.actionText }]}>Today  </Text>}{formatFullDayLabel(date).replace(/ (\d+)$/, '\u00a0$1')}
                   </Text>
                   <TouchableOpacity style={styles.addMealButton} accessibilityRole="button" accessibilityLabel={`Add meal for ${formatFullDayLabel(date)}`}
                     accessibilityState={{ busy: adding, disabled: addMeal.isPending || requestedRecipeIsPending }}
@@ -945,7 +956,8 @@ function PlannerScreenContent() {
       {/* Always in reach, however long the week is. */}
       {showDock && <RNView style={[styles.dock, { backgroundColor: colors.groupedBackground, borderTopColor: colors.hairline }]}
         testID="plan-dock" onLayout={event => { dockHeight.current = event.nativeEvent.layout.height; if (focused.current) reportScreenDock(focused, dockHeight.current); }}>
-        <TouchableOpacity
+        {/* While the week loads, Ask keeps its place at the end and the groceries button's room stays empty. */}
+        {showGroceries ? <TouchableOpacity
           style={[styles.groceryButton, { backgroundColor: canShop ? colors.tint : colors.surface2 }]}
           onPress={handleAddToGrocery}
           accessibilityRole="button"
@@ -958,13 +970,14 @@ function PlannerScreenContent() {
             <ActivityIndicator size="small" color={colors.onTint} />
           ) : (
             <>
-              <Ionicons name="cart-outline" size={20} color={canShop ? colors.onTint : colors.textSecondary} />
-              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.groceryButtonText, { flexShrink: 1, color: canShop ? colors.onTint : colors.textSecondary }]}>
+              {!tightDock && <Ionicons name="cart-outline" size={20} color={canShop ? colors.onTint : colors.textSecondary} />}
+              <Text numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.groceryButtonText, { flexShrink: 1, textAlign: 'center', color: canShop ? colors.onTint : colors.textSecondary }]}>
                 {dockLabel}
               </Text>
             </>
           )}
-        </TouchableOpacity>
+        </TouchableOpacity> : shopsThisWeek && <RNView style={styles.groceryButton} />}
+        <AskBarButton onPress={openAskHafa} iconOnly={tightDock} fill={!shopsThisWeek} />
       </RNView>}
 
       <Modal visible={mealTypeDate !== null} onRequestClose={() => setMealTypeDate(null)} animationType="slide" presentationStyle="pageSheet">
@@ -1205,7 +1218,7 @@ const styles = StyleSheet.create({
   earlierText: { flexShrink: 1, fontSize: 15, lineHeight: 20 },
   day: { marginBottom: spacing.lg },
   dayHeader: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: spacing.sm },
-  dayMeals: { borderRadius: 12, paddingHorizontal: 16 },
+  dayMeals: { borderRadius: 12, paddingHorizontal: 16, paddingVertical: 8 },
   nothingPlanned: { fontSize: 15, lineHeight: 20 },
   dayTitle: {
     flexShrink: 1,
@@ -1254,17 +1267,16 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
   },
   addMealText: {
+    flexShrink: 1,
     fontSize: 17,
     lineHeight: 22,
     fontWeight: fontWeight.medium,
   },
-  mealEntries: {
-    gap: spacing.sm,
-  },
+  mealEntries: {},
   mealCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 4,
+    paddingVertical: 6,
     borderRadius: radius.md,
     borderWidth: 0,
   },
@@ -1314,8 +1326,9 @@ const styles = StyleSheet.create({
     fontSize: fontSize.sm,
     fontWeight: fontWeight.semibold,
   },
-  dock: { paddingHorizontal: layout.margin, paddingVertical: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth },
+  dock: { flexDirection: 'row', gap: 8, paddingHorizontal: layout.margin, paddingVertical: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth },
   groceryButton: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

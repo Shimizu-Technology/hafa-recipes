@@ -53,6 +53,10 @@ export function formatIngredientAmount(
 
 export const MISSING_AMOUNT_LABEL = 'Amount not stated';
 
+/** Whether these words are in there as words: "tomato taste seasoning" doesn't say "to taste". */
+export const saysPhrase = (text: string | null | undefined, phrase: string) =>
+  new RegExp(`(?:^|[^a-z0-9])${phrase.replace(/ /g, '\\s+')}(?:[^a-z0-9]|$)`, 'i').test(text ?? '');
+
 /** Use an estimate only when no source amount exists, keeping its origin visible. */
 export function getIngredientAmount(ingredient: Partial<Pick<Ingredient, 'name' | 'quantity' | 'unit' | 'notes' | 'quantityEstimate'>>) {
   const sourceLanguage = [ingredient.name, ingredient.unit, ingredient.notes].filter(Boolean).join(' ');
@@ -67,6 +71,8 @@ export function getIngredientAmount(ingredient: Partial<Pick<Ingredient, 'name' 
     unit: qualitativeQuantity ? null : normalizeIngredientUnit(estimate ? estimate.unit : ingredient.unit),
     isEstimate: !!estimate,
     reason: estimate?.reason?.trim() || null,
+    /** "Salt to taste", or salt with a "to taste" note: the line already says it, so the amount isn't shown in front too. */
+    isSaid: !!qualitativeQuantity && [ingredient.name, getCookingNotes(ingredient.notes)].some(text => saysPhrase(text, qualitativeQuantity)),
   };
 }
 

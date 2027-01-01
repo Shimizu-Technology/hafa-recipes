@@ -9,21 +9,17 @@ import Animated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withTiming
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@/components/Icon';
 import { useSegments } from 'expo-router';
-import { useAuth } from '@clerk/expo';
 
 import { PINNED_TEXT_SCALE, Text, TextScaleContext } from '@/components/Themed';
 import Colors, { fontFamily, fontSize, radius, shadows, spacing } from '@/constants/Colors';
 import { useReduceMotion } from '@/hooks/useReduceMotion';
 import { useCookTimerRunning } from '@/contexts/TimerContext';
-import { showsAskPill } from '@/lib/askPill';
 import {
-  ASK_PILL_HEIGHT,
   DOCKED_TIMER_HEIGHT,
   OVERLAY_GAP,
   cookTimerPlacement,
   isTabRoute,
   overlayBottom,
-  useRecipeWithoutPhoto,
   useScreenDockHeight,
   useTabScreenBottomInset,
 } from '@/lib/bottomOverlay';
@@ -65,17 +61,15 @@ export function ToastHost({ announce = true }: { announce?: boolean } = {}) {
   const insets = useSafeAreaInsets();
   const segments = useSegments();
   const inTabs = isTabRoute(segments);
-  const { isSignedIn } = useAuth();
   const tabInset = useTabScreenBottomInset();
   const dock = useScreenDockHeight(inTabs ? 'tab' : 'window');
   const timerRunning = useCookTimerRunning();
-  const timer = cookTimerPlacement({ running: timerRunning, segments, withoutPhoto: useRecipeWithoutPhoto() });
+  const timer = cookTimerPlacement({ running: timerRunning, segments });
   const timerRoom = DOCKED_TIMER_HEIGHT + OVERLAY_GAP;
-  const askPill = showsAskPill(segments, Boolean(isSignedIn));
   const place = { inTabs, tabInset, windowInset: insets.bottom, dock };
   const bottom = Math.max(
     overlayBottom({ ...place, clearance: BOTTOM_CLEARANCE,
-      stacked: (timer === 'dock' ? timerRoom : 0) + (askPill ? ASK_PILL_HEIGHT + OVERLAY_GAP : 0) }),
+      stacked: timer === 'dock' ? timerRoom : 0 }),
     timer === 'bottom' ? overlayBottom({ ...place, clearance: OVERLAY_GAP, stacked: timerRoom }) : 0,
   );
   const progress = useSharedValue(0);

@@ -1,4 +1,6 @@
 import { TextInput } from '@/components/Themed';
+import RecipeChatModal from '@/components/RecipeChatModal';
+import { HeaderAskButton, headerRightOptions } from '@/components/chrome/HeaderButton';
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
@@ -12,16 +14,17 @@ import {
   Alert,
   Keyboard,
   ScrollView,
+  useWindowDimensions,
 } from 'react-native';
 import { useRouter, Stack, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@/components/Icon';
 import { useAuth } from '@clerk/expo';
 
-import { View, Text, useColors } from '@/components/Themed';
+import { Chip, View, Text, useColors } from '@/components/Themed';
 import { EmptyState } from '@/components/EmptyState';
 import { useSearchByIngredients } from '@/hooks/useRecipes';
-import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
+import { layout, spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import { haptics } from '@/utils/haptics';
 import { showToast } from '@/lib/toast';
@@ -55,7 +58,10 @@ export default function IngredientSearchScreen() {
 
 function IngredientSearchScreenContent() {
   const router = useRouter();
+  const [showChat, setShowChat] = useState(false), [hasOpenedChat, setHasOpenedChat] = useState(false);
   const colors = useColors();
+  const { fontScale, width } = useWindowDimensions();
+  const largeText = fontScale >= 1.3;
   const insets = useSafeAreaInsets();
   const pillRoom = useTimerPillRoom();
   const { isSignedIn } = useAuth();
@@ -99,7 +105,7 @@ function IngredientSearchScreenContent() {
 
     if (ingredients.length > MAX_SEARCH_INGREDIENTS) {
       Alert.alert(
-        'Too Many Ingredients',
+        'Too many ingredients',
         `Search up to ${MAX_SEARCH_INGREDIENTS} ingredients at a time for the clearest matches.`,
       );
       return;
@@ -196,6 +202,25 @@ function IngredientSearchScreenContent() {
   ]);
   
   const ListEmpty = useCallback(() => {
+    if (isError) {
+      return (
+        <View style={styles.emptyContainer}>
+          <Ionicons name="cloud-offline-outline" size={64} color={colors.textMuted} />
+          <Text style={[styles.emptyTitle, { color: colors.text }]}>Couldn’t search recipes</Text>
+          <Text style={[styles.emptyText, { color: colors.textMuted }]}>Your ingredients are still here. Check your connection and try again.</Text>
+          <TouchableOpacity
+            style={[styles.retryButton, { backgroundColor: colors.tint }]}
+            onPress={() => void refetch()}
+            accessibilityRole="button"
+            accessibilityLabel="Retry ingredient search"
+          >
+            <Ionicons name="refresh-outline" size={18} color={colors.onTint} />
+            <Text style={[styles.retryButtonText, { color: colors.onTint }]}>Try again</Text>
+          </TouchableOpacity>
+        </View>
+      );
+    }
+
     if (isLoading || isFetching) {
       return (
         <View style={styles.emptyContainer}>
@@ -225,268 +250,262 @@ function IngredientSearchScreenContent() {
         </Text>
       </View>
     );
-  }, [isLoading, isFetching, queryIngredients.length, showEditor, colors]);
+  }, [isError, isLoading, isFetching, queryIngredients.length, showEditor, colors, refetch]);
+
+  // Kept inside FlatList's header so the whole page scrolls as one even at largest text sizes.
+  const listHeader = (
+    <RNView style={styles.headerContent}>
+      {isSignedIn && <RNView style={[styles.pantrySource, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+        <RNView style={[styles.pantrySourceText, largeText && styles.pantrySourceTextStacked]}>
+          <RNView style={styles.pantryHeadingRow}>
+            <Ionicons name="basket-outline" size={20} color={colors.actionText} />
+            <RNView style={{ flex: 1, minWidth: 0 }}>
+              <Text style={[styles.pantrySourceTitle, { color: colors.text }]}>My pantry</Text>
+              <Text style={{ color: colors.textSecondary, fontSize: fontSize.sm }}>
+                {pantry.isLoading ? 'Loading what you have…' : `${pantryNames.length} usable item${pantryNames.length === 1 ? '' : 's'} · ${pantry.data?.scope === 'household' ? 'household' : 'personal'}`}
+              </Text>
+            </RNView>
+          </RNView>
+          <TouchableOpacity accessibilityRole="button" onPress={() => router.push(appRoutes.pantry)} style={[styles.sourceAction, largeText && styles.sourceActionStacked]} accessibilityLabel="Manage pantry">
+            <Text style={{ color: colors.actionText, fontWeight: fontWeight.semibold }}>Manage</Text>
+          </TouchableOpacity>
+        </RNView>
+        {pantryNames.length > 0 && <TouchableOpacity onPress={() => { if (useSavedPantry && !searchIngredients.length) setShowEditor(true); setUseSavedPantry(!useSavedPantry); }} style={styles.usePantryRow} accessibilityRole="checkbox" accessibilityLabel="Use pantry ingredients in recipe search" accessibilityState={{ checked: useSavedPantry }}>
+          <Ionicons name={useSavedPantry ? 'checkbox' : 'square-outline'} size={21} color={colors.actionText} />
+          <Text style={{ color: colors.text, flexShrink: 1 }}>Search with pantry items</Text>
+        </TouchableOpacity>}
+        {pantry.isError && <Text style={{ color: colors.warning }}>Pantry couldn’t load. You can still search manually.</Text>}
+        {pantryNames.length > MAX_SEARCH_INGREDIENTS && <Text style={{ color: colors.warning }}>Search uses the first {MAX_SEARCH_INGREDIENTS} items. Narrow your pantry list for different matches.</Text>}
+      </RNView>}
+      {!showEditor && <TouchableOpacity onPress={() => setShowEditor(true)} style={[styles.compactEditor, { borderColor: colors.cardBorder, backgroundColor: colors.card }]} accessibilityRole="button" accessibilityLabel="Add or change search ingredients">
+        <Ionicons name="add-circle-outline" size={21} color={colors.actionText} />
+        <Text fitWidth={width - 130} style={{ color: colors.text, flex: 1, fontWeight: fontWeight.semibold }}>{searchIngredients.length ? `${searchIngredients.length} extra ingredient${searchIngredients.length === 1 ? '' : 's'} added` : 'Add extra ingredients'}</Text>
+        <Ionicons name="chevron-down" size={18} color={colors.textMuted} />
+      </TouchableOpacity>}
+      {showEditor && <>
+      <View style={[styles.searchCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+        <RNView style={styles.searchHeading}>
+          {/* At large text the words need this room more than the picture does. */}
+          {!largeText && <RNView style={[styles.searchIcon, { backgroundColor: colors.tint + '16' }]}>
+            <Ionicons name="nutrition-outline" size={22} color={colors.actionText} />
+          </RNView>}
+          <RNView style={styles.searchHeadingText}>
+            <Text style={[styles.searchTitle, { color: colors.text }]}>Cook with what you have</Text>
+            <Text style={[styles.searchHint, { color: colors.textMuted }]}>Paste a list or add ingredients a few at a time.</Text>
+          </RNView>
+          <TouchableOpacity accessibilityRole="button" onPress={() => setShowEditor(false)} style={styles.sourceAction} accessibilityLabel="Collapse ingredient editor"><Ionicons name="chevron-up" size={20} color={colors.textMuted} /></TouchableOpacity>
+        </RNView>
+
+        <RNView style={[styles.inputContainer, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}>
+          <TextInput
+            style={[styles.input, { color: colors.text }]}
+            placeholder={'chicken, rice, garlic\nor paste one ingredient per line'}
+            placeholderTextColor={colors.textMuted}
+            value={inputText}
+            onChangeText={setInputText}
+            onSubmitEditing={handleSearch}
+            multiline
+            textAlignVertical="top"
+            autoCapitalize="none"
+            autoCorrect={false}
+            maxLength={1000}
+            accessibilityLabel="Ingredients you have"
+          />
+          {inputText.length > 0 && (
+            <TouchableOpacity
+              onPress={() => setInputText('')}
+              style={styles.clearInputButton}
+              accessibilityRole="button"
+              accessibilityLabel="Clear ingredient input"
+            >
+              <Ionicons name="close-circle" size={20} color={colors.textMuted} />
+            </TouchableOpacity>
+          )}
+        </RNView>
+
+        {searchIngredients.length === 0 && (
+          <RNView style={styles.startersRow}>
+            <Text style={[styles.startersLabel, { color: colors.textMuted }]}>Quick add</Text>
+            {PANTRY_STARTERS.map((ingredient) => (
+              <Chip
+                key={ingredient}
+                label={ingredient}
+                icon="add"
+                onPress={() => handleStarterPress(ingredient)}
+                accessibilityLabel={`Add ${ingredient} to ingredient search`}
+              />
+            ))}
+          </RNView>
+        )}
+
+        <TouchableOpacity
+          style={[
+            styles.searchButton,
+            { backgroundColor: inputText.trim() ? colors.tint : colors.border },
+          ]}
+          onPress={handleSearch}
+          disabled={!inputText.trim()}
+          accessibilityRole="button"
+          accessibilityLabel={searchIngredients.length > 0 ? 'Add ingredients and update results' : 'Find recipes with these ingredients'}
+        >
+          <Ionicons name="search" size={18} color={inputText.trim() ? colors.onTint : colors.textMuted} />
+          <Text style={[styles.searchButtonText, { color: inputText.trim() ? colors.onTint : colors.textMuted }]}>
+            {searchIngredients.length > 0 ? 'Add & update results' : 'Find recipes'}
+          </Text>
+        </TouchableOpacity>
+      </View>
+      
+      {/* Active ingredient chips */}
+      {queryIngredients.length > 0 && (
+        <View style={styles.chipsContainer}>
+          <RNView style={styles.chipsScrollRow}>
+            <ScrollView
+              style={styles.chipsScroller}
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.chipsRow}
+              keyboardShouldPersistTaps="handled"
+            >
+              {searchIngredients.map((ing) => (
+                <TouchableOpacity
+                  key={ing}
+                  style={[styles.chip, { backgroundColor: colors.tint + '20', borderColor: colors.tint }]}
+                  onPress={() => handleRemoveIngredient(ing)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove ${ing} from ingredient search`}
+                >
+                  <Text style={[styles.chipText, { color: colors.actionText }]}>{ing}</Text>
+                  <Ionicons name="close" size={14} color={colors.actionText} />
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+            <TouchableOpacity
+              onPress={handleClear}
+              style={styles.clearButton}
+              accessibilityRole="button"
+              accessibilityLabel="Clear all search ingredients"
+            >
+              <Text style={[styles.clearText, { color: colors.textMuted }]}>Clear all</Text>
+            </TouchableOpacity>
+          </RNView>
+          
+          <Text style={[styles.scopeLabel, { color: colors.textMuted }]}>Search in</Text>
+          <View style={styles.togglesRow}>
+            {isSignedIn ? (
+              <TouchableOpacity
+              style={[
+                styles.toggleButton,
+                { 
+                  backgroundColor: includePublic ? colors.tint + '20' : colors.backgroundSecondary,
+                  borderColor: includePublic ? colors.tint : colors.border,
+                }
+              ]}
+              onPress={() => {
+                haptics.light();
+                setIncludePublic(!includePublic);
+              }}
+              accessibilityRole="checkbox"
+              accessibilityLabel="Include Discover recipes"
+              accessibilityState={{ checked: includePublic }}
+              >
+              <Ionicons
+                name={includePublic ? "globe" : "globe-outline"}
+                size={14}
+                color={includePublic ? colors.actionText : colors.textMuted}
+              />
+              <Text style={[styles.toggleText, { color: includePublic ? colors.actionText : colors.textMuted }]}>
+                Discover
+              </Text>
+              </TouchableOpacity>
+            ) : (
+              <RNView style={[styles.guestScope, { backgroundColor: colors.backgroundSecondary }]}>
+                <Ionicons name="globe" size={14} color={colors.actionText} />
+                <Text style={[styles.toggleText, { color: colors.textSecondary }]}>Community recipes</Text>
+              </RNView>
+            )}
+            
+            {isSignedIn && (
+              <TouchableOpacity
+                style={[
+                  styles.toggleButton,
+                  {
+                    backgroundColor: includeSaved ? colors.tint + '20' : colors.backgroundSecondary,
+                    borderColor: includeSaved ? colors.tint : colors.border,
+                  }
+                ]}
+                onPress={() => {
+                  haptics.light();
+                setIncludeSaved(!includeSaved);
+                }}
+                accessibilityRole="checkbox"
+                accessibilityLabel="Include saved recipes"
+                accessibilityState={{ checked: includeSaved }}
+              >
+                <Ionicons
+                  name={includeSaved ? "bookmark" : "bookmark-outline"}
+                  size={14}
+                  color={includeSaved ? colors.actionText : colors.textMuted}
+                />
+                <Text style={[styles.toggleText, { color: includeSaved ? colors.actionText : colors.textMuted }]}>
+                  Saved
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+          {isSignedIn && (
+            <Text style={[styles.scopeHelp, { color: colors.textMuted }]}>
+              Your own recipes are always included.
+            </Text>
+          )}
+        </View>
+      )}
+      </>}
+      
+      {/* Results count */}
+      {!isError && data && data.results.length > 0 && (
+        <View style={styles.resultsHeader}>
+          <Text style={[styles.resultsCount, { color: colors.text }]}>
+            Best matches
+          </Text>
+          <Text style={[styles.resultsSummary, { color: colors.textMuted }]}>
+            {data.total} recipe{data.total !== 1 ? 's' : ''} found
+          </Text>
+        </View>
+      )}
+      {queryIngredients.length > 0 && <Text style={[styles.matchNote, { color: colors.textMuted }]}>Matches compare ingredient names. Check the recipe for amounts before cooking.</Text>}
+    </RNView>
+  );
 
   return (
     <>
       <Stack.Screen
         options={{
           title: 'What can I make?',
-          headerStyle: { backgroundColor: colors.background },
-          headerTintColor: colors.text,
+          // Signed out there is nothing to ask; an empty button would still leave its circle on iOS 26.
+          ...(isSignedIn ? headerRightOptions(() => <HeaderAskButton onPress={() => { setHasOpenedChat(true); setShowChat(true); }} />)
+            : { headerRight: undefined, unstable_headerRightItems: undefined }),
         }}
       />
+      {isSignedIn && hasOpenedChat && <RecipeChatModal isVisible={showChat} onClose={() => setShowChat(false)} />}
       
       <KeyboardAvoidingView
         style={[styles.container, { backgroundColor: colors.background }]}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         keyboardVerticalOffset={100}
       >
-        {isSignedIn && <RNView style={[styles.pantrySource, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-          <RNView style={styles.pantrySourceText}>
-            <Ionicons name="basket-outline" size={20} color={colors.actionText} />
-            <RNView style={{ flex: 1 }}>
-              <Text style={[styles.pantrySourceTitle, { color: colors.text }]}>My Pantry</Text>
-              <Text style={{ color: colors.textSecondary, fontSize: fontSize.sm }}>
-                {pantry.isLoading ? 'Loading what you have…' : `${pantryNames.length} usable item${pantryNames.length === 1 ? '' : 's'} · ${pantry.data?.scope === 'household' ? 'household' : 'personal'}`}
-              </Text>
-            </RNView>
-            <TouchableOpacity accessibilityRole="button" onPress={() => router.push(appRoutes.pantry)} style={styles.sourceAction} accessibilityLabel="Manage pantry"><Text style={{ color: colors.actionText, fontWeight: fontWeight.semibold }}>Manage</Text></TouchableOpacity>
-          </RNView>
-          {pantryNames.length > 0 && <TouchableOpacity onPress={() => { if (useSavedPantry && !searchIngredients.length) setShowEditor(true); setUseSavedPantry(!useSavedPantry); }} style={styles.usePantryRow} accessibilityRole="checkbox" accessibilityLabel="Use pantry ingredients in recipe search" accessibilityState={{ checked: useSavedPantry }}>
-            <Ionicons name={useSavedPantry ? 'checkbox' : 'square-outline'} size={21} color={colors.actionText} />
-            <Text style={{ color: colors.text }}>Search with pantry items</Text>
-          </TouchableOpacity>}
-          {pantry.isError && <Text style={{ color: colors.warning }}>Pantry couldn’t load. You can still search manually.</Text>}
-          {pantryNames.length > MAX_SEARCH_INGREDIENTS && <Text style={{ color: colors.warning }}>Search uses the first {MAX_SEARCH_INGREDIENTS} items. Narrow your pantry list for different matches.</Text>}
-        </RNView>}
-        {!showEditor && <TouchableOpacity onPress={() => setShowEditor(true)} style={[styles.compactEditor, { borderColor: colors.cardBorder, backgroundColor: colors.card }]} accessibilityRole="button" accessibilityLabel="Add or change search ingredients">
-          <Ionicons name="add-circle-outline" size={21} color={colors.actionText} />
-          <Text style={{ color: colors.text, flex: 1, fontWeight: fontWeight.semibold }}>{searchIngredients.length ? `${searchIngredients.length} extra ingredient${searchIngredients.length === 1 ? '' : 's'} added` : 'Add extra ingredients'}</Text>
-          <Ionicons name="chevron-down" size={18} color={colors.textMuted} />
-        </TouchableOpacity>}
-        {showEditor && <>
-        <View style={[styles.searchCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-          <RNView style={styles.searchHeading}>
-            <RNView style={[styles.searchIcon, { backgroundColor: colors.tint + '16' }]}>
-              <Ionicons name="nutrition-outline" size={22} color={colors.actionText} />
-            </RNView>
-            <RNView style={styles.searchHeadingText}>
-              <Text style={[styles.searchTitle, { color: colors.text }]}>Cook with what you have</Text>
-              <Text style={[styles.searchHint, { color: colors.textMuted }]}>Paste a list or add ingredients a few at a time.</Text>
-            </RNView>
-            <TouchableOpacity accessibilityRole="button" onPress={() => setShowEditor(false)} style={styles.sourceAction} accessibilityLabel="Collapse ingredient editor"><Ionicons name="chevron-up" size={20} color={colors.textMuted} /></TouchableOpacity>
-          </RNView>
-
-          <RNView style={[styles.inputContainer, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}>
-            <TextInput
-              style={[styles.input, { color: colors.text }]}
-              placeholder={'chicken, rice, garlic\nor paste one ingredient per line'}
-              placeholderTextColor={colors.textMuted}
-              value={inputText}
-              onChangeText={setInputText}
-              onSubmitEditing={handleSearch}
-              multiline
-              textAlignVertical="top"
-              autoCapitalize="none"
-              autoCorrect={false}
-              maxLength={1000}
-              accessibilityLabel="Ingredients you have"
-            />
-            {inputText.length > 0 && (
-              <TouchableOpacity
-                onPress={() => setInputText('')}
-                style={styles.clearInputButton}
-                accessibilityRole="button"
-                accessibilityLabel="Clear ingredient input"
-              >
-                <Ionicons name="close-circle" size={20} color={colors.textMuted} />
-              </TouchableOpacity>
-            )}
-          </RNView>
-
-          {searchIngredients.length === 0 && (
-            <RNView style={styles.startersRow}>
-              <Text style={[styles.startersLabel, { color: colors.textMuted }]}>Quick add</Text>
-              {PANTRY_STARTERS.map((ingredient) => (
-                <TouchableOpacity
-                  key={ingredient}
-                  style={[styles.starterChip, { backgroundColor: colors.backgroundSecondary }]}
-                  onPress={() => handleStarterPress(ingredient)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Add ${ingredient} to ingredient search`}
-                >
-                  <Text style={[styles.starterText, { color: colors.textSecondary }]}>{ingredient}</Text>
-                </TouchableOpacity>
-              ))}
-            </RNView>
-          )}
-
-          <TouchableOpacity
-            style={[
-              styles.searchButton,
-              { backgroundColor: inputText.trim() ? colors.tint : colors.border },
-            ]}
-            onPress={handleSearch}
-            disabled={!inputText.trim()}
-            accessibilityRole="button"
-            accessibilityLabel={searchIngredients.length > 0 ? 'Add ingredients and update results' : 'Find recipes with these ingredients'}
-          >
-            <Ionicons name="search" size={18} color={inputText.trim() ? colors.onTint : colors.textMuted} />
-            <Text style={[styles.searchButtonText, { color: inputText.trim() ? colors.onTint : colors.textMuted }]}>
-              {searchIngredients.length > 0 ? 'Add & Update Results' : 'Find Recipes'}
-            </Text>
-          </TouchableOpacity>
-        </View>
-        
-        {/* Active ingredient chips */}
-        {queryIngredients.length > 0 && (
-          <View style={styles.chipsContainer}>
-            <RNView style={styles.chipsScrollRow}>
-              <ScrollView
-                style={styles.chipsScroller}
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.chipsRow}
-                keyboardShouldPersistTaps="handled"
-              >
-                {searchIngredients.map((ing) => (
-                  <TouchableOpacity
-                    key={ing}
-                    style={[styles.chip, { backgroundColor: colors.tint + '20', borderColor: colors.tint }]}
-                    onPress={() => handleRemoveIngredient(ing)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Remove ${ing} from ingredient search`}
-                  >
-                    <Text style={[styles.chipText, { color: colors.actionText }]}>{ing}</Text>
-                    <Ionicons name="close" size={14} color={colors.actionText} />
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-              <TouchableOpacity
-                onPress={handleClear}
-                style={styles.clearButton}
-                accessibilityRole="button"
-                accessibilityLabel="Clear all search ingredients"
-              >
-                <Text style={[styles.clearText, { color: colors.textMuted }]}>Clear all</Text>
-              </TouchableOpacity>
-            </RNView>
-            
-            <Text style={[styles.scopeLabel, { color: colors.textMuted }]}>Search in</Text>
-            <View style={styles.togglesRow}>
-              {isSignedIn ? (
-                <TouchableOpacity
-                style={[
-                  styles.toggleButton,
-                  { 
-                    backgroundColor: includePublic ? colors.tint + '20' : colors.backgroundSecondary,
-                    borderColor: includePublic ? colors.tint : colors.border,
-                  }
-                ]}
-                onPress={() => {
-                  haptics.light();
-                  setIncludePublic(!includePublic);
-                }}
-                accessibilityRole="checkbox"
-                accessibilityLabel="Include Discover recipes"
-                accessibilityState={{ checked: includePublic }}
-                >
-                <Ionicons
-                  name={includePublic ? "globe" : "globe-outline"}
-                  size={14}
-                  color={includePublic ? colors.actionText : colors.textMuted}
-                />
-                <Text style={[styles.toggleText, { color: includePublic ? colors.actionText : colors.textMuted }]}>
-                  Discover
-                </Text>
-                </TouchableOpacity>
-              ) : (
-                <RNView style={[styles.guestScope, { backgroundColor: colors.backgroundSecondary }]}>
-                  <Ionicons name="globe" size={14} color={colors.actionText} />
-                  <Text style={[styles.toggleText, { color: colors.textSecondary }]}>Community recipes</Text>
-                </RNView>
-              )}
-              
-              {isSignedIn && (
-                <TouchableOpacity
-                  style={[
-                    styles.toggleButton,
-                    {
-                      backgroundColor: includeSaved ? colors.tint + '20' : colors.backgroundSecondary,
-                      borderColor: includeSaved ? colors.tint : colors.border,
-                    }
-                  ]}
-                  onPress={() => {
-                    haptics.light();
-                  setIncludeSaved(!includeSaved);
-                  }}
-                  accessibilityRole="checkbox"
-                  accessibilityLabel="Include saved recipes"
-                  accessibilityState={{ checked: includeSaved }}
-                >
-                  <Ionicons
-                    name={includeSaved ? "bookmark" : "bookmark-outline"}
-                    size={14}
-                    color={includeSaved ? colors.actionText : colors.textMuted}
-                  />
-                  <Text style={[styles.toggleText, { color: includeSaved ? colors.actionText : colors.textMuted }]}>
-                    Saved
-                  </Text>
-                </TouchableOpacity>
-              )}
-            </View>
-            {isSignedIn && (
-              <Text style={[styles.scopeHelp, { color: colors.textMuted }]}>
-                Your own recipes are always included.
-              </Text>
-            )}
-          </View>
-        )}
-        </>}
-        
-        {/* Results count */}
-        {!isError && data && data.results.length > 0 && (
-          <View style={styles.resultsHeader}>
-            <Text style={[styles.resultsCount, { color: colors.text }]}>
-              Best matches
-            </Text>
-            <Text style={[styles.resultsSummary, { color: colors.textMuted }]}>
-              {data.total} recipe{data.total !== 1 ? 's' : ''} found
-            </Text>
-          </View>
-        )}
-        {queryIngredients.length > 0 && <Text style={[styles.matchNote, { color: colors.textMuted }]}>Matches compare ingredient names. Check the recipe for amounts before cooking.</Text>}
-        
-        {/* Results list */}
-        {isError ? (
-          <View style={styles.emptyContainer}>
-            <Ionicons name="cloud-offline-outline" size={64} color={colors.textMuted} />
-            <Text style={[styles.emptyTitle, { color: colors.text }]}>Couldn’t search recipes</Text>
-            <Text style={[styles.emptyText, { color: colors.textMuted }]}>Your ingredients are still here. Check your connection and try again.</Text>
-            <TouchableOpacity
-              style={[styles.retryButton, { backgroundColor: colors.tint }]}
-              onPress={() => void refetch()}
-              accessibilityRole="button"
-              accessibilityLabel="Retry ingredient search"
-            >
-              <Ionicons name="refresh-outline" size={18} color={colors.onTint} />
-              <Text style={[styles.retryButtonText, { color: colors.onTint }]}>Try Again</Text>
-            </TouchableOpacity>
-          </View>
-        ) : (
-          <FlatList
-            data={data?.results || []}
-            renderItem={renderResult}
-            keyExtractor={(item) => item.recipe.id}
-            ListEmptyComponent={ListEmpty}
-            contentContainerStyle={[
-              styles.listContent,
-              { paddingBottom: insets.bottom + spacing.xl + pillRoom }
-            ]}
-            showsVerticalScrollIndicator={false}
-          />
-        )}
+        <FlatList
+          data={isError ? [] : data?.results || []}
+          renderItem={renderResult}
+          keyExtractor={(item) => item.recipe.id}
+          ListHeaderComponent={listHeader}
+          ListEmptyComponent={ListEmpty}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingTop: layout.underHeader, paddingBottom: insets.bottom + spacing.xl + pillRoom }
+          ]}
+          showsVerticalScrollIndicator={false}
+        />
       </KeyboardAvoidingView>
       {picking && (
         <AddIngredientsModal
@@ -504,18 +523,23 @@ function IngredientSearchScreenContent() {
 }
 
 const styles = StyleSheet.create({
+  headerContent: {
+    gap: spacing.sm,
+    marginBottom: spacing.xs,
+  },
   pantrySource: {
     borderWidth: 1,
     borderRadius: radius.lg,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
-    marginHorizontal: spacing.md,
-    marginTop: spacing.sm,
     gap: spacing.xs,
   },
   pantrySourceText: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  pantrySourceTextStacked: { flexDirection: 'column', alignItems: 'flex-start' },
+  pantryHeadingRow: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   pantrySourceTitle: { fontSize: fontSize.md, fontWeight: fontWeight.semibold },
   sourceAction: { minWidth: 52, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  sourceActionStacked: { alignItems: 'flex-start', alignSelf: 'flex-start' },
   usePantryRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 44 },
   compactEditor: {
     borderWidth: 1,
@@ -525,22 +549,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    marginHorizontal: spacing.md,
-    marginTop: spacing.sm,
-    marginBottom: spacing.sm,
   },
-  matchNote: { fontSize: fontSize.xs, lineHeight: 17, paddingHorizontal: spacing.md, paddingBottom: spacing.xs },
-  // With the first card's own spacing.sm margin, the content starts layout.underHeader below the header (UI-08).
+  matchNote: { fontSize: fontSize.xs, lineHeight: 17, paddingBottom: spacing.xs },
   container: {
     flex: 1,
-    paddingTop: spacing.sm,
   },
   searchCard: {
     borderWidth: 1,
     borderRadius: radius.lg,
-    marginHorizontal: spacing.md,
-    marginTop: spacing.sm,
-    marginBottom: spacing.sm,
     padding: spacing.md,
     gap: spacing.md,
   },
@@ -558,6 +574,7 @@ const styles = StyleSheet.create({
   },
   searchHeadingText: {
     flex: 1,
+    minWidth: 0,
   },
   searchTitle: {
     fontSize: fontSize.lg,
@@ -569,7 +586,8 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   inputContainer: {
-    height: 96,
+    minHeight: 96,
+    maxHeight: 200,
     flexDirection: 'row',
     alignItems: 'flex-start',
     paddingHorizontal: spacing.md,
@@ -619,11 +637,11 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   searchButtonText: {
+    flexShrink: 1,
     fontSize: fontSize.md,
     fontWeight: fontWeight.semibold,
   },
   chipsContainer: {
-    paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     gap: spacing.sm,
   },
@@ -665,9 +683,11 @@ const styles = StyleSheet.create({
   },
   togglesRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.xs,
   },
   toggleButton: {
+    flexShrink: 1,
     minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
@@ -679,6 +699,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   toggleText: {
+    flexShrink: 1,
     fontSize: fontSize.xs,
     fontWeight: fontWeight.medium,
   },
@@ -699,7 +720,6 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   resultsHeader: {
-    paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     flexDirection: 'row',
     alignItems: 'baseline',
@@ -716,7 +736,7 @@ const styles = StyleSheet.create({
     fontSize: fontSize.xs,
   },
   listContent: {
-    paddingHorizontal: spacing.md,
+    paddingHorizontal: layout.margin,
     flexGrow: 1,
   },
   emptyContainer: {
@@ -739,6 +759,7 @@ const styles = StyleSheet.create({
     lineHeight: 22,
   },
   retryButton: {
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
@@ -748,6 +769,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.full,
   },
   retryButtonText: {
+    flexShrink: 1,
     fontSize: fontSize.md,
     fontWeight: fontWeight.semibold,
   },

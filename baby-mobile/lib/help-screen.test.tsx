@@ -15,7 +15,7 @@ vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", QuietRow: "Q
 vi.mock("../components/ui", () => ({ Copy: "Copy", Icon: "Icon", PressTarget: "PressTarget", fonts: {}, useColors: () => ({}) }));
 vi.mock("@/components/disclosure", () => import("../components/disclosure"));
 vi.mock("@/components/medical-source", () => import("../components/medical-source"));
-import Help, { helpTextLimit } from "../app/help";
+import Help, { HelpPage, helpTextLimit } from "../app/help";
 import { cdcUrgentClosing, cdcUrgentOpening, cdcUrgentSigns, cdcWarningSignsSource, cdcWarningSignsUrl, helpLines } from "./medical-wording";
 
 let renderer: ReactTestRenderer | undefined;
@@ -39,6 +39,16 @@ it("calls and texts the numbers it lists, each one tappable", async () => {
     await press(label);
     expect(mock.open).toHaveBeenLastCalledWith(url);
   }
+});
+it("over a log form, closes back to it and leaves the list as it is", async () => {
+  await signedIn({ contacts: {}, children: [expecting], care_contacts: { space_id: null, revision: 0, shared: false, people: { entries: [], call_sheet: [] } } });
+  const on = (type: string) => renderer!.root.findAll((n) => String(n.type) === type);
+  expect(buttons().map((n) => n.props.title)).toContain("Edit");
+  expect(on("QuietRow")).not.toHaveLength(0);
+  await act(async () => { renderer!.update(<HelpPage over />); });
+  expect(renderer!.root.findAll((n) => String(n.type) === "Screen")[0].props).toMatchObject({ back: false, close: true });
+  expect(buttons().map((n) => n.props.title)).not.toContain("Edit");
+  expect(renderer!.root.findAll((n) => String(n.type) === "QuietRow")).toHaveLength(0);
 });
 const signedIn = async (bootstrap: object) => {
   mock.account = { state: { bootstrap: { profile: { timezone: "Pacific/Guam" }, children: [], ...bootstrap } } };
@@ -244,7 +254,7 @@ it("keeps every number's name and button whole at the largest text: they grow to
 it("describes where Help lives accurately and uses American spelling in How to", async () => {
   const topic = (title: string) => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityLabel === title)[0];
   await act(async () => topic("Call someone").props.onPress());
-  expect(copy()).toContainEqual(expect.stringContaining("Tap Help at the top of any tab or most pages (not on forms like Edit or Add)."));
+  expect(copy()).toContainEqual(expect.stringContaining("Tap Help at the top of any tab, any log and most pages (not on forms like Edit or Add)."));
   await act(async () => topic("Log a feed, diaper or sleep").props.onPress());
   const all = copy().join(" ");
   expect(all).not.toContain("at the top of any screen");

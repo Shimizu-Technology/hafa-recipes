@@ -9,6 +9,8 @@ import { getToast, runToastAction } from '@/lib/toast';
   .IS_REACT_ACT_ENVIRONMENT = true;
 
 const mocks = vi.hoisted(() => ({
+  options: {} as Record<string, unknown>,
+  fontScale: 1,
   isSignedIn: false,
   groceryPending: false,
   addFromRecipeMutate: vi.fn(),
@@ -31,6 +33,8 @@ function host(name: string) {
     React.createElement(name, props, props.children as React.ReactNode);
 }
 
+vi.mock('@/components/RecipeChatModal', () => ({ default: 'RecipeChatModal' }));
+vi.mock('@/components/chrome/HeaderButton', () => ({ HeaderAskButton: 'HeaderAskButton', headerRightOptions: (render: () => unknown) => ({ headerRight: render }) }));
 vi.mock('@/components/EmptyState', () => ({ EmptyState: 'EmptyState' }));
 vi.mock('react-native', () => ({
   ActivityIndicator: host('ActivityIndicator'),
@@ -38,16 +42,21 @@ vi.mock('react-native', () => ({
   FlatList: ({
     data,
     renderItem,
+    ListHeaderComponent,
     ListEmptyComponent,
+    contentContainerStyle,
   }: {
     data: unknown[];
     renderItem: (info: { item: unknown; index: number }) => React.ReactNode;
+    ListHeaderComponent?: React.ReactNode;
     ListEmptyComponent: React.ComponentType;
+    contentContainerStyle?: unknown;
   }) => {
     mocks.renderItem = renderItem;
     return React.createElement(
       'FlatList',
-      null,
+      { contentContainerStyle },
+      ListHeaderComponent,
       data.length > 0
         ? data.map((item, index) => React.createElement(
             React.Fragment,
@@ -64,12 +73,13 @@ vi.mock('react-native', () => ({
   StyleSheet: { create: <T,>(styles: T) => styles },
   TextInput: host('TextInput'),
   TouchableOpacity: host('TouchableOpacity'),
+  useWindowDimensions: () => ({ width: 390, fontScale: mocks.fontScale }),
   View: host('NativeView'),
 }));
 
 vi.mock('expo-router', () => {
   const Stack = () => null;
-  Stack.Screen = () => null;
+  Stack.Screen = ({ options }: any) => { mocks.options = options; return null; };
   const router = { push: mocks.routerPush };
   return { Stack, useRouter: () => router, useFocusEffect: vi.fn() };
 });
@@ -77,6 +87,7 @@ vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ b
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: host('Ionicons') }));
 vi.mock('@clerk/expo', () => ({ useAuth: () => ({ isSignedIn: mocks.isSignedIn }) }));
 vi.mock('@/components/Themed', async () => ({ TextInput: 'TextInput', TextScaleContext: (await import('react')).createContext(1),
+  Chip: host('Chip'),
   Text: host('ThemedText'),
   View: host('ThemedView'),
   useColors: () => ({
@@ -117,6 +128,7 @@ vi.mock('@/hooks/usePantry', () => ({
   }),
 }));
 vi.mock('@/constants/Colors', () => ({
+  layout: { margin: 16, gridGap: 16, section: 32, underHeader: 16 },
   fontSize: { xs: 10, sm: 12, md: 14, lg: 18 },
   fontWeight: { medium: '500', semibold: '600' },
   radius: { md: 8, lg: 12, full: 999 },
@@ -143,6 +155,7 @@ function textNodes(renderer: ReturnType<typeof createRoot>, value: string) {
 
 describe('IngredientSearchScreen', () => {
   beforeEach(() => {
+    mocks.fontScale = 1;
     mocks.isSignedIn = false;
     mocks.groceryPending = false;
     mocks.addFromRecipeMutate.mockReset();
@@ -212,16 +225,46 @@ describe('IngredientSearchScreen', () => {
     }
   });
 
-  it.each([false, true])('starts the first card one under-header gap below the header (signed in: %s, UI-08)', async (signedIn) => {
+  it.each([false, true])('starts the first card one under-header gap below the header inside one scrolling list (signed in: %s, UI-08)', async (signedIn) => {
     mocks.isSignedIn = signedIn;
     const renderer = createRoot({ textComponentTypes: ['ThemedText'] });
     const flat = (style: unknown): Record<string, number> => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
     try {
       await act(async () => { renderer.render(React.createElement(IngredientSearchScreen)); });
-      const container = renderer.container.queryAll((node) => node.type === 'KeyboardAvoidingView')[0];
-      const firstCard = container.children.find((child: any) => typeof child !== 'string') as any;
-      expect((flat(container.props.style).paddingTop ?? 0) + (flat(firstCard.props.style).marginTop ?? 0)).toBe(16);
+      const list = renderer.container.queryAll((node) => node.type === 'FlatList')[0];
+      expect(flat(list.props.contentContainerStyle).paddingTop).toBe(16);
+      // Whole page scrolls as one: the ingredient input lives inside the FlatList header.
+      expect(list.queryAll((node) => node.type === 'TextInput')).toHaveLength(1);
     } finally { await act(async () => renderer.unmount()); }
+  });
+
+  it.each([true, false])('puts Ask in the header only for someone signed in (%s)', async (signedIn) => {
+    mocks.isSignedIn = signedIn;
+    const renderer = createRoot();
+    try {
+      await act(async () => renderer.render(<IngredientSearchScreen />));
+      expect(Boolean(mocks.options.headerRight)).toBe(signedIn);
+      // Named even when empty, so signing out takes away the one that was there.
+      expect(Object.keys(mocks.options)).toContain('headerRight');
+    } finally { await act(async () => renderer.unmount()); }
+  });
+
+  it('stacks the My Pantry card at largest text and renders Quick add items as shared Chips', async () => {
+    mocks.isSignedIn = true;
+    mocks.fontScale = 3;
+    const flat = (style: unknown): Record<string, unknown> => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
+    const renderer = createRoot({ textComponentTypes: ['ThemedText'] });
+    try {
+      await act(async () => { renderer.render(React.createElement(IngredientSearchScreen)); });
+      const manageBtn = renderer.container.queryAll(n => n.props.accessibilityLabel === 'Manage pantry')[0];
+      expect(flat(manageBtn.parent!.props.style).flexDirection).toBe('column');
+      const quickChips = renderer.container.queryAll(n => n.type === 'Chip' && String(n.props.accessibilityLabel).startsWith('Add '));
+      expect(quickChips).toHaveLength(4);
+      expect(quickChips.map(c => c.props.label)).toEqual(['chicken', 'rice', 'eggs', 'tomatoes']);
+    } finally {
+      mocks.fontScale = 1;
+      await act(async () => renderer.unmount());
+    }
   });
 
   it('includes saved recipes in signed-in searches', async () => {
@@ -277,7 +320,7 @@ describe('IngredientSearchScreen', () => {
       await act(async () => searchButton!.props.onPress());
 
       expect(mocks.alert).toHaveBeenCalledWith(
-        'Too Many Ingredients',
+        'Too many ingredients',
         'Search up to 50 ingredients at a time for the clearest matches.',
       );
       expect(mocks.useSearchByIngredients).toHaveBeenLastCalledWith([], false, true, false);

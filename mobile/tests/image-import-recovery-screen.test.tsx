@@ -1,6 +1,6 @@
 vi.mock('@/contexts/PublishingConfirmation', () => ({ PublishingConfirmationProvider: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock('@/lib/privateRecipeDrafts', () => ({ preserveDraftImage: vi.fn(async (_owner: string, uri: string) => uri), privateRecipeDrafts: { read: vi.fn(async () => null), assert: vi.fn(), lease: (owner: string) => ({ owner }), write: vi.fn(async () => undefined), remove: vi.fn(async () => undefined) } }));
-vi.mock('@/hooks/usePrivateRecipeDraft', () => ({ usePrivateRecipeDraft: (_owner: string, kind: string) => ({ available: kind === 'scan' ? mocks.scanAvailable : null, ready: mocks.draftsReady, error: null, flush: vi.fn(), finish: vi.fn(async () => undefined), resume: vi.fn(), discard: vi.fn() }) }));
+vi.mock('@/hooks/usePrivateRecipeDraft', () => ({ usePrivateRecipeDraft: (owner: string | null, kind: string) => ({ available: !owner ? null : kind === 'scan' ? mocks.scanAvailable : kind === 'manual' ? mocks.manualAvailable : null, ready: mocks.draftsReady, error: null, flush: vi.fn(), finish: vi.fn(async () => undefined), resume: vi.fn(), discard: vi.fn() }) }));
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
   .IS_REACT_ACT_ENVIRONMENT = true;
 
 const mocks = vi.hoisted(() => ({
-  draftsReady: true, scanAvailable: null as any, platform: 'ios',
+  draftsReady: true, scanAvailable: null as any, manualAvailable: null as any, platform: 'ios',
   focused: true,
   preferences: { ready: true, isPublic: true, location: 'Guam', update: vi.fn(async () => undefined) },
   pendingCapture: null as any,
@@ -87,6 +87,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('expo-clipboard', () => ({ getStringAsync: mocks.clipboard }));
+vi.mock('@/components/AssistantFloatingButton', () => ({ AskHafaPill: () => null }));
 vi.mock('@/components/RecipeChatModal', () => ({ default: () => null }));
 vi.mock('expo-crypto', () => ({ randomUUID: mocks.uuid }));
 vi.mock('expo-share-intent', () => ({
@@ -256,7 +257,7 @@ function touchableWithText(renderer: ReactTestRenderer, text: string) {
 describe('classified image recovery', () => {
   beforeEach(() => {
     mocks.realInbox = false;
-    mocks.draftsReady = true; mocks.scanAvailable = null; mocks.platform = 'ios';
+    mocks.draftsReady = true; mocks.scanAvailable = null; mocks.manualAvailable = null; mocks.platform = 'ios';
     mocks.preferences.ready = true; mocks.preferences.isPublic = true; mocks.preferences.location = 'Guam'; mocks.pendingCapture = null; mocks.params.entry = undefined; mocks.params.captureToken = undefined; mocks.params.inboxCaptureId = undefined; mocks.inboxEntries = []; mocks.inboxHydrated = true;
     mocks.focused = true; mocks.ownerId = 'owner-a'; mocks.signedIn = true; mocks.authLoaded = true;
     legacyShareReceipts.clearRoute();
@@ -456,7 +457,7 @@ describe('classified image recovery', () => {
     await act(async () => { renderer = create(<><ExtractScreen /><InboxProcessor /></>); });
     try {
       await act(async () => renderer.root.findByProps({ placeholder: 'Paste a recipe link' }).props.onChangeText('https://example.com/composer'));
-      await act(async () => renderer.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Import Recipe')!.props.onPress());
+      await act(async () => renderer.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Import recipe')!.props.onPress());
       expect(mocks.requestPublishing).toHaveBeenCalledOnce();
       expect(mocks.extraction.startExtraction).toHaveBeenCalledExactlyOnceWith(
         { url: 'https://example.com/composer', location: 'Guam', notes: '', is_public: approved },
@@ -477,7 +478,7 @@ describe('classified image recovery', () => {
       mocks.preferences.isPublic = false;
       await act(async () => renderer.update(<><ExtractScreen /><InboxProcessor /></>));
       await act(async () => renderer.root.findByProps({ placeholder: 'Paste a recipe link' }).props.onChangeText('https://example.com/private'));
-      await act(async () => renderer.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Import Recipe')!.props.onPress());
+      await act(async () => renderer.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Import recipe')!.props.onPress());
       expect(mocks.requestPublishing).not.toHaveBeenCalled();
       expect(mocks.extraction.startExtraction).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ url: 'https://example.com/private', is_public: false }), expect.any(String));
@@ -493,7 +494,7 @@ describe('classified image recovery', () => {
       const input = () => renderer.root.findByProps({ placeholder: 'Paste a recipe link' });
       await act(async () => input().props.onChangeText('https://example.com/a'));
       let submit!: Promise<void>;
-      await act(async () => { submit = renderer.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Import Recipe')!.props.onPress(); });
+      await act(async () => { submit = renderer.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Import recipe')!.props.onPress(); });
       await act(async () => input().props.onChangeText('https://example.com/b'));
       await act(async () => { approve(true); await submit; });
       expect(mocks.addInbox).not.toHaveBeenCalled();
@@ -555,12 +556,12 @@ describe('classified image recovery', () => {
     await act(async () => renderer.root.findAllByType('Input' as unknown as React.ComponentType)
       .find(node => node.props.accessibilityLabel === 'Recipe link')!.props.onChangeText('https://example.com/recipe'));
     await act(async () => renderer.root.findAllByType('Button' as unknown as React.ComponentType)
-      .find(node => node.props.children === 'Import Recipe')!.props.onPress());
+      .find(node => node.props.children === 'Import recipe')!.props.onPress());
     expect(mocks.addInbox).toHaveBeenCalledWith(expect.objectContaining({ request: expect.objectContaining({ is_public: false }) }));
     await act(async () => renderer.unmount());
   });
 
-  it('keeps settings separate from help and retains notes and visibility after closing', async () => {
+  it('keeps settings separate from help, keeps privacy only on Import, and retains notes after closing', async () => {
     let renderer!: ReactTestRenderer;
     await act(async () => { renderer = create(<ExtractScreen />); });
     const touchable = (label: string) => renderer.root.findAllByType('TouchableOpacity' as unknown as React.ComponentType)
@@ -569,7 +570,9 @@ describe('classified image recovery', () => {
       .find(node => String(node.props.accessibilityLabel).startsWith('Cost estimates: '))!;
     expect(renderer.root.findAllByType('Modal' as unknown as React.ComponentType)).toHaveLength(0);
     await act(async () => settings().props.onPress());
-    await act(async () => touchable('Private').props.onPress());
+    const modal = renderer.root.findAllByType('Modal' as unknown as React.ComponentType)[0];
+    // Privacy choice lives once on Import, not repeated inside Import settings.
+    expect(modal.findAll(node => node.props.accessibilityLabel === 'Private')).toHaveLength(0);
     await act(async () => touchable('Cost estimate location, Guam').props.onPress());
     await act(async () => touchable('Hawaii').props.onPress());
     expect(touchable('Cost estimate location, Hawaii').props.accessibilityState.expanded).toBe(false);
@@ -577,12 +580,50 @@ describe('classified image recovery', () => {
       .find(node => node.props.accessibilityLabel === 'Personal notes')!.props.onChangeText('Less sugar'));
     await act(async () => touchable('Done with import settings').props.onPress());
     expect(renderer.root.findAllByType('Modal' as unknown as React.ComponentType)).toHaveLength(0);
-    expect(settings().props.accessibilityHint).toContain('Private. Only you');
     // Spoken as it's written, so Voice Control can press it by its words.
     expect(settings().props.accessibilityLabel).toBe('Cost estimates: Hawaii. Notes added');
     await act(async () => settings().props.onPress());
     expect(renderer.root.findAllByType('Input' as unknown as React.ComponentType)
       .find(node => node.props.accessibilityLabel === 'Personal notes')!.props.value).toBe('Less sugar');
+    await act(async () => renderer.unmount());
+  });
+
+  it('shows a signed-in owner’s saved Write your own draft on Import and opens it', async () => {
+    mocks.manualAvailable = { title: 'Red Rice' };
+    let renderer!: ReactTestRenderer;
+    await act(async () => { renderer = create(<ExtractScreen />); });
+    const row = touchableWithText(renderer, 'Continue: Red Rice');
+    expect(row).toBeDefined();
+    await act(async () => row!.props.onPress());
+    expect(mocks.push).toHaveBeenCalledWith({ pathname: '/add-recipe', params: { isPublic: 'true' } });
+
+    mocks.manualAvailable = { title: '   ' };
+    await act(async () => renderer.update(<ExtractScreen />));
+    expect(touchableWithText(renderer, 'Continue your recipe')).toBeDefined();
+
+    mocks.signedIn = false; mocks.ownerId = null;
+    await act(async () => renderer.update(<ExtractScreen />));
+    expect(touchableWithText(renderer, 'Continue your recipe')).toBeUndefined();
+    await act(async () => renderer.unmount());
+  });
+
+  it('places a failed import directly under the link composer above Other ways to add, and caps screenshots row text scale', async () => {
+    mocks.extraction.isFailed = true;
+    mocks.extraction.jobId = 'failed-1';
+    mocks.extraction.sourceUrl = 'https://example.com/broken';
+    mocks.extraction.error = 'We couldn’t read this link.';
+    let renderer!: ReactTestRenderer;
+    await act(async () => { renderer = create(<ExtractScreen />); });
+    const texts = renderer.root.findAllByType('ThemedText' as unknown as React.ComponentType).map(node => [node.props.children].flat().join(''));
+    const failedIndex = texts.findIndex(text => text.includes('We couldn’t read this link.'));
+    const otherWaysIndex = texts.indexOf('Other ways to add');
+    expect(failedIndex).toBeGreaterThan(-1);
+    expect(otherWaysIndex).toBeGreaterThan(-1);
+    expect(failedIndex).toBeLessThan(otherWaysIndex);
+
+    const scanTitle = renderer.root.findAllByType('ThemedText' as unknown as React.ComponentType)
+      .find(node => node.props.children === 'Scan photos or screenshots')!;
+    expect(scanTitle.props.maxFontSizeMultiplier).toBeLessThanOrEqual(2.2);
     await act(async () => renderer.unmount());
   });
 
@@ -713,10 +754,10 @@ describe('classified image recovery', () => {
     let renderer!: ReactTestRenderer;
     await act(async () => { renderer = create(<ExtractScreen />); });
     await act(async () => touchableWithText(renderer, 'Scan photos or screenshots')!.props.onPress());
-    const chooseAction = mocks.alert.mock.calls.at(-1)?.[2].find((action: { text: string }) => action.text === 'Choose Screenshots or Photos');
+    const chooseAction = mocks.alert.mock.calls.at(-1)?.[2].find((action: { text: string }) => action.text === 'Choose screenshots or photos');
     await act(async () => { await chooseAction.onPress(); });
     let submit!: Promise<void>;
-    await act(async () => { submit = renderer.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Import Recipe from 2 Images')!.props.onPress(); });
+    await act(async () => { submit = renderer.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Import recipe from 2 images')!.props.onPress(); });
     mocks.ownerId = 'owner-b';
     await act(async () => renderer.update(<ExtractScreen />));
     await act(async () => { finish({ success: true, recipe: { title: 'A images', components: [] } }); await submit; });
@@ -734,7 +775,7 @@ describe('classified image recovery', () => {
       touchableWithText(renderer!, 'Scan photos or screenshots')!.props.onPress();
     });
     const chooseAction = mocks.alert.mock.calls.at(-1)?.[2]
-      .find((action: { text: string }) => action.text === 'Choose Screenshots or Photos');
+      .find((action: { text: string }) => action.text === 'Choose screenshots or photos');
     await act(async () => {
       await chooseAction.onPress();
     });
@@ -743,7 +784,7 @@ describe('classified image recovery', () => {
     await act(async () => earlier.props.onPress());
     const extractButton = renderer!.root.findAllByType(
       'Button' as unknown as React.ComponentType,
-    ).find(node => node.props.children === 'Import Recipe from 2 Images')!;
+    ).find(node => node.props.children === 'Import recipe from 2 images')!;
     await act(async () => {
       await extractButton.props.onPress();
     });
@@ -752,9 +793,9 @@ describe('classified image recovery', () => {
       expect.objectContaining({ uri: 'file:///recipe-back.jpg' }),
       expect.objectContaining({ uri: 'file:///recipe-front.jpg' }),
     ], 'Guam');
-    const failure = mocks.alert.mock.calls.find(([title]) => title === 'Choose One Recipe');
+    const failure = mocks.alert.mock.calls.find(([title]) => title === 'Choose one recipe');
     const recoverAction = failure?.[2]
-      .find((action: { text: string }) => action.text === 'Use Image & Enter Manually');
+      .find((action: { text: string }) => action.text === 'Use image & enter manually');
     await act(async () => recoverAction.onPress());
 
     expect(mocks.push).toHaveBeenCalledWith({
@@ -781,7 +822,7 @@ describe('classified image recovery', () => {
     await act(async () => { renderer = create(<ExtractScreen />); });
     expect(mocks.push).not.toHaveBeenCalled();
     expect(mocks.extraction.reset).not.toHaveBeenCalled();
-    expect(renderer!.root.findAllByType('Button' as unknown as React.ComponentType).some(node => node.props.children === 'Open Recipe')).toBe(true);
+    expect(renderer!.root.findAllByType('Button' as unknown as React.ComponentType).some(node => node.props.children === 'Open recipe')).toBe(true);
     await act(async () => renderer!.unmount());
   });
 
@@ -831,7 +872,7 @@ describe('classified image recovery', () => {
     await act(async () => { renderer = create(<ExtractScreen />); });
     await act(async () => renderer!.root.findByProps({ placeholder: 'Paste a recipe link' }).props.onChangeText('https://example.com/next'));
     expect(mocks.push).not.toHaveBeenCalled();
-    await act(async () => renderer!.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Open Recipe')!.props.onPress());
+    await act(async () => renderer!.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Open recipe')!.props.onPress());
     expect(mocks.push).toHaveBeenCalledWith('/recipe/saved-recipe');
     expect(renderer!.root.findByProps({ placeholder: 'Paste a recipe link' }).props.value).toBe('https://example.com/next');
     await act(async () => renderer!.unmount());
@@ -852,7 +893,7 @@ describe('classified image recovery', () => {
     let renderer: ReactTestRenderer;
     await act(async () => { renderer = create(<ExtractScreen />); });
     await act(async () => renderer!.root.findByProps({ placeholder: 'Paste a recipe link' }).props.onChangeText('https://example.com/b'));
-    await act(async () => renderer!.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Add to Queue')!.props.onPress());
+    await act(async () => renderer!.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Import another')!.props.onPress());
     expect(mocks.addInbox).toHaveBeenCalledWith(expect.objectContaining({ state: 'ready', capture: { kind: 'url', url: 'https://example.com/b' } }));
     expect(mocks.extraction.reset).not.toHaveBeenCalled();
     expect(mocks.extraction.startExtraction).not.toHaveBeenCalled();
@@ -869,7 +910,7 @@ describe('classified image recovery', () => {
     const input = () => renderer.root.findByProps({ placeholder: 'Paste a recipe link' });
     await act(async () => input().props.onChangeText('https://example.com/a'));
     let submit!: Promise<void>;
-    await act(async () => { submit = renderer.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Import Recipe')!.props.onPress(); });
+    await act(async () => { submit = renderer.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Import recipe')!.props.onPress(); });
     await act(async () => input().props.onChangeText('https://example.com/b'));
     await act(async () => { finish(); await submit; });
     expect(mocks.addInbox).toHaveBeenCalledWith(expect.objectContaining({ capture: { kind: 'url', url: 'https://example.com/a' } }));
@@ -886,7 +927,7 @@ describe('classified image recovery', () => {
 
     const preparingButton = renderer!.root.findAllByType(
       'Button' as unknown as React.ComponentType,
-    ).find(node => node.props.children === 'Preparing Imports...')!;
+    ).find(node => node.props.children === 'Preparing imports...')!;
     expect(preparingButton.props.disabled).toBe(true);
   });
 
@@ -900,7 +941,7 @@ describe('classified image recovery', () => {
     let renderer: ReactTestRenderer;
     await act(async () => { renderer = create(<ExtractScreen />); });
     await act(async () => renderer!.root.findByProps({ placeholder: 'Paste a recipe link' }).props.onChangeText('https://example.com/next'));
-    await act(async () => renderer!.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Retry Import')!.props.onPress());
+    await act(async () => renderer!.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Retry import')!.props.onPress());
     expect(mocks.addInbox).toHaveBeenCalledWith(expect.objectContaining({ request: { url: 'https://example.com/recipe', location: 'Hawaii', notes: 'Use the caption measurements', is_public: true } }));
     expect(renderer!.root.findByProps({ placeholder: 'Paste a recipe link' }).props.value).toBe('https://example.com/next');
     await act(async () => renderer!.unmount());
@@ -919,11 +960,11 @@ describe('classified image recovery', () => {
     await act(async () => renderer.update(<ExtractScreen />));
     const pageNumber = renderer.root.findAllByType('ThemedText' as unknown as React.ComponentType).find(node => node.props.children === 1)!;
     expect(Object.assign({}, ...[pageNumber.props.style].flat(Infinity)).color).toBe('#00261F');
-    mocks.draftsReady = true; mocks.scanAvailable = null; mocks.platform = 'ios';
+    mocks.draftsReady = true; mocks.scanAvailable = null; mocks.manualAvailable = null; mocks.platform = 'ios';
     mocks.preferences.ready = true;
     await act(async () => renderer.update(<ExtractScreen />));
     await act(async () => renderer.root.findAllByType('Button' as unknown as React.ComponentType)
-      .find(node => node.props.children === 'Import Recipe from 2 Images')!.props.onPress());
+      .find(node => node.props.children === 'Import recipe from 2 images')!.props.onPress());
     expect(mocks.requestPublishing).not.toHaveBeenCalled();
     expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ is_public: false, capture_id: 'private-image' }));
     expect(mocks.extractMultiple.mock.calls.at(-1)?.[1]).toBe('Hawaii');
@@ -945,8 +986,8 @@ describe('classified image recovery', () => {
     // The gallery back action is the first touchable in its header.
     const headerActions = renderer.root.findAllByType('TouchableOpacity' as unknown as React.ComponentType);
     await act(async () => headerActions[0].props.onPress());
-    await act(async () => mocks.alert.mock.calls.at(-1)![2].find((action: { text: string }) => action.text === 'Discard').onPress());
-    mocks.draftsReady = true; mocks.scanAvailable = null; mocks.platform = 'ios';
+    await act(async () => mocks.alert.mock.calls.at(-1)![2].find((action: { text: string }) => action.text === 'Delete draft').onPress());
+    mocks.draftsReady = true; mocks.scanAvailable = null; mocks.manualAvailable = null; mocks.platform = 'ios';
     mocks.preferences.ready = true; mocks.preferences.isPublic = false;
     await act(async () => renderer.update(<ExtractScreen />));
     expect(renderer.root.findAllByType('TouchableOpacity' as unknown as React.ComponentType)
@@ -961,10 +1002,10 @@ describe('classified image recovery', () => {
     let renderer: ReactTestRenderer;
     await act(async () => { renderer = create(<ExtractScreen />); });
     await act(async () => touchableWithText(renderer!, 'Scan photos or screenshots')!.props.onPress());
-    const choose = mocks.alert.mock.calls.at(-1)?.[2].find((action: { text: string }) => action.text === 'Choose Screenshots or Photos');
+    const choose = mocks.alert.mock.calls.at(-1)?.[2].find((action: { text: string }) => action.text === 'Choose screenshots or photos');
     await act(async () => choose.onPress());
     await act(async () => renderer!.root.findAllByType('Button' as unknown as React.ComponentType)
-      .find(node => node.props.children === 'Import Recipe from 2 Images')!.props.onPress());
+      .find(node => node.props.children === 'Import recipe from 2 images')!.props.onPress());
     expect(mocks.extractMultiple).toHaveBeenCalledTimes(1);
     expect(mocks.push).toHaveBeenCalledWith({ pathname: '/ocr-review', params: {
       recipe: JSON.stringify(recipe), sourceType: 'photo', isPublic: 'true', location: 'Guam', saveFailed: 'true',
@@ -982,7 +1023,7 @@ it('clears a Keep private link after asynchronous inbox persistence', async () =
   const link = () => renderer.root.findAllByType('Input' as unknown as React.ComponentType).find(node => node.props.accessibilityLabel === 'Recipe link')!;
   try {
     await act(async () => link().props.onChangeText('https://example.com/private-recipe'));
-    await act(async () => { void renderer.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Import Recipe')!.props.onPress(); });
+    await act(async () => { void renderer.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Import recipe')!.props.onPress(); });
     expect(mocks.addInbox).toHaveBeenCalledOnce();
     await act(async () => finishAdd());
     expect(link().props.value).toBe('');
@@ -999,7 +1040,7 @@ it('clears a Keep private link after asynchronous inbox persistence', async () =
     // The chooser's photo action opens the asynchronous OS picker.
     const choices = mocks.alert.mock.calls.at(-1)?.[2];
     let pending: Promise<void>;
-    await act(async () => { pending = choices.find((button: any) => button.text === 'Choose Screenshots or Photos').onPress(); });
+    await act(async () => { pending = choices.find((button: any) => button.text === 'Choose screenshots or photos').onPress(); });
     mocks.ownerId = 'owner-b';
     await act(async () => renderer.update(<ExtractScreen />));
     await act(async () => { finish({ canceled: false, assets: [{ uri: 'file:///old-private.jpg' }] }); await pending; });
@@ -1016,7 +1057,7 @@ it('clears a Keep private link after asynchronous inbox persistence', async () =
     const link = () => renderer.root.findAllByType('Input' as any).find(node => node.props.accessibilityLabel === 'Recipe link')!;
     try {
       await act(async () => link().props.onChangeText('https://example.com/submitted'));
-      await act(async () => { void renderer.root.findAllByType('Button' as any).find(node => node.props.children === 'Import Recipe')!.props.onPress(); });
+      await act(async () => { void renderer.root.findAllByType('Button' as any).find(node => node.props.children === 'Import recipe')!.props.onPress(); });
       await act(async () => link().props.onChangeText('https://example.com/next'));
       await act(async () => finish());
       expect(link().props.value).toBe('https://example.com/next');
@@ -1028,7 +1069,7 @@ it('clears a Keep private link after asynchronous inbox persistence', async () =
     let renderer!: ReactTestRenderer;
     try {
       await act(async () => { renderer = create(<ExtractScreen />); });
-      const signIn = renderer.root.findAllByType('Button' as any).find(node => node.props.children === 'Sign In to Import')!;
+      const signIn = renderer.root.findAllByType('Button' as any).find(node => node.props.children === 'Sign in to import')!;
       await act(async () => signIn.props.onPress());
       expect(mocks.push).toHaveBeenCalledWith({ pathname: '/(auth)/sign-in', params: { entry } });
       expect(mocks.launchLibrary).not.toHaveBeenCalled();
@@ -1088,7 +1129,7 @@ it('clears a Keep private link after asynchronous inbox persistence', async () =
       mocks.draftsReady = true; mocks.scanAvailable = { selectedImages: ['private-old-page'] };
       await act(async () => renderer.update(<ExtractScreen />));
       expect(mocks.launchLibrary).not.toHaveBeenCalled();
-      expect(mocks.alert).toHaveBeenCalledWith('Finish or discard your previous scan', expect.any(String));
+      expect(mocks.alert).toHaveBeenCalledWith('Finish or delete your previous scan', expect.any(String));
     } finally { await act(async () => renderer.unmount()); }
   });
 

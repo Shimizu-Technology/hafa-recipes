@@ -91,6 +91,13 @@ from app.services.nutrition import (
     nutrition_fingerprint,
     sanitized_nutrition,
 )
+from app.services.recipe_changes import (
+    as_list,
+    changed_times,
+    ingredient_name_changes,
+    nutrition_facts,
+    plain,
+)
 from app.services.recipe_costs import (
     PENDING_FIELD,
     cost_estimate_pending_until,
@@ -160,7 +167,7 @@ def normalized_recipe_extracted(recipe: Recipe) -> dict:
     return result
 
 
-def generate_change_summary(old_extracted: dict, new_extracted: dict) -> str:
+def generate_change_summary(old_extracted: dict, new_extracted: dict, *, removed_photo: bool = False) -> str:
     """
     Compare old and new recipe data to generate a detailed human-readable change summary.
 
@@ -176,8 +183,8 @@ def generate_change_summary(old_extracted: dict, new_extracted: dict) -> str:
     changes = []
 
     # Compare title
-    old_title = old_extracted.get("title", "")
-    new_title = new_extracted.get("title", "")
+    old_title = plain(old_extracted.get("title"))
+    new_title = plain(new_extracted.get("title"))
     if old_title != new_title:
         # Truncate long titles
         old_short = old_title[:30] + "..." if len(old_title) > 30 else old_title
@@ -187,30 +194,24 @@ def generate_change_summary(old_extracted: dict, new_extracted: dict) -> str:
     # Compare servings
     old_servings = old_extracted.get("servings")
     new_servings = new_extracted.get("servings")
-    if old_servings != new_servings:
+    if plain(old_servings) != plain(new_servings):
         changes.append(f"Servings: {old_servings or 'none'} → {new_servings or 'none'}")
 
     # Compare times
-    old_times = old_extracted.get("times") or {}
-    new_times = new_extracted.get("times") or {}
-    if old_times != new_times:
-        time_changes = []
-        for key, label in [("prep", "prep"), ("cook", "cook"), ("total", "total")]:
-            if old_times.get(key) != new_times.get(key):
-                time_changes.append(label)
-        if time_changes:
-            changes.append(f"Times: {', '.join(time_changes)}")
+    time_changes = changed_times(old_extracted.get("times"), new_extracted.get("times"))
+    if time_changes:
+        changes.append(f"Times: {', '.join(time_changes)}")
 
     # Compare ingredients in detail
-    old_ingredients = old_extracted.get("ingredients", [])
-    new_ingredients = new_extracted.get("ingredients", [])
+    old_ingredients = old_extracted.get("ingredients")
+    new_ingredients = new_extracted.get("ingredients")
     if old_ingredients != new_ingredients:
         ingredient_changes = _compare_ingredients(old_ingredients, new_ingredients)
         changes.extend(ingredient_changes)
 
     # Compare steps in detail
-    old_steps = old_extracted.get("steps", [])
-    new_steps = new_extracted.get("steps", [])
+    old_steps = as_list(old_extracted.get("steps"))
+    new_steps = as_list(new_extracted.get("steps"))
     if old_steps != new_steps:
         step_changes = _compare_steps(old_steps, new_steps)
         changes.extend(step_changes)
@@ -226,9 +227,12 @@ def generate_change_summary(old_extracted: dict, new_extracted: dict) -> str:
         else:
             changes.append("Modified notes")
 
+    if removed_photo:
+        changes.append("Removed photo")
+
     # Compare tags
-    old_tags = set(old_extracted.get("tags") or [])
-    new_tags = set(new_extracted.get("tags") or [])
+    old_tags = {plain(tag) for tag in as_list(old_extracted.get("tags"))} - {""}
+    new_tags = {plain(tag) for tag in as_list(new_extracted.get("tags"))} - {""}
     if old_tags != new_tags:
         added_tags = new_tags - old_tags
         removed_tags = old_tags - new_tags
@@ -238,9 +242,7 @@ def generate_change_summary(old_extracted: dict, new_extracted: dict) -> str:
             changes.append(f"Removed tags: {', '.join(list(removed_tags)[:3])}")
 
     # Compare nutrition
-    old_nutrition = old_extracted.get("nutrition", {}).get("perServing", {})
-    new_nutrition = new_extracted.get("nutrition", {}).get("perServing", {})
-    if old_nutrition != new_nutrition:
+    if nutrition_facts(old_extracted) != nutrition_facts(new_extracted):
         changes.append("Updated nutrition info")
 
     if not changes:
@@ -255,61 +257,11 @@ def generate_change_summary(old_extracted: dict, new_extracted: dict) -> str:
 def _compare_ingredients(old_ingredients: list, new_ingredients: list) -> list:
     """Compare ingredient lists and return detailed changes."""
     changes = []
-
-    # Build lookup by name for comparison
-    old_by_name = {ing.get("name", "").lower(): ing for ing in old_ingredients}
-    new_by_name = {ing.get("name", "").lower(): ing for ing in new_ingredients}
-
-    old_names = set(old_by_name.keys())
-    new_names = set(new_by_name.keys())
-
-    # Find added ingredients
-    added = new_names - old_names
-    if added:
-        if len(added) == 1:
-            name = list(added)[0]
-            # Find the actual name with proper casing
-            for ing in new_ingredients:
-                if ing.get("name", "").lower() == name:
-                    changes.append(f"Added ingredient: {ing.get('name')}")
-                    break
-        else:
-            changes.append(f"Added {len(added)} ingredients")
-
-    # Find removed ingredients
-    removed = old_names - new_names
-    if removed:
-        if len(removed) == 1:
-            name = list(removed)[0]
-            for ing in old_ingredients:
-                if ing.get("name", "").lower() == name:
-                    changes.append(f"Removed ingredient: {ing.get('name')}")
-                    break
-        else:
-            changes.append(f"Removed {len(removed)} ingredients")
-
-    # Find modified ingredients (same name but different details)
-    common = old_names & new_names
-    modified_count = 0
-    modified_example = None
-    for name in common:
-        old_ing = old_by_name[name]
-        new_ing = new_by_name[name]
-        if old_ing != new_ing:
-            modified_count += 1
-            if modified_example is None:
-                # Find the actual ingredient name with proper casing
-                for ing in new_ingredients:
-                    if ing.get("name", "").lower() == name:
-                        modified_example = ing.get("name")
-                        break
-
-    if modified_count > 0:
-        if modified_count == 1 and modified_example:
-            changes.append(f"Modified ingredient: {modified_example}")
-        else:
-            changes.append(f"Modified {modified_count} ingredients")
-
+    for verb, names in zip(("Added", "Removed", "Modified"), ingredient_name_changes(old_ingredients, new_ingredients)):
+        if len(names) == 1:
+            changes.append(f"{verb} ingredient: {names[0]}")
+        elif names:
+            changes.append(f"{verb} {len(names)} ingredients")
     return changes
 
 
@@ -347,7 +299,8 @@ async def create_recipe_version(
     change_type: str,
     user_id: str,
     change_summary: str = None,
-    new_extracted: dict = None
+    new_extracted: dict = None,
+    removed_photo: bool = False,
 ) -> RecipeVersion:
     """
     Create a new version snapshot of a recipe.
@@ -359,6 +312,7 @@ async def create_recipe_version(
         user_id: ID of user making the change
         change_summary: Optional description of what changed (auto-generated if new_extracted provided)
         new_extracted: The new extracted data (for generating change summary)
+        removed_photo: Whether this change takes the recipe's photo away
 
     Returns:
         The created RecipeVersion
@@ -370,7 +324,8 @@ async def create_recipe_version(
     if change_summary is None and new_extracted is not None:
         change_summary = generate_change_summary(
             recipe.extracted if recipe.extracted else {},
-            new_extracted
+            new_extracted,
+            removed_photo=removed_photo and bool(recipe.thumbnail_url),
         )
     elif change_summary is None:
         change_summary = f"Recipe {change_type}"
@@ -483,6 +438,8 @@ class RecipeEdit(BaseModel):
     notes: Optional[str] = None
     tags: Optional[List[str]] = None
     is_public: Optional[bool] = None
+    # Takes the recipe's own photo away. Phones that don't know about it never send it, and a new photo wins over it.
+    remove_photo: bool = False
     nutrition: Optional[ManualNutrition] = None
     nutrition_total: Optional[ManualNutrition] = None
     nutrition_serving_basis: Optional[Literal["source", "recipe_servings", "whole_recipe"]] = None
@@ -564,6 +521,8 @@ class ManualRecipeCreate(BaseModel):
     total_time: Optional[str] = None
     ingredients: List[ManualIngredient]
     steps: List[str]
+    # The recipe's parts. When sent, they are the recipe, and the flat lists above are only for an older API.
+    components: Optional[List[ManualComponent]] = None
     equipment: EquipmentInput
     notes: Optional[str] = None
     tags: Optional[List[str]] = None
@@ -641,6 +600,8 @@ def _build_edited_extracted(
         "media": (
             {"thumbnail": thumbnail_url}
             if thumbnail_url is not None
+            else {"thumbnail": None}
+            if edit.remove_photo
             else old_extracted.get("media", {"thumbnail": None})
         ),
         "totalEstimatedCost": old_extracted.get("totalEstimatedCost"),
@@ -914,15 +875,26 @@ async def create_manual_recipe(
             raise HTTPException(status_code=422, detail=str(e)) from e
 
     # Build the extracted JSONB structure to match extracted recipes
-    ingredients_list = [
+    parts = recipe_input.components or [
+        ManualComponent(name="Main", ingredients=recipe_input.ingredients, steps=recipe_input.steps)
+    ]
+    components = [
         {
-            "name": ing.name,
-            "quantity": ing.quantity,
-            "unit": ing.unit,
-            "notes": ing.notes,
-            **({"quantityEstimate": ing.quantityEstimate.model_dump()} if ing.quantityEstimate else {}),
+            "name": part.name.strip() or "Main",
+            "ingredients": [
+                {
+                    "name": ing.name,
+                    "quantity": ing.quantity,
+                    "unit": ing.unit,
+                    "notes": ing.notes,
+                    **({"quantityEstimate": ing.quantityEstimate.model_dump()} if ing.quantityEstimate else {}),
+                }
+                for ing in part.ingredients
+            ],
+            "steps": part.steps,
+            **({"notes": part.notes.strip()} if part.notes and part.notes.strip() else {}),
         }
-        for ing in recipe_input.ingredients
+        for part in parts
     ]
 
     extracted = {
@@ -934,15 +906,10 @@ async def create_manual_recipe(
             "cook": recipe_input.cook_time,
             "total": recipe_input.total_time,
         },
-        "components": [
-            {
-                "name": "Main",
-                "ingredients": ingredients_list,
-                "steps": recipe_input.steps,
-            }
-        ],
-        "ingredients": ingredients_list,  # Legacy field
-        "steps": recipe_input.steps,  # Legacy field
+        "components": components,
+        # Kept flat too, for older app versions and search.
+        "ingredients": [ing for part in components for ing in part["ingredients"]],
+        "steps": [step for part in components for step in part["steps"]],
         "equipment": _clean_equipment(recipe_input.equipment or []),
         "notes": recipe_input.notes,
         "tags": recipe_input.tags or [],
@@ -2499,7 +2466,8 @@ async def edit_recipe(
         recipe=recipe,
         change_type="edit",
         user_id=user.id,
-        new_extracted=new_extracted  # For generating change summary
+        new_extracted=new_extracted,  # For generating change summary
+        removed_photo=edit.remove_photo,
     )
 
     # For extracted recipes, save original on first edit
@@ -2525,6 +2493,9 @@ async def edit_recipe(
     )
     if correction_event:
         db.add(correction_event)
+    if edit.remove_photo:
+        # Only this recipe lets go of it: the file stays for Version history and for anyone's copy.
+        recipe.thumbnail_url = None
     recipe.total_minutes = compute_total_minutes(new_extracted)  # Update for SQL filtering
     if recipe.is_public:
         require_recipe_publishable(recipe)
@@ -2611,7 +2582,9 @@ async def edit_recipe_with_image(
     target_is_public = edit.is_public if edit.is_public is not None else recipe.is_public
     if target_is_public:
         reject_shared_copy_publish(recipe.extracted)
-    thumbnail_url = uploaded_url or recipe.thumbnail_url
+    # A new photo that couldn't be stored never costs the recipe the one it has.
+    removes_photo = edit.remove_photo and image is None
+    thumbnail_url = uploaded_url or (None if removes_photo else recipe.thumbnail_url)
 
     old_extracted = dict(recipe.extracted or {})
     before_review_state = recipe.review_state
@@ -2629,7 +2602,8 @@ async def edit_recipe_with_image(
         recipe=recipe,
         change_type="edit",
         user_id=user.id,
-        new_extracted=new_extracted  # For generating change summary
+        new_extracted=new_extracted,  # For generating change summary
+        removed_photo=removes_photo,
     )
 
     # For extracted recipes, save original on first edit
@@ -3459,6 +3433,10 @@ async def restore_recipe_version(
     restored_method = evidence_source_method(version_to_restore.extraction_evidence)
     if restored_method:
         recipe.extraction_method = restored_method
+    # A removed photo comes back with the version that had it, from our own storage. One the recipe has now stays.
+    earlier_photo = version_to_restore.thumbnail_url
+    if not recipe.thumbnail_url and earlier_photo and storage_service.thumbnail_origin(earlier_photo) == "app_owned":
+        recipe.thumbnail_url = earlier_photo
     restored_extracted = preserve_current_thumbnail(
         dict(version_to_restore.extracted),
         recipe.thumbnail_url,
