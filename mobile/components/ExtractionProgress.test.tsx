@@ -9,15 +9,36 @@ vi.mock('./Themed', () => ({
 }));
 import ExtractionProgress from './ExtractionProgress';
 
-describe('retry progress details', () => {
-  it.each([[0, '1'], [1, '2'], [5, '3'], [undefined, '1']])('displays the next attempt for completed count %s', async (attemptCount, next) => {
+function textOf(renderer: ReturnType<typeof create>) {
+  return renderer.root.findAll(node => String(node.type) === 'Text').map(node => node.children.join('')).join('\n');
+}
+
+describe('plain-language import details', () => {
+  it('explains automatic retry in plain words without attempt counters or elapsed timers', async () => {
     let renderer!: ReturnType<typeof create>;
     await act(async () => {
-      renderer = create(<ExtractionProgress progress={0} currentStep="retrying" message="" elapsedTime={2}
-        isRetrying attemptCount={attemptCount} maxAttempts={3} />);
+      renderer = create(<ExtractionProgress progress={0} currentStep="queued" message="Queued for extraction" elapsedTime={23}
+        isRetrying attemptCount={0} maxAttempts={3} />);
     });
-    const renderedText = renderer.root.findAll(node => String(node.type) === 'Text').map(node => node.children.join('')).join('\n');
-    expect(renderedText).toContain(`Attempt ${next} of 3`);
+    const renderedText = textOf(renderer);
+    expect(renderedText).toContain('trying again automatically');
+    expect(renderedText).not.toContain('Attempt 1 of 3');
+    expect(renderedText).not.toContain('Elapsed');
+    expect(renderedText).not.toContain('Queued for extraction');
+    await act(async () => renderer.unmount());
+  });
+
+  it('explains what happened and what to do next when an import fails, hiding raw queue messages', async () => {
+    let renderer!: ReturnType<typeof create>;
+    await act(async () => {
+      renderer = create(<ExtractionProgress progress={0} currentStep="queued" message="Queued for extraction" elapsedTime={23}
+        error="We couldn’t read a recipe from this link." terminalStatus="failed" />);
+    });
+    const renderedText = textOf(renderer);
+    expect(renderedText).toContain('We couldn’t read a recipe from this link.');
+    expect(renderedText).toContain('Try again');
+    expect(renderedText).not.toContain('Queued for extraction');
+    expect(renderedText).not.toContain('Elapsed');
     await act(async () => renderer.unmount());
   });
 });

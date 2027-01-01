@@ -3,7 +3,6 @@ import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Touchabl
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@/components/Icon';
 import { Input, Text, useColors } from '@/components/Themed';
-import { RecipeVisibilitySelector } from '@/components/RecipeVisibilitySelector';
 import { fontFamily, fontSize, radius, spacing } from '@/constants/Colors';
 
 function ImportPanel({ visible, title, onClose, children }: {
@@ -31,8 +30,8 @@ function ImportPanel({ visible, title, onClose, children }: {
   );
 }
 
-export function ImportSettingsPanel({ visible, onClose, isPublic, onVisibilityChange, location, locations, onLocationChange, notes, onNotesChange, disabled }: {
-  visible: boolean; onClose: () => void; isPublic: boolean; onVisibilityChange: (isPublic: boolean) => void;
+export function ImportSettingsPanel({ visible, onClose, location, locations, onLocationChange, notes, onNotesChange, disabled }: {
+  visible: boolean; onClose: () => void;
   location: string; locations: { code: string; name: string }[]; onLocationChange: (location: string) => void;
   notes: string; onNotesChange: (notes: string) => void; disabled: boolean;
 }) {
@@ -43,8 +42,6 @@ export function ImportSettingsPanel({ visible, onClose, isPublic, onVisibilityCh
     ? locations : [{ code: 'current', name: location }, ...locations];
   return (
     <ImportPanel visible={visible} title="Import settings" onClose={onClose}>
-      <RecipeVisibilitySelector value={isPublic ? 'public' : 'private'}
-        onChange={(value) => onVisibilityChange(value === 'public')} disabled={disabled} />
       <View style={styles.section}>
         <Text style={styles.label}>Cost estimate location</Text>
         <Text style={[styles.description, { color: colors.textMuted }]}>Use local prices when estimating ingredient costs.</Text>
