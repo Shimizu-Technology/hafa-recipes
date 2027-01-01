@@ -52,7 +52,7 @@ vi.mock("@/lib/more-logs", () => import("./more-logs"));
 vi.mock("@/lib/trackers", () => import("./trackers"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/outbox", () => import("./outbox"));
-vi.mock("@/lib/use-care-summary", () => ({ useCareSummary: () => undefined, useOtherDays: () => undefined, useDeleted: () => new Set() }));
+vi.mock("@/lib/use-care-summary", () => ({ useCareSummary: () => ({}), useOtherDays: () => undefined, useDeleted: () => new Set() }));
 vi.mock("@/lib/care-days", () => import("./care-days"));
 vi.mock("@/lib/ask-sources", () => import("./ask-sources"));
 vi.mock("@/lib/events", () => import("./events"));

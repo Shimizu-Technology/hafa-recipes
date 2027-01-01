@@ -212,7 +212,7 @@ export default function Today() {
       && <CareGlance child={child} rows={older ? recentFeeds : latestCare.all} now={now} running={running} timeZone={timezone} sides={showing("breast")}
         whoLogged={(row) => loggedWord(row, b.state.bootstrap, b.owner)} />,
     spitUpsToday = spitUpCare.all.filter(row => row.kind === "spit_up" && row.child_id === child?.id && recordDay(row.occurred_at, timezone) === todayKey),
-    todayWords = summaryLine(dayOverlay(b.state, child?.id ?? null, timezone, now)(summary?.[todayKey], todayKey), { feeds: feedsShow, diapers: showing("diaper"), sleep: showing("sleep") }),
+    todayWords = summaryLine(dayOverlay(b.state, child?.id ?? null, timezone, now, summary.known)(summary.days?.[todayKey], todayKey), { feeds: feedsShow, diapers: showing("diaper"), sleep: showing("sleep") }),
     todayLine = `Today: ${todayWords}`;
   const nextOnCalendar = <NextEvent childId={child?.id ?? null} today={todayKey} now={now} quiet={showCare}
     visitChild={older ? child ?? undefined : undefined} refreshKey={calendarRefresh} />;

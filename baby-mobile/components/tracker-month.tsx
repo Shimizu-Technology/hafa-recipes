@@ -3,8 +3,8 @@ import { Text, View, useWindowDimensions } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { careDays, firstCareDay, otherDayMark } from "@/lib/care-days";
-import { useDeleted } from "@/lib/use-care-summary";
-import { dayOverlay } from "@/lib/care-summary";
+import { useDeleted, useKnownRows } from "@/lib/use-care-summary";
+import { dayOverlay, type KnownRows } from "@/lib/care-summary";
 import { useEvents } from "@/lib/use-events";
 import { categoryName } from "@/lib/events";
 import { addDays, dayKey, keyDate, weekOf, type CareDay } from "@/lib/tracker";
@@ -33,7 +33,7 @@ export function TrackerMonth({ today, day, childId, birthDate, onPick, onOpen, c
   /** First log and Born go straight to their day. */
   onOpen: (key: string) => void; children?: React.ReactNode }) {
   const b = useBaby(), c = useColors(), { fontScale } = useWindowDimensions(), timezone = b.state.bootstrap!.profile.timezone,
-    [month, setMonth] = useState(monthKey(day)), [remote, setRemote] = useState<Record<string, { days: Record<string, CareDay>; others: ReadonlyMap<string, readonly string[]> }>>({}), [error, setError] = useState(false),
+    [month, setMonth] = useState(monthKey(day)), [remote, setRemote] = useState<Record<string, { days: Record<string, CareDay>; others: ReadonlyMap<string, readonly string[]>; asked?: KnownRows }>>({}), [error, setError] = useState(false),
     [firstDay, setFirstDay] = useState<string | undefined>(undefined),
     latest = useRef(b), grid = useMemo(() => monthGrid(month), [month]), cacheKey = JSON.stringify([month, childId, b.state.bootstrap?.generation]);
   latest.current = b;
@@ -43,17 +43,18 @@ export function TrackerMonth({ today, day, childId, birthDate, onPick, onOpen, c
     monthDays = grid.weeks.flat().filter((key) => monthKey(key) === month),
     // Colors that mean something: an event with no category has nothing to explain.
     shownKinds = [...new Set(monthDays.flatMap(kinds))].filter((kind) => kind !== "other");
-  const gone = useDeleted(), waiting = b.state.outbox.length;
+  const gone = useDeleted(), queue = b.state.outbox.map((change) => change.id).join(), saved = remote[cacheKey], knownRows = useKnownRows(b.state, saved?.asked);
   // Coming back to the tab, and whenever a queued change leaves, because that change is now in these answers.
   useFocusEffect(useCallback(() => {
     let active = true;
     setError(false);
+    const asked = knownRows();
     void careDays(latest.current, childId, grid.weeks[0][0], grid.weeks[grid.weeks.length - 1][6], timezone, () => active)
-      .then((days) => { if (active) setRemote((prior) => ({ ...prior, [cacheKey]: days })); })
+      .then((days) => { if (active) setRemote((prior) => ({ ...prior, [cacheKey]: { ...days, asked } })); })
       // The dots from this phone still show, and the days still open.
       .catch(() => { if (active) setError(true); });
     return () => { active = false; };
-  }, [cacheKey, waiting]));
+  }, [cacheKey, queue]));
   useEffect(() => {
     let active = true;
     // Never another baby's first log, while this one's is on its way.
@@ -61,7 +62,7 @@ export function TrackerMonth({ today, day, childId, birthDate, onPick, onOpen, c
     void firstCareDay(latest.current, childId, timezone).then((key) => { if (active) setFirstDay(key); }).catch(() => undefined);
     return () => { active = false; };
   }, [childId, timezone]);
-  const saved = remote[cacheKey], overlay = dayOverlay(b.state, childId, timezone), other = otherDayMark(b, childId, timezone, saved?.others, gone),
+  const overlay = dayOverlay(b.state, childId, timezone, undefined, saved?.asked), other = otherDayMark(b, childId, timezone, saved?.others, gone),
     has = (key: string) => other(key) || overlay(saved?.days[key], key).dots.some((mark) => mark !== "event"),
     legend = [
       ...(monthDays.some(has) ? [{ key: "entries", label: "Entries", size: 5, color: c.muted }] : []),

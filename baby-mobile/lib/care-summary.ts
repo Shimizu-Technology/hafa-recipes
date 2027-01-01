@@ -2,23 +2,29 @@ import type { BabyRecord, DeviceState } from "./models";
 import { mutationRecordId, pendingRecords } from "./outbox";
 import { dayRange, dayTotals, mergedMs, onDay, recordDay, type CareDay } from "./tracker";
 
+/** What the API had for each entry this phone has changed, as of its answer. Nothing for one it didn't have yet. */
+export type KnownRows = ReadonlyMap<string, BabyRecord | undefined>;
+/** The API's copy of an entry, as last heard: a delete can be of one this phone no longer holds. */
+export const apiRow = (state: Pick<DeviceState, "records" | "outbox">, id: string) => state.records.find((row) => row.id === id)
+  ?? state.outbox.flatMap((change) => (change.type === "delete" && change.record.id === id ? [change.record] : []))[0];
+
 const count = (day: CareDay, kind: "feeding" | "diaper") => (kind === "feeding" ? day.feeding.count : day.diapers.count);
 
 /**
- * The API's days with this phone's queued changes laid over them, by the same rules. Each change swaps what the API
- * has for what's queued. Sleep spans merge, so a day with a queued sleep is summed again: the API's spans for the
+ * The API's days with this phone's changes laid over them, by the same rules. Each entry changed here swaps what the
+ * API had when it answered (`known`) for what it is now, so a change that has just been sent counts until the next
+ * answer has it. Sleep spans merge, so a day with a queued sleep is summed again: the API's spans for the
  * sleeps not touched, and the queued ones. The total stays the API's if it didn't send spans, because this phone only
  * holds some of the day's sleeps and adding up those would lose the rest.
  */
-export function dayOverlay(state: DeviceState, childId: string | null, timeZone?: string | null, now = new Date()) {
+export function dayOverlay(state: DeviceState, childId: string | null, timeZone?: string | null, now = new Date(), known?: KnownRows) {
   const rows = pendingRecords(state).filter((row) => row.child_id === childId),
-    touched = new Map<string, BabyRecord>();
+    changed = new Map(known);
   for (const change of state.outbox) {
-    if (change.type === "import" || change.type === "child_birth") continue;
-    const id = mutationRecordId(change), held = state.records.find((row) => row.id === id) ?? (change.type === "delete" ? change.record : undefined);
-    if (id && held && held.child_id === childId) touched.set(id, held);
+    const id = mutationRecordId(change);
+    if (id && !changed.has(id)) changed.set(id, apiRow(state, id));
   }
-  const before = [...touched.values()], changed = new Set<string | undefined>(state.outbox.map(mutationRecordId)),
+  const before = [...changed.values()].filter((row) => row?.child_id === childId) as BabyRecord[],
     after = rows.filter((row) => changed.has(row.id));
   return (base: CareDay | undefined, key: string): CareDay => {
     if (!base) return dayTotals(rows, key, timeZone, now);

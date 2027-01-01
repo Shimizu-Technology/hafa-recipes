@@ -108,17 +108,17 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
     others = useOtherDays(scope, strip[0], strip[strip.length - 1]),
     gone = useDeleted(),
     other = otherDayMark(b, scope, timezone, others, gone),
-    overlay = dayOverlay(b.state, scope, timezone, now),
+    overlay = dayOverlay(b.state, scope, timezone, now, summary.known),
     rows = care.all.filter((row) => onDay(row, day, timezone, now)).sort((x, y) => (newest ? 1 : -1) * newestFirst(x, y)),
     future = keyDate(day) > keyDate(today),
     // Counts only what has a button, as Today's line does: a tracker switched off stays in the list below and in Stats.
     shown = (...ids: string[]) => onNow.some((tracker) => ids.includes(tracker.id)),
-    dayWords = summaryLine(overlay(summary?.[day], day), { feeds: shown("breast", "bottle"), diapers: shown("diaper"), sleep: shown("sleep") }),
+    dayWords = summaryLine(overlay(summary.days?.[day], day), { feeds: shown("breast", "bottle"), diapers: shown("diaper"), sleep: shown("sleep") }),
     { fontScale } = useWindowDimensions(),
     events = useEvents(scope, strip[0], strip[strip.length - 1]),
     dayEvents = events.byDay.get(day) ?? [],
     // Event dots come from `useEvents`, which knows what's queued. The summary's own only knows what's saved.
-    marked = new Set(strip.filter((key) => other(key) || events.byDay.has(key) || overlay(summary?.[key], key).dots.some((dot) => dot !== "event"))),
+    marked = new Set(strip.filter((key) => other(key) || events.byDay.has(key) || overlay(summary.days?.[key], key).dots.some((dot) => dot !== "event"))),
     timeline = dayTimeline(rows, dayEvents, newest),
     leadWithPlaces = older && view === "day",
     dockQuickLog = !older && fontScale < dockBelow;
