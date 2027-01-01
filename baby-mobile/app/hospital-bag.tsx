@@ -94,7 +94,8 @@ export default function HospitalBag() {
       {section.items.map((item) => editing ? <PressTarget key={item.id} accessibilityRole="button" accessibilityLabel={`Remove ${item.label}`} onPress={() => remove(bag, item.id, item.label)}
         style={{ paddingVertical: 13, minHeight: 50, flexDirection: "row", gap: 12, alignItems: "flex-start" }}>
         <Icon name="remove-circle-outline" color={c.muted} />
-        <View style={{ flex: 1, gap: 3 }}><Copy>{item.label}</Copy></View>
+        {/* The room a tick line's box takes, so a long word is as big here as there. */}
+        <View style={{ flex: 1, gap: 3 }}><Copy inside={34}>{item.label}</Copy></View>
       </PressTarget> : <Choice key={item.id} label={item.label} selected={item.done} onPress={() => void save(bag, toggled(bag, item.id))} />)}
       {!section.items.length && <Copy kind="small" tone="muted">{editing ? "Nothing here yet. Use Add something below." : "Nothing here. Tap Edit to add something."}</Copy>}
     </Section>)}
