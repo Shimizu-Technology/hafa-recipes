@@ -199,7 +199,7 @@ describe('SignInScreen', () => {
       inputs[0].props.onChangeText('existing@example.test');
       inputs[1].props.onChangeText('correct-password');
     });
-    await press(renderer, 'Sign In');
+    await press(renderer, 'Sign in');
     return renderer;
   }
 
@@ -265,8 +265,8 @@ describe('SignInScreen', () => {
         inputs[0].props.onChangeText('existing@example.test');
         inputs[1].props.onChangeText('wrong-password');
       });
-      await press(renderer, 'Sign In');
-      const order = renderer.container.queryAll((node) => (node.type === 'Button' && node.props.title === 'Sign In') ||
+      await press(renderer, 'Sign in');
+      const order = renderer.container.queryAll((node) => (node.type === 'Button' && node.props.title === 'Sign in') ||
         (node.type === 'NativeView' && node.props.accessibilityRole === 'alert') || node.type === 'Input')
         .map((node) => node.type === 'Button' ? 'submit' : node.type === 'Input' ? 'field' : 'error');
       expect(order).toEqual(['field', 'field', 'submit', 'error']);

@@ -158,9 +158,9 @@ export function AccountAccessGate({ children }: { children: React.ReactNode }) {
       'Sign out of this account?',
       'Your recipes stay safe, but you will need the original connected sign-in method to return.',
       [
-        { text: 'Stay Signed In', style: 'cancel' },
+        { text: 'Stay signed in', style: 'cancel' },
         {
-          text: 'Sign Out Anyway',
+          text: 'Sign out anyway',
           style: 'destructive',
           onPress: () => {
             void securelySignOut().catch((error: unknown) => {
@@ -405,7 +405,7 @@ export function AccountAccessGate({ children }: { children: React.ReactNode }) {
               </Text>
               {correctOnboardingOwner && (
                 <Button
-                  title="Try Again"
+                  title="Try again"
                   onPress={() => {
                     if (restorationError) setRestorationAttempt((attempt) => attempt + 1);
                     else if (onboarding.status === 'failed') void retryOnboarding();
@@ -413,7 +413,7 @@ export function AccountAccessGate({ children }: { children: React.ReactNode }) {
                   }}
                 />
               )}
-              <Button title="Sign Out" variant="outline" onPress={handleSignOut} />
+              <Button title="Sign out" variant="outline" onPress={handleSignOut} />
             </>
           )}
         </RNView>

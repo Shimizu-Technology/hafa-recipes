@@ -192,12 +192,12 @@ it('puts the title above the buttons on a narrow phone or with large text, and n
   const words = () => renderer.container.queryAll(node => node.type === 'Text').map(node => node.props.children);
   try {
     await draw();
-    expect(words().slice(0, 2)).toEqual(['Cancel', 'Add Ingredients']);
+    expect(words().slice(0, 2)).toEqual(['Cancel', 'Add ingredients']);
     expect(words()).toContain('Select all');
     for (const size of [{ width: 320, fontScale: 1 }, { width: 390, fontScale: 1.35 }]) {
       Object.assign(screen, size);
       await draw();
-      expect(words()[0]).toBe('Add Ingredients');
+      expect(words()[0]).toBe('Add ingredients');
     }
   } finally { Object.assign(screen, { width: 390, fontScale: 1 }); await act(async () => renderer.unmount()); }
 });

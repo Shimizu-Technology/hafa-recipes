@@ -156,7 +156,7 @@ describe('AccountAccessGate recovery security step', () => {
     await act(async () => differentAccount.props.onPress());
     const [, , buttons] = mocks.alert.mock.calls.at(-1)!;
     await act(async () => {
-      buttons.find((button: { text: string }) => button.text === 'Sign Out Anyway').onPress();
+      buttons.find((button: { text: string }) => button.text === 'Sign out anyway').onPress();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     return renderer;

@@ -16,7 +16,7 @@ export const TEXT_SIZE_LABELS: Record<TextSizeOption, string> = {
   'small': 'Small',
   'medium': 'Medium',
   'large': 'Large',
-  'extra-large': 'Extra Large',
+  'extra-large': 'Extra large',
 };
 
 // One preference for every mounted consumer; storage is persistence, not pub/sub.

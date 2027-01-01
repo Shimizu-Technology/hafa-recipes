@@ -161,7 +161,7 @@ export function IngredientMatchCard({
               ? 'Adding…'
               : isAdded
                 ? 'Added to Grocery'
-                : `Add ${missingCount} Missing`}
+                : `Add ${missingCount} missing`}
           </Text>
         </TouchableOpacity>
       )}

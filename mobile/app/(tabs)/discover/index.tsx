@@ -40,11 +40,11 @@ import { recipeCardAccessibilityLabel } from '@/lib/recipeCardLabel';
 const ITEMS_PER_PAGE = 20;
 
 const SURPRISE_MEAL_KINDS = [
-  { key: 'breakfast', label: 'Random Breakfast', icon: 'sunny-outline' },
-  { key: 'lunch', label: 'Random Lunch', icon: 'cafe-outline' },
-  { key: 'dinner', label: 'Random Dinner', icon: 'restaurant-outline' },
-  { key: 'snack', label: 'Random Snack', icon: 'nutrition-outline' },
-  { key: 'dessert', label: 'Random Dessert', icon: 'ice-cream-outline' },
+  { key: 'breakfast', label: 'Random breakfast', icon: 'sunny-outline' },
+  { key: 'lunch', label: 'Random lunch', icon: 'cafe-outline' },
+  { key: 'dinner', label: 'Random dinner', icon: 'restaurant-outline' },
+  { key: 'snack', label: 'Random snack', icon: 'nutrition-outline' },
+  { key: 'dessert', label: 'Random dessert', icon: 'ice-cream-outline' },
 ] as const;
 
 function getContributorId(value: { contributor_id?: string | null; user_id?: string | null }): string | null {
@@ -425,7 +425,7 @@ export function DiscoverScreen({ active = true, initialTag }: { active?: boolean
         );
       } else {
         Alert.alert(
-          'No Recipes Found',
+          'No recipes found',
           error?.response?.data?.detail || 'Try removing some filters and try again.'
         );
       }
@@ -483,7 +483,7 @@ export function DiscoverScreen({ active = true, initialTag }: { active?: boolean
         activeOpacity={0.8}
       >
         <Ionicons name="refresh" size={17} color={colors.onTint} />
-        <Text style={[styles.retryButtonText, { color: colors.onTint }]}>Try Again</Text>
+        <Text style={[styles.retryButtonText, { color: colors.onTint }]}>Try again</Text>
       </TouchableOpacity>
     </RNView>
   );
@@ -511,7 +511,7 @@ export function DiscoverScreen({ active = true, initialTag }: { active?: boolean
           ) : (
             <>
               <Text style={[styles.loadMoreText, { color: colors.text }]}>
-                Load More
+                Load more
               </Text>
               <Ionicons name="chevron-down" size={18} color={colors.textMuted} />
             </>
@@ -572,7 +572,7 @@ export function DiscoverScreen({ active = true, initialTag }: { active?: boolean
             <RNView style={styles.surpriseModalHeader}>
               <Ionicons name="shuffle" size={24} color={colors.warning} />
               <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.surpriseModalTitle, { color: colors.text }]}>
-                Surprise Me With...
+                Surprise me with…
               </Text>
             </RNView>
 
@@ -591,7 +591,7 @@ export function DiscoverScreen({ active = true, initialTag }: { active?: boolean
               >
                 <Ionicons name="shuffle" size={24} color={colors.warning} style={styles.surpriseOptionIcon} />
                 <Text fitWidth={surpriseTextWidth} style={[styles.surpriseOptionText, { color: colors.text }]}>
-                  Anything! (Fully Random)
+                  Anything! (fully random)
                 </Text>
               </TouchableOpacity>
 

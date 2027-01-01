@@ -30,7 +30,7 @@ describe('groupGroceryItems', () => {
       item({ id: 'b1', name: 'Pasta', recipe_id: 'recipe-b', recipe_title: 'Ziti' }),
     ]);
 
-    expect(sections.map((section) => section.title)).toEqual(['Adobo', 'Ziti', 'Other Items']);
+    expect(sections.map((section) => section.title)).toEqual(['Adobo', 'Ziti', 'Other items']);
     expect(sections[1].data.map((entry) => entry.id)).toEqual(['b2', 'b1']);
     expect(sections[2].key).toBe(OTHER_GROCERY_SECTION_KEY);
   });

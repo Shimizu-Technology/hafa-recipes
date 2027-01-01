@@ -47,13 +47,13 @@ describe('recipe review presentation', () => {
   });
 
   it('keeps ready and legacy recipes on the normal cooking path', () => {
-    expect(getCookDraftPresentation('ready', 1).buttonLabel).toBe('Start Cooking');
-    expect(getCookDraftPresentation(null, 1).buttonLabel).toBe('Start Cooking');
+    expect(getCookDraftPresentation('ready', 1).buttonLabel).toBe('Start cooking');
+    expect(getCookDraftPresentation(null, 1).buttonLabel).toBe('Start cooking');
   });
 
   it('does not interrupt cooking for an advisory uncertainty', () => {
     expect(getCookDraftPresentation('needs_review', 3)).toMatchObject({
-      canCook: true, buttonLabel: 'Start Cooking', alertTitle: null, alertMessage: null,
+      canCook: true, buttonLabel: 'Start cooking', alertTitle: null, alertMessage: null,
     });
     expect(getRecipeReviewDetails('ready', 0, null)).toBeNull();
   });

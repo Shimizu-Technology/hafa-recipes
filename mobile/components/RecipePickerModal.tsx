@@ -130,7 +130,7 @@ export default function RecipePickerModal({
   onAddSelected,
   scopes = ALL_SCOPES,
   alreadyAddedIds,
-  title = 'Select Recipe',
+  title = 'Select recipe',
 }: RecipePickerModalProps) {
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardHeight(visible);

@@ -19,7 +19,7 @@ export function useRecipeDeletion(id: string, onDeleted: () => void) {
 
   return () => {
     if (!current() || scope.busy || mutation.isPending) return;
-    Alert.alert('Delete Recipe', 'Are you sure you want to delete this recipe? This cannot be undone.', [
+    Alert.alert('Delete recipe', 'Are you sure you want to delete this recipe? This cannot be undone.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete', style: 'destructive', onPress: () => {

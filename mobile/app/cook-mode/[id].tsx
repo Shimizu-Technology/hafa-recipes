@@ -791,7 +791,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
               color={cook.actionText}
               style={styles.completeIcon}
             />
-            <Text accessibilityRole="header" fitWidth={completeWidth} style={styles.completeTitle}>Recipe Complete!</Text>
+            <Text accessibilityRole="header" fitWidth={completeWidth} style={styles.completeTitle}>Recipe complete!</Text>
             <Text fitWidth={completeWidth} style={styles.completeSubtitle}>{recipe.extracted.title}</Text>
             <Text style={styles.completeMessage}>
               Great job! You’ve finished every step.{countingTimers > 0 ? ` ${countingTimers === 1 ? '1 timer is' : `${countingTimers} timers are`} still running.` : ''}

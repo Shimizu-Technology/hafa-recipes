@@ -31,7 +31,7 @@ describe('filter draft contract', () => {
     expect(h.onClose).toHaveBeenCalledOnce(); await h.close();
   });
   it('discards a closed draft and snapshots the applied state on reopening', async () => {
-    const h = await mount(); await act(async () => control(h.r, 'My Recipes').props.onPress());
+    const h = await mount(); await act(async () => control(h.r, 'My recipes').props.onPress());
     await h.render(false); await h.render(true);
     expect(selected(h.r, 'All')).toBe(true); expect(h.onApply).not.toHaveBeenCalled(); await h.close();
   });
@@ -42,7 +42,7 @@ describe('filter draft contract', () => {
   });
   it('Clear All resets ownership, source, time, tags, sort, hidden-own and meal choices on Apply', async () => {
     const h = await mount({ sourceFilter: 'youtube', timeFilter: 'quick', selectedTags: ['Guam'], ownershipFilter: 'saved', sortOrder: 'popular', hideMyRecipes: true, mealTypeFilter: 'dinner' });
-    await act(async () => control(h.r, 'Clear All').props.onPress());
+    await act(async () => control(h.r, 'Clear all').props.onPress());
     expect(h.onApply).not.toHaveBeenCalled();
     await act(async () => control(h.r, 'Apply').props.onPress());
     expect(h.onApply).toHaveBeenCalledWith({ ...initial, sortOrder: 'recent', hideMyRecipes: false, mealTypeFilter: 'all' });
@@ -75,7 +75,7 @@ describe('filter draft contract', () => {
     const flat = (style: unknown): Record<string, unknown> => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
     const h = await mount();
     try {
-      const clearBtn = control(h.r, 'Clear All');
+      const clearBtn = control(h.r, 'Clear all');
       const applyBtn = control(h.r, 'Apply');
       expect(Number(flat(clearBtn.props.style).paddingHorizontal ?? 0)).toBeGreaterThanOrEqual(16);
       expect(Number(flat(clearBtn.props.style).minHeight ?? 0)).toBeGreaterThanOrEqual(44);

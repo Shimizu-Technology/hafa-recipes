@@ -17,7 +17,7 @@ import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 
 // Filter options
 export const SOURCE_FILTERS = [
-  { key: 'all', label: 'All Sources', icon: 'apps-outline' },
+  { key: 'all', label: 'All sources', icon: 'apps-outline' },
   { key: 'tiktok', label: 'TikTok', icon: 'logo-tiktok' },
   { key: 'youtube', label: 'YouTube', icon: 'logo-youtube' },
   { key: 'instagram', label: 'Instagram', icon: 'logo-instagram' },
@@ -26,7 +26,7 @@ export const SOURCE_FILTERS = [
 ] as const;
 
 const TIME_FILTERS = [
-  { key: 'all', label: 'Any Time', icon: 'time-outline' },
+  { key: 'all', label: 'Any time', icon: 'time-outline' },
   { key: 'quick', label: 'Under 30 min', icon: 'flash-outline' },
   { key: 'medium', label: '30-60 min', icon: 'timer-outline' },
   { key: 'long', label: 'Over 60 min', icon: 'hourglass-outline' },
@@ -40,12 +40,12 @@ const SORT_OPTIONS = [
 
 const OWNERSHIP_FILTERS = [
   { key: 'all', label: 'All', icon: 'albums-outline' },
-  { key: 'own', label: 'My Recipes', icon: 'person-outline' },
+  { key: 'own', label: 'My recipes', icon: 'person-outline' },
   { key: 'saved', label: 'Saved', icon: 'bookmark' },
 ] as const;
 
 const MEAL_TYPE_FILTERS = [
-  { key: 'all', label: 'All Meals', icon: 'restaurant-outline' },
+  { key: 'all', label: 'All meals', icon: 'restaurant-outline' },
   { key: 'breakfast', label: 'Breakfast', icon: 'sunny-outline' },
   { key: 'lunch', label: 'Lunch', icon: 'cafe-outline' },
   { key: 'dinner', label: 'Dinner', icon: 'moon-outline' },
@@ -239,7 +239,7 @@ export default function FilterBottomSheet({
 
             {/* Time Filter */}
             <RNView style={styles.section}>
-              <Text style={[styles.sectionTitle, { color: colors.text }]}>Cook Time</Text>
+              <Text style={[styles.sectionTitle, { color: colors.text }]}>Cook time</Text>
               <RNView style={styles.chipContainer}>
                 {TIME_FILTERS.map((filter) => (
                   <ScalePressable
@@ -368,7 +368,7 @@ export default function FilterBottomSheet({
             {/* Sort Option (for Discover) */}
             {showSortOption && (
               <RNView style={styles.section}>
-                <Text style={[styles.sectionTitle, { color: colors.text }]}>Sort By</Text>
+                <Text style={[styles.sectionTitle, { color: colors.text }]}>Sort by</Text>
                 <RNView style={styles.chipContainer}>
                   {SORT_OPTIONS.map((option) => (
                     <ScalePressable
@@ -408,7 +408,7 @@ export default function FilterBottomSheet({
               </RNView>
             )}
 
-            {/* Hide My Recipes Toggle (for Discover) */}
+            {/* Hide my recipes Toggle (for Discover) */}
             {showHideMyRecipes && (
               <RNView style={styles.section}>
                 <ScalePressable
@@ -424,7 +424,7 @@ export default function FilterBottomSheet({
                       color={hideMyRecipes ? colors.text : colors.textMuted}
                     />
                     <Text fitWidth={width - 142} style={[styles.toggleText, { color: colors.text }]}>
-                      Hide My Recipes
+                      Hide my recipes
                     </Text>
                   </RNView>
                   <Ionicons
@@ -485,7 +485,7 @@ export default function FilterBottomSheet({
               accessibilityRole="button"
             >
               <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.clearButtonText, { color: colors.text }]}>
-                Clear All
+                Clear all
               </Text>
             </ScalePressable>
 

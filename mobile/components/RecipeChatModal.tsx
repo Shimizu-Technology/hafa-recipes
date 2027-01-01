@@ -293,7 +293,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context, cooking, 
       guidance.message,
       guidance.canOpenSettings
         ? [
-          { text: 'Not Now', style: 'cancel' },
+          { text: 'Not now', style: 'cancel' },
           {
             text: 'Open Settings',
             onPress: () => { void Linking.openSettings(); },
@@ -334,7 +334,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context, cooking, 
   const handleMicPress = async () => {
     if (!isChatSpeechRecognitionAvailable || !chatSpeechRecognitionModule) {
       Alert.alert(
-        'Voice Input Unavailable',
+        'Voice input unavailable',
         'Voice input is not available in this version of the app.',
         [{ text: 'OK' }]
       );
@@ -544,7 +544,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context, cooking, 
     if (!storageKey || inFlightRef.current) return;
     const conversationKey = storageKey;
     Alert.alert(
-      'Clear Chat',
+      'Clear chat',
       'Are you sure you want to clear this conversation? This cannot be undone.',
       [
         { text: 'Cancel', style: 'cancel' },
@@ -640,7 +640,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context, cooking, 
               .then((pending) => {
                 if (!pending) return;
                 Alert.alert(
-                  'Chat Cleared',
+                  'Chat cleared',
                   'The conversation was cleared. We will keep retrying its photo cleanup automatically.',
                 );
               }).catch(() => undefined);
@@ -691,7 +691,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context, cooking, 
       const result = appendPastedChatText(inputTextRef.current, pasted.text);
       updateInputText(result.text);
       if (result.truncated) {
-        Alert.alert('Paste Shortened', 'The pasted text was shortened to the 4,000-character chat limit.');
+        Alert.alert('Paste shortened', 'The pasted text was shortened to the 4,000-character chat limit.');
       }
     } catch (error) {
       Alert.alert(
@@ -717,7 +717,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context, cooking, 
         handleNativePaste({ type: 'text', text });
         return;
       }
-      Alert.alert('Nothing to Paste', 'Copy text or an image, then try again.');
+      Alert.alert('Nothing to paste', 'Copy text or an image, then try again.');
     } catch {
       Alert.alert('Couldn’t paste', 'Clipboard access was unavailable. Please try again.');
     }

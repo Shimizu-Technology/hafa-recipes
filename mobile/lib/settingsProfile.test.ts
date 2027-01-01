@@ -23,7 +23,7 @@ describe('settings profile presentation', () => {
   });
 
   it('uses a stable guest label while Clerk is signed out', () => {
-    expect(resolveSettingsProfileName(false, null)).toBe('Guest User');
+    expect(resolveSettingsProfileName(false, null)).toBe('Guest user');
   });
 
   it('falls back to the first email when Clerk has no primary address', () => {

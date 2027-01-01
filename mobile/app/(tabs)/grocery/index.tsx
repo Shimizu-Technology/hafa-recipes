@@ -227,7 +227,7 @@ function GroceryScreenContent() {
     if (lastSyncResult && lastSyncResult.failed === 0) setAddPendingSync(false);
     if (lastSyncResult && lastSyncResult.failed > 0) {
       Alert.alert(
-        "Sync Notice",
+        "Sync notice",
         `Some changes couldn't be synced (${lastSyncResult.failed} item${lastSyncResult.failed > 1 ? 's' : ''}). The list has been refreshed with the latest data.`,
         [
           { text: "OK", onPress: clearSyncResult }
@@ -415,7 +415,7 @@ function GroceryScreenContent() {
     if (!countData || countData.checked === 0) return;
     
     Alert.alert(
-      'Clear Checked Items',
+      'Clear checked items',
       `Remove ${countData.checked} checked item${countData.checked !== 1 ? 's' : ''}?`,
       [
         { text: 'Cancel', style: 'cancel' },
@@ -467,12 +467,12 @@ function GroceryScreenContent() {
     if (totalItems === 0) return;
     
     Alert.alert(
-      'Clear All Items',
+      'Clear all items',
       `Remove all ${totalItems} item${totalItems !== 1 ? 's' : ''} from your grocery list? This cannot be undone.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Clear All',
+          text: 'Clear all',
           style: 'destructive',
           onPress: () =>
             clearAllMutation.mutate(undefined, {
@@ -487,7 +487,7 @@ function GroceryScreenContent() {
     if (!section.recipeId) return;
     
     Alert.alert(
-      'Clear Recipe Items',
+      'Clear recipe items',
       `Remove all ${section.totalCount} item${section.totalCount !== 1 ? 's' : ''} from "${section.title}"?`,
       [
         { text: 'Cancel', style: 'cancel' },
@@ -542,7 +542,7 @@ function GroceryScreenContent() {
   const formatGroceryListAsText = () => {
     if (!groceryItems || groceryItems.length === 0) return '';
     
-    let text = `Grocery List — ${isSearching ? 'Search matches' : showChecked ? 'All' : 'To buy'}\n\n`;
+    let text = `Grocery list — ${isSearching ? 'Search matches' : showChecked ? 'All' : 'To buy'}\n\n`;
     
     // Format items with simple list style
     const formatItem = (item: GroceryItem) => {
@@ -799,7 +799,7 @@ function GroceryScreenContent() {
     options.push({ text: 'Cancel', style: 'cancel' });
     
     options.unshift({ text: 'Household sharing', onPress: () => setShowSettings(true) },
-      { text: 'Account & Settings', onPress: () => router.push('/settings') },
+      { text: 'Account & settings', onPress: () => router.push('/settings') },
       { text: 'Refresh list', onPress: () => { void refetch(); } });
     if (Platform.OS === 'ios') ActionSheetIOS.showActionSheetWithOptions({
       options: options.map(option => option.text), cancelButtonIndex: options.length - 1,

@@ -320,7 +320,7 @@ describe('IngredientSearchScreen', () => {
       await act(async () => searchButton!.props.onPress());
 
       expect(mocks.alert).toHaveBeenCalledWith(
-        'Too Many Ingredients',
+        'Too many ingredients',
         'Search up to 50 ingredients at a time for the clearest matches.',
       );
       expect(mocks.useSearchByIngredients).toHaveBeenLastCalledWith([], false, true, false);

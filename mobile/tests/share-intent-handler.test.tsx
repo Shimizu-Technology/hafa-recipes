@@ -179,7 +179,7 @@ describe('durable share intake', () => {
     expect(mocks.add).not.toHaveBeenCalled();
     expect(mocks.replace).not.toHaveBeenCalled();
     expect(mocks.reset).toHaveBeenCalledExactlyOnceWith(false);
-    expect(mocks.alert).toHaveBeenCalledWith('Could Not Import Share', mocks.action.message);
+    expect(mocks.alert).toHaveBeenCalledWith('Could not import share', mocks.action.message);
     // A duplicate foreground snapshot must not reject or consume B again.
     mocks.payload = { ...mocks.payload, _hafa: { ...mocks.payload._hafa } };
     await act(async () => renderer.update(<Harness />));
@@ -203,7 +203,7 @@ describe('durable share intake', () => {
     expect(mocks.add).not.toHaveBeenCalled();
     await act(async () => { vi.runOnlyPendingTimers(); });
     expect(mocks.getShareIntent).not.toHaveBeenCalled();
-    expect(mocks.alert).toHaveBeenCalledWith('Shared Recipe Saved for Later', expect.stringContaining('still saved'));
+    expect(mocks.alert).toHaveBeenCalledWith('Shared recipe saved for later', expect.stringContaining('still saved'));
     // A native refresh emits a fresh object with the original atomic identity.
     mocks.payload = { ...mocks.payload, _hafa: { ...mocks.payload._hafa } };
     await act(async () => renderer.update(<Harness />));
@@ -232,7 +232,7 @@ describe('durable share intake', () => {
     mocks.add.mockRejectedValueOnce(new Error('Disk full'));
     await render();
     expect(mocks.ack).not.toHaveBeenCalled(); expect(mocks.reset).not.toHaveBeenCalled();
-    expect(mocks.alert).toHaveBeenCalledWith('Shared Recipe Saved for Later', 'Disk full');
+    expect(mocks.alert).toHaveBeenCalledWith('Shared recipe saved for later', 'Disk full');
   });
   it('retains a signed-out URL without silently assigning it after sign-in', async () => {
     mocks.signedIn = false;

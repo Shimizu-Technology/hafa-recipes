@@ -380,7 +380,7 @@ describe('collection recovery', () => {
     try {
       await act(async () => named(screen, 'Create new collection').props.onPress());
       await act(async () => screen.container.queryAll((node) => node.props.placeholder === 'Collection name')[0].props.onChangeText('Dinners'));
-      await act(async () => action(screen, 'Create Collection').props.onPress());
+      await act(async () => action(screen, 'Create collection').props.onPress());
       expect(text(screen, 'Collection created. Couldn’t confirm the recipe was added. Retry adding it.')).toHaveLength(1);
       await act(async () => action(screen, 'Retry adding recipe').props.onPress());
       expect(createCollection).toHaveBeenCalledOnce(); expect(addRecipe).toHaveBeenCalledTimes(2);
@@ -491,7 +491,7 @@ describe('collection recovery', () => {
     try {
       await act(async () => named(screen, 'Create new collection').props.onPress());
       await act(async () => screen.container.queryAll(node => node.props.placeholder === 'Collection name')[0].props.onChangeText('Queued dinner'));
-      await act(async () => { action(screen, 'Create Collection').props.onPress(); });
+      await act(async () => { action(screen, 'Create collection').props.onPress(); });
       expect(resume).toBeTypeOf('function'); expect(collectionApi.createCollection).toHaveBeenCalledOnce();
       await act(async () => screen.render(element('recipe-2')));
       await act(async () => { resume(); });

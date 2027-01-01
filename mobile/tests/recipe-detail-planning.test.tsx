@@ -211,7 +211,7 @@ it.each(['light', 'dark'] as const)('keeps neutral steps and readable cost foreg
     expect(root.container.queryAll(node => node.type === 'Text' && node.props.children === amount)).toHaveLength(1);
     await act(async () => cost.props.onPress());
     const totalBox = root.container.queryAll(node => node.type === 'View' &&
-      Array.isArray(node.props.children) && node.props.children.some((child: any) => child?.props?.children === 'Estimated Total Cost'));
+      Array.isArray(node.props.children) && node.props.children.some((child: any) => child?.props?.children === 'Estimated total cost'));
     expect(totalBox).toHaveLength(1);
     const costLabels = totalBox[0].props.children.filter(Boolean);
     expect(costLabels).toHaveLength(3);

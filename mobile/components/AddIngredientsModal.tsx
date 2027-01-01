@@ -127,7 +127,7 @@ export default function AddIngredientsModal({
 
   const title = (
     <RNView style={[styles.headerTitleContainer, stacked && styles.headerTitleAbove]}>
-      <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.headerTitle, { color: colors.text }]}>Add Ingredients</Text>
+      <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.headerTitle, { color: colors.text }]}>Add ingredients</Text>
       <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.headerSubtitle, { color: colors.textMuted }]} numberOfLines={1}>{recipeTitle}</Text>
       {/* On its own line: after a long title it was the part cut off. */}
       {isScaled && !!currentServings && <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.headerSubtitle, { color: colors.textMuted }]}>{currentServings} servings</Text>}

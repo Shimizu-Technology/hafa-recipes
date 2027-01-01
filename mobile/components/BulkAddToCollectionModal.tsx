@@ -160,7 +160,7 @@ export default function BulkAddToCollectionModal({
                 <RNView style={styles.header}>
                   <RNView style={styles.headerContent}>
                     <Text accessibilityRole="header" maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.title, { color: colors.text }]}>
-                      Add to Collection
+                      Add to collection
                     </Text>
                     <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.subtitle, { color: colors.textMuted }]}>
                       {recipeIds.length} recipe{recipeIds.length !== 1 ? 's' : ''} selected
@@ -314,7 +314,7 @@ export default function BulkAddToCollectionModal({
                       >
                         <Ionicons name="add-circle-outline" size={24} color={colors.actionText} />
                         <Text style={[styles.createNewText, { color: colors.actionText }]}>
-                          Create New Collection
+                          Create new collection
                         </Text>
                       </TouchableOpacity>
                     )}
@@ -327,7 +327,7 @@ export default function BulkAddToCollectionModal({
                   pinned
                     title={isAdding
                       ? 'Adding...'
-                      : `Add to ${selectedCollectionIds.size} Collection${selectedCollectionIds.size !== 1 ? 's' : ''}`
+                      : `Add to ${selectedCollectionIds.size} collection${selectedCollectionIds.size !== 1 ? 's' : ''}`
                     }
                     onPress={handleAddToCollections}
                     disabled={!canAdd}

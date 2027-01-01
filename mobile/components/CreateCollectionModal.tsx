@@ -110,7 +110,7 @@ export default function CreateCollectionModal({
 
     haptics.warning();
     Alert.alert(
-      'Delete Collection',
+      'Delete collection',
       `Are you sure you want to delete "${editingCollection.name}"? The recipes won't be deleted, just removed from this collection.`,
       [
         { text: 'Cancel', style: 'cancel' },

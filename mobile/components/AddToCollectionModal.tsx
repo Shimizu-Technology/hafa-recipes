@@ -225,7 +225,7 @@ export default function AddToCollectionModal({
     }
     if (isSaving) return { title: 'Saving…', disabled: true, loading: true };
     if (isInCreateMode && hasValidName) {
-      return { title: createdCollectionId ? 'Retry adding recipe' : 'Create Collection', disabled: isSaving || !hasData };
+      return { title: createdCollectionId ? 'Retry adding recipe' : 'Create collection', disabled: isSaving || !hasData };
     }
     if (isInCreateMode && !hasValidName) {
       return { title: 'Cancel', disabled: false };
@@ -253,7 +253,7 @@ export default function AddToCollectionModal({
               <RNView style={styles.header}>
                 <RNView style={styles.headerContent}>
                   <Text accessibilityRole="header" maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.title, { color: colors.text }]}>
-                    Add to Collection
+                    Add to collection
                   </Text>
                   <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.subtitle, { color: colors.textMuted }]} numberOfLines={1}>
                     {recipeTitle}
@@ -392,7 +392,7 @@ export default function AddToCollectionModal({
                     >
                       <Ionicons name="add-circle-outline" size={24} color={colors.actionText} />
                       <Text style={[styles.createNewText, { color: colors.actionText }]}>
-                        Create New Collection
+                        Create new collection
                       </Text>
                     </TouchableOpacity>
                   )}

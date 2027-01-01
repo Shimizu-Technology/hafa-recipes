@@ -39,25 +39,25 @@ export function getImageImportFailurePresentation(
   switch (result.error_code) {
     case 'IMAGE_DISH_PHOTO':
       return {
-        title: 'Recipe Text Needed',
+        title: 'Recipe text needed',
         message: fallback,
         offersManualEntry: true,
       };
     case 'IMAGE_UNREADABLE':
       return {
-        title: 'Recipe Text Is Unclear',
+        title: 'Recipe text is unclear',
         message: fallback,
         offersManualEntry: true,
       };
     case 'IMAGE_UNSUPPORTED':
       return {
-        title: 'Choose One Recipe',
+        title: 'Choose one recipe',
         message: fallback,
         offersManualEntry: true,
       };
     case 'IMAGE_CLASSIFICATION_UNAVAILABLE':
       return {
-        title: 'Could Not Verify Images',
+        title: 'Could not verify images',
         message: fallback,
         offersManualEntry: true,
       };

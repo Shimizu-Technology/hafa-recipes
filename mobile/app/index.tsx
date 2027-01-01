@@ -348,15 +348,15 @@ function ExtractScreenContent() {
   // Handle photo selection/capture for OCR
   const handleScanRecipe = async () => {
     Alert.alert(
-      'Import Recipe Images',
+      'Import recipe images',
       'Håfa keeps your original pages privately so you can check them later. You can remove them anytime.\n\nTake a photo or choose up to 10 screenshots, recipe cards, or cookbook pages.',
       [
         {
-          text: 'Take Photo',
+          text: 'Take photo',
           onPress: () => pickImage('camera'),
         },
         {
-          text: 'Choose Screenshots or Photos',
+          text: 'Choose screenshots or photos',
           onPress: () => pickImage('library'),
         },
         { text: 'Cancel', style: 'cancel' },
@@ -455,7 +455,7 @@ function ExtractScreenContent() {
     if (recoveryDraft.available) { Alert.alert('Finish your saved draft', 'Resume or discard the recipe recovery before starting another scan.'); return; }
     if (!scanDraft.ready || scanDraft.available || selectedImages.length === 0 || imageImportInFlight.current || isCheckingDisclosure) return;
     const originalOwner = inbox.ownerId;
-    if (!originalOwner) { Alert.alert('Sign In to Import', 'Please sign in and wait for your recipe library to load.'); return; }
+    if (!originalOwner) { Alert.alert('Sign in to import', 'Please sign in and wait for your recipe library to load.'); return; }
     const guardOwner = () => {
       if (!captureOwner.current.mounted || captureOwner.current.ownerId !== originalOwner) throw new CaptureAccountChangedError();
     };
@@ -517,7 +517,7 @@ function ExtractScreenContent() {
         Alert.alert(failure.title, failure.message, failure.offersManualEntry
           ? [
               {
-                text: 'Use Image & Enter Manually',
+                text: 'Use image & enter manually',
                 onPress: () => {
                   try { guardOwner(); } catch { return; }
                   router.push({ pathname: '/edit-capture', params: {
@@ -527,7 +527,7 @@ function ExtractScreenContent() {
                   } });
                 },
               },
-              { text: 'Review Images', style: 'cancel' },
+              { text: 'Review images', style: 'cancel' },
             ]
           : [{ text: 'OK' }]);
         setShowImageGallery(true); // Show gallery again to retry
@@ -627,10 +627,10 @@ function ExtractScreenContent() {
         if (duplicate.owned_by_user) {
           // User already has this recipe
           Alert.alert(
-            'Recipe Already Saved',
+            'Recipe already saved',
             `You already have "${duplicate.title}" in your recipes.`,
             [
-              { text: 'View Recipe', onPress: () => router.push(`/recipe/${duplicate.recipe_id}`) },
+              { text: 'View recipe', onPress: () => router.push(`/recipe/${duplicate.recipe_id}`) },
               { text: 'Cancel', style: 'cancel' },
             ]
           );
@@ -641,7 +641,7 @@ function ExtractScreenContent() {
             `"${duplicate.title}" is already in Discover. You can open it now instead of importing it again.`,
             [
               {
-                text: 'View Recipe',
+                text: 'View recipe',
                 onPress: () => router.push(`/recipe/${duplicate.recipe_id}`),
                 style: 'default',
               },
@@ -732,7 +732,7 @@ function ExtractScreenContent() {
           <RNView style={[styles.ocrProgressCard, { backgroundColor: colors.backgroundElevated, borderColor: colors.hairline }]}>
             <Ionicons name="scan" size={48} color={colors.actionText} />
             <Text style={[styles.ocrProgressTitle, { color: colors.text }]}>
-              Scanning Recipe
+              Scanning recipe
             </Text>
             <Text style={[styles.ocrProgressMessage, { color: colors.textSecondary }]}>
               {ocrProgress}
@@ -760,7 +760,7 @@ function ExtractScreenContent() {
               <Ionicons name="arrow-back" size={24} color={colors.text} />
             </TouchableOpacity>
             <Text style={[styles.galleryTitle, { color: colors.text }]}>
-              {selectedImages.length} {selectedImages.length === 1 ? 'Image' : 'Images'} Selected
+              {selectedImages.length} {selectedImages.length === 1 ? 'image' : 'images'} Selected
             </Text>
             <RNView style={{ width: 40 }} />
           </RNView>
@@ -800,7 +800,7 @@ function ExtractScreenContent() {
                 onPress={handleScanRecipe}
               >
                 <Ionicons name="add" size={32} color={colors.actionText} />
-                <Text style={[styles.galleryAddText, { color: colors.textMuted }]}>Add Page</Text>
+                <Text style={[styles.galleryAddText, { color: colors.textMuted }]}>Add page</Text>
               </TouchableOpacity>
             )}
           </ScrollView>
@@ -824,7 +824,7 @@ function ExtractScreenContent() {
 
           {/* The cook timer pill goes in this gap, never over the choice above it. */}
           <RNView onLayout={galleryBar.onLayout} style={[styles.galleryBottomBar, { marginTop: pillRoom, backgroundColor: colors.background, borderTopColor: colors.border }]}>
-            <Button title={`Import Recipe from ${selectedImages.length} ${selectedImages.length === 1 ? 'Image' : 'Images'}`}
+            <Button title={`Import recipe from ${selectedImages.length} ${selectedImages.length === 1 ? 'image' : 'images'}`}
               onPress={extractFromImages} disabled={!isSignedIn || !preferences.ready || isLoading || isCheckingDisclosure} size="lg" />
           </RNView>
         </RNView>
@@ -849,7 +849,7 @@ function ExtractScreenContent() {
                   void Clipboard.getStringAsync().then((value) => {
                     if (!captureOwner.current.mounted || currentDraft.current.ownerId !== draft.ownerId || currentDraft.current.url !== draft.url) return;
                     if (value.trim()) setUrl(value.trim());
-                    else Alert.alert('Nothing to Paste', 'Copy a recipe link first, then paste it here.');
+                    else Alert.alert('Nothing to paste', 'Copy a recipe link first, then paste it here.');
                   }).catch(() => {
                     if (captureOwner.current.mounted && currentDraft.current.ownerId === draft.ownerId)
                       Alert.alert('Couldn’t paste', 'Try pasting directly into the recipe link field.');
@@ -877,7 +877,7 @@ function ExtractScreenContent() {
             <RecipeVisibilitySelector compact value={isPublic ? 'public' : 'private'}
               onChange={(value) => chooseVisibility(value === 'public')}
               disabled={!preferences.ready || isLoading || isCheckingDisclosure} />
-            <Button title={!isSignedIn ? 'Sign In to Import' : isPreparingImports ? 'Preparing Imports...' : isChecking ? 'Checking...' : extraction.isExtracting ? 'Import Another' : 'Import Recipe'}
+            <Button title={!isSignedIn ? 'Sign in to import' : isPreparingImports ? 'Preparing imports...' : isChecking ? 'Checking...' : extraction.isExtracting ? 'Import another' : 'Import recipe'}
               onPress={!isSignedIn ? signInToImport : () => { Keyboard.dismiss(); return handleExtract(); }}
               disabled={Boolean(isSignedIn) && (!preferences.ready || isPreparingImports || isLoading || isCheckingDisclosure || !url.trim())}
               loading={isChecking} size="md" />
@@ -927,7 +927,7 @@ function ExtractScreenContent() {
                 {extraction.isComplete && extraction.recipeId ? (
                   <RNView style={styles.statusActions}>
                     <Button
-                      title="Open Recipe"
+                      title="Open recipe"
                       onPress={handleReviewCompletedRecipe}
                       size="md"
                       style={styles.openRecipeAction}
@@ -946,7 +946,7 @@ function ExtractScreenContent() {
                     {extraction.canSaveDraft && (
                       <RNView style={styles.buttonRow}>
                         <Button
-                          title="Keep Source as Draft"
+                          title="Keep source as draft"
                           onPress={handleKeepSourceDraft}
                           loading={isSavingSourceDraft}
                           disabled={isSavingSourceDraft}
@@ -956,7 +956,7 @@ function ExtractScreenContent() {
                     )}
                     <RNView style={styles.buttonRow}>
                       <Button
-                        title={extraction.canRetryStart ? 'Reconnect' : 'Retry Import'}
+                        title={extraction.canRetryStart ? 'Reconnect' : 'Retry import'}
                         onPress={extraction.canRetryStart ? extraction.retryPendingStart : handleRetry}
                         disabled={isSavingSourceDraft}
                         variant={extraction.canSaveDraft ? 'secondary' : 'primary'}

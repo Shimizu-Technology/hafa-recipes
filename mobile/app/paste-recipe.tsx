@@ -116,19 +116,19 @@ function PasteRecipeForm() {
     try {
       const clipboardText = normalizePastedRecipeText(await Clipboard.getStringAsync());
       if (!clipboardText) {
-        Alert.alert('Nothing to Paste', 'Copy the recipe text first, then try again.');
+        Alert.alert('Nothing to paste', 'Copy the recipe text first, then try again.');
         return;
       }
       setRecipeText(clipboardText);
     } catch {
-      Alert.alert('Paste Failed', 'Could not read the clipboard. You can still type or paste into the box.');
+      Alert.alert('Paste failed', 'Could not read the clipboard. You can still type or paste into the box.');
     }
   };
 
   const handleExtract = async () => {
     if (!canExtract || importInFlight.current || !draft.ready) return;
     const originalOwner = inbox.ownerId;
-    if (!originalOwner) { Alert.alert('Sign In to Import', 'Please sign in and wait for your recipe library to load.'); return; }
+    if (!originalOwner) { Alert.alert('Sign in to import', 'Please sign in and wait for your recipe library to load.'); return; }
     const guardOwner = () => {
       if (!captureOwner.current.mounted || captureOwner.current.ownerId !== originalOwner) throw new CaptureAccountChangedError();
     };
@@ -191,7 +191,7 @@ function PasteRecipeForm() {
 
   return (
     <RNView style={[styles.container, { backgroundColor: colors.background }]}>
-      <Stack.Screen options={{ title: 'Paste Recipe Text', headerBackTitle: 'Cancel' }} />
+      <Stack.Screen options={{ title: 'Paste recipe text', headerBackTitle: 'Cancel' }} />
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -283,7 +283,7 @@ function PasteRecipeForm() {
           />
 
           <Button
-            title={isExtracting ? 'Importing Recipe...' : 'Import Recipe'}
+            title={isExtracting ? 'Importing recipe...' : 'Import recipe'}
             onPress={handleExtract}
             disabled={!canExtract || !draft.ready}
             loading={isExtracting}

@@ -163,7 +163,7 @@ function byText(renderer: ReactTestRenderer, text: string) {
 
 const flatStyle = (style: unknown): Record<string, unknown> => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
 
-const SOURCE_LABELS = ['All Sources', 'TikTok', 'YouTube', 'Instagram', 'Website', 'Written in Håfa'];
+const SOURCE_LABELS = ['All sources', 'TikTok', 'YouTube', 'Instagram', 'Website', 'Written in Håfa'];
 
 describe('Discover accessibility', () => {
   beforeEach(() => {
@@ -183,10 +183,10 @@ describe('Discover accessibility', () => {
     await act(async () => { renderer = create(<DiscoverScreen />); });
     try {
       await act(async () => renderer.root.findAllByType('button' as any).find(n => n.props.accessibilityLabel === 'Surprise me')!.props.onPress());
-      expect(byText(renderer, 'Anything! (Fully Random)')).toBeDefined();
-      expect(byText(renderer, 'Random Dinner')).toBeDefined();
-      expect(byText(renderer, 'Random Dessert')).toBeUndefined();
-      expect(byText(renderer, 'Random Breakfast')).toBeUndefined();
+      expect(byText(renderer, 'Anything! (fully random)')).toBeDefined();
+      expect(byText(renderer, 'Random dinner')).toBeDefined();
+      expect(byText(renderer, 'Random dessert')).toBeUndefined();
+      expect(byText(renderer, 'Random breakfast')).toBeUndefined();
     } finally { await act(async () => renderer.unmount()); }
   });
 
@@ -196,8 +196,8 @@ describe('Discover accessibility', () => {
     await act(async () => { renderer = create(<DiscoverScreen />); });
     try {
       await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Surprise me' }).props.onPress());
-      for (const kind of ['Breakfast', 'Lunch', 'Dinner', 'Snack', 'Dessert']) expect(byText(renderer, `Random ${kind}`)).toBeDefined();
-      const behind = renderer.root.findAll(node => typeof node.type === 'string' && flatStyle(node.props.style).backgroundColor === 'rgba(0,0,0,0.5)' && textOf(node).startsWith('Surprise Me'))[0];
+      for (const kind of ['Breakfast', 'Lunch', 'Dinner', 'Snack', 'Dessert']) expect(byText(renderer, `Random ${kind.toLowerCase()}`)).toBeDefined();
+      const behind = renderer.root.findAll(node => typeof node.type === 'string' && flatStyle(node.props.style).backgroundColor === 'rgba(0,0,0,0.5)' && textOf(node).startsWith('Surprise me'))[0];
       expect(flatStyle(behind.props.style).justifyContent).toBe('flex-start');
     } finally { await act(async () => renderer.unmount()); }
   });
@@ -245,7 +245,7 @@ describe('Discover accessibility', () => {
       expect(pool('Discover').props.accessibilityState).toEqual({ selected: true });
       await act(async () => pool('From my recipes').props.onPress());
       expect(pool('From my recipes').props.accessibilityState).toEqual({ selected: true });
-      const option = byText(renderer, 'Random Dinner');
+      const option = byText(renderer, 'Random dinner');
       await act(async () => { void option.props.onPress(); void option.props.onPress(); });
       expect(api.getRandomRecipe).toHaveBeenCalledExactlyOnceWith('dinner', undefined, 'library');
       expect(renderer.root.findAllByType('ActivityIndicator' as any).some(n => n.props.accessibilityLabel === 'Finding a recipe')).toBe(true);
@@ -265,9 +265,9 @@ describe('Discover accessibility', () => {
       if (!signedIn) {
         expect(renderer.root.findAllByProps({ accessibilityLabel: 'From my recipes' })).toHaveLength(0);
       }
-      await act(async () => byText(renderer, 'Anything! (Fully Random)').props.onPress());
+      await act(async () => byText(renderer, 'Anything! (fully random)').props.onPress());
       expect(api.getRandomRecipe).toHaveBeenCalledExactlyOnceWith(undefined, undefined);
-      expect(Alert.alert).toHaveBeenCalledWith('No Recipes Found', expect.any(String));
+      expect(Alert.alert).toHaveBeenCalledWith('No recipes found', expect.any(String));
     } finally {
       mocks.signedIn = true;
       await act(async () => renderer.unmount());
@@ -275,8 +275,8 @@ describe('Discover accessibility', () => {
   });
 
   it.each([
-    ['Anything! (Fully Random)', 'Your library is empty'],
-    ['Random Dinner', 'No matching recipes'],
+    ['Anything! (fully random)', 'Your library is empty'],
+    ['Random dinner', 'No matching recipes'],
   ])('offers a path to add a recipe on a library 404 for %s', async (option, title) => {
     vi.mocked(api.getRandomRecipe).mockRejectedValueOnce({ response: { status: 404 } });
     let renderer!: ReactTestRenderer;
