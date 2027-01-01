@@ -45,6 +45,13 @@ from app.services import recipe_extractor, storage_service, video_service
 from app.services.extractor import ExtractionProgress
 from app.services.llm_client import ImageClassificationResult, llm_service
 from app.services.nutrition import enrich_nutrition
+from app.services.recipe_changes import (
+    as_list,
+    changed_times,
+    ingredient_name_changes,
+    nutrition_facts,
+    plain,
+)
 from app.source_urls import canonicalize_source
 
 MAX_OCR_IMAGE_BYTES = 10 * 1024 * 1024
@@ -314,8 +321,8 @@ def _generate_reextract_change_summary(old_extracted: dict, new_extracted: dict)
     changes = []
     
     # Compare title
-    old_title = old_extracted.get("title", "")
-    new_title = new_extracted.get("title", "")
+    old_title = plain(old_extracted.get("title"))
+    new_title = plain(new_extracted.get("title"))
     if old_title != new_title:
         old_short = old_title[:30] + "..." if len(old_title) > 30 else old_title
         new_short = new_title[:30] + "..." if len(new_title) > 30 else new_title
@@ -324,38 +331,30 @@ def _generate_reextract_change_summary(old_extracted: dict, new_extracted: dict)
     # Compare servings
     old_servings = old_extracted.get("servings")
     new_servings = new_extracted.get("servings")
-    if old_servings != new_servings:
+    if plain(old_servings) != plain(new_servings):
         changes.append(f"Servings: {old_servings or 'none'} → {new_servings or 'none'}")
     
     # Compare ingredients in detail
-    old_ingredients = old_extracted.get("ingredients", [])
-    new_ingredients = new_extracted.get("ingredients", [])
+    old_ingredients = old_extracted.get("ingredients")
+    new_ingredients = new_extracted.get("ingredients")
     if old_ingredients != new_ingredients:
         ing_changes = _compare_ingredients_detail(old_ingredients, new_ingredients)
         changes.extend(ing_changes)
     
     # Compare steps in detail
-    old_steps = old_extracted.get("steps", [])
-    new_steps = new_extracted.get("steps", [])
+    old_steps = as_list(old_extracted.get("steps"))
+    new_steps = as_list(new_extracted.get("steps"))
     if old_steps != new_steps:
         step_changes = _compare_steps_detail(old_steps, new_steps)
         changes.extend(step_changes)
     
     # Compare times
-    old_times = old_extracted.get("times") or {}
-    new_times = new_extracted.get("times") or {}
-    if old_times != new_times:
-        time_changes = []
-        for key, label in [("prep", "prep"), ("cook", "cook"), ("total", "total")]:
-            if old_times.get(key) != new_times.get(key):
-                time_changes.append(label)
-        if time_changes:
-            changes.append(f"Times: {', '.join(time_changes)}")
+    time_changes = changed_times(old_extracted.get("times"), new_extracted.get("times"))
+    if time_changes:
+        changes.append(f"Times: {', '.join(time_changes)}")
     
     # Compare nutrition
-    old_nutrition = old_extracted.get("nutrition", {}).get("perServing", {})
-    new_nutrition = new_extracted.get("nutrition", {}).get("perServing", {})
-    if old_nutrition != new_nutrition:
+    if nutrition_facts(old_extracted) != nutrition_facts(new_extracted):
         changes.append("Updated nutrition info")
     
     if not changes:
@@ -371,57 +370,11 @@ def _generate_reextract_change_summary(old_extracted: dict, new_extracted: dict)
 def _compare_ingredients_detail(old_ingredients: list, new_ingredients: list) -> list:
     """Compare ingredient lists and return detailed changes."""
     changes = []
-    
-    # Build lookup by name for comparison
-    old_by_name = {ing.get("name", "").lower(): ing for ing in old_ingredients}
-    new_by_name = {ing.get("name", "").lower(): ing for ing in new_ingredients}
-    
-    old_names = set(old_by_name.keys())
-    new_names = set(new_by_name.keys())
-    
-    # Find added ingredients
-    added = new_names - old_names
-    if added:
-        if len(added) <= 2:
-            for name in list(added)[:2]:
-                for ing in new_ingredients:
-                    if ing.get("name", "").lower() == name:
-                        changes.append(f"Added: {ing.get('name')}")
-                        break
+    for verb, names in zip(("Added", "Removed", "Modified"), ingredient_name_changes(old_ingredients, new_ingredients)):
+        if len(names) <= 2:
+            changes.extend(f"{verb}: {name}" for name in names)
         else:
-            changes.append(f"Added {len(added)} ingredients")
-    
-    # Find removed ingredients
-    removed = old_names - new_names
-    if removed:
-        if len(removed) <= 2:
-            for name in list(removed)[:2]:
-                for ing in old_ingredients:
-                    if ing.get("name", "").lower() == name:
-                        changes.append(f"Removed: {ing.get('name')}")
-                        break
-        else:
-            changes.append(f"Removed {len(removed)} ingredients")
-    
-    # Find modified ingredients
-    common = old_names & new_names
-    modified = []
-    for name in common:
-        old_ing = old_by_name[name]
-        new_ing = new_by_name[name]
-        if old_ing != new_ing:
-            for ing in new_ingredients:
-                if ing.get("name", "").lower() == name:
-                    modified.append(ing.get("name"))
-                    break
-    
-    if modified:
-        if len(modified) <= 2:
-            for name in modified[:2]:
-                changes.append(f"Modified: {name}")
-        else:
-            changes.append(f"Modified {len(modified)} ingredients")
-    
+            changes.append(f"{verb} {len(names)} ingredients")
     return changes
 
 

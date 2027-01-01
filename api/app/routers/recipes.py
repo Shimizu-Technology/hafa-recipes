@@ -91,6 +91,13 @@ from app.services.nutrition import (
     nutrition_fingerprint,
     sanitized_nutrition,
 )
+from app.services.recipe_changes import (
+    as_list,
+    changed_times,
+    ingredient_name_changes,
+    nutrition_facts,
+    plain,
+)
 from app.services.recipe_costs import (
     PENDING_FIELD,
     cost_estimate_pending_until,
@@ -176,8 +183,8 @@ def generate_change_summary(old_extracted: dict, new_extracted: dict, *, removed
     changes = []
 
     # Compare title
-    old_title = old_extracted.get("title", "")
-    new_title = new_extracted.get("title", "")
+    old_title = plain(old_extracted.get("title"))
+    new_title = plain(new_extracted.get("title"))
     if old_title != new_title:
         # Truncate long titles
         old_short = old_title[:30] + "..." if len(old_title) > 30 else old_title
@@ -187,30 +194,24 @@ def generate_change_summary(old_extracted: dict, new_extracted: dict, *, removed
     # Compare servings
     old_servings = old_extracted.get("servings")
     new_servings = new_extracted.get("servings")
-    if old_servings != new_servings:
+    if plain(old_servings) != plain(new_servings):
         changes.append(f"Servings: {old_servings or 'none'} → {new_servings or 'none'}")
 
     # Compare times
-    old_times = old_extracted.get("times") or {}
-    new_times = new_extracted.get("times") or {}
-    if old_times != new_times:
-        time_changes = []
-        for key, label in [("prep", "prep"), ("cook", "cook"), ("total", "total")]:
-            if old_times.get(key) != new_times.get(key):
-                time_changes.append(label)
-        if time_changes:
-            changes.append(f"Times: {', '.join(time_changes)}")
+    time_changes = changed_times(old_extracted.get("times"), new_extracted.get("times"))
+    if time_changes:
+        changes.append(f"Times: {', '.join(time_changes)}")
 
     # Compare ingredients in detail
-    old_ingredients = old_extracted.get("ingredients", [])
-    new_ingredients = new_extracted.get("ingredients", [])
+    old_ingredients = old_extracted.get("ingredients")
+    new_ingredients = new_extracted.get("ingredients")
     if old_ingredients != new_ingredients:
         ingredient_changes = _compare_ingredients(old_ingredients, new_ingredients)
         changes.extend(ingredient_changes)
 
     # Compare steps in detail
-    old_steps = old_extracted.get("steps", [])
-    new_steps = new_extracted.get("steps", [])
+    old_steps = as_list(old_extracted.get("steps"))
+    new_steps = as_list(new_extracted.get("steps"))
     if old_steps != new_steps:
         step_changes = _compare_steps(old_steps, new_steps)
         changes.extend(step_changes)
@@ -230,8 +231,8 @@ def generate_change_summary(old_extracted: dict, new_extracted: dict, *, removed
         changes.append("Removed photo")
 
     # Compare tags
-    old_tags = set(old_extracted.get("tags") or [])
-    new_tags = set(new_extracted.get("tags") or [])
+    old_tags = {plain(tag) for tag in as_list(old_extracted.get("tags"))} - {""}
+    new_tags = {plain(tag) for tag in as_list(new_extracted.get("tags"))} - {""}
     if old_tags != new_tags:
         added_tags = new_tags - old_tags
         removed_tags = old_tags - new_tags
@@ -241,9 +242,7 @@ def generate_change_summary(old_extracted: dict, new_extracted: dict, *, removed
             changes.append(f"Removed tags: {', '.join(list(removed_tags)[:3])}")
 
     # Compare nutrition
-    old_nutrition = old_extracted.get("nutrition", {}).get("perServing", {})
-    new_nutrition = new_extracted.get("nutrition", {}).get("perServing", {})
-    if old_nutrition != new_nutrition:
+    if nutrition_facts(old_extracted) != nutrition_facts(new_extracted):
         changes.append("Updated nutrition info")
 
     if not changes:
@@ -258,61 +257,11 @@ def generate_change_summary(old_extracted: dict, new_extracted: dict, *, removed
 def _compare_ingredients(old_ingredients: list, new_ingredients: list) -> list:
     """Compare ingredient lists and return detailed changes."""
     changes = []
-
-    # Build lookup by name for comparison
-    old_by_name = {ing.get("name", "").lower(): ing for ing in old_ingredients}
-    new_by_name = {ing.get("name", "").lower(): ing for ing in new_ingredients}
-
-    old_names = set(old_by_name.keys())
-    new_names = set(new_by_name.keys())
-
-    # Find added ingredients
-    added = new_names - old_names
-    if added:
-        if len(added) == 1:
-            name = list(added)[0]
-            # Find the actual name with proper casing
-            for ing in new_ingredients:
-                if ing.get("name", "").lower() == name:
-                    changes.append(f"Added ingredient: {ing.get('name')}")
-                    break
-        else:
-            changes.append(f"Added {len(added)} ingredients")
-
-    # Find removed ingredients
-    removed = old_names - new_names
-    if removed:
-        if len(removed) == 1:
-            name = list(removed)[0]
-            for ing in old_ingredients:
-                if ing.get("name", "").lower() == name:
-                    changes.append(f"Removed ingredient: {ing.get('name')}")
-                    break
-        else:
-            changes.append(f"Removed {len(removed)} ingredients")
-
-    # Find modified ingredients (same name but different details)
-    common = old_names & new_names
-    modified_count = 0
-    modified_example = None
-    for name in common:
-        old_ing = old_by_name[name]
-        new_ing = new_by_name[name]
-        if old_ing != new_ing:
-            modified_count += 1
-            if modified_example is None:
-                # Find the actual ingredient name with proper casing
-                for ing in new_ingredients:
-                    if ing.get("name", "").lower() == name:
-                        modified_example = ing.get("name")
-                        break
-
-    if modified_count > 0:
-        if modified_count == 1 and modified_example:
-            changes.append(f"Modified ingredient: {modified_example}")
-        else:
-            changes.append(f"Modified {modified_count} ingredients")
-
+    for verb, names in zip(("Added", "Removed", "Modified"), ingredient_name_changes(old_ingredients, new_ingredients)):
+        if len(names) == 1:
+            changes.append(f"{verb} ingredient: {names[0]}")
+        elif names:
+            changes.append(f"{verb} {len(names)} ingredients")
     return changes
 
 
