@@ -78,7 +78,7 @@ describe("Juniper at 3 weeks", () => {
     m.growth = [row("g1", "growth", "2026-12-20T10:00:00+10:00", { weight: 8.125, weight_unit: "lb" })];
     await mount();
     const facts = all("Row").map((n) => n.props.title);
-    expect(facts.slice(0, 4)).toEqual(["Last feed 1:40 AM", "Last diaper 2:00 AM", "Latest weight 8 lb 2 oz", "Next visit around Jan 4, 2027"]);
+    expect(facts.slice(0, 4)).toEqual(["Last feed 1:40 AM", "Last diaper 2:00 AM", "Latest weight 8\u00A0lb\u00A02\u00A0oz", "Next visit around Jan 4, 2027"]);
     const rightNow = textIn(all("Section")[0]);
     expect(rightNow).not.toMatch(/\b\d+ (feeds?|diapers?)\b|today|percentile|average|on track|behind|normal/i);
     await act(async () => rowTitled("Last feed 1:40 AM")!.props.onPress());
