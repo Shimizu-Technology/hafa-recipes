@@ -191,6 +191,9 @@ export default function AddIngredientsModal({
             const hasAmount = hasStatedIngredientAmount(amount.quantity);
             const shown = cookAmount(amount.quantity, amount.unit, scaleFactor), name = countedName(ingredient.name, shown.quantity, shown.unit);
             const cookingNotes = getCookingNotes(ingredient.notes);
+            const cost = ingredient.estimatedCost != null && ingredient.estimatedCost > 0 ? <Text style={[styles.ingredientCost, { color: isScaled ? colors.actionText : colors.textMuted }]}>
+                    ${(ingredient.estimatedCost * scaleFactor).toFixed(2)}
+                  </Text> : null;
             return (
               <TouchableOpacity
                 accessibilityRole="checkbox"
@@ -227,12 +230,9 @@ export default function AddIngredientsModal({
                       {cookingNotes}
                     </Text>
                   )}
+                  {stacked && cost}
                 </RNView>
-                {ingredient.estimatedCost != null && ingredient.estimatedCost > 0 && (
-                  <Text style={[styles.ingredientCost, { color: isScaled ? colors.actionText : colors.textMuted }]}>
-                    ${(ingredient.estimatedCost * scaleFactor).toFixed(2)}
-                  </Text>
-                )}
+                {!stacked && cost}
               </TouchableOpacity>
             );
           })}
