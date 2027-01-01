@@ -45,7 +45,7 @@ import { RecipeCookBar } from '@/components/RecipeCookBar';
 import { RecipeEquipmentList } from '@/components/RecipeEquipment';
 import { usableEquipment } from '@/lib/recipeEquipment';
 import { servingsLabel, unscaledSteps } from '@/lib/servingsNote';
-import { shortList, unmentionedIngredients } from '@/lib/stepIngredients';
+import { shortList, statesAmount, unmentionedIngredients } from '@/lib/stepIngredients';
 import { RecipeServings } from '@/components/RecipeServings';
 import { RecipeMacros } from '@/components/RecipeMacros';
 import { macrosAtAGlance } from '@/lib/nutritionPresentation';
@@ -841,7 +841,7 @@ function RecipeDetailScreenContent() {
                       copiedMessage="Steps copied"
                     />
                   </RNView>
-                  {isScaled && instructionCount > 0 && <Text style={[styles.stepServings, { color: colors.textSecondary }]}>{unscaledSteps(originalServings, 'the steps', currentServings, planned !== null)}</Text>}
+                  {isScaled && extracted.components.some(({ steps }) => steps.some(statesAmount)) && <Text style={[styles.stepServings, { color: colors.textSecondary }]}>{unscaledSteps(originalServings, 'the steps', currentServings, planned !== null)}</Text>}
                   {/* Steps */}
                   {extracted.components.map((component, compIndex) => component.steps.length > 0 && (
                     <RNView key={compIndex} style={styles.componentSection}>

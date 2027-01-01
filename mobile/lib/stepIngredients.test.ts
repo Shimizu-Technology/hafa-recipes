@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ingredientsByStep } from './stepIngredients';
+import { ingredientsByStep, shortList, statesAmount, unmentionedIngredients } from './stepIngredients';
 import type { Ingredient } from '@/types/recipe';
 
 const item = (name: string, quantity: string | null = '1', notes?: string): Ingredient => ({ name, quantity, unit: null, notes });
@@ -256,5 +256,32 @@ describe('ingredientsByStep', () => {
   it('keeps a pair on one line from getting in the way of the others', () => {
     expect(shown(['salt and pepper', 'baby spinach', 'parmesan'], ['Stir in the parmesan and spinach.', 'Season with salt and pepper.'])).toEqual([['baby spinach', 'parmesan'], ['salt and pepper']]);
     expect(shown(['mac and cheese'], ['Top with onions and cheese.'])).toEqual([[]]);
+  });
+});
+
+describe('what the steps say', () => {
+  it('lists salt and water where the step plainly uses them', () => {
+    expect(shown(['rice', 'achiote (annatto) seeds', 'water', 'sea salt'], [
+      'Soak the achiote seeds in the water for 10 minutes, rub them to release the color, then strain.',
+      'Stir in the rice for 2 minutes, add the achiote water and salt, and bring to a boil.',
+    ])).toEqual([['achiote (annatto) seeds*', 'water*'], ['rice', 'sea salt']]);
+    expect(shown(['cucumbers', 'salt'], ['Salt the cucumbers and let them drain for 20 minutes.'])).toEqual([['cucumbers', 'salt']]);
+    // Poured away after, so it may not be the water on the list.
+    expect(shown(['beans', 'water'], ['Soak the beans in the water overnight, then drain.'])).toEqual([['beans']]);
+    expect(shown(['salt'], ['Salt the rim of each glass.'])).toEqual([[]]);
+  });
+
+  it('names what no step mentions, once each, and nothing when a step uses everything', () => {
+    const ingredients = ['eggs', 'salt to taste', 'garlic, minced', 'Salt to taste'].map((name) => item(name));
+    const unsaid = (step: string) => shortList(unmentionedIngredients([{ step, ingredients }], ingredients.slice(0, 3)));
+    expect(unsaid('Beat the eggs.')).toBe('salt and garlic');
+    expect(unsaid('Beat the eggs with the garlic.')).toBe('salt');
+    expect(unsaid('Whisk everything together.')).toBe('');
+    expect(shortList(['a', 'b', 'c', 'd', 'e', 'f', 'g'])).toBe('a, b, c, d, e and 2 more');
+  });
+
+  it('knows a step that states an amount from one with only a time or a temperature', () => {
+    for (const step of ['Add 2 cups of rice.', 'Beat two eggs.', 'Stir in ½ cup sugar.']) expect(statesAmount(step)).toBe(true);
+    for (const step of ['Rest on the rack for 15 minutes.', 'Grill at 300°F.', 'Simmer 10 to 12 minutes.', 'Add the rice.', 'Use a 9-inch pan.']) expect(statesAmount(step)).toBe(false);
   });
 });
