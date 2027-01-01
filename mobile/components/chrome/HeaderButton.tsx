@@ -32,7 +32,7 @@ export function HeaderAskButton({ onPress, accessibilityLabel = 'Ask Håfa', acc
 }) {
   const colors = useColors();
   return <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityHint={accessibilityHint} hitSlop={4}
-    style={({ pressed }) => [styles.target, pressed && { opacity: 0.6 }]}>
+    style={({ pressed }) => [styles.target, styles.askTarget, pressed && { opacity: 0.6 }]}>
     <View style={[styles.circle, styles.ask, { backgroundColor: colors.backgroundElevated, borderColor: colors.border }]}>
       <Ionicons name="sparkles" size={18} color={colors.actionText} />
       <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[styles.askText, { color: colors.text }]}>Ask</Text>
@@ -99,6 +99,8 @@ export function headerLeftOptions(render: () => React.ReactElement) {
 const styles = StyleSheet.create({
   target: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   circle: { width: HEADER_BUTTON_SIZE, height: HEADER_BUTTON_SIZE, borderRadius: HEADER_BUTTON_SIZE / 2, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center' },
+  // The room a 36pt circle has inside its 44pt target, so Ask sits as far from ··· as ··· does from the account.
+  askTarget: { paddingHorizontal: 4 },
   ask: { width: 'auto', flexDirection: 'row', gap: 6, paddingHorizontal: 12 },
   askText: { flexShrink: 1, fontSize: 15, lineHeight: 20, fontWeight: '600' },
   row: { flexDirection: 'row', alignItems: 'center' },

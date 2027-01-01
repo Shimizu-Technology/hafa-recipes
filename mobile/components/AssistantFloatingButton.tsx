@@ -12,7 +12,7 @@ export function AskHafaPill({ onPress }: { onPress: () => void }) {
       accessibilityRole="button"
       accessibilityLabel="Ask Håfa"
       accessibilityHint="Opens the cooking assistant chat"
-      style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.97 : 1 }] })}
+      style={({ pressed }) => ({ maxWidth: '100%', opacity: pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.97 : 1 }] })}
     >
       <View style={[styles.pill, { backgroundColor: colors.backgroundElevated, borderColor: colors.border }]}>
         <Ionicons name="sparkles" size={22} color={colors.actionText} />
