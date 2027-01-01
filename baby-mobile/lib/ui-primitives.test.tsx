@@ -56,7 +56,7 @@ import { optimisticRecord } from "./models";
 import { HeaderSearch } from "../components/header-search";
 import { MedicalSource } from "../components/medical-source";
 import * as uiForIcon from "../components/ui";
-import { AccountButton, CareActions, HeaderIconButton, HeaderPill, HelpButton, SearchButton, TabActions, TabStack, headerActions, initials } from "../components/tab-stack";
+import { AccountButton, AskButton, CareActions, HeaderIconButton, HeaderPill, HelpButton, SearchButton, TabActions, TabStack, askWordFits, headerActions, initials } from "../components/tab-stack";
 import { Choice, Copy, OnSurface, PressTarget, Row, Chips, chipScroll, ToastProvider, Button, palettes, useToast, Screen, useColors, NativeHeaderContext, TabScreenContext, FilterChips, Card, Field, KeyboardSave, Section, sectionHeadingLimit, space, swipesAway } from "../components/ui";
 import { SyncStatus } from "../components/sync-status";
 import { heldReleased } from "./held-release";
@@ -594,6 +594,31 @@ it.each([[1, "pill"], [1.35, "pill"], [1.5, "pill"], [3.1, "pill"]] as const)("s
   }
   await act(async () => control.props.onPress());
   expect(mock.push).toHaveBeenLastCalledWith("/help");
+});
+// Ask sits beside Help in an entry's bar: its word where there's room for it and the page's title, else its sparkle.
+it.each([
+  ["Visit", 1, false, true], ["Visit", 1.235, false, true], ["Visit", 3.1, false, true],
+  ["Temperature", 1, false, true], ["", 1, true, true], ["", 1.353, true, true], ["", 3.1, true, true], ["Journal entry", 1, false, false], ["Doctor question", 1, false, false],
+] as const)("fits Ask beside Help on a 375-wide phone titled '%s' at %sx text (More actions: %s): %s", async (title, fontScale, menu, word) => {
+  mock.fontScale = fontScale;
+  expect(askWordFits({ width: 375, fontScale, title, menu })).toBe(word);
+  const ask = vi.fn();
+  await mount(<AskButton title={title} menu={menu} hint="Opens Ask about this entry" onPress={ask} />);
+  const [control] = renderer!.root.findAllByType("AnimatedPressable" as React.ElementType);
+  expect(control.props).toMatchObject({ accessibilityRole: "button", accessibilityLabel: "Ask about this", accessibilityHint: "Opens Ask about this entry" });
+  expect(Object.assign({}, ...control.props.style)).toMatchObject({ minWidth: 44, minHeight: 44 });
+  expect(control.findAllByType("Icon" as React.ElementType).map((icon) => icon.props.name)).toEqual(["sparkles"]);
+  expect(control.findAllByType("Text" as React.ElementType).map((node) => node.props.children)).toEqual(word ? ["Ask"] : []);
+  await act(async () => control.props.onPress());
+  expect(ask).toHaveBeenCalledOnce();
+});
+it("gives Ask its word on an event with no Help, and not on a narrower phone that needs the room", () => {
+  expect(askWordFits({ width: 375, fontScale: 1, title: "Class or workshop", help: false })).toBe(true);
+  expect(askWordFits({ width: 320, fontScale: 1, title: "" })).toBe(true);
+  // Every size a 320-wide phone can't show a saved post's four buttons and Back side by side.
+  for (const fontScale of [1, 1.235, 1.353, 1.5, 3.1]) expect(askWordFits({ width: 320, fontScale, title: "", menu: true })).toBe(false);
+  expect(askWordFits({ width: 320, fontScale: 1.5, title: "Visit" })).toBe(false);
+  expect(askWordFits({ width: 320, fontScale: 1, title: "Journal entry" })).toBe(false);
 });
 it("puts Help before the initials in a tab's header", async () => {
   mock.baby = { ...mock.baby, state: { ...mock.baby.state, bootstrap: { profile: { display_name: "Kami Shimizu" } } } as any };

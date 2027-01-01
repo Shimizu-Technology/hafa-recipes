@@ -122,8 +122,6 @@ const type = {
   title: typeScale.largeTitle, heading: typeScale.title3, body: typeScale.body,
   label: typeScale.headline, small: typeScale.footnote,
 };
-/** The floating button's height (components/detail-chrome's Ask pill), for the space Screen leaves under the content. */
-export const FLOATING_HEIGHT = 52;
 /** The docked footer's room above what's in it: its top edge is this far above the footer's own content. */
 export const FOOTER_TOP = 10;
 /** Tab roots supply their title and controls through a native stack. */
@@ -388,7 +386,6 @@ export function Screen({
   brand = false,
   footer,
   footerBelow = false,
-  floating,
   followEnd = false,
   onRefresh,
   scrollRef,
@@ -435,8 +432,6 @@ export function Screen({
    * half under it. For a form's Save: a control under the bar could hand its tap to Save.
    */
   footerBelow?: boolean;
-  /** A floating button at the bottom right (a detail page's Ask). The content ends above it, and toasts rise over it. */
-  floating?: React.ReactNode;
   /** Keep the newest content in view as it grows (a conversation). */
   followEnd?: boolean;
   /** Pull to refresh. */
@@ -474,8 +469,7 @@ export function Screen({
     page = useMemo(() => ({ scroller, inner, top: nativeHeader ? safeArea.top + 44 : 0, footer: footerCover, mark }), [scroller, nativeHeader, safeArea.top, mark]);
   const focused = useScreenFocused();
   // Toasts float above the docked footer while this screen shows it; above the keyboard it is out of their way.
-  const floatBottom = Math.max(16, insets.bottom + 4),
-    dockedFooter = Math.max(hasFooter && focused && !keyboardVisible ? footerHeight : 0, floating && focused && !keyboardVisible ? floatBottom + FLOATING_HEIGHT : 0);
+  const dockedFooter = hasFooter && focused && !keyboardVisible ? footerHeight : 0;
   useEffect(() => {
     const owner = {};
     reportDockedFooter(owner, dockedFooter);
@@ -498,14 +492,12 @@ export function Screen({
     toast(news ?? "New at the top of the page.", { label: "Show", onPress: () => void AccessibilityInfo.isReduceMotionEnabled().catch(() => false)
       .then((reduced) => scroller.current?.scrollTo({ y, animated: !reduced })) });
   }, [leadKey, focused]);
-  // A floating button steps aside for the keyboard, so it never sits on a field being typed in.
-  const watchKeyboard = hasFooter || !!floating;
   useEffect(() => {
-    if (!watchKeyboard) return;
+    if (!hasFooter) return;
     const show = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow", () => setKeyboardVisible(true));
     const hide = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide", () => setKeyboardVisible(false));
     return () => { show.remove(); hide.remove(); };
-  }, [watchKeyboard]);
+  }, [hasFooter]);
   async function pull() {
     setRefreshing(true);
     try {
@@ -521,7 +513,7 @@ export function Screen({
       style={{
         paddingHorizontal: space.gutter,
         paddingTop: space.header,
-        paddingBottom: (footer || nativeHeader ? 24 : Math.max(24, insets.bottom)) + (floating ? FLOATING_HEIGHT + 16 : 0),
+        paddingBottom: (footer || nativeHeader ? 24 : Math.max(24, insets.bottom)),
         gap: space.section,
         width: "100%",
         maxWidth: 720,
@@ -626,7 +618,6 @@ export function Screen({
             {footer}
           </View>
         )}
-        {!!floating && !keyboardVisible && <View pointerEvents="box-none" style={{ position: "absolute", right: 16, bottom: floatBottom }}>{floating}</View>}
         </View>
       </KeyboardAvoidingView>
     </SafeAreaView>

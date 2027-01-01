@@ -17,7 +17,7 @@ import { contractionDetail, contractionLimit, isContractionTiming, lasted, ownCo
 import { queueSessionAction } from "../../lib/quick-care";
 import { feedOverdue, feedProgress, feedTotals, reduceFeed, runningFeedLabel } from "@/lib/feed-reducer";
 import { clockText } from "../../lib/feed-timer";
-import { kindName, messageFor, type BabyRecord } from "@/lib/models";
+import { kindName, kindWord, messageFor, type BabyRecord } from "@/lib/models";
 import { moreKinds } from "../../lib/more-logs";
 import { shotTimeZone, useVisitInfo } from "../../lib/visit-titles";
 import { datedOnly, shotLabel } from "../../lib/well-visits";
@@ -41,7 +41,7 @@ import { addsDiaperPhotos, babyLabel, familySpaces, isCaregiver } from "../../li
 import { ApiError } from "../../lib/api";
 import { useOpenJournal } from "../../lib/use-open-journal";
 import { DeleteQuestions, RecordMenu } from "../../components/record-menu";
-import { AskButton } from "../../components/detail-chrome";
+import { AskButton } from "../../components/tab-stack";
 import { bottlePhotos, concernLabel, isConcern, photoCount, waitingFiles } from "../../lib/concerns";
 import { isMoment, momentLabel } from "../../lib/moments";
 import { isBirthStep } from "../../lib/hospital-visit";
@@ -198,7 +198,7 @@ export default function RecordDetail() {
     // isn't shown again.
     localFiles = [...waitingFiles(b.state, record), ...visitPapers(b.state, record).waiting.filter((file) => !!stuck[file.id])]
       .filter((file, index, all) => all.findIndex((other) => other.id === file.id) === index),
-    heading = data.label ?? (isConcern(record) ? concernLabel : isMoment(record) ? momentLabel : kindName[record.kind]);
+    heading = data.label ?? (isConcern(record) ? concernLabel : isMoment(record) ? momentLabel : kindWord(record.kind));
   return (
     <Screen
       // A saved post’s own title is its heading, so the bar just says back and Edit.
@@ -207,12 +207,12 @@ export default function RecordDetail() {
       numericSubtitle
       subtitle={source ? undefined : (dateOnly ? keyDate(recordDay(record.occurred_at, shot ? shotTimeZone(record, visitInfo, b.state.bootstrap!.profile.timezone) : b.state.bootstrap?.profile.timezone)).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })
         : friendlyTime(record.occurred_at, undefined, clock)) + (child ? " · " + babyLabel(child, b.state.bootstrap) : "")}
-      floating={!data.private_recovery && !isCaregiver(b.state.bootstrap) && !isBirthStep(record) && <AskButton
-        hint={record.kind === "collection" ? "Opens Ask about the posts in this category, with a switch to everything" : "Opens Ask about this entry, with a switch to everything"}
-        onPress={() => router.push({ pathname: "/ask-entry", params: { record_id: record.id } })} />}
     >
-      {/* Edit at the top right opens the editor, where Delete is; a saved post's organize and share sit beside it under More actions. Ask floats at the bottom right. */}
-      {!data.private_recovery && <RecordMenu record={record} title={heading} onError={fail} />}
+      {/* Edit at the top right opens the editor, where Delete is; a saved post's organize and share sit beside it under More actions, and Ask after Help. */}
+      {!data.private_recovery && <RecordMenu record={record} title={heading} onError={fail}
+        ask={!isCaregiver(b.state.bootstrap) && !isBirthStep(record) && <AskButton title={source ? "" : heading} menu={!!source}
+          hint={record.kind === "collection" ? "Opens Ask about the posts in this category, with a switch to everything" : "Opens Ask about this entry, with a switch to everything"}
+          onPress={() => router.push({ pathname: "/ask-entry", params: { record_id: record.id } })} />} />}
       {source ? <SourceHero record={record} title={title} topic={tipTopic(record, b.records.filter((row) => row.kind === "collection"))}
         distance={timingDistance(data.relevance, child ?? timingChild(b.state), profileToday(new Date(), b.state.bootstrap?.profile.timezone))} />
         : !!title && !summaryHoldsTitle(record.kind, title, summary) && title !== (data.label ?? kindName[record.kind]) && <Copy kind="heading">{title}</Copy>}

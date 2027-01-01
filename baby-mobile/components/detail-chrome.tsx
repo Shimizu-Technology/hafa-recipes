@@ -1,16 +1,13 @@
 import { useRef, type ReactNode } from "react";
 import { Modal, Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { FLOATING_HEIGHT, Icon, PressTarget, fonts, radii, tap, typeScale, useColors, type IconName } from "./ui";
+import { Icon, PressTarget, fonts, radii, tap, typeScale, useColors, type IconName } from "./ui";
 import { HeaderIconButton } from "./tab-stack";
 
 /** One choice in a detail page's ⋯ menu. Destructive ones are drawn in the error colour and confirm before they act. */
 export interface MenuAction { title: string; icon: IconName; onPress: () => void; destructive?: boolean; detail?: string;
   /** Greyed while something it would wait on is still going. */ disabled?: boolean;
   /** Runs as she taps, while the sheet fades: for a choice that opens nothing over it. */ now?: boolean }
-
-/** The floating Ask pill's height; Screen leaves this much room (plus a gap) under the content. */
-const ASK_BUTTON_HEIGHT = FLOATING_HEIGHT;
 
 /** A choice's or Cancel's height at this text size (its words grow up to 2x). */
 const choiceHeight = (fontScale: number) => Math.max(56, 28 + typeScale.headline.lineHeight * Math.min(fontScale, 2));
@@ -93,19 +90,4 @@ export function ActionSheet({ visible, title, message, actions, onClose, cancelT
 /** The ⋯ button at the top right of a detail page. The page draws its sheet, so the menu outlives header re-renders. */
 export function MenuButton({ label, onPress }: { label: string; onPress: () => void }) {
   return <HeaderIconButton icon="ellipsis-horizontal" label={label} onPress={onPress} />;
-}
-
-/**
- * Ask, floating at the bottom right of a detail page as Recipes does it: a white pill with a clay sparkle.
- * It folds to a circle at the largest text sizes so it never covers half the screen.
- */
-export function AskButton({ label = "Ask about this", hint, onPress }: { label?: string; hint: string; onPress: () => void }) {
-  const c = useColors(), { fontScale } = useWindowDimensions(), compact = fontScale >= 1.5;
-  return <PressTarget accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint} onPress={() => { tap(); onPress(); }}
-    style={{ height: ASK_BUTTON_HEIGHT, minWidth: ASK_BUTTON_HEIGHT, borderRadius: ASK_BUTTON_HEIGHT / 2, paddingLeft: compact ? 0 : 16, paddingRight: compact ? 0 : 20,
-      flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: c.surface, borderWidth: 0.5, borderColor: c.outline,
-      shadowColor: "#000000", shadowOpacity: 0.12, shadowRadius: 10, shadowOffset: { width: 0, height: 3 }, elevation: 4 }}>
-    <Icon name="sparkles" size={22} color={c.accentText} />
-    {!compact && <Text key={fontScale} numberOfLines={1} maxFontSizeMultiplier={1.4} style={{ ...typeScale.callout, fontFamily: fonts.semibold, color: c.text }}>{label}</Text>}
-  </PressTarget>;
 }
