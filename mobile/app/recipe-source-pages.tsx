@@ -60,7 +60,7 @@ export default function RecipeSourcePagesScreen() {
     <Stack.Screen options={{ title: 'Original pages' }} />
     <ScrollView contentContainerStyle={{ padding: 16, gap: 8, paddingBottom: 16 + insets.bottom + pillRoom }}>
       <Text>Private · Only you can open these pages. They are never published.</Text>
-      {pages.isError && <><Text>Couldn’t load the original pages. Check your connection and try again.</Text><Button title="Try again" onPress={() => { void pages.refetch(); }} /></>}
+      {pages.isError && <><Text>Couldn’t load the original pages. Check your connection and try again.</Text><Button title={pages.isFetching ? 'Trying again…' : 'Try again'} disabled={pages.isFetching} onPress={() => { void pages.refetch(); }} /></>}
       {pages.isLoading && <Text>Loading original pages…</Text>}
       {(removed || pages.isSuccess && !values.length) && <Text>No original pages are saved with this recipe.</Text>}
       {values.length > 0 && !removed && !pages.isError && <>

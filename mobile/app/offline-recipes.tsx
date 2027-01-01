@@ -22,18 +22,22 @@ export default function OfflineRecipesScreen() {
   const [cached, setCached] = useState<{ scope: string | null; rows: OfflineRecipe[] }>({ scope: null, rows: [] });
   const rows = cached.scope === scope ? cached.rows : [];
   const [attempt, setAttempt] = useState(0);
+  const [reading, setReading] = useState(false);
   const setRows = (value: OfflineRecipe[]) => setCached({ scope, rows: value });
   useEffect(() => {
     let active = true;
-    setError(false);
-    if (lease) void offlineRecipes.list(lease).then(value => { if (active) setRows(value); }).catch(() => { if (active) setError(true); });
+    // The error stays until the answer is in, so a retry never shows “nothing here” in between.
+    if (!lease) { setError(false); return; }
+    setReading(true);
+    void offlineRecipes.list(lease).then(value => { if (active) { setRows(value); setError(false); } }).catch(() => { if (active) setError(true); })
+      .finally(() => { if (active) setReading(false); });
     return () => { active = false; };
   }, [userId, scope, attempt]);
   return <View style={{ flex: 1, backgroundColor: colors.groupedBackground }}>
     <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: 16, paddingTop: layout.underHeader, paddingBottom: 16 + pillRoom, gap: 16 }}>
     <Stack.Screen options={{ headerLargeTitleEnabled: true, headerLargeTitleStyle: { fontFamily: fontFamily.display, color: colors.text, fontSize: 34 }, title: 'Available offline', headerTitle: 'Available offline', headerStyle: { backgroundColor: colors.groupedBackground } }} />
     <Text style={{ color: colors.textSecondary, fontSize: 15, lineHeight: 20 }}>Recently opened saved and own recipes stay on this device. Mark recipes to keep them; up to 100 kept recipes and 20 MB total. Remove copies below to free space; the latest 30 others are kept automatically. Offline copies may be out of date. Sign-out clears them.</Text>
-    {error && <View style={{ gap: 12 }}><Text>Couldn’t read the offline recipes on this device.</Text><Button title="Try again" onPress={() => setAttempt(value => value + 1)} /></View>}
+    {error && <View style={{ gap: 12 }}><Text>Couldn’t read the offline recipes on this device.</Text><Button title={reading ? 'Trying again…' : 'Try again'} disabled={reading} onPress={() => setAttempt(value => value + 1)} /></View>}
     {!error && !rows.length && <Text>Open a saved or own recipe while connected to keep an offline copy.</Text>}
     {rows.map(row => <View key={row.recipe.id} style={{ backgroundColor: colors.backgroundElevated, padding: 16, borderRadius: 12 }}><TouchableOpacity accessibilityRole="button"
       accessibilityLabel={`Open ${row.recipe.extracted.title} offline`}

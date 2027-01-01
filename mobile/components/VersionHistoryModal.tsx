@@ -132,13 +132,13 @@ export default function VersionHistoryModal({
             </Text>
           </RNView>
         ) : error ? (
-          <RNView style={styles.emptyContainer}>
+          <ScrollView contentContainerStyle={styles.emptyContainer}>
             <Ionicons name="alert-circle-outline" size={48} color={colors.error} />
             <Text style={[styles.emptyText, { color: colors.textMuted }]}>
               Couldn’t load the version history. Check your connection and try again.
             </Text>
             <Button title={isFetching ? 'Trying again…' : 'Try again'} disabled={isFetching} onPress={() => { void refetch(); }} />
-          </RNView>
+          </ScrollView>
         ) : !versions || versions.length === 0 ? (
           <RNView style={styles.emptyContainer}>
             <Ionicons name="time-outline" size={48} color={colors.textMuted} />
@@ -275,7 +275,7 @@ const styles = StyleSheet.create({
     fontSize: fontSize.md,
   },
   emptyContainer: {
-    flex: 1,
+    flexGrow: 1,
     justifyContent: 'center',
     alignItems: 'center',
     padding: spacing.xl,
