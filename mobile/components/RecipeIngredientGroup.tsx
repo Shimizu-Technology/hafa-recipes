@@ -30,6 +30,8 @@ export function RecipeIngredientGroup({ title, caption, ingredients, scaleFactor
   const { fontScale } = useWindowDimensions();
   const lineHeight = scaleFontSize(24);
   const textScale = useContext(TextScaleContext);
+  // Beside a price, larger words had so little room that they broke in the middle.
+  const costUnder = fontScale * textScale >= 1.3;
   if (ingredients.length === 0) return null;
   return <View style={styles.group}>
     {title ? <Text selectable={selectable} accessibilityRole="header" style={[styles.title, caption ? { marginBottom: 2 } : null, { color: colors.textSecondary, fontSize: scaleFontSize(17), lineHeight: scaleFontSize(24) }]}>{title}</Text> : null}
@@ -44,6 +46,8 @@ export function RecipeIngredientGroup({ title, caption, ingredients, scaleFactor
         const isChecked = checked?.(index) ?? false;
         const color = isChecked ? colors.textSecondary : colors.text;
         const remarkText = remark?.(index);
+        const cost = showCosts && typeof ingredient.estimatedCost === 'number'
+          ? <Text style={[styles.cost, { color: colors.textSecondary, fontSize: scaleFontSize(15), lineHeight }]}>${(ingredient.estimatedCost * scaleFactor).toFixed(2)}</Text> : null;
         return <View key={index} style={[styles.row, onToggle && styles.checkRow]}>
           {onToggle && <TouchableOpacity accessibilityRole="checkbox" accessibilityLabel={spokenQuantity(`${prefix}${name}`)}
             accessibilityState={{ checked: isChecked }} onPress={() => onToggle(index)}
@@ -64,10 +68,9 @@ export function RecipeIngredientGroup({ title, caption, ingredients, scaleFactor
               onPress={() => Alert.alert('AI estimate', amount.reason!)} style={styles.estimate}>
               <Text style={[styles.secondary, { color: colors.actionText, fontSize: scaleFontSize(13), lineHeight: scaleFontSize(18) }]}>{uncertainty} · Why?</Text>
             </TouchableOpacity> : <Text style={[styles.secondary, { color: amount.isEstimate ? colors.textSecondary : colors.warning, fontSize: scaleFontSize(13), lineHeight: scaleFontSize(18) }]}>{uncertainty}</Text> : null}
+            {costUnder && cost}
           </View>
-          {showCosts && typeof ingredient.estimatedCost === 'number' && <Text style={[styles.cost, { color: colors.textSecondary, fontSize: scaleFontSize(15), lineHeight }]}>
-            ${(ingredient.estimatedCost * scaleFactor).toFixed(2)}
-          </Text>}
+          {!costUnder && cost}
           {index < ingredients.length - 1 && <View pointerEvents="none" style={[styles.separator, { left: onToggle ? 60 : 16, backgroundColor: colors.hairline }]} />}
         </View>;
       })}

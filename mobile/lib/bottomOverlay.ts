@@ -113,5 +113,6 @@ export function cookTimerStrip({ inTabs, tabInset, windowInset, dock }: {
   inTabs: boolean; tabInset: number; windowInset: number; dock: number;
 }): { bottom: number; paddingBottom: number } {
   const below = (inTabs ? tabInset : 0) + dock;
-  return { bottom: below, paddingBottom: OVERLAY_GAP / 2 + (below > 0 ? 0 : windowInset) };
+  // One point over the bar, whose own height is rounded: no line of the page shows between them.
+  return { bottom: Math.max(below - 1, 0), paddingBottom: OVERLAY_GAP / 2 + (below > 0 ? 0 : windowInset) };
 }

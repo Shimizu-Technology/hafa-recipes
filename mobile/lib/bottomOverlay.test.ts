@@ -70,8 +70,8 @@ describe('bottom overlay placement', () => {
     expect(cookTimerPlacement({ running: true, segments: ['(tabs)', 'grocery'] })).toBe('dock');
     for (const screen of ['pantry', 'settings', 'recipe', 'collection']) expect(cookTimerPlacement({ running: true, segments: [screen] })).toBe('bottom');
     // Flush on the tab bar, on a recipe's own buttons, or past the home indicator.
-    expect(cookTimerStrip({ inTabs: true, tabInset: 90, windowInset: 34, dock: 0 })).toEqual({ bottom: 90, paddingBottom: 6 });
-    expect(cookTimerStrip({ inTabs: false, tabInset: 90, windowInset: 34, dock: 94 })).toEqual({ bottom: 94, paddingBottom: 6 });
+    expect(cookTimerStrip({ inTabs: true, tabInset: 90, windowInset: 34, dock: 0 })).toEqual({ bottom: 89, paddingBottom: 6 });
+    expect(cookTimerStrip({ inTabs: false, tabInset: 90, windowInset: 34, dock: 94 })).toEqual({ bottom: 93, paddingBottom: 6 });
     expect(cookTimerStrip({ inTabs: false, tabInset: 90, windowInset: 34, dock: 0 })).toEqual({ bottom: 0, paddingBottom: 40 });
   });
 
