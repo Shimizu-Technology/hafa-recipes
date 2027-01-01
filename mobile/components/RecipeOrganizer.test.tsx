@@ -38,6 +38,7 @@ vi.mock('@/components/Themed', async () => ({ TextInput: 'TextInput', TextScaleC
   }),
 }));
 vi.mock('@/constants/Colors', () => ({
+  layout: { margin: 16, gridGap: 16, section: 32, underHeader: 16 }, 
   fontFamily: { display: 'Fraunces', semibold: 'DMSans_600SemiBold' },
   fontSize: { xs: 11, sm: 13, md: 15, xl: 24 },
   fontWeight: { medium: '500', semibold: '600' },

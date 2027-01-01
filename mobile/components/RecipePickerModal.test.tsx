@@ -55,11 +55,13 @@ vi.mock('@/hooks/useRecipes', () => ({
   ] }),
 }));
 vi.mock('@/constants/Colors', () => ({
+  layout: { margin: 16, gridGap: 16, section: 32, underHeader: 16 }, 
   fontSize: { xs: 12, sm: 14, md: 16, lg: 18 },
   fontWeight: { medium: '500', semibold: '600', bold: '700' },
   radius: { full: 999, md: 12, lg: 16 },
   spacing: { xs: 4, sm: 8, md: 16, lg: 24, xl: 32 },
 }));
+vi.mock('expo-router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('@/utils/haptics', () => ({ lightHaptic: vi.fn() }));
 vi.mock('@/components/RecipeTrustBadge', async () => {
   const ReactModule = await import('react');
