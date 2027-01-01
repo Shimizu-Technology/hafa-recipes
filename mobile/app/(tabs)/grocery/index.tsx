@@ -73,7 +73,7 @@ import { HeaderAskButton, HeaderIconButton, headerRightOptions } from '@/compone
 import { SegmentedControl } from '@/components/chrome/SegmentedControl';
 import { MIN_TOUCH, touchInset } from '@/components/chrome/touch';
 import { AccountHeaderButton } from '@/components/TabChrome';
-import { openAskHafa } from '@/lib/askPill';
+import { openAskHafa } from '@/lib/askHafa';
 import { haptics } from '@/utils/haptics';
 import { showToast } from '@/lib/toast';
 import { ScalePressable } from '@/components/Animated';

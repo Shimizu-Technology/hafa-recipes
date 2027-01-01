@@ -32,7 +32,6 @@ import { canRetainRecipeOnError, formatTagLabel, mergeFilterTags } from '@/lib/r
 import { recipeCardAccessibilityLabel } from '@/lib/recipeCardLabel';
 import { useAuth } from '@clerk/expo';
 import { useTabScrollEndPadding } from '@/lib/bottomOverlay';
-import { useAskPillScroll } from '@/lib/askPill';
 import { useTabScrollToTop } from '@/lib/tabScrollToTop';
 import { useLibraryOffline } from '@/hooks/useLibraryOffline';
 import { Chip } from '@/components/chrome/Chips';
@@ -153,8 +152,7 @@ export function HistoryScreen({ active = true, initialTag }: { active?: boolean;
   const { fontScale, width } = useWindowDimensions();
   const appScale = useContext(TextScaleContext);
   const largeText = fontScale >= 1.3;
-  const endPadding = useTabScrollEndPadding(spacing.xl, { askPill: true });
-  const onAskPillScroll = useAskPillScroll();
+  const endPadding = useTabScrollEndPadding(spacing.xl);
   const listRef = useRef<FlatList<RecipeListItem>>(null);
   const collectionsRef = useRef<ScrollView>(null);
   const { isSignedIn } = useAuth();
@@ -697,7 +695,6 @@ export function HistoryScreen({ active = true, initialTag }: { active?: boolean;
       {segment === 'collections' ? (
         <ScrollView ref={collectionsRef} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.listContent, { paddingBottom: endPadding }]}
           {...tabScroll}
-          onScroll={onAskPillScroll} scrollEventThrottle={32}
           refreshControl={<RefreshControl refreshing={collectionsPull.isPullRefreshing} onRefresh={collectionsPull.onPullRefresh} tintColor={colors.tint} />}>
           {librarySwitch}
           {collections.isLoading && <ActivityIndicator accessibilityLabel="Loading collections" color={colors.tint} style={{ marginVertical: 24 }} />}
@@ -781,8 +778,6 @@ export function HistoryScreen({ active = true, initialTag }: { active?: boolean;
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           onScrollBeginDrag={event => { tabScroll.onScrollBeginDrag(event); Keyboard.dismiss(); }}
-          onScroll={onAskPillScroll}
-          scrollEventThrottle={32}
           refreshControl={
             <RefreshControl
               refreshing={isPullRefreshing}

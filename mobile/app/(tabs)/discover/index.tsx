@@ -20,7 +20,6 @@ import { TapOutside } from '@/components/TapOutside';
 import { fontFamily, fontSize, fontWeight, layout, radius, shadows, spacing } from '@/constants/Colors';
 import { PINNED_TEXT_SCALE } from '@/lib/largeText';
 import { useTabScrollEndPadding } from '@/lib/bottomOverlay';
-import { useAskPillScroll } from '@/lib/askPill';
 import { useTabScrollToTop } from '@/lib/tabScrollToTop';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { DiscoverSort, filterRecipesLocally, SearchFilters, useAvailableMealTypes, useCurrentUserIdentity, useDiscoverRecipes, useIsRecipeSaved, usePopularTags, useSaveRecipe, useSearchPublicRecipes, useUnsaveRecipe, } from '@/hooks/useRecipes';
@@ -175,8 +174,7 @@ export function DiscoverScreen({ active = true, initialTag }: { active?: boolean
   const largeText = fontScale >= 1.3;
   // What the card's edges and the icon leave for a Surprise choice, so its longest word never splits.
   const surpriseTextWidth = Math.min(width - 2 * spacing.lg, 340) - 128;
-  const endPadding = useTabScrollEndPadding(spacing.xl, { askPill: true });
-  const onAskPillScroll = useAskPillScroll();
+  const endPadding = useTabScrollEndPadding(spacing.xl);
   const listRef = useRef<FlatList<RecipeListItem>>(null);
   const tabScroll = useTabScrollToTop('discover', listRef);
   const { userId, isSignedIn } = useAuth();
@@ -682,8 +680,6 @@ export function DiscoverScreen({ active = true, initialTag }: { active?: boolean
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           onScrollBeginDrag={event => { tabScroll.onScrollBeginDrag(event); Keyboard.dismiss(); }}
-          onScroll={onAskPillScroll}
-          scrollEventThrottle={32}
           refreshControl={
             <RefreshControl
               refreshing={isPullRefreshing}

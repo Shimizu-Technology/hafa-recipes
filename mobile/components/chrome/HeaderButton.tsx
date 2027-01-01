@@ -26,7 +26,7 @@ export function HeaderIconButton({ icon, accessibilityLabel, onPress, primary = 
   </Pressable>;
 }
 
-/** Ask Håfa in a header, where a floating button would cover what's under it: Cook Mode, Grocery and What can I make? */
+/** Ask Håfa in a header, where a floating button would cover what's under it: every tab but Plan, which has it in its bar, and Cook Mode and What can I make? */
 export function HeaderAskButton({ onPress, accessibilityLabel = 'Ask Håfa', accessibilityHint = 'Opens the cooking chat' }: {
   onPress: () => void; accessibilityLabel?: string; accessibilityHint?: string;
 }) {
