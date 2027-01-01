@@ -28,7 +28,7 @@ export function AllTickedNote({ total, ticked }: { total: number; ticked: number
   return <Animated.View style={[styles.note, style]} pointerEvents="none" accessibilityElementsHidden={!done}
     importantForAccessibility={done ? 'auto' : 'no-hide-descendants'} accessibilityLiveRegion="polite">
     <Ionicons name="checkmark-circle" size={20} color={colors.actionText} />
-    <Text style={[styles.label, { color: colors.textSecondary }]}>Everything’s ready</Text>
+    <Text maxFontSizeMultiplier={2} style={[styles.label, { color: colors.textSecondary }]}>Everything’s ready</Text>
   </Animated.View>;
 }
 

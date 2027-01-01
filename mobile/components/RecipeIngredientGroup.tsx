@@ -42,7 +42,7 @@ export function RecipeIngredientGroup({ title, caption, ingredients, scaleFactor
       {ingredients.map((ingredient, index) => {
         const amount = getIngredientAmount(ingredient);
         const shown = cookAmount(amount.quantity, amount.unit, scaleFactor), name = countedName(ingredient.name, shown.quantity, shown.unit);
-        const prefix = shown.quantity ? `${[shown.quantity, shown.unit].filter(Boolean).join(' ')} ` : '';
+        const prefix = shown.quantity && !amount.isSaid ? `${[shown.quantity, shown.unit].filter(Boolean).join(' ')} ` : '';
         const notes = getCookingNotes(ingredient.notes);
         const uncertainty = getMissingQuantityLabel(null, ingredient);
         const isChecked = checked?.(index) ?? false;

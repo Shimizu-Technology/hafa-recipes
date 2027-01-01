@@ -67,6 +67,9 @@ export function getIngredientAmount(ingredient: Partial<Pick<Ingredient, 'name' 
     unit: qualitativeQuantity ? null : normalizeIngredientUnit(estimate ? estimate.unit : ingredient.unit),
     isEstimate: !!estimate,
     reason: estimate?.reason?.trim() || null,
+    /** "Salt to taste", or salt with a "to taste" note: the line already says it, so the amount isn't shown in front too. */
+    isSaid: !!qualitativeQuantity && [ingredient.name, getCookingNotes(ingredient.notes)].some(
+      text => text?.toLowerCase().replace(/\s+/g, ' ').includes(qualitativeQuantity)),
   };
 }
 

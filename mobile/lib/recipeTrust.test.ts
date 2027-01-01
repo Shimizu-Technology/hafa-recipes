@@ -102,6 +102,12 @@ describe('source flexibility overrides stale estimates', () => {
       expect(source).not.toHaveProperty('quantity');
     }
   });
+  it('says a flexible amount once', () => {
+    expect(getIngredientAmount({ name: 'Salt  to taste' }).isSaid).toBe(true);
+    expect(getIngredientAmount({ name: 'salt', notes: 'To taste' }).isSaid).toBe(true);
+    expect(getIngredientAmount({ name: 'salt', unit: 'to taste' }).isSaid).toBe(false);
+    expect(getIngredientAmount({ name: 'parsley (optional)', quantity: '2', unit: 'tbsp' }).isSaid).toBe(false);
+  });
   it('keeps a constrained total eligible for an arithmetic estimate', () => {
     expect(getIngredientAmount({ name: 'Water', notes: 'Add enough water for a total of 2 cups of cooking liquid.', quantityEstimate: { quantity: '1', unit: 'cup', reason: '2 cups total minus 1 cup broth.' } })).toMatchObject({ quantity: '1', unit: 'cup', isEstimate: true });
   });

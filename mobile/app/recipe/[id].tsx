@@ -983,7 +983,7 @@ function RecipeDetailScreenContent() {
                                   <Text style={[styles.costItemName, { color: colors.text }]}>
                                     {countedName(ing.name, scaledQty, unit)}
                                   </Text>
-                                  {scaledQty && (
+                                  {scaledQty && !amount.isSaid && (
                                     <Text accessibilityLabel={spokenQuantity(`${scaledQty}${unit ? ` ${unit}` : ''}${amount.isEstimate ? ' · AI estimate' : ''}`)} style={[styles.costItemQty, { color: colors.textMuted }]}>
                                       {scaledQty}{unit ? ` ${unit}` : ''}{amount.isEstimate ? ' · AI estimate' : ''}
                                     </Text>

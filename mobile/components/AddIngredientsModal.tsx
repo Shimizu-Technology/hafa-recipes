@@ -169,11 +169,11 @@ export default function AddIngredientsModal({
         {/* Select All / Deselect All */}
         <RNView style={[styles.selectAllRow, { borderBottomColor: colors.hairline }]}>
           <TouchableOpacity accessibilityRole="button" onPress={allSelected ? deselectAll : selectAll} style={styles.selectAll}>
-            <Text style={[styles.selectAllText, { color: colors.actionText }]}>
+            <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.selectAllText, { color: colors.actionText }]}>
               {allSelected ? 'Deselect all' : 'Select all'}
             </Text>
           </TouchableOpacity>
-          <Text style={[styles.countText, { color: colors.textMuted }]}>
+          <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.countText, { color: colors.textMuted }]}>
             {selectedCount} of {ingredients.length} selected
           </Text>
         </RNView>
@@ -212,8 +212,8 @@ export default function AddIngredientsModal({
                   color={isSelected ? colors.actionText : colors.textMuted}
                 />
                 <RNView style={styles.ingredientContent}>
-                  <Text accessibilityLabel={spokenQuantity([hasAmount && shown.quantity, hasAmount && shown.unit, name].filter(Boolean).join(' '))} style={[styles.ingredientName, { color: colors.text }]}>
-                    {hasAmount && (
+                  <Text accessibilityLabel={spokenQuantity([...(hasAmount && !amount.isSaid ? [shown.quantity, shown.unit] : []), name].filter(Boolean).join(' '))} style={[styles.ingredientName, { color: colors.text }]}>
+                    {hasAmount && !amount.isSaid && (
                       <Text style={isScaled ? { color: colors.actionText, fontWeight: fontWeight.semibold } : {}}>
                         {`${[shown.quantity, shown.unit].filter(Boolean).join(' ')} `}
                       </Text>

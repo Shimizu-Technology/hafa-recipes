@@ -80,7 +80,8 @@ export function formatShareIngredient(ingredient: ShareIngredient, scaleFactor =
   if (amount.quantity && FLEXIBLE_AMOUNT.test(amount.quantity)) {
     // The phrase usually came from the notes ("to taste"); say it once.
     const rest = notes && notes.trim().toLowerCase() !== amount.quantity ? ` (${notes})` : '';
-    return `${ingredient.name}, ${amount.quantity}${rest}`;
+    const inName = ingredient.name.toLowerCase().replace(/\s+/g, ' ').includes(amount.quantity);
+    return `${ingredient.name}${inName ? '' : `, ${amount.quantity}`}${rest}`;
   }
   const shown = cookAmount(amount.quantity, amount.unit, scaleFactor), quantity = [shown.quantity, shown.unit].filter(Boolean).join(' ');
   return `${amount.isEstimate ? '≈ ' : ''}${quantity ? `${quantity} ` : ''}${countedName(ingredient.name, shown.quantity, shown.unit)}${suffix}`;
