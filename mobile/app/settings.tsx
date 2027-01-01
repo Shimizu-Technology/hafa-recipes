@@ -964,7 +964,7 @@ export default function SettingsScreen() {
         >
           {/* Modal Header */}
           <RNView style={[styles.modalHeader, { borderBottomColor: colors.border }]}>
-            <TouchableOpacity onPress={() => setShowProfileModal(false)} accessibilityRole="button">
+            <TouchableOpacity onPress={() => setShowProfileModal(false)} accessibilityRole="button" style={styles.modalHeaderButton}>
               <Text style={[styles.modalCancel, { color: colors.actionText }]}>Cancel</Text>
             </TouchableOpacity>
             <Text style={[styles.modalTitle, { color: colors.text }]}>Edit Profile</Text>
@@ -973,6 +973,7 @@ export default function SettingsScreen() {
               disabled={isSavingProfile}
               accessibilityRole="button"
               accessibilityLabel={isSavingProfile ? 'Saving profile' : 'Save profile'}
+              style={[styles.modalHeaderButton, { alignItems: 'flex-end' }]}
               accessibilityState={{ disabled: isSavingProfile, busy: isSavingProfile }}
             >
               {isSavingProfile ? (
@@ -1188,6 +1189,7 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     borderBottomWidth: 0,
   },
+  modalHeaderButton: { minWidth: 56, minHeight: 44, justifyContent: 'center' },
   modalCancel: {
     fontSize: fontSize.md,
   },

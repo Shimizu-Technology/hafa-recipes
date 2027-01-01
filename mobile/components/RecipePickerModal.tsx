@@ -207,7 +207,7 @@ export default function RecipePickerModal({
                 autoCorrect={false}
               />
               {search.length > 0 && (
-                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setSearch('')}>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setSearch('')} style={styles.clearSearch}>
                   <Ionicons name="close-circle" size={18} color={colors.textMuted} />
                 </TouchableOpacity>
               )}
@@ -517,6 +517,8 @@ const styles = StyleSheet.create({
     fontSize: fontSize.md,
     textAlign: 'center',
   },
+  /** A full 44 to tap inside the field, without making the field taller. */
+  clearSearch: { width: 44, height: 44, marginVertical: -12, marginRight: -12, alignItems: 'center', justifyContent: 'center' },
   clearFiltersButton: {
     marginTop: spacing.md,
     paddingVertical: spacing.sm,

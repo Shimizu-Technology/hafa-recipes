@@ -38,7 +38,7 @@ export function RecipeCookBar({ primary, save, onAsk }: Props) {
     </ScalePressable>}
     {primary && <ScalePressable onPress={primary.onPress} accessibilityRole="button" accessibilityLabel={primary.title}
       style={[styles.button, styles.fill, { backgroundColor: colors.tint }]}>
-      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.label, { color: colors.onTint }]}>{primary.title}</Text>
+      <Text numberOfLines={2} maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.label, styles.primaryLabel, { color: colors.onTint }]}>{primary.title}</Text>
     </ScalePressable>}
     <AskBarButton onPress={onAsk} iconOnly={iconOnly} fill={!primary} accessibilityLabel="Ask Håfa about this recipe" />
   </View>;
@@ -63,6 +63,8 @@ const styles = StyleSheet.create({
   save: { borderWidth: StyleSheet.hairlineWidth, minWidth: 52 },
   fill: { flex: 1 },
   label: { fontSize: 17, lineHeight: 24, fontWeight: '600' },
+  // Two lines before smaller words: a shrunk "Add instructions" was the hardest thing on the page to read.
+  primaryLabel: { flexShrink: 1, textAlign: 'center' },
   hidden: { opacity: 0 },
   over: { position: 'absolute', left: 0 },
 });

@@ -574,7 +574,8 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   inputContainer: {
-    height: 96,
+    minHeight: 96,
+    maxHeight: 200,
     flexDirection: 'row',
     alignItems: 'flex-start',
     paddingHorizontal: spacing.md,
