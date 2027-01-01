@@ -8,6 +8,7 @@ import { privateRecipeDrafts, type RecipeDraftKind } from '@/lib/privateRecipeDr
 /**
  * Private local recovery, with an explicit choice before replacing prior work.
  * `nameOf` is for a form that's typed into: it names the draft, and Resume asks before replacing what's there.
+ * An `edit:` draft is the changes to a recipe that's already saved, and says so.
  */
 export function usePrivateRecipeDraft<T>(owner: string | null, kind: RecipeDraftKind, value: T, hasContent: boolean, restore: (value: T) => void, nameOf?: (value: T) => string) {
   const authority = useRecipeOwnerGeneration();
@@ -50,7 +51,17 @@ export function usePrivateRecipeDraft<T>(owner: string | null, kind: RecipeDraft
     const unsubscribe = privateRecipeDrafts.subscribe(refresh);
     return () => { alive = false; unsubscribe(); };
   }, [owner, kind, lease]);
-  useEffect(() => { if (!hasContent) { finished.current = false; mine.current = null; setLeaving(false); } }, [hasContent]);
+  const isEdit = kind.startsWith('edit:');
+  useEffect(() => {
+    if (hasContent) return;
+    finished.current = false; setLeaving(false);
+    // Typed and taken out again: there's nothing to come back to.
+    const own = mine.current;
+    mine.current = null;
+    if (!nameOf || !lease || own === null) return;
+    receipt.current = null;
+    void privateRecipeDrafts.remove(lease, kind, own).catch((e: Error) => setError(e.message));
+  }, [hasContent]);
   const flush = async () => {
     if (!lease || lease.owner !== current.current.owner || finished.current) return;
     if (available) throw new Error('Resume or discard the saved draft first. This phone keeps one.');
@@ -77,16 +88,19 @@ export function usePrivateRecipeDraft<T>(owner: string | null, kind: RecipeDraft
       .catch((e: Error) => { finished.current = false; setError(e.message); Alert.alert('You’re still here', e.message); }); };
     if (available) {
       const older = named(available);
-      Alert.alert('Which draft do you want to keep?', `${older ? `“${older}”` : 'An older draft'} is already saved, and this phone keeps one. The other is deleted.`, [
+      Alert.alert(isEdit ? 'Which changes do you want to keep?' : 'Which draft do you want to keep?',
+        `${isEdit ? 'You have older changes to this recipe' : `${older ? `“${older}”` : 'An older draft'} is already saved`}, and this phone keeps one. The other is deleted.`, [
         { text: 'Stay', style: 'cancel' },
         { text: 'Keep the new one', onPress: () => leaveAfter(save) },
         { text: 'Keep the older one', onPress: () => leaveAfter(async () => { finished.current = true; }) },
       ]);
       return;
     }
-    Alert.alert('Keep your recipe draft?', 'Drafts stay private on this device and are cleared when you sign out.', [
+    Alert.alert(isEdit ? 'Save your changes for later?' : 'Keep your recipe draft?', isEdit
+      ? 'They stay private on this device until you save the recipe, and are cleared when you sign out.'
+      : 'Drafts stay private on this device and are cleared when you sign out.', [
       { text: 'Stay', style: 'cancel' },
-      { text: 'Keep draft and leave', onPress: () => leaveAfter(flush) },
+      { text: isEdit ? 'Keep for later' : 'Keep draft and leave', onPress: () => leaveAfter(flush) },
       { text: 'Discard', style: 'destructive', onPress: () => leaveAfter(finish) },
     ]);
   });

@@ -9,6 +9,7 @@ import {
 
 import { Text, TextScaleContext, useColors } from '@/components/Themed';
 import { fontFamily, fontSize, fontWeight, radius, spacing } from '@/constants/Colors';
+import { iconSize } from '@/lib/largeText';
 
 export type RecipeVisibility = 'private' | 'public';
 
@@ -96,7 +97,7 @@ export function RecipeVisibilitySelector({
               accessibilityHint={option.description}
               accessibilityState={{ checked: selected, disabled }}
             >
-              {compact && <Ionicons name={option.icon} size={16} color={selected ? colors.onChromeSegment : colors.textSecondary} />}
+              {compact && <Ionicons name={option.icon} size={iconSize(16, fontScale * textScale)} color={selected ? colors.onChromeSegment : colors.textSecondary} />}
               {!compact && <RNView
                 style={[
                   styles.optionIcon,
