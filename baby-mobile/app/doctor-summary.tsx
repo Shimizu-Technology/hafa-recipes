@@ -388,7 +388,7 @@ function SummaryReport() {
         <Choice label={title(row) || "Untitled"} detail={detail(row)} selected={on(row)} onPress={() => flip(row)} />
         {/* Only where the entry holds more than the line above already says: words that were cut, photos and files (one still
             waiting to upload too), a diaper's color, or whose instruction it is. */}
-        {(!`${title(row)}\n${detail(row)}`.includes(row.body.trim()) || !!row.data.attachment_ids?.length || waitingFiles(b.state, row).length > 0 || !!row.data.color || !!row.data.provenance) && <QuietRow title="Read full entry" spokenDetail={title(row) || "Untitled"} onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id, ...(params.visit ? { fromVisit: params.visit, visitAt: params.visitAt ?? params.at } : {}) } })} />}
+        {(!`${title(row)}\n${detail(row)}`.includes(row.body.trim()) || !!row.data.attachment_ids?.length || waitingFiles(b.state, row).length > 0 || !!row.data.color || row.data.provenance === "clinician_instruction") && <QuietRow title="Read full entry" spokenDetail={title(row) || "Untitled"} onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id, ...(params.visit ? { fromVisit: params.visit, visitAt: params.visitAt ?? params.at } : {}) } })} />}
       </View>)}
     </Grouped>,
     nonVideoPhotoWords = (row: BabyRecord) => {
