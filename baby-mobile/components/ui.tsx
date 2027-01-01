@@ -990,7 +990,7 @@ export function Choice({
   // beside the name rather than above its middle.
   const c = useColors(), { fontScale, width } = useWindowDimensions(), { fontSize, lineHeight } = typeScale.body,
     // The icon and the gap after it, and how big the label is then drawn, so the icon stays by its first line.
-    beside = 22 + 12, scale = Math.min(fontScale, wordLimit(label, { size: fontSize, width, limit: wordsLimit(fontSize, width), inside: beside }));
+    beside = 22 + 12, scale = Math.min(fontScale, wordLimit(dots(label), { size: fontSize, width, limit: wordsLimit(fontSize, width), inside: beside }));
   return (
     <PressTarget
       accessibilityRole={radio ? "radio" : "checkbox"}
