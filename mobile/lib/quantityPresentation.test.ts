@@ -62,13 +62,13 @@ it('inflects the unit beside a separately styled amount', () => {
 describe('scaled amounts, in measures a cook has', () => {
   const shown = (quantity: string, unit: string | null, factor: number) => { const amount = cookAmount(quantity, unit, factor); return [amount.quantity, amount.unit].filter(Boolean).join(' '); };
   it.each([
-    ['1/3', 'cup', 1 / 2, '⅙ cup'], ['1/3', 'cup', 1 / 3, '1 tbsp + 2¼ tsp'], ['1/4', 'cup', 1 / 3, '1 tbsp + 1 tsp'], ['1', 'cup', 1.2, '1 cup + 3 tbsp'],
+    ['1/3', 'cup', 1 / 2, '2 tbsp + 2 tsp'], ['1 2/3', 'cups', 1 / 2, '¾ cup + 1½ tbsp'], ['1/3', 'cup', 1 / 3, '1 tbsp + 2¼ tsp'], ['1/4', 'cup', 1 / 3, '1 tbsp + 1 tsp'], ['1', 'cup', 1.2, '1 cup + 3 tbsp'],
     ['3', 'cups', 1.1, '3¼ cups + 1 tbsp'], ['1', 'tbsp', 1 / 3, '1 tsp'], ['1', 'tablespoon', 1.5, '1½ tablespoons'], ['1/4', 'tsp', 1 / 2, '⅛ tsp'], ['500', 'g', 1 / 4, '125 g'], ['1-2', 'cups', 2, '1-2 cups'],
   ])('%s %s × %f is %s', (quantity, unit, factor, expected) => expect(shown(quantity, unit, factor)).toBe(expected));
   it('leaves an amount as someone wrote it, and reads the same once it is on the grocery list', () => {
     expect(shown('0.2', 'cup', 1)).toBe('0.2 cup');
     expect(shown('1/3', 'tbsp', 1)).toBe('⅓ tbsp');
-    expect(formatIngredientAmount('0.166666666667', 'cup')).toBe('⅙ cup');
+    expect(formatIngredientAmount('0.166666666667', 'cup')).toBe('2 tbsp + 2 tsp');
   });
   it('never shows an amount more than 5% off', () => {
     const glyphs: Record<string, number> = { '⅛': 1 / 8, '⅙': 1 / 6, '¼': 1 / 4, '⅓': 1 / 3, '⅜': 3 / 8, '½': 1 / 2, '⅝': 5 / 8, '⅔': 2 / 3, '¾': 3 / 4, '⅚': 5 / 6, '⅞': 7 / 8 };

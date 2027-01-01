@@ -79,7 +79,9 @@ export function cookAmount(quantity: string | null | undefined, unit?: string | 
   if (parsed === null) return { quantity: quantity ?? null, unit };
   const value = parsed * scale, name = unit?.trim() ?? '', typed = scale === 1 && !/\.\d{3,}/.test(quantity!);
   // No spoon holds ⅓ or ⅝ tbsp, though both read well: only whole and half tablespoons stay as they are.
-  const reads = isTbsp.test(name) ? neatQuantity(value * 2, unit)?.match(/^\d+$/) : neatQuantity(value, unit);
+  // Nor does a cup come in sixths.
+  const neat = neatQuantity(value, unit);
+  const reads = isTbsp.test(name) ? neatQuantity(value * 2, unit)?.match(/^\d+$/) : isCup.test(name) && /[⅙⅚]/.test(neat ?? '') ? null : neat;
   if (!typed && (isCup.test(name) || isTbsp.test(name)) && !reads && value > 0) return spoonAmount(value, isCup.test(name));
   const text = formatQuantity(String(value), unit);
   return { quantity: text, unit: inflectUnit(text, unit) };
