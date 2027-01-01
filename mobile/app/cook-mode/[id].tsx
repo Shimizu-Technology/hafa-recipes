@@ -274,7 +274,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
   const nextStep = steps[currentStepIndex + 1];
   const stepIngredients = useMemo(() => ingredientsByStep(steps, () => true), [steps]);
   const forThisStep = stepIngredients[currentStepIndex] ?? [];
-  const unmentioned = useMemo(() => shortList(unmentionedIngredients(steps, steps.length ? recipe?.extracted?.components?.flatMap(({ ingredients }) => ingredients ?? []) ?? recipe?.extracted?.ingredients ?? [] : [])), [steps, recipe]);
+  const unmentioned = useMemo(() => unmentionedIngredients(steps, steps.length ? recipe?.extracted?.components?.flatMap(({ ingredients }) => ingredients ?? []) ?? recipe?.extracted?.ingredients ?? [] : []), [steps, recipe]);
   const detectedTimes = useMemo(() => currentStep ? stepTimes(currentStep.step).slice(0, 3) : [], [currentStep]);
   const detectedTime = detectedTimes[0];
   const equipment = usableEquipment(recipe?.extracted?.equipment);
@@ -639,7 +639,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
         </RNView>}
         <CookIngredientsList ingredients={allIngredients} components={recipe.extracted.components} scaleFactor={scaleFactor} isScaled={isScaled}
         warningColor={colors.warning} scaleFontSize={scaleFontSize}
-        footnote={unmentioned ? `The steps don’t mention ${unmentioned}.` : undefined} /></> : <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: layout.margin, paddingVertical: 16 }}>
+        footnote={unmentioned.length > 0 ? `The steps don’t mention ${shortList(unmentioned, 'or')}.` : undefined} /></> : <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: layout.margin, paddingVertical: 16 }}>
           <RecipeEquipmentList equipment={equipment} />
         </ScrollView>}
         {(otherTimers.length > 0 || goBackTo || alertsRow) && <RNView style={{ paddingBottom: insets.bottom }}>{timerStrip}{alertsRow}</RNView>}</> : <>
@@ -692,8 +692,8 @@ function CookModeScreenContent({ generation }: { generation: string }) {
             <Ionicons name="chevron-forward" size={18} color={cook.textMuted} />
           </TouchableOpacity>}
           {/* A list beside each step looks complete, so what no step names is said once, before cooking starts. */}
-          {currentStepIndex === 0 && unmentioned !== '' && <Text style={styles.alsoIn}>
-            <Text style={styles.nextStepLabel}>Also in this recipe  </Text>{unmentioned}
+          {currentStepIndex === 0 && unmentioned.length > 0 && <Text style={styles.alsoIn}>
+            <Text style={styles.nextStepLabel}>Also in this recipe  </Text>{shortList(unmentioned)}
           </Text>}
           <Text style={[styles.stepText, stepTextSize(currentStep.step, largeText)]}>
             {currentStep.step}

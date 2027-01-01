@@ -277,6 +277,7 @@ describe('what the steps say', () => {
     expect(unsaid('Beat the eggs.')).toBe('salt and garlic');
     expect(unsaid('Beat the eggs with the garlic.')).toBe('salt');
     expect(unsaid('Whisk everything together.')).toBe('');
+    expect(shortList(['oil', 'salt'], 'or')).toBe('oil or salt');
     expect(shortList(['a', 'b', 'c', 'd', 'e', 'f', 'g'])).toBe('a, b, c, d, e and 2 more');
   });
 

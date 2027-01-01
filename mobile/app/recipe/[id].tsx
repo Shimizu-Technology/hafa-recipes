@@ -805,7 +805,7 @@ function RecipeDetailScreenContent() {
                         haptics.selection();
                       }} />
                   ))}
-                  {unmentioned.length > 0 && <Text style={[styles.unmentioned, { color: colors.textSecondary }]}>{`The steps don’t mention ${shortList(unmentioned)}.`}</Text>}
+                  {unmentioned.length > 0 && <Text style={[styles.unmentioned, { color: colors.textSecondary }]}>{`The steps don’t mention ${shortList(unmentioned, 'or')}.`}</Text>}
                   <AllTickedNote total={allIngredients.length} ticked={checkedIngredients.size} />
                   {equipment.length > 0 && <>
                     <Text accessibilityRole="header" style={styles.sectionTitle}>Equipment</Text>

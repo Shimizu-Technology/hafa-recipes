@@ -364,7 +364,7 @@ export function unmentionedIngredients(steps: StepSource[], ingredients: Ingredi
 }
 
 /** "salt", "salt and pepper", "salt, pepper, oil and 4 more". */
-export const shortList = (names: string[]) => {
+export const shortList = (names: string[], joining: 'and' | 'or' = 'and') => {
   const shown = names.length > 6 ? [...names.slice(0, 5), `${names.length - 5} more`] : names;
-  return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}` : shown[0] ?? '';
+  return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} ${joining} ${shown[shown.length - 1]}` : shown[0] ?? '';
 };
