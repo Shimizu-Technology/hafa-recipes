@@ -1,6 +1,6 @@
 import { Children, forwardRef, createContext, useContext, useEffect, useMemo, useRef, useState, type Context, type PropsWithChildren, type RefObject } from "react";
 import { onHeldReleased } from "../lib/held-release";
-import { wordsLimit, wordsScale } from "../lib/text-limit";
+import { wordLimit, wordsLimit, wordsScale } from "../lib/text-limit";
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -262,7 +262,7 @@ export function Copy({
   fit?: boolean;
 }) {
   const c = useColors(), { fontScale, width } = useWindowDimensions(),
-    style = type[kind];
+    style = type[kind], words = dotted(children), most = limit ?? (kind === "title" ? titleLimit : kind === "heading" ? sectionHeadingLimit : wordsLimit(style.fontSize, width));
   return (
     <Text
       selectable={selectable}
@@ -270,7 +270,9 @@ export function Copy({
       numberOfLines={fit ? 1 : lines}
       adjustsFontSizeToFit={fit}
       minimumFontScale={fit ? 0.4 : undefined}
-      maxFontSizeMultiplier={limit ?? (kind === "title" ? titleLimit : kind === "heading" ? sectionHeadingLimit : wordsLimit(style.fontSize, width))}
+      maxFontSizeMultiplier={!fit && typeof words === "string" ? wordLimit(words, { size: style.fontSize, width, limit: most,
+        // A title is on the page itself, which has more room than a card.
+        face: kind === "title" || kind === "heading" ? "display" : kind === "label" ? "semibold" : "regular", inside: kind === "title" ? -36 : 0 }) : most}
       accessibilityRole={kind === "title" || kind === "heading" ? "header" : undefined}
       style={{
         ...style,
@@ -283,7 +285,7 @@ export function Copy({
         textAlign: align,
       }}
     >
-      {dotted(children)}
+      {words}
     </Text>
   );
 }
@@ -720,7 +722,7 @@ export function Button({
       <Text
         key={fontScale}
         numberOfLines={lines}
-        maxFontSizeMultiplier={maxFontSizeMultiplier ?? wordsLimit(17, width, icon ? 66 : 40)}
+        maxFontSizeMultiplier={wordLimit(title, { size: 17, width, limit: maxFontSizeMultiplier ?? wordsLimit(17, width, icon ? 66 : 40), face: "semibold", inside: icon ? 72 : 44 })}
         style={{ fontFamily: fonts.semibold, fontVariant: numeric ? ["tabular-nums"] : [], fontSize: 17, lineHeight: 22, color: ink, textAlign: "center", flexShrink: 1 }}
       >
         {title}

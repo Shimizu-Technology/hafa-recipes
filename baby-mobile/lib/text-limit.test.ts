@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { wordsLimit, wordsScale } from "./text-limit";
+import { wordLimit, wordsLimit, wordsScale } from "./text-limit";
 
 describe("how far words grow", () => {
   it("lets every phone reach twice the size, and a wider one more", () => {
@@ -14,6 +14,21 @@ describe("how far words grow", () => {
   it("gives room the size the words are really drawn at", () => {
     expect(wordsScale(17, 1.2, 375)).toBe(1.2);
     expect(wordsScale(17, 3.1, 375)).toBe(wordsLimit(17, 375));
+  });
+  it("holds back only words too long for a line, and no further than one and a half times", () => {
+    const body = { size: 17, width: 375, limit: wordsLimit(17, 375) }, heading = { size: 24, width: 375, limit: 2, face: "display" as const };
+    expect(wordLimit("Contraction timer", body)).toBe(body.limit);
+    // Each word's real width at the size it's then drawn, measured from the font files: it fits the 299 points in a card.
+    expect(8.72 * 14 * wordLimit("Recommendations can change", { ...body, size: 14, limit: wordsLimit(14, 375) })).toBeLessThan(299);
+    expect(6.57 * 24 * wordLimit("Cholecalciferol (vitamin D3) infant drops", heading)).toBeLessThan(299);
+    expect(7.07 * 24 * wordLimit("Language/Communication Milestones", heading)).toBeLessThan(299);
+    // In a button with its icon.
+    expect(6.75 * 17 * wordLimit("Add a measurement", { ...body, limit: 2, face: "semibold", inside: 72 })).toBeLessThan(228);
+    expect(wordLimit("Breast milk, 2-month well-visit", heading)).toBe(2);
+    expect(wordLimit("supercalifragilisticexpialidocious", body)).toBe(1.5);
+    expect(wordLimit("", body)).toBe(body.limit);
+    expect(wordLimit("Recommendations", { ...body, limit: 1.4 })).toBe(1.4);
+    expect(wordLimit("Recommendations", { ...body, width: NaN })).toBe(body.limit);
   });
   it("keeps a fourteen-letter word on one line in a card", () => {
     for (const width of [375, 393, 402, 430, 440]) expect(14 * 0.56 * 17 * wordsLimit(17, width)).toBeLessThanOrEqual(width - 76);
