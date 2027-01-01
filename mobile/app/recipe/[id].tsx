@@ -45,6 +45,8 @@ import { RecipeCookBar } from '@/components/RecipeCookBar';
 import { RecipeEquipmentList } from '@/components/RecipeEquipment';
 import { usableEquipment } from '@/lib/recipeEquipment';
 import { servingsLabel, unscaledSteps } from '@/lib/servingsNote';
+import { shortList, unmentionedIngredients } from '@/lib/stepIngredients';
+import { RecipeServings } from '@/components/RecipeServings';
 import { RecipeMacros } from '@/components/RecipeMacros';
 import { macrosAtAGlance } from '@/lib/nutritionPresentation';
 import { RecipeDetailPreview } from '@/components/RecipeDetailPreview';
@@ -161,7 +163,7 @@ function RecipeDetailScreenRoute() {
 }
 
 function RecipeDetailScreenContent() {
-  const { id, note: openNote } = useLocalSearchParams<{ id: string; note?: string }>();
+  const { id, note: openNote, planned: plannedParam } = useLocalSearchParams<{ id: string; note?: string; planned?: string }>();
   const router = useRouter();
   const colors = useColors();
   const insets = useSafeAreaInsets();
@@ -171,7 +173,6 @@ function RecipeDetailScreenContent() {
   const [checkedIngredients, setCheckedIngredients] = useState<Set<string>>(new Set());
   const [showScale, setShowScale] = useState(false);
   const [showSourceTools, setShowSourceTools] = useState(false);
-  const [showRecipeNotes, setShowRecipeNotes] = useState(false);
   const [nutritionBasis, setNutritionBasis] = useState<NutritionBasisId | undefined>();
   const [showRelated, setShowRelated] = useState(false);
   
@@ -204,7 +205,6 @@ function RecipeDetailScreenContent() {
   }, [id, recipe?.content_revision]);
   useEffect(() => {
     setShowRelated(false);
-    setShowRecipeNotes(false);
     setShowSourceTools(false);
   }, [id]);
   useEffect(() => { setCheckedIngredients(new Set()); }, [id, recipe?.content_revision]);
@@ -260,11 +260,13 @@ function RecipeDetailScreenContent() {
     currentServings: storedServings,
     scaleFactor: storedScaleFactor,
     isScaled: hasStoredScale,
-  } = useScaledServings(id, originalServings);
+    isPlanned,
+  } = useScaledServings(id, originalServings, plannedParam ? Number(plannedParam) : null);
   
   const currentServings = hasKnownServings ? storedServings : 1;
   const scaleFactor = hasKnownServings ? storedScaleFactor : 1;
   const isScaled = hasKnownServings && hasStoredScale;
+  const planned = isPlanned ? Number(plannedParam) : null;
   const costSummary = recipeCost(recipe?.extracted?.totalEstimatedCost, knownServings, scaleFactor);
 
   const handleSaveNote = async (noteText: string) => {
@@ -606,8 +608,9 @@ function RecipeDetailScreenContent() {
   const equipment = usableEquipment(extracted.equipment);
   const ingredientsCopyText = formatIngredientsCopyText(extracted.components, scaleFactor);
   const stepsCopyText = formatStepsCopyText(extracted.components);
-  const estimateCount = extracted.components.flatMap(component => component.ingredients).filter(ing => getIngredientAmount(ing).isEstimate).length;
   const instructionCount = countUsableInstructions(extracted.components);
+  const unmentioned = instructionCount > 0 ? unmentionedIngredients(extracted.components.flatMap(({ steps, ingredients }) => steps.map(step => ({ step, ingredients }))), allIngredients) : [];
+  const estimateCount = extracted.components.flatMap(component => component.ingredients).filter(ing => getIngredientAmount(ing).isEstimate).length;
   const reviewLabel = getRecipeReviewLabel(recipe.review_state);
   const reviewDetails = isOwner
     ? getRecipeReviewDetails(
@@ -623,7 +626,10 @@ function RecipeDetailScreenContent() {
     captureUsageAction('cook_mode_started');
     router.push({
       pathname: `/cook-mode/${id}` as any,
-      params: isScaled ? { scaleFactor: scaleFactor.toString(), servings: currentServings.toString() } : {},
+      params: {
+        ...(isScaled && { scaleFactor: scaleFactor.toString(), servings: currentServings.toString() }),
+        ...(planned !== null && hasKnownServings && { servings: currentServings.toString(), planned: '1' }),
+      },
     });
   };
   /** Gate cook mode while keeping incomplete drafts usable. */
@@ -755,26 +761,9 @@ function RecipeDetailScreenContent() {
               <RecipeDetailAction icon="cart-outline" title="Groceries" onPress={handleAddToGrocery} />
               {hasKnownServings && <RecipeDetailAction icon="people-outline" title="Scale" selected={showScale} onPress={() => setShowScale(value => !value)} />}
             </RNView>
-            {/* Picked servings are kept for next time, so a closed stepper still says so, in the same spot and height. */}
-            {!showScale && isScaled && <RNView style={[styles.servingsStepper, styles.servingsKept, { backgroundColor: colors.backgroundSecondary }]}>
-              <Text style={[styles.servingsKeptText, { color: colors.text }]}>{servingsLabel(currentServings, originalServings)}</Text>
-              <TouchableOpacity style={styles.servingsBack} onPress={() => { setShowScale(true); void resetServings(); }} accessibilityRole="button" accessibilityLabel={`Go back to ${originalServings} servings`}>
-                <Text style={{ color: colors.actionText, fontSize: 15, lineHeight: 20, fontWeight: '600' }}>{`Back to ${originalServings}`}</Text>
-              </TouchableOpacity>
-            </RNView>}
-            {showScale && hasKnownServings && <RNView style={[styles.servingsStepper, { backgroundColor: colors.backgroundSecondary }]}>
-              <TouchableOpacity style={styles.scaleButton} onPress={() => setScaledServings(Math.max(1, currentServings - 1))}
-                disabled={currentServings <= 1} accessibilityRole="button" accessibilityLabel="Decrease servings" accessibilityState={{ disabled: currentServings <= 1 }}>
-                <Ionicons name="remove" size={22} color={currentServings <= 1 ? colors.textMuted : colors.actionText} />
-              </TouchableOpacity>
-              <Text style={styles.servingsLabel}>{servingsLabel(currentServings, isScaled ? originalServings : null)}</Text>
-              <TouchableOpacity style={styles.scaleButton} onPress={() => setScaledServings(currentServings + 1)} accessibilityRole="button" accessibilityLabel="Increase servings">
-                <Ionicons name="add" size={22} color={colors.actionText} />
-              </TouchableOpacity>
-              {/* Reset keeps its slot before the first change, so + doesn't slide under a second tap (UI-07). */}
-              <TouchableOpacity style={styles.scaleButton} onPress={resetServings} disabled={!isScaled} accessibilityRole="button" accessibilityLabel="Reset to original servings"
-                accessibilityState={{ disabled: !isScaled }}><Ionicons name="refresh" size={20} color={isScaled ? colors.actionText : colors.textMuted} /></TouchableOpacity>
-            </RNView>}
+            {/* Picked servings are kept for next time, so a closed Scale still says so, in the same spot. */}
+            <RecipeServings servings={currentServings} written={hasKnownServings ? originalServings : null} planned={planned} open={showScale}
+              onChange={servings => { void setScaledServings(servings); }} onReset={() => { void resetServings(); }} />
 
             {(reviewDetails || reviewLabel || extracted.lowConfidence) && (
               <TouchableOpacity style={[styles.reviewBanner, { backgroundColor: `${colors.warning}1F` }]} accessibilityRole="button"
@@ -820,6 +809,7 @@ function RecipeDetailScreenContent() {
                         haptics.selection();
                       }} />
                   ))}
+                  {unmentioned.length > 0 && <Text style={[styles.unmentioned, { color: colors.textSecondary }]}>{`The steps don’t mention ${shortList(unmentioned)}.`}</Text>}
                   <AllTickedNote total={allIngredients.length} ticked={checkedIngredients.size} />
                   {equipment.length > 0 && <>
                     <Text accessibilityRole="header" style={styles.sectionTitle}>Equipment</Text>
@@ -833,6 +823,13 @@ function RecipeDetailScreenContent() {
                 </>
               )}
 
+              {/* The recipe's own notes, which everyone who can open it sees: "start the ribs the night before" is no use below the steps.
+                  What someone wrote for themselves comes from another place and stays behind Private note. */}
+              {cookingNotes && <>
+                <Text accessibilityRole="header" style={styles.sectionTitle}>Recipe notes</Text>
+                <Text selectable style={[styles.recipeNotes, { color: colors.text }]}>{cookingNotes}</Text>
+              </>}
+
               {(
 
                 <>
@@ -844,7 +841,7 @@ function RecipeDetailScreenContent() {
                       copiedMessage="Steps copied"
                     />
                   </RNView>
-                  {isScaled && instructionCount > 0 && <Text style={[styles.stepServings, { color: colors.textSecondary }]}>{unscaledSteps(originalServings, 'the steps', currentServings)}</Text>}
+                  {isScaled && instructionCount > 0 && <Text style={[styles.stepServings, { color: colors.textSecondary }]}>{unscaledSteps(originalServings, 'the steps', currentServings, planned !== null)}</Text>}
                   {/* Steps */}
                   {extracted.components.map((component, compIndex) => component.steps.length > 0 && (
                     <RNView key={compIndex} style={styles.componentSection}>
@@ -874,14 +871,9 @@ function RecipeDetailScreenContent() {
 
               <Text accessibilityRole="header" style={styles.sectionTitle}>More</Text>
               <RNView style={{ backgroundColor: colors.backgroundSecondary, borderRadius: 12, overflow: 'hidden' }}>
-              {cookingNotes && !userId && <>
-                <RecipeDetailRow icon="document-text-outline" title="Recipe notes" onPress={() => setShowRecipeNotes(!showRecipeNotes)} accessibilityState={{ expanded: showRecipeNotes }}
-                  accessory={<Ionicons name={showRecipeNotes ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />} />
-                {showRecipeNotes && <Text selectable style={{ padding: 16, color: colors.textSecondary, fontSize: 17, lineHeight: 24 }}>{cookingNotes}</Text>}
-              </>}
             {userId && (
               <RecipeOrganizer
-                compact panels={['notes']} recipeNotes={cookingNotes}
+                compact panels={['notes']}
                 startNote={openNote === 'add'} onNoteStarted={() => router.setParams({ note: undefined })}
                 recipeTitle={extracted.title}
                 collections={recipeCollections}
@@ -1284,14 +1276,11 @@ const styles = StyleSheet.create({
   fact: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10, borderWidth: 1 },
   factText: { fontSize: 14, lineHeight: 19 },
   factValue: { fontWeight: '600' },
+  unmentioned: { fontSize: 15, lineHeight: 20, marginTop: -4, marginBottom: 12 },
+  recipeNotes: { fontSize: 17, lineHeight: 24 },
   recipeActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   stepServings: { fontSize: 15, lineHeight: 20, marginTop: -4, marginBottom: 12 },
-  servingsStepper: { flexDirection: 'row', alignItems: 'center', borderRadius: 12, paddingHorizontal: 4, marginTop: 8 },
   addEquipment: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'flex-start' },
-  servingsKept: { flexWrap: 'wrap', justifyContent: 'space-between', columnGap: 12, minHeight: 44, paddingHorizontal: 16 },
-  servingsKeptText: { fontSize: 15, lineHeight: 20, fontWeight: '600', flexShrink: 1 },
-  servingsBack: { minHeight: 44, justifyContent: 'center' },
-  servingsLabel: { flex: 1, textAlign: 'center', fontSize: 17, lineHeight: 22, fontWeight: '600' },
   reviewBanner: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, minHeight: 48, marginTop: 16 },
   reviewBannerCopy: { flex: 1, gap: 2 },
   reviewBannerTitle: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
