@@ -4,7 +4,6 @@ import {
   Modal,
   ScrollView,
   View as RNView,
-  Pressable,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@/components/Icon';

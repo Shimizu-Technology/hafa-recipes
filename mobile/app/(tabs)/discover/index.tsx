@@ -9,7 +9,7 @@ import Ionicons from '@/components/Icon';
 import { useRouter } from 'expo-router';
 import { useIsFocused } from 'expo-router/react-navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Keyboard, Modal, Pressable, RefreshControl, ScrollView, View as RNView, StyleSheet, TouchableOpacity, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Keyboard, Modal, RefreshControl, ScrollView, View as RNView, StyleSheet, TouchableOpacity, useWindowDimensions } from 'react-native';
 
 import AllContributorsModal from '@/components/AllContributorsModal';
 import FilterBottomSheet, { FilterState, MealTypeFilter, SOURCE_FILTERS, SourceFilter, TimeFilter, cookTimeLabel } from '@/components/FilterBottomSheet';

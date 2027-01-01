@@ -12,7 +12,6 @@ import {
   FlatList,
   View as RNView,
   ActivityIndicator,
-  Pressable,
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
