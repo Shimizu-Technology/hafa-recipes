@@ -2,9 +2,10 @@ import { recipeScope, assertRecipeScope } from '@/lib/recipeQueryScope';
 import { useRecipeQueryClient as useQueryClient, useRecipeMutation as useMutation } from '@/hooks/useRecipeQuery';
 import { combineGroceryLines } from '@/lib/combineIngredients';
 import { ingredientToGroceryItem } from '@/lib/recipeTrust';
+import { noteOwnGroceryChange, ownGroceryChanges, PLAN_TO_GROCERY_KEY, takeBackOwnGroceryChange } from '@/lib/steadyGroceries';
 /** Durable, account-scoped grocery synchronization hooks. */
 
-import { useQuery } from '@tanstack/react-query';
+import { useIsMutating, useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api } from '@/lib/api';
@@ -127,6 +128,11 @@ export function useGroceryCount(isSignedIn = true) {
   };
 }
 
+/** This phone is putting a meal plan's ingredients on the list. */
+export function useGroceriesOnTheWay(): boolean {
+  return useIsMutating({ mutationKey: PLAN_TO_GROCERY_KEY }) > 0;
+}
+
 export function useGroceryListInfo(isSignedIn = true) {
   const query = useSnapshotQuery(isSignedIn);
   return { ...query, data: query.data?.list, accountScopeId: query.data?.account_scope_id };
@@ -164,6 +170,7 @@ async function commitMutations(
     if (mutations.length === 0) return { ...snapshot, syncStatus: 'queued' };
 
     for (const mutation of mutations) {
+      noteOwnGroceryChange(mutation);
       await addToSyncQueue(mutation, lease);
       snapshot = applyOptimisticGroceryMutation(snapshot, mutation);
       await cacheGrocerySnapshot(snapshot, lease);
@@ -204,6 +211,7 @@ async function commitMutations(
       } catch (error) {
         if (isRetryableGroceryError(error)) return { ...snapshot, syncStatus: 'queued' };
         await removeFromSyncQueue(mutation.mutation_id, lease);
+        takeBackOwnGroceryChange(mutation);
         try {
           const serverSnapshot = await fetchAndCacheSnapshot(lease);
           snapshot = outbox
@@ -307,6 +315,8 @@ export function useRestoreGroceryItem() {
       recipe_id: item.recipe_id,
       recipe_title: item.recipe_title,
     });
+    // It takes its old seat back instead of arriving as something new.
+    ownGroceryChanges.returned.set(add.item_id, item.id);
     return item.checked ? [add, createCheckedMutation(snapshot.list.id, add.item_id, true)] : [add];
   });
 }
@@ -420,6 +430,7 @@ export function useGrocerySync(enabled = true) {
           if (isRetryableGroceryError(error)) break;
           if (status !== undefined) {
             await removeFromSyncQueue(entry.mutation.mutation_id, lease);
+            takeBackOwnGroceryChange(entry.mutation);
             displayedSnapshot = queued
               .slice(index + 1)
               .reduce(
