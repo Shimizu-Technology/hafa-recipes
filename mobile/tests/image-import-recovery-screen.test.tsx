@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   pendingCapture: null as any,
   ownerId: 'owner-a' as string | null,
   signedIn: true, authLoaded: true,
-  params: { entry: undefined as string | undefined, sharedUrl: undefined as string | undefined, sharedReceiptId: undefined as string | undefined, captureToken: undefined as string | undefined, inboxCaptureId: undefined as string | undefined },
+  params: { entry: undefined as string | undefined, sharedUrl: undefined as string | undefined, sharedReceiptId: undefined as string | undefined, captureToken: undefined as string | undefined, inboxCaptureId: undefined as string | undefined, show: undefined as string | undefined },
   uuid: vi.fn(),
   setParams: vi.fn(),
   inboxEntries: [] as any[],
@@ -258,7 +258,7 @@ describe('classified image recovery', () => {
   beforeEach(() => {
     mocks.realInbox = false;
     mocks.draftsReady = true; mocks.scanAvailable = null; mocks.manualAvailable = null; mocks.platform = 'ios';
-    mocks.preferences.ready = true; mocks.preferences.isPublic = true; mocks.preferences.location = 'Guam'; mocks.pendingCapture = null; mocks.params.entry = undefined; mocks.params.captureToken = undefined; mocks.params.inboxCaptureId = undefined; mocks.inboxEntries = []; mocks.inboxHydrated = true;
+    mocks.preferences.ready = true; mocks.preferences.isPublic = true; mocks.preferences.location = 'Guam'; mocks.pendingCapture = null; mocks.params.entry = undefined; mocks.params.captureToken = undefined; mocks.params.inboxCaptureId = undefined; mocks.params.show = undefined; mocks.inboxEntries = []; mocks.inboxHydrated = true;
     mocks.focused = true; mocks.ownerId = 'owner-a'; mocks.signedIn = true; mocks.authLoaded = true;
     legacyShareReceipts.clearRoute();
     mocks.uuid.mockReset(); mocks.uuid.mockReturnValue('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
@@ -423,6 +423,62 @@ describe('classified image recovery', () => {
 
   const hintFor = (renderer: ReactTestRenderer, text: string) => renderer.root.findAllByType('ThemedText' as unknown as React.ComponentType)
     .find(node => node.props.children === text);
+
+  // What the page reads from top to bottom, by its headings.
+  const order = (renderer: ReactTestRenderer) => {
+    const page = JSON.stringify(renderer.toJSON());
+    return ['Unfinished imports', 'Recipe link"]', 'Other ways to add', '"Imports"'].map(words => [words.replace(/[^a-z ]/gi, ''), page.indexOf(words)] as const)
+      .filter(([, at]) => at >= 0).sort((a, b) => a[1] - b[1]).map(([words]) => words);
+  };
+
+  it('puts the waiting import first when opened from the Library, and last when opened to add a recipe', async () => {
+    mocks.inboxEntries = [cardEntry()];
+    for (const [show, expected] of [['imports', ['Unfinished imports', 'Recipe link', 'Other ways to add']], [undefined, ['Recipe link', 'Other ways to add', 'Imports']]] as const) {
+      mocks.params.show = show;
+      let renderer!: ReactTestRenderer;
+      try {
+        await act(async () => { renderer = create(<ExtractScreen />); });
+        expect(order(renderer)).toEqual(expected);
+        expect(renderer.root.findAll(node => node.type === 'TouchableOpacity' as any && node.props.accessibilityLabel === 'Remove waiting import')).toHaveLength(1);
+      } finally { await act(async () => renderer?.unmount()); }
+    }
+  });
+
+  it('keeps finished imports, and anything started after opening, below the ways to add a recipe', async () => {
+    const job = { created_at: '2026-08-01T00:00:00Z', job_kind: 'extract', progress: 40, url: 'https://example.com/a' };
+    mocks.params.show = 'imports';
+    mocks.jobs = [{ ...job, id: 'saved', status: 'completed', recipe_id: 'r1' }];
+    let renderer!: ReactTestRenderer;
+    try {
+      await act(async () => { renderer = create(<ExtractScreen />); });
+      expect(order(renderer)).toEqual(['Recipe link', 'Other ways to add', 'Imports']);
+      mocks.inboxEntries = [cardEntry({ createdAt: Date.now() + 60_000 })];
+      await act(async () => renderer.update(<ExtractScreen />));
+      expect(order(renderer)).toEqual(['Recipe link', 'Other ways to add', 'Imports']);
+      mocks.jobs = [...mocks.jobs, { ...job, id: 'stopped', status: 'failed', recipe_id: null }];
+      await act(async () => renderer.update(<ExtractScreen />));
+      expect(order(renderer)).toEqual(['Unfinished imports', 'Recipe link', 'Other ways to add', 'Imports']);
+    } finally { await act(async () => renderer?.unmount()); }
+  });
+
+  it('does not lift a failed import above the link once its card under the button goes', async () => {
+    mocks.params.show = 'imports';
+    // A server clock ahead of the phone's must not matter.
+    const failed = (id: string) => ({ id, created_at: '2999-08-01T00:00:00Z', job_kind: 'extract', progress: 40, url: 'https://example.com/a', status: 'failed', recipe_id: null });
+    mocks.jobs = [failed('current')];
+    mocks.extraction.jobId = 'current';
+    let renderer!: ReactTestRenderer;
+    try {
+      await act(async () => { renderer = create(<ExtractScreen />); });
+      expect(order(renderer)).toEqual(['Recipe link', 'Other ways to add']);
+      mocks.extraction.jobId = null;
+      await act(async () => renderer.update(<ExtractScreen />));
+      expect(order(renderer)).toEqual(['Recipe link', 'Other ways to add', 'Imports']);
+      mocks.jobs = [failed('current'), failed('other')];
+      await act(async () => renderer.update(<ExtractScreen />));
+      expect(order(renderer)).toEqual(['Unfinished imports', 'Recipe link', 'Other ways to add', 'Imports']);
+    } finally { mocks.extraction.jobId = null; await act(async () => renderer?.unmount()); }
+  });
 
   it('labels a share waiting on its publishing confirmation as waiting, not as a failure', async () => {
     mocks.inboxEntries = [cardEntry({ error: 'Review public sharing to finish this import.' })];

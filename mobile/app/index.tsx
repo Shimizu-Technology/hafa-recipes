@@ -42,7 +42,7 @@ import { showToast } from '@/lib/toast';
 import { useImportPreferences } from '@/hooks/useImportPreferences';
 import { getImportStatusPresentation } from '@/lib/importStatusPresentation';
 import { useAsyncExtraction } from '@/contexts/ExtractionContext';
-import { ImportActivityCard, importSourceLabel, importSourceDetail } from '@/components/ImportActivityCard';
+import { ImportActivityCard, isUnfinishedImport, importSourceLabel, importSourceDetail } from '@/components/ImportActivityCard';
 import { spacing, fontSize, fontWeight, layout, radius, fontFamily } from '@/constants/Colors';
 import { useScreenBar } from '@/hooks/useScreenBar';
 import { useTimerPillRoom } from '@/lib/bottomOverlay';
@@ -72,7 +72,9 @@ function ExtractScreenContent() {
   const { fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { isSignedIn, isLoaded: isAuthLoaded } = useAuth();
-  const { sharedUrl, sharedReceiptId, captureToken, inboxCaptureId, entry } = useLocalSearchParams<{
+  const { sharedUrl, sharedReceiptId, captureToken, inboxCaptureId, entry, show } = useLocalSearchParams<{
+    /** 'imports' puts unfinished imports first, for the Library's chips about them. */
+    show?: 'imports';
     entry?: 'scan' | 'photos';
     sharedUrl?: string;
     sharedReceiptId?: string;
@@ -94,6 +96,8 @@ function ExtractScreenContent() {
     if (!isSignedIn) { setShowChat(false); setHasOpenedChat(false); }
   }, [isSignedIn]);
   const [showProgressDetails, setShowProgressDetails] = useState(false);
+  const [openedAt] = useState(Date.now);
+  const shownAsCurrent = useRef(new Set<string>());
   const importScroll = useRef<ScrollView>(null);
   const composerTop = useRef(0);
   const linkFocused = useRef(false);
@@ -832,6 +836,46 @@ function ExtractScreenContent() {
     );
   }
 
+  const captures = [...(pendingShares > 0 ? [{ id: 'native-waiting', createdAt: 0, content: <RNView style={[styles.pendingShareNotice, { borderColor: colors.border }]}>
+    <Text style={{ color: colors.text }}>{pendingShares} shared {pendingShares === 1 ? 'recipe' : 'recipes'} waiting to sync</Text>
+    <TouchableOpacity disabled={isOpeningNextShare} onPress={() => {
+      if (!ShareIntentModule || openingNextShare.current) return;
+      openingNextShare.current = true;
+      setIsOpeningNextShare(true);
+      void Promise.resolve(ShareIntentModule.getShareIntent('')).catch(() => {
+        openingNextShare.current = false;
+        setIsOpeningNextShare(false);
+      });
+    }} accessibilityRole="button" accessibilityLabel="Open next shared recipe">
+      <Text style={{ color: colors.actionText }}>Open next</Text>
+    </TouchableOpacity>
+  </RNView> }] : []), ...inbox.entries.filter((entry) => !entry.jobId || !recentImports.data?.some((job) => job.id === entry.jobId) && entry.jobId !== extraction.jobId).map((entry) => ({
+      id: entry.id, createdAt: entry.createdAt, content: <RNView key={entry.id} style={styles.inboxRow}>
+      <RNView style={{ flex: 1 }}>
+        <Text style={{ color: colors.text }} numberOfLines={1}>{entry.capture.kind === 'url' ? entry.capture.url : entry.capture.kind === 'text' ? 'Shared recipe text' : `${entry.capture.images.length} recipe images`}</Text>
+        <Text style={[styles.hint, { color: entry.error && !awaitsPublicReview(entry) ? colors.error : colors.textMuted }]}>
+          {awaitsPublicReview(entry) ? 'Waiting · Tap Finish to agree to publishing' : entry.error ? `Needs help · ${entry.error}` : (entry.ownerId === null ? (!isSignedIn ? 'Sign in to finish importing' : inbox.ownerId ? 'Tap Finish to import it into your library' : 'Getting your account ready…') : entry.state === 'submitting' ? 'Importing…' : entry.state === 'ready' ? 'Waiting · starts after the current import' : 'Waiting · Ready to review')}
+        </Text>
+      </RNView>
+      {(entry.state === 'waiting' || entry.state === 'error' || entry.state === 'submitting' || entry.submissionClaimed || entry.ownerId === null) && <TouchableOpacity disabled={extraction.isExtracting || Boolean(isSignedIn && !inbox.ownerId)} onPress={() => {
+        void (extraction.canRetryStart && extraction.requestKey === `share:${entry.id}` ? extraction.retryPendingStart() : openCapturedEntry(entry)).catch((error: Error) => Alert.alert('Couldn’t open import', error.message));
+      }} accessibilityRole="button" accessibilityLabel="Finish shared import"><Text style={{ color: colors.actionText }}>{entry.submissionClaimed || entry.state === 'submitting' || extraction.canRetryStart && extraction.requestKey === `share:${entry.id}` ? 'Reconnect' : entry.state === 'error' ? 'Retry' : 'Finish'}</Text></TouchableOpacity>}
+      {entry.state !== 'submitting' && !entry.submissionClaimed && !(extraction.canRetryStart && extraction.requestKey === `share:${entry.id}`) && <TouchableOpacity onPress={() => { if (captureOwner.current.ownerId !== inbox.ownerId) return; void importInbox.removeWaiting(entry.id, entry.ownerId === null ? null : inbox.ownerId).catch((error: Error) => Alert.alert('Couldn’t remove import', error.message)); }} accessibilityRole="button" accessibilityLabel="Remove waiting import"><Ionicons name="close" size={18} color={colors.textMuted} /></TouchableOpacity>}
+    </RNView>,
+    }))];
+  // The Library's chips open on what was already unfinished. Anything newer starts below, so it never pushes the page under a tap.
+  // An import that has had the card under the button goes to the lower list afterwards, as when a failed one is retried.
+  if (extraction.jobId) shownAsCurrent.current.add(extraction.jobId);
+  const captureFirst = (createdAt: number) => show === 'imports' && createdAt <= openedAt;
+  const jobFirst = (job: JobStatus) => show === 'imports' && isUnfinishedImport(job) && !shownAsCurrent.current.has(job.id);
+  const importList = (first: boolean) => <ImportActivityCard title={first ? 'Unfinished imports' : 'Imports'}
+    jobs={isSignedIn ? (recentImports.data || []).filter(job => jobFirst(job) === first) : []}
+    excludeJobId={extraction.jobId}
+    captures={captures.filter(capture => captureFirst(capture.createdAt) === first)}
+    active={null}
+    onOpenRecipe={(job) => { if (job.recipe_id) router.push(`/recipe/${job.recipe_id}`); }}
+    onRestore={extraction.restoreJob} onCancel={handleCancel} />;
+
   return (
     <RNView style={[styles.container, { backgroundColor: colors.background }]}>
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -839,6 +883,7 @@ function ExtractScreenContent() {
         <ScrollView ref={importScroll} contentContainerStyle={[styles.scrollContent, { paddingBottom: spacing.md + (pillRoom && pillRoom + insets.bottom) }]}
           keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           {!isSignedIn && <SignInBanner message="Sign in to import recipes" onSignIn={signInToImport} />}
+          {importList(true)}
           <RNView onLayout={(event) => { composerTop.current = event.nativeEvent.layout.y; }}
             style={styles.linkComposer}>
             <RNView style={[styles.composerLabelRow, fontScale >= 1.3 && { flexDirection: 'column', alignItems: 'flex-start' }] }>
@@ -1023,38 +1068,7 @@ function ExtractScreenContent() {
           </RNView>
           <RecipeDraftNotice draft={scanDraft} />
           <RecipeDraftNotice draft={recoveryDraft} />
-          <ImportActivityCard jobs={isSignedIn ? recentImports.data || [] : []}
-            excludeJobId={extraction.jobId}
-            captures={[...(pendingShares > 0 ? [{ id: 'native-waiting', createdAt: 0, content: <RNView style={[styles.pendingShareNotice, { borderColor: colors.border }]}>
-            <Text style={{ color: colors.text }}>{pendingShares} shared {pendingShares === 1 ? 'recipe' : 'recipes'} waiting to sync</Text>
-            <TouchableOpacity disabled={isOpeningNextShare} onPress={() => {
-              if (!ShareIntentModule || openingNextShare.current) return;
-              openingNextShare.current = true;
-              setIsOpeningNextShare(true);
-              void Promise.resolve(ShareIntentModule.getShareIntent('')).catch(() => {
-                openingNextShare.current = false;
-                setIsOpeningNextShare(false);
-              });
-            }} accessibilityRole="button" accessibilityLabel="Open next shared recipe">
-              <Text style={{ color: colors.actionText }}>Open next</Text>
-            </TouchableOpacity>
-          </RNView> }] : []), ...inbox.entries.filter((entry) => !entry.jobId || !recentImports.data?.some((job) => job.id === entry.jobId) && entry.jobId !== extraction.jobId).map((entry) => ({
-              id: entry.id, createdAt: entry.createdAt, content: <RNView key={entry.id} style={styles.inboxRow}>
-              <RNView style={{ flex: 1 }}>
-                <Text style={{ color: colors.text }} numberOfLines={1}>{entry.capture.kind === 'url' ? entry.capture.url : entry.capture.kind === 'text' ? 'Shared recipe text' : `${entry.capture.images.length} recipe images`}</Text>
-                <Text style={[styles.hint, { color: entry.error && !awaitsPublicReview(entry) ? colors.error : colors.textMuted }]}>
-                  {awaitsPublicReview(entry) ? 'Waiting · Tap Finish to agree to publishing' : entry.error ? `Needs help · ${entry.error}` : (entry.ownerId === null ? (!isSignedIn ? 'Sign in to finish importing' : inbox.ownerId ? 'Tap Finish to import it into your library' : 'Getting your account ready…') : entry.state === 'submitting' ? 'Importing…' : entry.state === 'ready' ? 'Waiting · starts after the current import' : 'Waiting · Ready to review')}
-                </Text>
-              </RNView>
-              {(entry.state === 'waiting' || entry.state === 'error' || entry.state === 'submitting' || entry.submissionClaimed || entry.ownerId === null) && <TouchableOpacity disabled={extraction.isExtracting || Boolean(isSignedIn && !inbox.ownerId)} onPress={() => {
-                void (extraction.canRetryStart && extraction.requestKey === `share:${entry.id}` ? extraction.retryPendingStart() : openCapturedEntry(entry)).catch((error: Error) => Alert.alert('Couldn’t open import', error.message));
-              }} accessibilityRole="button" accessibilityLabel="Finish shared import"><Text style={{ color: colors.actionText }}>{entry.submissionClaimed || entry.state === 'submitting' || extraction.canRetryStart && extraction.requestKey === `share:${entry.id}` ? 'Reconnect' : entry.state === 'error' ? 'Retry' : 'Finish'}</Text></TouchableOpacity>}
-              {entry.state !== 'submitting' && !entry.submissionClaimed && !(extraction.canRetryStart && extraction.requestKey === `share:${entry.id}`) && <TouchableOpacity onPress={() => { if (captureOwner.current.ownerId !== inbox.ownerId) return; void importInbox.removeWaiting(entry.id, entry.ownerId === null ? null : inbox.ownerId).catch((error: Error) => Alert.alert('Couldn’t remove import', error.message)); }} accessibilityRole="button" accessibilityLabel="Remove waiting import"><Ionicons name="close" size={18} color={colors.textMuted} /></TouchableOpacity>}
-            </RNView>,
-            }))]}
-            active={null}
-            onOpenRecipe={(job) => { if (job.recipe_id) router.push(`/recipe/${job.recipe_id}`); }}
-            onRestore={extraction.restoreJob} onCancel={handleCancel} />
+          {importList(false)}
           <RNView style={styles.helpActions}>
             <TouchableOpacity style={styles.textAction} onPress={() => { Keyboard.dismiss(); setPanel('help'); }}
               accessibilityRole="button" accessibilityLabel="Import help">
