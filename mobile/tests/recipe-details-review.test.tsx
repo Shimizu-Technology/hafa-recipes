@@ -430,7 +430,7 @@ it('keeps the exact Private capture request through a failed save and relaunched
   await act(async () => { tree = create(<EditRecipeForm owner="subject-a" capture={{ id: 'capture-id', ownerId: 'stable-a', recipe: captured, guard: vi.fn() }} />); });
   try {
     await act(async () => host(tree, 'TouchableOpacity', props => props.accessibilityLabel === 'Private')[0].props.onPress());
-    await act(async () => mocks.alert.mock.calls.at(-1)![2].find((button: any) => button.text === 'Make private').onPress());
+    expect(mocks.alert).not.toHaveBeenCalled();
     const save = tree.root.findAllByType('TouchableOpacity' as any).find(node => node.findAllByType('Text' as any).some(text => text.props.children === 'Save'));
     await act(async () => save!.props.onPress());
     const snapshot = mocks.editorSubmit.mock.calls.at(-1)![0];
