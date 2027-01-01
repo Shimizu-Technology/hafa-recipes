@@ -132,7 +132,7 @@ export function EditButton({ onPress }: { onPress: () => void }) {
  * Edit at the top right, which opens the editor, where Delete is. A saved post's organizing and sharing are behind
  * More actions beside it. A caregiver who can't change the entry sees neither.
  */
-export function RecordMenu({ record, title, onError }: { record: BabyRecord; title: string; onError: (message: string) => void }) {
+export function RecordMenu({ record, title, ask, onError }: { record: BabyRecord; title: string; ask?: React.ReactElement | false; onError: (message: string) => void }) {
   const b = useBaby(), toast = useToast(), [open, setOpen] = useState(false), [organizing, setOrganizing] = useState(false);
   async function categorized(category: BabyRecord, added: string[]) {
     setOrganizing(false);
@@ -151,9 +151,10 @@ export function RecordMenu({ record, title, onError }: { record: BabyRecord; tit
   };
   const actions = keys.flatMap((key) => (key === "edit" ? [] : [more[key]]));
   return <>
-    <Stack.Screen options={headerActions(<CareActions action={keys.length ? <>
+    <Stack.Screen options={headerActions(<CareActions action={keys.length || ask ? <>
+      {ask}
       {actions.length > 0 && <MenuButton label="More actions" onPress={() => setOpen(true)} />}
-      <EditButton onPress={() => router.push({ pathname: "/edit", params: { id: record.id, kind: record.kind } })} />
+      {keys.includes("edit") && <EditButton onPress={() => router.push({ pathname: "/edit", params: { id: record.id, kind: record.kind } })} />}
     </> : undefined} />)} />
     <ActionSheet visible={open} title={recordMenuTitle(record, title)} actions={actions} onClose={() => setOpen(false)} />
     {organizing && <CategoryPicker sourceIds={[record.id]} onClose={() => setOrganizing(false)} onSaved={(category, added) => void categorized(category, added)} />}

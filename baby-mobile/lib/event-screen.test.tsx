@@ -4,7 +4,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type EditorDraft, type Mutation, type RecordPage } from "./models";
 
-const mock = vi.hoisted(() => ({ phone: { available: true, added: [] as unknown[], result: "saved" }, title: "" as string | undefined, upcoming: { items: [] as any[] }, baby: null as any, params: {} as Record<string, string>, floating: undefined as unknown, compactTitle: undefined as boolean | undefined, push: vi.fn(), back: vi.fn(), replace: vi.fn(), dismiss: vi.fn(), dismissTo: vi.fn(), nav: undefined as unknown, reader: undefined as Promise<boolean> | undefined, toast: vi.fn(), alerts: [] as any[], ids: 0, focus: false }));
+const mock = vi.hoisted(() => ({ phone: { available: true, added: [] as unknown[], result: "saved" }, title: "" as string | undefined, upcoming: { items: [] as any[] }, baby: null as any, params: {} as Record<string, string>, compactTitle: undefined as boolean | undefined, push: vi.fn(), back: vi.fn(), replace: vi.fn(), dismiss: vi.fn(), dismissTo: vi.fn(), nav: undefined as unknown, reader: undefined as Promise<boolean> | undefined, toast: vi.fn(), alerts: [] as any[], ids: 0, focus: false }));
 vi.mock("react-native", () => ({ View: "View", Image: "Image", Text: "Text", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1 }), Alert: { alert: (...args: unknown[]) => mock.alerts.push(args) }, AppState: { addEventListener: () => ({ remove() {} }) }, AccessibilityInfo: { isScreenReaderEnabled: () => mock.reader ?? Promise.resolve(false) }, Platform: { OS: "ios" }, Modal: "Modal", ScrollView: "ScrollView" }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }) }));
 vi.mock("@/components/category-picker", () => ({ CategoryPicker: () => null }));
@@ -38,8 +38,8 @@ vi.mock("@/lib/use-events", () => ({ useUpcomingEvents: () => mock.upcoming }));
 vi.mock("@/lib/visits", () => import("./visits"));
 vi.mock("@/lib/phone-calendar", () => ({ phoneCalendarAvailable: () => mock.phone.available, phoneEvent: () => ({ title: "from-helper" }), phoneEventLine: () => "Only the title, time and place are copied.", addToPhoneCalendar: async (event: unknown) => { mock.phone.added.push(event); return mock.phone.result; } }));
 vi.mock("@/components/event-fields", () => import("../components/event-fields"));
-const ui = vi.hoisted(() => ({ fonts: {}, typeScale: {}, radii: {}, FLOATING_HEIGHT: 52, tap: () => undefined, FilterChips: "FilterChips", Icon: "Icon", PressTarget: "PressTarget", Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", Loading: "Loading", Notice: "Notice", Row: "Row", Section: "Section", sectionHeadingLimit: 2.2,
-  Screen: ({ children, footer, title, floating, compactTitle }: { children: unknown; footer?: unknown; title?: string; floating?: unknown; compactTitle?: boolean }) => { mock.title = title; mock.floating = floating; mock.compactTitle = compactTitle; return [children, footer]; }, useToast: () => mock.toast, useColors: () => ({ categories: {} }) }));
+const ui = vi.hoisted(() => ({ fonts: {}, typeScale: {}, radii: {}, tap: () => undefined, FilterChips: "FilterChips", Icon: "Icon", PressTarget: "PressTarget", Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", Loading: "Loading", Notice: "Notice", Row: "Row", Section: "Section", sectionHeadingLimit: 2.2,
+  Screen: ({ children, footer, title, compactTitle }: { children: unknown; footer?: unknown; title?: string; compactTitle?: boolean }) => { mock.title = title; mock.compactTitle = compactTitle; return [children, footer]; }, useToast: () => mock.toast, useColors: () => ({ categories: {} }) }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
@@ -1428,16 +1428,17 @@ describe("the event's ⋯ menu and Ask", () => {
     expect(sheetItem("More actions")).toBeUndefined();
     expect(sheetItem("Edit")).toBeDefined();
   });
-  it("floats Ask about this event only with the new Ask, which can open an event", async () => {
+  it("has Ask in the header after Help only with the new Ask, which can open an event", async () => {
     const b = setup([visit()]);
     mock.params = { id: "class" };
     await mount(EventDetail);
-    expect(mock.floating).toBeFalsy();
+    expect(sheetItem("Ask about this")).toBeUndefined();
     await act(async () => renderer!.unmount());
     b.state.bootstrap = { ...b.state.bootstrap!, ask_consent_version: 1, profile: { ...b.state.bootstrap!.profile, ai_consent: true, ai_consent_version: 1 } };
     await mount(EventDetail);
-    expect(mock.floating).toBeTruthy();
-    await act(async () => (mock.floating as React.ReactElement<{ onPress: () => void }>).props.onPress());
+    const names = renderer!.root.findAll((n) => String(n.type) === "PressTarget").map((n) => n.props.accessibilityLabel);
+    expect(names.filter((name) => ["Help", "Ask about this", "Edit"].includes(name))).toEqual(["Help", "Ask about this", "Edit"]);
+    await act(async () => sheetItem("Ask about this").props.onPress());
     expect(mock.push).toHaveBeenCalledWith({ pathname: "/ask-entry", params: { record_id: "class" } });
   });
 });

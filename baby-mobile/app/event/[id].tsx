@@ -19,8 +19,8 @@ import { useUpcomingEvents } from "@/lib/use-events";
 import { parentsVisit, parentsVisitLine, visitAfter, visitFollowUps, visitMember } from "@/lib/visits";
 import { familySpaces, generationOf, isCaregiver } from "../../lib/spaces";
 import { askV2Active } from "../../lib/ask-sources";
-import { CareActions, headerActions } from "../../components/tab-stack";
-import { ActionSheet, AskButton, MenuButton, type MenuAction } from "../../components/detail-chrome";
+import { AskButton, CareActions, headerActions } from "../../components/tab-stack";
+import { ActionSheet, MenuButton, type MenuAction } from "../../components/detail-chrome";
 import { EditButton } from "../../components/record-menu";
 import { addToPhoneCalendar, phoneCalendarAvailable, phoneEvent, phoneEventLine } from "@/lib/phone-calendar";
 
@@ -127,7 +127,10 @@ export default function EventDetail() {
     // A visit has Add a follow-up under Next steps; an event that kept follow-up words from before keeps it here.
     ...(medical && !appointment && row.data.follow_up && holdsSpace(b.state.bootstrap, row.space_id, row.generation) ? [{ title: "Make a follow-up calendar item", icon: "arrow-redo-outline" as const, onPress: () => void followUp(row).catch((e) => toast(messageFor(e))) }] : []),
   ];
-  const headerButtons = (actions.length > 0 || !parentsOnly) && <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+  const askable = !isCaregiver(b.state.bootstrap) && medical && askV2Active(b.state.bootstrap);
+  const headerButtons = (askable || actions.length > 0 || !parentsOnly) && <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+    {askable && <AskButton hint="Opens Ask about this event, with a switch to everything"
+      onPress={() => router.push({ pathname: "/ask-entry", params: { record_id: row.id } })} />}
     {actions.length > 0 && <MenuButton label="More actions" onPress={() => setMenu(true)} />}
     {!parentsOnly && <EditButton onPress={() => repeating && !birthRecord ? setAsking(true) : edit()} />}
   </View>;
@@ -136,13 +139,10 @@ export default function EventDetail() {
     <Button secondary icon="phone-portrait-outline" title="Add to my phone’s calendar" onPress={() => void addToPhone()} />
     <Copy kind="small" tone="muted">{phoneEventLine(row, shown, today)}</Copy>
   </View>;
-  const askable = !isCaregiver(b.state.bootstrap) && medical && askV2Active(b.state.bootstrap);
   // A visit holds the questions field. On iOS 26 the keyboard scrolls it into view without the drag that settles a large
   // title, which then stops halfway under Back and Edit with no bar behind it, so a visit keeps the bar's own title,
   // in one word, since "Doctor’s appointment" is cut off beside Help and Edit.
-  return <Screen title={visitPage ? "Visit" : eventKindName(shown) || "Event"} back compactTitle={visitPage}
-    floating={askable && <AskButton hint="Opens Ask about this event, with a switch to everything"
-      onPress={() => router.push({ pathname: "/ask-entry", params: { record_id: row.id } })} />}>
+  return <Screen title={visitPage ? "Visit" : eventKindName(shown) || "Event"} back compactTitle={visitPage}>
     {/* Edit, in words, for whoever can change it. A caregiver on a birth record can't, and nothing to do shows no button.
         A visit has Help before it, as the care pages do (#909 Q9), so a caregiver on a parent's visit still has Help. */}
     <Stack.Screen options={appointment ? headerActions(<CareActions action={headerButtons} />)

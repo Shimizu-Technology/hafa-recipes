@@ -41,21 +41,26 @@ export function TabStack({ title, action }: { title: string; action?: ViewProps[
 }
 
 /** The one header button shape: a 36pt tonal circle inside a 44pt target (every header control keeps 44×44). */
-export function HeaderIconButton({ icon, label, onPress, disabled = false }: { icon: IconName; label: string; onPress: () => void; disabled?: boolean }) {
+export function HeaderIconButton({ icon, label, hint, onPress, disabled = false, color }: {
+  icon: IconName; label: string; hint?: string; onPress: () => void; disabled?: boolean; color?: string;
+}) {
   const c = useColors();
-  return <PressTarget accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress} style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}>
+  return <PressTarget accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress} style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}>
     <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: c.headerFill, alignItems: "center", justifyContent: "center" }}>
-      <Icon name={icon} size={20} color={c.text} />
+      <Icon name={icon} size={20} color={color ?? c.text} />
     </View>
   </PressTarget>;
 }
 
 /** A text action (Select, History) in the same tonal fill, so it never reads as bare text. */
-export function HeaderPill({ title, onPress, disabled = false }: { title: string; onPress: () => void; disabled?: boolean }) {
+export function HeaderPill({ title, icon, label = title, hint, onPress, disabled = false }: {
+  title: string; icon?: IconName; label?: string; hint?: string; onPress: () => void; disabled?: boolean;
+}) {
   const c = useColors(), { fontScale } = useWindowDimensions();
-  return <PressTarget accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
+  return <PressTarget accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
     style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}>
-    <View style={{ minHeight: 36, paddingVertical: 6, paddingHorizontal: 14, borderRadius: 18, backgroundColor: c.headerFill, justifyContent: "center" }}>
+    <View style={{ minHeight: 36, paddingVertical: 6, paddingHorizontal: 14, borderRadius: 18, backgroundColor: c.headerFill, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 }}>
+      {icon && <Icon name={icon} size={17} color={c.accentText} />}
       <Text key={fontScale} numberOfLines={1} maxFontSizeMultiplier={1.4} style={{ ...typeScale.subhead, fontFamily: fonts.semibold, color: c.text }}>{title}</Text>
     </View>
   </PressTarget>;
@@ -88,6 +93,18 @@ export function HelpButton() {
   return <HeaderPill title="Help" onPress={useOpenHelp()} />;
 }
 
+/**
+ * Ask about the page she's on, in its header, so it never covers a button on the page. A sparkle and the word, so it
+ * isn't taken for Help beside it. Where the bar has no room for the word it's the sparkle alone, as Edit becomes its
+ * pencil: larger text, a narrow phone, or a saved post, which has More actions too (`crowded`).
+ */
+export function AskButton({ hint, onPress, crowded = false }: { hint: string; onPress: () => void; crowded?: boolean }) {
+  const c = useColors(), { fontScale, width } = useWindowDimensions();
+  return width < (crowded ? 375 : 350) * Math.min(Math.max(fontScale, 1), 1.4)
+    ? <HeaderIconButton icon="sparkles" color={c.accentText} label="Ask about this" hint={hint} onPress={onPress} />
+    : <HeaderPill icon="sparkles" title="Ask" label="Ask about this" hint={hint} onPress={onPress} />;
+}
+
 /** One search over everything, in the same place on Today and Tracker. `child` opens its places on that baby. */
 export function SearchButton({ child }: { child?: string }) {
   return <HeaderIconButton icon="search" label="Search everything" onPress={() => router.push(child ? { pathname: "/search", params: { child } } : "/search")} />;
@@ -103,7 +120,7 @@ export function TabActions({ action }: { action?: ViewProps["children"] }) {
   </View>;
 }
 
-/** A pushed care page's header: Help, then the page's own action (⋯ or Search). Not on forms, whose header is Cancel and Save. */
+/** A pushed care page's header: Help, then the page's own actions (Ask, ⋯, Edit or Search). Not on forms, whose header is Cancel and Save. */
 export function CareActions({ action }: { action?: ViewProps["children"] }) {
   return <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
     <HelpButton />
