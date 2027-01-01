@@ -9,10 +9,10 @@ import RecipeChatModal from '@/components/RecipeChatModal';
 import { TAB_BAR_HEIGHT, useKeyboardVisible } from '@/components/chrome/HafaTabBar';
 import { useCookTimerRunning } from '@/contexts/CookTimerRunning';
 import { DOCKED_TIMER_HEIGHT, OVERLAY_GAP, useScreenDockHeight } from '@/lib/bottomOverlay';
-import { setAskPillCollapsed, showsAskPill, useAskPillCollapsed } from '@/lib/askPill';
+import { onOpenAskHafa, setAskPillCollapsed, showsAskPill, useAskPillCollapsed } from '@/lib/askPill';
 
 /**
- * General Ask Håfa, floating 12pt above the tab bar on Library, Discover and Plan.
+ * General Ask Håfa, floating 12pt above the tab bar on Library and Discover. Plan opens the same chat from its bar.
  * It is a sibling of the tabs (not a child of the bar) so Android delivers its touches.
  */
 export function AskHafaFloating() {
@@ -31,8 +31,9 @@ export function AskHafaFloating() {
   useEffect(() => { setAskPillCollapsed(false); }, [tab]);
   // A signed-out device keeps no chat open from the previous account.
   useEffect(() => { if (!isSignedIn) { setShowChat(false); setHasOpenedChat(false); } }, [isSignedIn]);
+  useEffect(() => isSignedIn ? onOpenAskHafa(() => { setHasOpenedChat(true); setShowChat(true); }) : undefined, [isSignedIn]);
   const visible = showsAskPill(segments, Boolean(isSignedIn)) && !keyboardVisible;
-  // Plan's grocery bar, then the docked cook timer, take the rows just above the tab bar; the pill sits over them.
+  // A screen's own bar, then the docked cook timer, take the rows just above the tab bar; the pill sits over them.
   const lift = TAB_BAR_HEIGHT + bottom + dock + OVERLAY_GAP + (timerRunning ? DOCKED_TIMER_HEIGHT + OVERLAY_GAP : 0);
   return <>
     {visible && <View pointerEvents="box-none" style={[styles.anchor, { bottom: lift }]}>

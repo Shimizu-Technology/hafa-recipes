@@ -10,11 +10,13 @@ import {
 } from '@/lib/nutritionPresentation';
 
 export function NutritionPanel({ nutrition, metadata, scaleFactor = 1, isLoading = false, error,
-  onRefresh, selectedBasisId, onBasisChange, recipeServings }: {
+  onRefresh, selectedBasisId, onBasisChange, recipeServings, macrosAbove = false }: {
   nutrition?: Nutrition | null; metadata?: Partial<DerivedValueMetadata>; scaleFactor?: number;
   isLoading?: boolean; error?: string | null; onRefresh?: () => void;
   selectedBasisId?: NutritionBasisId; onBasisChange?: (basisId: NutritionBasisId) => void;
   recipeServings?: number | null;
+  /** Calories and macros are already shown right above, for the same basis. */
+  macrosAbove?: boolean;
 }) {
   const colors = useColors();
   const scaleFontSize = (size: number) => size; // Shared Text applies the app preference.
@@ -70,14 +72,14 @@ export function NutritionPanel({ nutrition, metadata, scaleFactor = 1, isLoading
         </TouchableOpacity>)}
       </View> : <Text style={[textStyles.body, { color: colors.text, fontFamily: fontFamily.semibold, fontWeight: '600' }]}>{basis.label}</Text>}
       {basis.detail && <Text style={[textStyles.body, { color: colors.textSecondary }]}>{basis.detail}</Text>}
-      <View style={styles.primaryGrid}>
+      {!macrosAbove && <View style={styles.primaryGrid}>
         {basis.values.filter((item) => ['calories', 'protein', 'carbs', 'fat'].includes(item.key)).map((item) =>
           <View key={item.key} style={[styles.primaryCell, { backgroundColor: colors.backgroundSecondary }]}
             accessible accessibilityLabel={`${item.label}: ${item.value} ${item.unit}`}>
             <Text style={[styles.value, textStyles.value, { color: colors.text }]}>{item.value} <Text style={textStyles.body}>{item.unit}</Text></Text>
             <Text style={[textStyles.body, { color: colors.textSecondary }]}>{item.label}</Text>
           </View>)}
-      </View>
+      </View>}
       {basis.values.filter((item) => ['fiber', 'sugar', 'sodium'].includes(item.key)).map((item) =>
         <View key={item.key} style={[styles.nutrientRow, { borderBottomColor: colors.border }]}
           accessible accessibilityLabel={`${item.label}: ${item.value} ${item.unit}`}>
