@@ -11,13 +11,17 @@ import {
 } from '@/lib/nutritionPresentation';
 
 export function NutritionPanel({ nutrition, metadata, scaleFactor = 1, isLoading = false, error,
-  onRefresh, selectedBasisId, onBasisChange, recipeServings, macrosAbove = false }: {
+  onRefresh, selectedBasisId, onBasisChange, recipeServings, macrosAbove = false, titleAbove = false, staleAbove = false }: {
   nutrition?: Nutrition | null; metadata?: Partial<DerivedValueMetadata>; scaleFactor?: number;
   isLoading?: boolean; error?: string | null; onRefresh?: () => void;
   selectedBasisId?: NutritionBasisId; onBasisChange?: (basisId: NutritionBasisId) => void;
   recipeServings?: number | null;
   /** Calories and macros are already shown right above, for the same basis. */
   macrosAbove?: boolean;
+  /** "Nutrition" is already the heading right above. */
+  titleAbove?: boolean;
+  /** That it's out of date is already said right above. */
+  staleAbove?: boolean;
 }) {
   const colors = useColors();
   const oneAcross = useWindowDimensions().fontScale >= 2;
@@ -42,19 +46,20 @@ export function NutritionPanel({ nutrition, metadata, scaleFactor = 1, isLoading
   const assumptionsKey = JSON.stringify(assumptions);
   useEffect(() => { setDetailsExpanded(false); }, [assumptionsKey]);
 
+  const hidesTitle = titleAbove && !!basis;
   return <View style={styles.container}>
-    <View style={styles.header}>
-      <Text accessibilityRole="header" style={[styles.title, textStyles.title, { color: colors.text }]}>
+    {(!hidesTitle || onRefresh) && <View style={[styles.header, hidesTitle && styles.headerEnd]}>
+      {!hidesTitle && <Text accessibilityRole={titleAbove ? undefined : 'header'} style={[styles.title, textStyles.title, { color: colors.text }]}>
         {isLoading ? 'Updating nutrition…' : basis ? 'Nutrition' : 'Nutrition unavailable'}
-      </Text>
+      </Text>}
       {onRefresh && <TouchableOpacity onPress={onRefresh} disabled={isLoading} style={styles.action}
         accessibilityRole="button" accessibilityLabel={basis ? 'Refresh nutrition' : 'Estimate nutrition'}
         accessibilityState={{ disabled: isLoading, busy: isLoading }}>
         {isLoading ? <ActivityIndicator color={actionColor} /> : <Text style={[textStyles.body, { color: actionColor, fontFamily: fontFamily.semibold, fontWeight: '600' }]}>
           {basis ? 'Refresh' : 'Estimate'}</Text>}
       </TouchableOpacity>}
-    </View>
-    {statusMessage && <View style={[styles.notice, { backgroundColor: colors.backgroundSecondary,
+    </View>}
+    {statusMessage && !(staleAbove && metadata?.status === 'stale') && <View style={[styles.notice, { backgroundColor: colors.backgroundSecondary,
       borderColor: metadata?.status === 'stale' ? colors.warning : colors.border }]}>
       <Text style={[textStyles.body, { color: metadata?.status === 'stale' ? colors.warning : colors.textSecondary }]}>{statusMessage}</Text>
     </View>}
@@ -111,6 +116,7 @@ export function NutritionPanel({ nutrition, metadata, scaleFactor = 1, isLoading
 const styles = StyleSheet.create({
   container: { gap: spacing.sm, marginBottom: spacing.lg },
   header: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, justifyContent: 'space-between' },
+  headerEnd: { justifyContent: 'flex-end' },
   title: { fontFamily: fontFamily.semibold, fontWeight: '600', flexGrow: 1, flexShrink: 1 },
   action: { minHeight: 44, minWidth: 44, paddingHorizontal: spacing.sm, justifyContent: 'center', alignItems: 'center' },
   notice: { borderWidth: 1, borderRadius: radius.md, padding: spacing.sm },

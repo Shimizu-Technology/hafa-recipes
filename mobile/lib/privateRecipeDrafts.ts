@@ -29,7 +29,7 @@ export function createPrivateRecipeDrafts(storage: typeof AsyncStorage) {
       const root = new Directory(Paths.document, 'private-recipe-drafts', encodeURIComponent(lease.owner));
       if (uri.startsWith(root.uri)) return uri;
       if (purpose === 'scan' && await storage.getItem(key(lease, 'recovery'))) {
-        throw new Error('Finish or discard your previous scan before starting another scan.');
+        throw new Error('Finish or delete your previous scan before starting another scan.');
       }
       check();
       root.create({ idempotent: true, intermediates: true });
@@ -50,7 +50,7 @@ export function createPrivateRecipeDrafts(storage: typeof AsyncStorage) {
         if (kind === 'scan' || kind === 'recovery') {
           const recovery = await storage.getItem(key(lease, 'recovery')); valid(lease);
           if (recovery && (kind === 'scan' || JSON.parse(recovery).captureId !== (value as any)?.captureId)) {
-            throw new Error('Finish or discard your previous scan before starting another scan.');
+            throw new Error('Finish or delete your previous scan before starting another scan.');
           }
         }
         const raw = JSON.stringify(value);

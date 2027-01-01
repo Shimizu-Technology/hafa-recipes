@@ -87,7 +87,7 @@ export const IngredientRow = memo(function IngredientRow({ item, number, isOpen,
     {canConfirmBlank && !item.quantity.trim() && !estimate && item.confirmedNoAmount
       && <Text style={[styles.hint, { color: colors.textSecondary }]}>Confirmed: this recipe doesn’t give an amount.</Text>}
     <TextInput style={[editorStyles.input, box]} value={item.notes} onChangeText={value => actions.setField(id, 'notes', value)} onFocus={() => actions.open(id)}
-      multiline placeholder="Notes (e.g., diced, room temp)" placeholderTextColor={colors.textMuted} accessibilityLabel={`Ingredient ${number} notes`} />
+      multiline placeholder="Notes (e.g. diced, room temp)" placeholderTextColor={colors.textMuted} accessibilityLabel={`Ingredient ${number} notes`} />
   </OpenRow>;
 });
 

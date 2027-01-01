@@ -28,7 +28,7 @@ export function RecipeDraftNotice({ draft, form = false, edits }: {
     {!!draft.error && <Text accessibilityRole="alert" style={[styles.detail, { color: colors.error }]}>{draft.error}</Text>}
     {!!draft.available && <>
       <Button title={edits ? 'Continue with them' : 'Resume draft'} onPress={draft.resume} />
-      <Button title={edits ? 'Delete changes' : 'Discard draft'} variant="secondary" onPress={askToDiscard} />
+      <Button title={edits ? 'Delete changes' : 'Delete draft'} variant="secondary" onPress={askToDiscard} />
     </>}
   </View>;
 }

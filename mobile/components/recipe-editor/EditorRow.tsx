@@ -28,22 +28,28 @@ export function ClosedRow({ number, text, detail, waiting, missing, accessibilit
   const scale = useWindowDimensions().fontScale * useContext(TextScaleContext);
   /** In large text a few words already take three lines, and the rest would be out of sight. */
   const lines = (most: number) => scale >= 1.3 ? undefined : most;
+  /** The words need the whole row then: a long one like "cucumbers" splits beside a number or a wide gap. */
+  const isLarge = scale >= 1.6;
+  const pencil = <Ionicons name="pencil" size={isLarge ? 20 : iconSize(16, scale)} color={colors.textMuted} />;
   const available = ROW_ACTIONS.filter(({ name }) => name === 'moveUp' ? moves.canMoveUp : name === 'moveDown' ? moves.canMoveDown : moves.canRemove);
-  return <TouchableOpacity style={[styles.closed, !!number && styles.numbered, isHeading && styles.heading]} onPress={onOpen} accessibilityRole="button" accessibilityLabel={accessibilityLabel}
+  return <TouchableOpacity style={[styles.closed, !!number && styles.numbered, isHeading && styles.heading, isLarge && styles.large]} onPress={onOpen} accessibilityRole="button" accessibilityLabel={accessibilityLabel}
     accessibilityHint="Opens it to edit" accessibilityState={{ expanded: false }} accessibilityActions={available}
     onAccessibilityAction={({ nativeEvent: { actionName } }) => {
       if (actionName === 'remove') moves.onRemove();
       else if (actionName === 'moveUp') moves.onMove(-1);
       else if (actionName === 'moveDown') moves.onMove(1);
     }}>
-    {number && <Text style={[styles.text, { minWidth: 20 * scale, color: colors.textSecondary }]}>{number}</Text>}
+    {/* Wide enough for "20.", so the words of every step start at the same place. In large text it goes above them,
+        with the pencil. */}
+    {number && !isLarge && <Text style={[styles.text, { minWidth: 28 * scale, color: colors.textSecondary }]}>{number}</Text>}
     <View style={styles.words}>
+      {number && isLarge && <View style={styles.above}><Text style={[styles.text, { color: colors.textSecondary }]}>{number}</Text>{pencil}</View>}
       {!!text && <Text numberOfLines={isHeading ? undefined : lines(3)} style={[styles.text, isHeading && styles.headingText]}>{text}</Text>}
       {missing && <Text style={[styles.text, { color: colors.error }]}>{missing}</Text>}
       {!!detail && <Text numberOfLines={isHeading ? undefined : lines(2)} style={[styles.detail, { color: colors.textSecondary }]}>{detail}</Text>}
       {waiting && <Text style={[styles.detail, { color: colors.actionText }]}>{waiting}</Text>}
     </View>
-    <View style={styles.pencil}><Ionicons name="pencil" size={iconSize(16, scale)} color={colors.textMuted} /></View>
+    {!(number && isLarge) && <View style={styles.pencil}>{pencil}</View>}
   </TouchableOpacity>;
 }
 
@@ -89,6 +95,8 @@ const styles = StyleSheet.create({
   closed: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.md, paddingVertical: 12 },
   /** The number sits beside the first line, as in the recipe. */
   numbered: { alignItems: 'flex-start' },
+  large: { gap: spacing.sm },
+  above: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   pencil: { alignSelf: 'center' },
   heading: { paddingHorizontal: 0, paddingTop: 0 },
   words: { flex: 1, gap: 2 },

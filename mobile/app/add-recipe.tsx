@@ -28,6 +28,7 @@ import { emptyLists, listsFromDraft, listsFromRecipe, nutritionInputs, type Reci
 import { equipmentText } from '@/lib/recipeEquipment';
 import { formatPublishDisclosure } from '@/lib/recipePublishing';
 import type { Nutrition } from '@/types/recipe';
+import { HeaderSave } from '@/components/recipe-editor/HeaderSave';
 import { BasicsFields, NotesField, NutritionField, PhotoField, SaveButton, TagsField, TitleField, type Basics } from '../components/recipe-editor/RecipeFields';
 import { RecipeListsEditor } from '../components/recipe-editor/RecipeListsEditor';
 import { editorStyles } from '../components/recipe-editor/styles';
@@ -162,7 +163,7 @@ function ManualRecipeForm() {
       if (!isStill(savingOwner.current)) return;
       invalidateCreatedRecipeQueries(queryClient, recipe.id);
       await draft.finish().catch(() => {
-        Alert.alert('Recipe saved', 'The on-device draft could not be removed. Discard it before starting another recipe.');
+        Alert.alert('Recipe saved', 'The on-device draft could not be removed. Delete it before starting another recipe.');
         return draft.leave();
       });
       if (isStill(savingOwner.current)) router.replace(`/recipe/${recipe.id}`);
@@ -206,6 +207,7 @@ function ManualRecipeForm() {
             accessibilityRole="button" accessibilityLabel={initialData ? 'Cancel editing recipe' : 'Cancel adding recipe'}>
             <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ color: colors.actionText }}>Cancel</Text>
           </TouchableOpacity>,
+          headerRight: () => <HeaderSave title={isPublic && !isRecoveredIncompleteDraft ? 'Publish' : 'Save'} busy={isSaving} disabled={defaultPending} onPress={save} />,
         }}
       />
       <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? undefined : 'height'}>

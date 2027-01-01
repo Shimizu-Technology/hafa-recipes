@@ -41,6 +41,7 @@ import { isSharedCopy, SHARED_COPY_PUBLISH_NOTE } from '@/lib/recipeShare';
 import { servingsLabel } from '@/lib/servingsNote';
 import { showToast } from '@/lib/toast';
 import type { Recipe } from '@/types/recipe';
+import { HeaderSave } from '@/components/recipe-editor/HeaderSave';
 import { BasicsFields, NotesField, NutritionField, PhotoField, SaveButton, TagsField, TitleField, type Basics } from '../../components/recipe-editor/RecipeFields';
 import { RecipeListsEditor } from '../../components/recipe-editor/RecipeListsEditor';
 import { editorStyles } from '../../components/recipe-editor/styles';
@@ -271,6 +272,8 @@ function Editor({ recipe, capture, owner, guard, newer, onReload }: {
   });
 
   const approvedPreview = useRef<string | null>(null);
+  /** Saving puts it in Discover for the first time, so the buttons say so. */
+  const willPublish = isPublic && (!!capture || !recipe.is_public);
   const submit = async () => {
     if (!alive.current || submitting.current) return;
     submitting.current = true;
@@ -281,7 +284,7 @@ function Editor({ recipe, capture, owner, guard, newer, onReload }: {
       Alert.alert('Check this recipe', error instanceof Error ? error.message : 'Some details couldn’t be prepared for saving.');
       return;
     }
-    if (isPublic && (capture || !recipe.is_public) && (!snapshot.publishingPreview || approvedPreview.current !== snapshot.publishingPreview)) {
+    if (willPublish && (!snapshot.publishingPreview || approvedPreview.current !== snapshot.publishingPreview)) {
       if (!snapshot.publishingPreview) { submitting.current = false; return; }
       if (await requestPublishing(snapshot.publishingPreview)) approvedPreview.current = snapshot.publishingPreview;
       else if (didChoosePrivate()) { approvedPreview.current = null; setIsPublic(false); snapshot = snapshotOf(false); }
@@ -292,7 +295,7 @@ function Editor({ recipe, capture, owner, guard, newer, onReload }: {
   const isIncomplete = recipe.review_state === 'source_incomplete';
   const [needs] = useState({ needsIngredient: form.hasIngredients && !isIncomplete, needsStep: form.hasSteps && !isIncomplete });
   const save = () => {
-    if (capture && (!draft.ready || draft.available)) { Alert.alert('Private draft', 'Wait for your draft to load, then Resume or Discard it.'); return; }
+    if (capture && (!draft.ready || draft.available)) { Alert.alert('Private draft', 'Wait for your draft to load, then resume or delete it.'); return; }
     if (newer) { Alert.alert('Recipe changed', 'Your edits are still here. Reload the latest recipe before saving.'); return; }
     if (!form.asksForMissing(needs)) void submit();
   };
@@ -342,12 +345,7 @@ function Editor({ recipe, capture, owner, guard, newer, onReload }: {
       <Stack.Screen
         options={{
           headerTitle: capture ? 'Edit captured recipe' : 'Edit recipe',
-          headerRight: () => (
-            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Save" accessibilityState={{ busy: isSaving, disabled: isSaving }} onPress={save} disabled={isSaving} style={styles.headerSave}>
-              {isSaving ? <ActivityIndicator size="small" color={colors.actionText} />
-                : <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[styles.headerSaveText, { color: colors.actionText }]}>Save</Text>}
-            </TouchableOpacity>
-          ),
+          headerRight: () => <HeaderSave title={willPublish ? 'Publish' : 'Save'} busy={isSaving} onPress={save} />,
         }}
       />
       <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? undefined : 'height'}>
@@ -398,7 +396,7 @@ function Editor({ recipe, capture, owner, guard, newer, onReload }: {
                 note={!capture && recipe.is_public && !isPublic ? 'When you save, people who saved it and links you’ve sent can’t open it anymore.' : undefined}
                 onChange={value => { if ((value === 'public') !== isPublic) void changeVisibility(); }} />
             )}
-            <SaveButton title={capture ? (isPublic ? 'Publish' : 'Save private') : 'Save changes'} busy={isSaving} onPress={save} />
+            <SaveButton title={willPublish ? 'Publish' : capture ? 'Save private' : 'Save changes'} busy={isSaving} onPress={save} />
             {/* For extracted recipes that have been edited. */}
             {originalStatus?.has_original && (
               <TouchableOpacity style={[styles.restore, { borderColor: colors.warning }]} accessibilityRole="button" accessibilityLabel="Restore original version"
@@ -421,8 +419,6 @@ const styles = StyleSheet.create({
   message: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: spacing.md, padding: layout.margin },
   loadingText: { textAlign: 'center', fontSize: fontSize.md },
   content: { padding: layout.margin },
-  headerSave: { minHeight: 44, minWidth: 44, justifyContent: 'center', paddingHorizontal: spacing.md },
-  headerSaveText: { fontSize: fontSize.md, fontWeight: fontWeight.semibold },
   newer: { paddingBottom: spacing.md },
   reload: { minHeight: 44, justifyContent: 'center' },
   shared: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, borderRadius: radius.lg, marginBottom: spacing.md },
