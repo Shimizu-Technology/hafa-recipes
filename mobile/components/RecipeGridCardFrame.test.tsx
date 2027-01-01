@@ -106,7 +106,7 @@ it('gives large accessibility text the full content width and expands the title 
   try {
     const card = renderer.container.queryAll(n => n.type === 'View' && n.props.style?.[1]?.width === 350)[0];
     expect(card.props.style[1].width).toBe(350);
-    const title = renderer.container.queryAll(n => n.type === 'Text' && n.props.numberOfLines === 2)[0];
+    const title = renderer.container.queryAll(n => n.type === 'Text' && n.props.numberOfLines === 5)[0];
     expect(title.props.style[1].minHeight).toBe(80);
     expect(card.props.style[0].borderWidth).toBeUndefined();
     expect(card.props.style[1].backgroundColor).toBeUndefined();

@@ -1,4 +1,8 @@
-vi.mock('@/components/chrome/HeaderButton', () => ({ HeaderIconButton: 'HeaderIconButton', headerRightOptions: (render: () => unknown) => ({ headerRight: render }) }));
+vi.mock('@/components/chrome/HeaderButton', () => ({
+  HeaderIconButton: 'HeaderIconButton',
+  HeaderMenuButton: 'HeaderMenuButton',
+  headerRightOptions: (render: () => unknown) => ({ headerRight: render }),
+}));
 import React from 'react';
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
@@ -7,6 +11,8 @@ import { Alert } from 'react-native';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const account = vi.hoisted(() => ({ userId: 'owner-a' }));
+const phone = vi.hoisted(() => ({ width: 393, fontScale: 1 }));
+const route = vi.hoisted(() => ({ id: 'collection-1' }));
 const collectionApi = vi.hoisted(() => ({ createCollection: vi.fn(), updateCollection: vi.fn(), deleteCollection: vi.fn(), addRecipeToCollection: vi.fn(), removeRecipeFromCollection: vi.fn() }));
 vi.mock('../lib/api', () => ({ api: collectionApi }));
 vi.mock('@clerk/expo', () => ({ useAuth: () => ({ userId: account.userId, isLoaded: true }) }));
@@ -26,27 +32,27 @@ vi.mock('react-native', () => ({
   Pressable: 'Pressable',
   ScrollView: 'ScrollView',
   Platform: { OS: 'web' },
-  Keyboard: { dismiss: vi.fn() },
+  Keyboard: { dismiss: vi.fn(), isVisible: () => false },
   Image: 'Image',
   RefreshControl: 'RefreshControl',
-  StyleSheet: { create: (styles: unknown) => styles },
+  StyleSheet: { create: (styles: unknown) => styles, absoluteFill: {} },
   TouchableOpacity: 'TouchableOpacity',
   View: 'View',
-  useWindowDimensions: () => ({ width: 393, fontScale: 1 }),
+  useWindowDimensions: () => phone,
 }));
 vi.mock('expo-router', () => ({
   Stack: { Screen: 'StackScreen' },
-  useLocalSearchParams: () => ({ id: 'collection-1' }),
+  useLocalSearchParams: () => route,
   useRouter: () => ({ push: vi.fn(), canGoBack: () => false, replace: navigation.replace }),
 }));
 vi.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
 }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: 'Ionicons' }));
-vi.mock('@/components/Themed', () => ({
+vi.mock('@/components/Themed', async () => ({
   Text: 'Text',
   View: 'View',
-  useWindowDimensions: () => ({ width: 393, fontScale: 1 }),
+  TextScaleContext: (await import('react')).createContext(1),
   Input: 'Input',
   Button: 'Button',
   useColors: () => ({
@@ -55,6 +61,7 @@ vi.mock('@/components/Themed', () => ({
   }),
 }));
 vi.mock('@/components/CreateCollectionModal', () => ({ default: 'CreateCollectionModal' }));
+vi.mock('@/components/RecipePickerModal', () => ({ default: 'RecipePickerModal' }));
 vi.mock('@/hooks/useCollections', () => ({
   useCollectionRecipes: vi.fn(), useCollections: vi.fn(), useRemoveFromCollection: vi.fn(),
   useCreateCollection: vi.fn(), useUpdateCollection: vi.fn(), useDeleteCollection: vi.fn(),
@@ -210,7 +217,10 @@ async function mount(element: React.ReactElement) {
 }
 const text = (renderer: ReturnType<typeof createRoot>, value: string) => renderer.container.queryAll((node) => node.props.children === value);
 const action = (renderer: ReturnType<typeof createRoot>, title: string) => renderer.container.queryAll((node) => node.props.title === title)[0];
-const named = (renderer: ReturnType<typeof createRoot>, label: string) => renderer.container.queryAll((node) => node.props.accessibilityLabel === label)[0];
+const named = (renderer: ReturnType<typeof createRoot>, label: string) => renderer.container.queryAll(
+  (node) => node.props.accessibilityLabel === label
+    || (node.type === 'TouchableOpacity' && node.queryAll((child) => child.type === 'Text' && child.props.children === label).length > 0),
+)[0];
 
 describe('collection recovery', () => {
   it('shows loading only while collection metadata is still being fetched', async () => {
@@ -256,6 +266,41 @@ describe('collection recovery', () => {
       expect(text(screen, 'Couldn’t refresh this collection. Your last loaded data is still shown.')).toHaveLength(0);
     } finally { await act(async () => screen.unmount()); }
   });
+  it('answers with the recipes it couldn’t add, and closes what was open when the collection changes', async () => {
+    const [a, b, c] = ['a', 'b', 'c'].map(id => ({ id, title: id }));
+    vi.mocked(hooks.useCollections).mockReturnValue({ data: [collection, { ...collection, id: 'collection-2' }], refetch: retryCollections } as any);
+    vi.mocked(hooks.useCollectionRecipes).mockReturnValue({ data: [], refetch: retryRecipes } as any);
+    addRecipe.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({});
+    const screen = await mount(<CollectionScreen />);
+    const picker = () => screen.container.queryAll(node => node.type === 'RecipePickerModal')[0].props;
+    const open = () => act(async () => screen.container.queryAll(node => node.type === 'StackScreen')[0].props.options.headerRight().props.actions[0].onPress());
+    try {
+      await open();
+      let failed: unknown;
+      await act(async () => { failed = await picker().onAddSelected([a, b, c]); });
+      expect(failed).toEqual([b]);
+      expect(picker().visible).toBe(true); // The picker closes itself once nothing is left to add.
+      let finish!: (value: object) => void;
+      addRecipe.mockClear(); addRecipe.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      const late = picker().onAddSelected([a, b]);
+      route.id = 'collection-2';
+      await act(async () => screen.render(<CollectionScreen />));
+      expect(picker().visible).toBe(false);
+      await act(async () => finish({}));
+      expect(await late).toEqual([]);
+      expect(addRecipe).toHaveBeenCalledOnce();
+    } finally { route.id = 'collection-1'; await act(async () => screen.unmount()); }
+  });
+  it.each([[393, 1, ['Cancel', 'Create']], [320, 1, ['Create', 'Cancel']], [393, 1.4, ['Create', 'Cancel']]])('reads its buttons in the order they’re seen (%s wide, text at %s)', async (width, fontScale, order) => {
+    Object.assign(phone, { width, fontScale });
+    const screen = await mount(<CreateCollectionModal visible onClose={vi.fn()} />);
+    try {
+      const buttons = screen.container.queryAll(node => node.type === 'Button');
+      expect(buttons.map(node => node.props.title)).toEqual(order);
+      const row = screen.container.queryAll(node => node.type === 'View' && node.children.some(child => child === buttons[0]))[0];
+      expect(Object.assign({}, ...[row.props.style].flat().filter(Boolean)).flexDirection).toBe(order[0] === 'Cancel' ? 'row' : 'column');
+    } finally { await act(async () => screen.unmount()); Object.assign(phone, { width: 393, fontScale: 1 }); }
+  });
   it.each([false, true])('preserves failed collection input and retries (editing=%s)', async (editing) => {
     const close = vi.fn();
     const save = editing ? saveName : createCollection;
@@ -263,7 +308,7 @@ describe('collection recovery', () => {
     save.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(collection);
     const screen = await mount(<CreateCollectionModal visible onClose={close} editingCollection={editing ? collection : undefined} />);
     try {
-      const input = () => screen.container.queryAll((node) => node.props.placeholder === 'e.g., Weeknight Dinners')[0];
+      const input = () => screen.container.queryAll((node) => node.props.placeholder === 'Collection name')[0];
       await act(async () => input().props.onChangeText('New dinners'));
       await act(async () => action(screen, title).props.onPress());
       expect(close).not.toHaveBeenCalled(); expect(input().props.value).toBe('New dinners');
@@ -278,7 +323,7 @@ describe('collection recovery', () => {
     createCollection.mockResolvedValue(collection);
     const screen = await mount(<React.StrictMode><CreateCollectionModal visible onClose={close} /></React.StrictMode>);
     try {
-      await act(async () => screen.container.queryAll((node) => node.props.placeholder === 'e.g., Weeknight Dinners')[0].props.onChangeText('Dinners'));
+      await act(async () => screen.container.queryAll((node) => node.props.placeholder === 'Collection name')[0].props.onChangeText('Dinners'));
       await act(async () => action(screen, 'Create').props.onPress());
       expect(close).toHaveBeenCalledOnce();
     } finally { await act(async () => screen.unmount()); }
@@ -290,7 +335,7 @@ describe('collection recovery', () => {
       .mockImplementationOnce(() => new Promise(resolve => { second = resolve; }));
     const element = () => <CreateCollectionModal visible onClose={close} />;
     const screen = await mount(element());
-    const typeName = async () => { await act(async () => screen.container.queryAll(node => node.props.placeholder === 'e.g., Weeknight Dinners')[0].props.onChangeText('Dinners')); };
+    const typeName = async () => { await act(async () => screen.container.queryAll(node => node.props.placeholder === 'Collection name')[0].props.onChangeText('Dinners')); };
     try {
       await typeName();
       let old!: Promise<unknown>, current!: Promise<unknown>;
@@ -334,7 +379,7 @@ describe('collection recovery', () => {
     const screen = await mount(<AddToCollectionModal visible onClose={vi.fn()} recipeId="recipe-1" recipeTitle="Dinner" />);
     try {
       await act(async () => named(screen, 'Create new collection').props.onPress());
-      await act(async () => screen.container.queryAll((node) => node.props.placeholder === 'Collection name...')[0].props.onChangeText('Dinners'));
+      await act(async () => screen.container.queryAll((node) => node.props.placeholder === 'Collection name')[0].props.onChangeText('Dinners'));
       await act(async () => action(screen, 'Create Collection').props.onPress());
       expect(text(screen, 'Collection created. Couldn’t confirm the recipe was added. Retry adding it.')).toHaveLength(1);
       await act(async () => action(screen, 'Retry adding recipe').props.onPress());
@@ -388,7 +433,7 @@ describe('collection recovery', () => {
     const element = () => <CreateCollectionModal visible onClose={close} />;
     const screen = await mount(element());
     try {
-      const input = () => screen.container.queryAll(node => node.props.placeholder === 'e.g., Weeknight Dinners')[0];
+      const input = () => screen.container.queryAll(node => node.props.placeholder === 'Collection name')[0];
       await act(async () => input().props.onChangeText('Old name'));
       const oldSave = action(screen, 'Create').props.onPress, oldInput = input().props.onChangeText;
       account.userId = 'owner-b'; await act(async () => screen.render(element()));
@@ -422,7 +467,7 @@ describe('collection recovery', () => {
         await act(async () => named(screen, 'Delete collection').props.onPress());
         await act(async () => { vi.mocked(Alert.alert).mock.calls.at(-1)![2]!.find(option => option.text === 'Delete')!.onPress!(); });
       } else {
-        await act(async () => screen.container.queryAll(node => node.props.placeholder === 'e.g., Weeknight Dinners')[0].props.onChangeText('Queued name'));
+        await act(async () => screen.container.queryAll(node => node.props.placeholder === 'Collection name')[0].props.onChangeText('Queued name'));
         await act(async () => { action(screen, kind === 'create' ? 'Create' : 'Save').props.onPress(); });
       }
       expect(resume).toBeTypeOf('function');
@@ -445,7 +490,7 @@ describe('collection recovery', () => {
     const screen = await mount(element('recipe-1'));
     try {
       await act(async () => named(screen, 'Create new collection').props.onPress());
-      await act(async () => screen.container.queryAll(node => node.props.placeholder === 'Collection name...')[0].props.onChangeText('Queued dinner'));
+      await act(async () => screen.container.queryAll(node => node.props.placeholder === 'Collection name')[0].props.onChangeText('Queued dinner'));
       await act(async () => { action(screen, 'Create Collection').props.onPress(); });
       expect(resume).toBeTypeOf('function'); expect(collectionApi.createCollection).toHaveBeenCalledOnce();
       await act(async () => screen.render(element('recipe-2')));
@@ -552,4 +597,42 @@ it('shows the full long collection name in a wrapping content heading', async ()
     expect(heading.props.numberOfLines).toBeUndefined();
     expect(text(screen, '1 recipe')).toHaveLength(1);
   } finally { await act(async () => screen.unmount()); }
+});
+
+describe('adding recipes to a collection', () => {
+  it('offers Add recipes on an empty collection and adds picked library recipes', async () => {
+    vi.mocked(hooks.useCollectionRecipes).mockReturnValue({ data: [], refetch: retryRecipes } as any);
+    addRecipe.mockResolvedValue(undefined);
+    const screen = await mount(<CollectionScreen />);
+    const empty = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      const list = screen.container.queryAll(n => n.type === 'FlatList')[0];
+      await act(async () => empty.render(React.createElement(list.props.ListEmptyComponent)));
+      const addBtn = empty.container.queryAll(n => n.type === 'Button' && n.props.title === 'Add recipes')[0];
+      expect(addBtn).toBeDefined();
+      await act(async () => addBtn.props.onPress());
+      const picker = screen.container.queryAll(n => n.type === 'RecipePickerModal')[0];
+      expect(picker.props.visible).toBe(true);
+      expect(picker.props.scopes).toEqual(['all', 'mine', 'saved']);
+      await act(async () => picker.props.onAddSelected([{ id: 'r-1', title: 'Red Rice' }, { id: 'r-2', title: 'Kelaguen' }]));
+      expect(addRecipe).toHaveBeenCalledTimes(2);
+      expect(addRecipe).toHaveBeenNthCalledWith(1, { collectionId: 'collection-1', recipeId: 'r-1' });
+      expect(addRecipe).toHaveBeenNthCalledWith(2, { collectionId: 'collection-1', recipeId: 'r-2' });
+    } finally { await act(async () => empty.unmount()); await act(async () => screen.unmount()); }
+  });
+
+  it('offers Add recipes from the header menu of a non-empty collection', async () => {
+    const screen = await mount(<CollectionScreen />);
+    const headerRight = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      const stackScreen = screen.container.queryAll(n => n.type === 'StackScreen')[0];
+      await act(async () => headerRight.render(stackScreen.props.options.headerRight()));
+      const menu = headerRight.container.queryAll(n => n.type === 'HeaderMenuButton')[0];
+      expect(menu).toBeDefined();
+      const addAction = menu.props.actions.find((a: { title: string }) => a.title === 'Add recipes');
+      expect(addAction).toBeDefined();
+      await act(async () => addAction.onPress());
+      expect(screen.container.queryAll(n => n.type === 'RecipePickerModal')[0].props.visible).toBe(true);
+    } finally { await act(async () => headerRight.unmount()); await act(async () => screen.unmount()); }
+  });
 });
