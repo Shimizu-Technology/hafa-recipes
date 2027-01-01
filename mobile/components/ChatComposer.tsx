@@ -123,6 +123,38 @@ export default function ChatComposer({
     </RNView>
   );
 
+  const sendButton = (
+    <TouchableOpacity
+      onPress={isSending ? onCancel : onSend}
+      disabled={!canPressPrimary}
+      accessibilityRole="button"
+      accessibilityLabel={isSending ? 'Stop generating' : 'Send message'}
+      accessibilityState={{ disabled: !canPressPrimary, busy: isSending }}
+      hitSlop={4}
+      style={[
+        styles.sendButton,
+        controlFrame,
+        {
+          backgroundColor: isSending
+            ? colors.error
+            : canSend
+              ? colors.tint
+              : colors.surface2,
+        },
+      ]}
+    >
+      {isSending ? (
+        <Ionicons name="stop" size={18} color={colors.onError} />
+      ) : (
+        <Ionicons
+          name="arrow-up"
+          size={21}
+          color={canSend ? colors.onTint : colors.textMuted}
+        />
+      )}
+    </TouchableOpacity>
+  );
+
   return (
     <RNView
       style={[
@@ -213,7 +245,7 @@ export default function ChatComposer({
       {/* One field holds +, the message, paste and the mic; Send sits beside it as the only accent. */}
       <RNView style={styles.inputRow}>
       <RNView style={[styles.field, { backgroundColor: colors.backgroundElevated, borderColor: isListening ? colors.tint : colors.border }]}>
-      {largeText && <RNView style={[styles.inputRow, styles.largeTextInputRow]}>{messageInput}</RNView>}
+      {largeText && <RNView style={[styles.inputRow, styles.largeTextInputRow, hugeText && styles.hugeTextInputRow]}>{messageInput}</RNView>}
       <RNView style={styles.fieldRow}>
         <TouchableOpacity
           onPress={() => {
@@ -282,38 +314,11 @@ export default function ChatComposer({
             color={isListening ? colors.onTint : colors.textSecondary}
           />
         </TouchableOpacity>
+        {hugeText && sendButton}
       </RNView>
       </RNView>
 
-        <TouchableOpacity
-          onPress={isSending ? onCancel : onSend}
-          disabled={!canPressPrimary}
-          accessibilityRole="button"
-          accessibilityLabel={isSending ? 'Stop generating' : 'Send message'}
-          accessibilityState={{ disabled: !canPressPrimary, busy: isSending }}
-          hitSlop={4}
-          style={[
-            styles.sendButton,
-            controlFrame,
-            {
-              backgroundColor: isSending
-                ? colors.error
-                : canSend
-                  ? colors.tint
-                  : colors.surface2,
-            },
-          ]}
-        >
-          {isSending ? (
-            <Ionicons name="stop" size={18} color={colors.onError} />
-          ) : (
-            <Ionicons
-              name="arrow-up"
-              size={21}
-              color={canSend ? colors.onTint : colors.textMuted}
-            />
-          )}
-        </TouchableOpacity>
+        {!hugeText && sendButton}
       </RNView>
       {!hugeText && <ChatCaution />}
     </RNView>
@@ -500,6 +505,7 @@ const styles = StyleSheet.create({
   largeTextInputRow: {
     marginBottom: spacing.sm,
   },
+  hugeTextInputRow: { paddingHorizontal: spacing.md, paddingTop: spacing.xs },
   inputColumnFullWidth: {
     flexBasis: '100%',
   },

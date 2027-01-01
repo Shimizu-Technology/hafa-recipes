@@ -1070,8 +1070,8 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context, cooking, 
         </Text>
       </TouchableOpacity>
     )}
-    {isGeneralMode && (
-      <Text numberOfLines={hugeText ? undefined : 1} style={[styles.headerSubtitle, { color: colors.textSecondary }]}>
+    {isGeneralMode && !hugeText && (
+      <Text numberOfLines={1} style={[styles.headerSubtitle, { color: colors.textSecondary }]}>
         Cooking help, whenever you need it
       </Text>
     )}
