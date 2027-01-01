@@ -166,6 +166,10 @@ describe('lines nobody typed on', () => {
     expect(listsContent({ ...lists, ingredients: [...lists.ingredients, newIngredient(lists.parts[0].id)] }, false)).toBe(content);
     expect(listsContent(twoParts(), false)).toBe(content);
     expect(listsContent({ ...lists, ingredients: moveItem(lists.ingredients, lists.ingredients[0].id, 1) }, false)).not.toBe(content);
+    // Out to another part and back again is no change either.
+    const last = inPart(lists.ingredients, lists.parts[0].id).at(-1)!, away = moveToPart(lists.ingredients, last.id, lists.parts[1].id);
+    expect(listsContent({ ...lists, ingredients: away }, false)).not.toBe(content);
+    expect(listsContent({ ...lists, ingredients: moveToPart(away, last.id, lists.parts[0].id) }, false)).toBe(content);
     // Looking at a field counts only where a review saves it.
     const seen = { ...lists, steps: lists.steps.map(one => ({ ...one, reviewed: true })) };
     expect([listsContent(seen, false) === content, listsContent(seen, true) === listsContent(lists, true)]).toEqual([true, false]);
@@ -173,12 +177,18 @@ describe('lines nobody typed on', () => {
 });
 
 it('puts a removed line back where it was, or in the first part when its own has gone, and only once', () => {
-  const lists = twoParts(), salt = lists.ingredients[1], without = lists.ingredients.filter(item => item !== salt);
-  const back = restoreItem(without, salt, 1, lists.parts);
+  const lists = twoParts(), salt = lists.ingredients[1], without = lists.ingredients.filter(item => item !== salt), order = (at: number) => inPart(lists.ingredients, lists.parts[at].id).map(item => item.id);
+  const back = restoreItem(without, salt, order(0), lists.parts);
   expect(back).toEqual(lists.ingredients);
-  expect(restoreItem(back, salt, 1, lists.parts)).toBe(back);
+  expect(restoreItem(back, salt, order(0), lists.parts)).toBe(back);
   const soy = lists.ingredients[3], one = removePart(lists, lists.parts[1].id, false);
-  expect(names({ ...one, ingredients: restoreItem(one.ingredients, soy, 3, one.parts) })).toEqual(['chicken', 'salt', 'rice', 'soy sauce']);
+  expect(names({ ...one, ingredients: restoreItem(one.ingredients, soy, order(1), one.parts) })).toEqual(['chicken', 'salt', 'rice', 'soy sauce']);
+  // Everything around it can move first: another part's line joins this one, or the part before goes.
+  const rest = { ...lists, ingredients: lists.ingredients.filter(item => item !== soy) }, last = rest.parts[1].id;
+  const own = (ingredients: typeof lists.ingredients) => inPart(restoreItem(ingredients, soy, order(1), lists.parts), last).map(item => item.name);
+  const before = inPart(lists.ingredients, last).map(item => item.name);
+  expect(own(moveToPart(rest.ingredients, salt.id, last))).toEqual([...before, 'salt']);
+  expect(own(removePart(rest, lists.parts[0].id, false).ingredients)).toEqual(before);
 });
 
 describe('what a nutrition estimate was worked out from', () => {

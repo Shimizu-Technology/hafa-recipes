@@ -236,13 +236,14 @@ function Editor({ recipe, capture, owner, guard, newer, onReload }: {
       queryClient.setQueriesData<Recipe>({ queryKey: ['recipe', id] }, updated);
       refreshRecipe();
       if (!alive.current) return;
-      const leave = () => finish().then(() => { if (alive.current) router.back(); });
+      await finish();
+      if (!alive.current) return;
       if (updated.review_state === 'source_incomplete') {
         // Kept private as a draft: an outcome to read, not a passing confirmation.
-        Alert.alert('Saved', 'Saved as a private draft. Add the missing ingredients or instructions whenever you’re ready.', [{ text: 'OK', onPress: () => { void leave(); } }]);
+        Alert.alert('Saved', 'Saved as a private draft. Add the missing ingredients or instructions whenever you’re ready.', [{ text: 'OK', onPress: () => { if (alive.current) router.back(); } }]);
         return;
       }
-      await leave();
+      router.back();
       showToast({ message: 'Recipe updated', tone: 'success' });
     },
     onError: async (error: unknown, snapshot: EditSnapshot) => {

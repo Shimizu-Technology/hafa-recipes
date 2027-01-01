@@ -5,14 +5,16 @@ import type { Recipe } from '@/types/recipe';
 
 /** Both editors with the real draft hook over a pretend phone's storage: what's typed is kept, offered again, and gone once saved. */
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const phone = vi.hoisted(() => ({ storage: new Map<string, string>(), appState: null as null | ((state: string) => void) }));
+const phone = vi.hoisted(() => ({ storage: new Map<string, string>(), appState: null as null | ((state: string) => void),
+  /** A slow phone: what storage waits for before it answers. */
+  writing: null as Promise<void> | null, reading: null as Promise<void> | null }));
 const mocks = vi.hoisted(() => ({
   recipe: null as Recipe | null, params: {} as Record<string, string>, alert: vi.fn(), back: vi.fn(), replace: vi.fn(), dispatch: vi.fn(),
   editRecipe: vi.fn(async (_id: string, _data: any, _photo: string | null) => ({ id: 'r1' })), createManualRecipe: vi.fn(async (_data: any, _photo: string | null) => ({ id: 'new' })),
   guards: new Map<object, any>(),
 }));
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: {
-  getItem: async (key: string) => phone.storage.get(key) ?? null, setItem: async (key: string, value: string) => { phone.storage.set(key, value); },
+  getItem: async (key: string) => { const value = phone.storage.get(key) ?? null; await phone.reading; return value; }, setItem: async (key: string, value: string) => { await phone.writing; phone.storage.set(key, value); },
   removeItem: async (key: string) => { phone.storage.delete(key); }, getAllKeys: async () => [...phone.storage.keys()],
   multiRemove: async (keys: string[]) => { keys.forEach(key => phone.storage.delete(key)); }, multiGet: async (keys: string[]) => keys.map(key => [key, phone.storage.get(key) ?? null]),
 } }));
@@ -90,9 +92,11 @@ const type = async (tree: ReactTestRenderer, label: string, text: string) => { a
 const words = (tree: ReactTestRenderer) => tree.root.findAll(node => node.type === 'Text' as any).map(node => node.props.children).flat().join('\n');
 /** The app leaves the screen: a call, the home button, or it's closed from the switcher. */
 const leaveApp = async () => { await act(async () => phone.appState?.('inactive')); await settle(); };
+/** Makes storage wait until the returned function is called. */
+const slow = (what: 'writing' | 'reading') => { let go!: () => void; phone[what] = new Promise<void>(resolve => { go = resolve; }); return async () => { phone[what] = null; go(); await settle(); }; };
 const answer = async (choice: string) => { await act(async () => mocks.alert.mock.calls.at(-1)![2].find((button: any) => button.text === choice).onPress()); await settle(); };
 
-beforeEach(() => { vi.clearAllMocks(); phone.storage.clear(); mocks.guards.clear(); phone.appState = null; mocks.recipe = structuredClone(saved); mocks.params = { id: 'r1' }; });
+beforeEach(() => { vi.clearAllMocks(); phone.storage.clear(); mocks.guards.clear(); phone.appState = null; phone.writing = phone.reading = null; mocks.recipe = structuredClone(saved); mocks.params = { id: 'r1' }; });
 
 describe('Edit recipe', () => {
   it('keeps what was typed when the app is closed, offers it next time, and lets it go once it’s saved', async () => {
@@ -151,6 +155,70 @@ describe('Edit recipe', () => {
     await type(tree, 'Recipe title', 'Rice');
     await settle();
     expect([mocks.guards.size, phone.storage.has(EDIT)]).toEqual([0, false]);
+    await act(async () => tree.unmount());
+  });
+
+  it('leaves no changes behind when Save, Discard or a change typed back out overtakes a draft still being written', async () => {
+    for (const end of ['Save', 'Discard', 'typed back'] as const) {
+      const tree = await openScreen(<EditRecipeScreen />);
+      await type(tree, 'Recipe title', 'Red');
+      await leaveApp();
+      const written = slow('writing');
+      await type(tree, 'Recipe title', 'Red rice');
+      await leaveApp();
+      if (end === 'Save') await press(tree, 'Save');
+      else if (end === 'typed back') await type(tree, 'Recipe title', 'Rice');
+      else { await act(async () => [...mocks.guards.values()][0]({ data: { action: 'back' } })); await answer('Discard'); }
+      await settle();
+      await written();
+      expect([end, phone.storage.has(EDIT)]).toEqual([end, false]);
+      await act(async () => tree.unmount());
+      mocks.guards.clear();
+    }
+  });
+
+  it('doesn’t offer the changes again once they’re on the page, however slow the phone is', async () => {
+    let tree = await openScreen(<EditRecipeScreen />);
+    await type(tree, 'Recipe title', 'Red rice');
+    await leaveApp(); await act(async () => tree.unmount());
+    tree = await openScreen(<EditRecipeScreen />);
+    const read = slow('reading');
+    const { privateRecipeDrafts } = await import('@/lib/privateRecipeDrafts');
+    // Another draft is saved, which reads this one again.
+    await act(async () => { void privateRecipeDrafts.write(privateRecipeDrafts.lease('stable-a'), 'paste', { text: 'x' }); });
+    await read();
+    const again = slow('reading');
+    await act(async () => { void privateRecipeDrafts.write(privateRecipeDrafts.lease('stable-a'), 'paste', { text: 'y' }); });
+    await press(tree, 'Continue with them');
+    await again();
+    expect(words(tree)).not.toContain('You have changes you didn’t save');
+    await type(tree, 'Recipe title', 'Red rice, loose');
+    await leaveApp();
+    expect(JSON.parse(phone.storage.get(EDIT)!).title).toBe('Red rice, loose');
+    await act(async () => tree.unmount());
+  });
+
+  it('keeps a part’s card open while its name is empty', async () => {
+    mocks.recipe!.extracted.components![0].name = 'Sauce';
+    const tree = await openScreen(<EditRecipeScreen />);
+    await press(tree, 'Part 1, Sauce');
+    await type(tree, 'Name for recipe part 1', '');
+    await type(tree, 'Name for recipe part 1', 'Marinade');
+    await press(tree, 'Save');
+    expect(mocks.editRecipe.mock.calls[0][1].components[0].name).toBe('Marinade');
+    await act(async () => tree.unmount());
+  });
+
+  it('leaves an open, empty line alone when another is removed and put back', async () => {
+    const tree = await openScreen(<EditRecipeScreen />);
+    await press(tree, 'Add ingredient');
+    await act(async () => find(tree, 'TouchableOpacity', /^Ingredient 1, /)[0].props.onAccessibilityAction({ nativeEvent: { actionName: 'remove' } }));
+    await type(tree, 'Ingredient 2 name', 'salt');
+    const { getToast, runToastAction } = await import('@/lib/toast');
+    await act(async () => runToastAction(getToast()!.id));
+    await press(tree, 'Save');
+    expect(mocks.editRecipe.mock.calls[0][1].ingredients.map((item: any) => item.name)).toEqual(['Rice', 'Water', 'salt']);
+    // The page has gone, and the Undo for it too.
     await act(async () => tree.unmount());
   });
 
