@@ -30,7 +30,7 @@ import { useAuth } from '@clerk/expo';
 import * as ImagePicker from 'expo-image-picker';
 import { ShareIntentModule } from 'expo-share-intent';
 
-import { IconButton, Text, Input, Button, useColors } from '@/components/Themed';
+import { Card, IconButton, Text, Input, Button, useColors } from '@/components/Themed';
 import ExtractionProgress from '@/components/ExtractionProgress';
 import { StableLabel } from '@/components/StableLabel';
 import { ImportSettingsPanel, ImportHelpPanel } from '@/components/ImportPanels';
@@ -161,6 +161,9 @@ function ExtractScreenContent() {
     setIsOcrExtracting(false); setOcrProgress('');
     setSelectedImages([]); setShowImageGallery(false); setSelectedInboxId(null);
   }, [inbox.ownerId]);
+  const manualDraft = usePrivateRecipeDraft<{ title?: string } | null>(isSignedIn ? inbox.ownerId : null, 'manual', null, false, () => {});
+  const manualDraftTitle = typeof manualDraft.available?.title === 'string' ? manualDraft.available.title.trim() : '';
+  const manualDraftLabel = manualDraftTitle ? `Continue: ${manualDraftTitle}` : 'Continue your recipe';
   const scanDraft = usePrivateRecipeDraft(inbox.ownerId, 'scan', { selectedImages, isPublic, selectedLocation, selectedInboxId }, selectedImages.length > 0, saved => {
     setSelectedImages(saved.selectedImages); chooseVisibility(saved.isPublic); setSelectedLocation(saved.selectedLocation);
     setSelectedInboxId(saved.selectedInboxId); setShowImageGallery(true);
@@ -863,24 +866,138 @@ function ExtractScreenContent() {
             <Text style={[styles.supportedSources, { color: colors.textMuted }]}>TikTok, Instagram, YouTube & recipe websites</Text>
             <TouchableOpacity style={[styles.textAction, fontScale >= 1.3 && { flexWrap: 'wrap' }]} onPress={() => { Keyboard.dismiss(); setPanel('settings'); }}
               disabled={!preferences.ready || isLoading || isCheckingDisclosure} accessibilityRole="button" accessibilityLabel={`Cost estimates: ${selectedLocation}${notes.trim() ? '. Notes added' : ''}`}
-              accessibilityHint={`Opens location, notes and who can see it. ${isPublic ? 'Public in Discover. Anyone can find this recipe.' : 'Private. Only you can open this recipe.'}`}>
+              accessibilityHint="Opens cost estimate location and personal notes.">
               <Ionicons name="options-outline" size={16} color={colors.textSecondary} />
               <Text style={[styles.smallActionText, { color: colors.textSecondary }]}>Cost estimates: {selectedLocation}{notes.trim() ? ' · Notes added' : ''}</Text>
             </TouchableOpacity>
             <RecipeVisibilitySelector compact value={isPublic ? 'public' : 'private'}
               onChange={(value) => chooseVisibility(value === 'public')}
               disabled={!preferences.ready || isLoading || isCheckingDisclosure} />
-            <Button title={!isSignedIn ? 'Sign In to Import' : isPreparingImports ? 'Preparing Imports...' : isChecking ? 'Checking...' : extraction.isExtracting ? 'Add to Queue' : 'Import Recipe'}
+            <Button title={!isSignedIn ? 'Sign In to Import' : isPreparingImports ? 'Preparing Imports...' : isChecking ? 'Checking...' : extraction.isExtracting ? 'Import Another' : 'Import Recipe'}
               onPress={!isSignedIn ? signInToImport : () => { Keyboard.dismiss(); return handleExtract(); }}
               disabled={Boolean(isSignedIn) && (!preferences.ready || isPreparingImports || isLoading || isCheckingDisclosure || !url.trim())}
               loading={isChecking} size="md" />
           </RNView>
 
+          {(extraction.isExtracting || extraction.isComplete || extraction.isFailed) && (
+            <Card noPadding style={styles.activeImportCard}>
+              <RNView style={styles.compactProgress}>
+                <RNView style={styles.pendingShareCopy}>
+                  {extraction.isExtracting ? <ActivityIndicator color={colors.actionText} /> : <Ionicons
+                    name={extraction.isFailed ? 'alert-circle-outline' : 'checkmark-circle-outline'} size={22} color={extraction.isFailed ? colors.error : colors.actionText} />}
+                  <RNView style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={{ color: colors.text, fontFamily: fontFamily.semibold, fontWeight: '600' }} accessibilityRole="header">
+                      {importStatus.title}
+                      {extraction.sourceUrl ? ` · ${importSourceLabel(extraction.sourceUrl)}` : ''}
+                    </Text>
+                    <Text style={[styles.hint, { color: extraction.isFailed ? colors.textSecondary : colors.textMuted }]} numberOfLines={extraction.isFailed ? undefined : 2}>
+                      {extraction.sourceUrl ? `${importSourceDetail(extraction.sourceUrl)} · ` : ''}{importStatus.description}
+                    </Text>
+                  </RNView>
+                  <TouchableOpacity style={styles.detailsAction} onPress={() => setShowProgressDetails(!showProgressDetails)} accessibilityRole="button" accessibilityLabel="Import details" accessibilityState={{ expanded: showProgressDetails }}>
+                    <Ionicons name={showProgressDetails ? 'chevron-up' : 'chevron-down'} size={20} color={colors.actionText} />
+                  </TouchableOpacity>
+                </RNView>
+                {extraction.isExtracting && <RNView style={[styles.progressTrack, { backgroundColor: colors.hairline }]}
+                  accessibilityRole="progressbar" accessibilityLabel="Recipe import progress"
+                  accessibilityValue={{ min: 0, max: 100, now: importStatus.progress }}>
+                  <RNView style={{ width: `${importStatus.progress}%`, height: 3, backgroundColor: colors.tint }} />
+                </RNView>}
 
+                {showProgressDetails && <ExtractionProgress
+                  progress={extraction.progress}
+                  currentStep={extraction.currentStep}
+                  message={extraction.message}
+                  elapsedTime={extraction.elapsedTime}
+                  error={extraction.error}
+                  terminalStatus={extraction.terminalStatus}
+                  connectionNotice={extraction.connectionNotice}
+                  isRetrying={extraction.isRetrying}
+                  nextAttemptAt={extraction.nextAttemptAt}
+                  attemptCount={extraction.attemptCount}
+                  maxAttempts={extraction.maxAttempts}
+                  isWebsite={extraction.sourceUrl ? extraction.isWebsiteExtraction : extractingAsWebsite}
+                  lowConfidence={extraction.lowConfidence}
+                  confidenceWarning={extraction.confidenceWarning}
+                />}
+                {extraction.isComplete && extraction.recipeId ? (
+                  <RNView style={styles.statusActions}>
+                    <Button
+                      title="Open Recipe"
+                      onPress={handleReviewCompletedRecipe}
+                      size="md"
+                      style={styles.openRecipeAction}
+                    />
+                    {completedRecipe.data?.is_public && <TouchableOpacity style={[styles.textAction, fontScale >= 1.3 && { flexWrap: 'wrap' }]} onPress={handleMakePrivate}
+                      disabled={makePrivate.isPending} accessibilityRole="button" accessibilityLabel="Make this recipe private" accessibilityState={{ busy: makePrivate.isPending }}>
+                      <StableLabel style={[styles.smallActionText, { color: colors.actionText }]} label={makePrivate.isPending ? 'Making private…' : 'Make private'}
+                        states={['Make private', 'Making private…']} />
+                    </TouchableOpacity>}
+                    <TouchableOpacity style={[styles.textAction, fontScale >= 1.3 && { flexWrap: 'wrap' }]} onPress={clearCompletedExtraction} accessibilityRole="button" accessibilityLabel="Dismiss saved import">
+                      <Text style={[styles.smallActionText, { color: colors.textSecondary }]}>Dismiss</Text>
+                    </TouchableOpacity>
+                  </RNView>
+                ) : extraction.isFailed ? (
+                  <>
+                    {extraction.canSaveDraft && (
+                      <RNView style={styles.buttonRow}>
+                        <Button
+                          title="Keep Source as Draft"
+                          onPress={handleKeepSourceDraft}
+                          loading={isSavingSourceDraft}
+                          disabled={isSavingSourceDraft}
+                          size="md"
+                        />
+                      </RNView>
+                    )}
+                    <RNView style={styles.buttonRow}>
+                      <Button
+                        title={extraction.canRetryStart ? 'Reconnect' : 'Retry Import'}
+                        onPress={extraction.canRetryStart ? extraction.retryPendingStart : handleRetry}
+                        disabled={isSavingSourceDraft}
+                        variant={extraction.canSaveDraft ? 'secondary' : 'primary'}
+                        size="md"
+                      />
+                    </RNView>
+                    {extraction.jobId && !extraction.recipeId && !extraction.canRetryStart && <TouchableOpacity
+                      style={[styles.textAction, fontScale >= 1.3 && { flexWrap: 'wrap' }]} onPress={() => handleCancel()} disabled={isSavingSourceDraft}
+                      accessibilityRole="button" accessibilityLabel="Remove unfinished import">
+                      <Text style={[styles.smallActionText, { color: colors.textSecondary }]}>Remove unfinished import</Text>
+                    </TouchableOpacity>}
+                  </>
+                ) : (
+                  <RNView style={styles.statusActions}>
+                    <Text style={[styles.hint, { color: colors.textMuted, flex: 1 }]}>You can leave Håfa while this imports.</Text>
+                    <TouchableOpacity style={[styles.textAction, fontScale >= 1.3 && { flexWrap: 'wrap' }]} onPress={() => handleCancel()} accessibilityRole="button" accessibilityLabel="Cancel import">
+                      <Text style={[styles.smallActionText, { color: colors.textSecondary }]}>Cancel import</Text>
+                    </TouchableOpacity>
+                  </RNView>
+                )}
+              </RNView>
+            </Card>
+          )}
 
           {inbox.storageError && <Text style={{ color: colors.error }}>{inbox.storageError}</Text>}
           {preferences.error && <Text style={{ color: colors.error }}>{preferences.error}</Text>}
 
+          {isSignedIn && Boolean(inbox.ownerId) && Boolean(manualDraft.available) && (
+            <RNView style={[styles.alternateMethods, { backgroundColor: colors.backgroundElevated, borderColor: colors.hairline }]}>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel={manualDraftLabel}
+                onPress={() => router.push({ pathname: '/add-recipe', params: { isPublic: isPublic ? 'true' : 'false' } })}
+                disabled={!preferences.ready || isLoading}
+                activeOpacity={0.7}
+                style={styles.alternateRow}
+              >
+                <Ionicons name="create-outline" size={21} color={colors.actionText} />
+                <Text style={[styles.alternateTitle, { color: colors.text, fontFamily: fontFamily.semibold }]} maxFontSizeMultiplier={2.2}>
+                  {manualDraftLabel}
+                </Text>
+                <Ionicons name="chevron-forward" size={17} color={colors.textMuted} />
+              </TouchableOpacity>
+            </RNView>
+          )}
 
           {Platform.OS === 'web' && (entry === 'photos' || entry === 'scan') && <Button title={entry === 'photos' ? 'Choose photos' : 'Take photo'} onPress={() => { void pickImage(entry === 'scan' ? 'camera' : 'library'); }} disabled={!preferences.ready || !scanDraft.ready || !recoveryDraft.ready || !!scanDraft.available || !!recoveryDraft.available} />}
           <Text style={[styles.otherWaysLabel, { color: colors.text }]}>Other ways to add</Text>
@@ -894,7 +1011,8 @@ function ExtractScreenContent() {
                 onPress={method.onPress} disabled={!isSignedIn || !preferences.ready || isLoading} activeOpacity={0.7}
                 style={[styles.alternateRow, index > 0 && { borderTopColor: colors.hairline, borderTopWidth: StyleSheet.hairlineWidth }]}>
                 <Ionicons name={method.icon} size={21} color={colors.text} />
-                <Text style={[styles.alternateTitle, { color: colors.text }]}>{method.title}</Text>
+                {/* Cap below 2.2x so "screenshots" stays intact at AX5 instead of breaking mid-word. */}
+                <Text maxFontSizeMultiplier={2.2} style={[styles.alternateTitle, { color: colors.text }]}>{method.title}</Text>
                 <Ionicons name="chevron-forward" size={17} color={colors.textMuted} />
               </TouchableOpacity>
             ))}
@@ -902,6 +1020,7 @@ function ExtractScreenContent() {
           <RecipeDraftNotice draft={scanDraft} />
           <RecipeDraftNotice draft={recoveryDraft} />
           <ImportActivityCard jobs={isSignedIn ? recentImports.data || [] : []}
+            excludeJobId={extraction.jobId}
             captures={[...(pendingShares > 0 ? [{ id: 'native-waiting', createdAt: 0, content: <RNView style={[styles.pendingShareNotice, { borderColor: colors.border }]}>
             <Text style={{ color: colors.text }}>{pendingShares} shared {pendingShares === 1 ? 'recipe' : 'recipes'} waiting to sync</Text>
             <TouchableOpacity disabled={isOpeningNextShare} onPress={() => {
@@ -929,109 +1048,7 @@ function ExtractScreenContent() {
               {entry.state !== 'submitting' && !entry.submissionClaimed && !(extraction.canRetryStart && extraction.requestKey === `share:${entry.id}`) && <TouchableOpacity onPress={() => { if (captureOwner.current.ownerId !== inbox.ownerId) return; void importInbox.removeWaiting(entry.id, entry.ownerId === null ? null : inbox.ownerId).catch((error: Error) => Alert.alert('Couldn’t remove import', error.message)); }} accessibilityRole="button" accessibilityLabel="Remove waiting import"><Ionicons name="close" size={18} color={colors.textMuted} /></TouchableOpacity>}
             </RNView>,
             }))]}
-            active={(extraction.isExtracting || extraction.isComplete || extraction.isFailed) ? {
-              id: extraction.jobId || 'active',
-              createdAt: Date.parse(recentImports.data?.find((job) => job.id === extraction.jobId)?.created_at || '') || 0,
-              content: (extraction.isExtracting || extraction.isComplete || extraction.isFailed) && (
-            <RNView style={styles.compactProgress}>
-              <RNView style={styles.pendingShareCopy}>
-                {extraction.isExtracting ? <ActivityIndicator color={colors.actionText} /> : <Ionicons
-                  name={extraction.isFailed ? 'alert-circle-outline' : 'checkmark-circle-outline'} size={22} color={extraction.isFailed ? colors.error : colors.actionText} />}
-                <RNView style={{ flex: 1 }}>
-                  <Text style={{ color: colors.text, fontFamily: fontFamily.semibold, fontWeight: '600' }} accessibilityRole="header">
-                    {importStatus.title}
-                    {extraction.sourceUrl ? ` · ${importSourceLabel(extraction.sourceUrl)}` : ''}
-                  </Text>
-                  <Text style={[styles.hint, { color: colors.textMuted }]} numberOfLines={2}>
-                    {extraction.sourceUrl ? `${importSourceDetail(extraction.sourceUrl)} · ` : ''}{importStatus.description}
-                  </Text>
-                </RNView>
-                <TouchableOpacity style={styles.detailsAction} onPress={() => setShowProgressDetails(!showProgressDetails)} accessibilityRole="button" accessibilityLabel="Import details" accessibilityState={{ expanded: showProgressDetails }}>
-                  <Ionicons name={showProgressDetails ? 'chevron-up' : 'chevron-down'} size={20} color={colors.actionText} />
-                </TouchableOpacity>
-              </RNView>
-              {extraction.isExtracting && <RNView style={[styles.progressTrack, { backgroundColor: colors.hairline }]}
-                accessibilityRole="progressbar" accessibilityLabel="Recipe import progress"
-                accessibilityValue={{ min: 0, max: 100, now: importStatus.progress }}>
-                <RNView style={{ width: `${importStatus.progress}%`, height: 3, backgroundColor: colors.tint }} />
-              </RNView>}
-
-              {showProgressDetails && <ExtractionProgress
-            progress={extraction.progress}
-            currentStep={extraction.currentStep}
-            message={extraction.message}
-            elapsedTime={extraction.elapsedTime}
-            error={extraction.error}
-            terminalStatus={extraction.terminalStatus}
-            connectionNotice={extraction.connectionNotice}
-            isRetrying={extraction.isRetrying}
-            nextAttemptAt={extraction.nextAttemptAt}
-            attemptCount={extraction.attemptCount}
-            maxAttempts={extraction.maxAttempts}
-            isWebsite={extraction.sourceUrl ? extraction.isWebsiteExtraction : extractingAsWebsite}
-            lowConfidence={extraction.lowConfidence}
-            confidenceWarning={extraction.confidenceWarning}
-          />}
-          {extraction.isComplete && extraction.recipeId ? (
-            <>
-              <RNView style={styles.statusActions}>
-                <Button
-                  title="Open Recipe"
-                  onPress={handleReviewCompletedRecipe}
-                  size="md"
-                  style={styles.openRecipeAction}
-                />
-                {completedRecipe.data?.is_public && <TouchableOpacity style={[styles.textAction, fontScale >= 1.3 && { flexWrap: 'wrap' }]} onPress={handleMakePrivate}
-                  disabled={makePrivate.isPending} accessibilityRole="button" accessibilityLabel="Make this recipe private" accessibilityState={{ busy: makePrivate.isPending }}>
-                  <StableLabel style={[styles.smallActionText, { color: colors.actionText }]} label={makePrivate.isPending ? 'Making private…' : 'Make private'}
-                    states={['Make private', 'Making private…']} />
-                </TouchableOpacity>}
-                <TouchableOpacity style={[styles.textAction, fontScale >= 1.3 && { flexWrap: 'wrap' }]} onPress={clearCompletedExtraction} accessibilityRole="button" accessibilityLabel="Dismiss saved import">
-                  <Text style={[styles.smallActionText, { color: colors.textSecondary }]}>Dismiss</Text>
-                </TouchableOpacity>
-              </RNView>
-            </>
-          ) : extraction.isFailed ? (
-            <>
-              {extraction.canSaveDraft && (
-                <RNView style={styles.buttonRow}>
-                  <Button
-                    title="Keep Source as Draft"
-                    onPress={handleKeepSourceDraft}
-                    loading={isSavingSourceDraft}
-                    disabled={isSavingSourceDraft}
-                    size="md"
-                  />
-                </RNView>
-              )}
-              <RNView style={styles.buttonRow}>
-                <Button
-                  title={extraction.canRetryStart ? 'Reconnect' : 'Retry Import'}
-                  onPress={extraction.canRetryStart ? extraction.retryPendingStart : handleRetry}
-                  disabled={isSavingSourceDraft}
-                  variant={extraction.canSaveDraft ? 'secondary' : 'primary'}
-                  size="md"
-                />
-              </RNView>
-              {extraction.jobId && !extraction.recipeId && !extraction.canRetryStart && <TouchableOpacity
-                style={[styles.textAction, fontScale >= 1.3 && { flexWrap: 'wrap' }]} onPress={() => handleCancel()} disabled={isSavingSourceDraft}
-                accessibilityRole="button" accessibilityLabel="Remove unfinished import">
-                <Text style={[styles.smallActionText, { color: colors.textSecondary }]}>Remove unfinished import</Text>
-              </TouchableOpacity>}
-            </>
-          ) : (
-            <RNView style={styles.statusActions}>
-              <Text style={[styles.hint, { color: colors.textMuted, flex: 1 }]}>You can leave Håfa while this imports.</Text>
-              <TouchableOpacity style={[styles.textAction, fontScale >= 1.3 && { flexWrap: 'wrap' }]} onPress={() => handleCancel()} accessibilityRole="button" accessibilityLabel="Cancel import">
-                <Text style={[styles.smallActionText, { color: colors.textSecondary }]}>Cancel import</Text>
-              </TouchableOpacity>
-            </RNView>
-          )}
-
-
-            </RNView>
-          ),
-            } : null}
+            active={null}
             onOpenRecipe={(job) => { if (job.recipe_id) router.push(`/recipe/${job.recipe_id}`); }}
             onRestore={extraction.restoreJob} onCancel={handleCancel} />
           <RNView style={styles.helpActions}>
@@ -1045,7 +1062,7 @@ function ExtractScreenContent() {
         </ScrollView>
       </KeyboardAvoidingView>
       <ImportSettingsPanel visible={panel === 'settings'} onClose={() => setPanel(null)}
-        isPublic={isPublic} onVisibilityChange={chooseVisibility} location={selectedLocation}
+        location={selectedLocation}
         locations={locationsData?.locations || []} onLocationChange={(value) => { setSelectedLocation(value); rememberImportSettings({ location: value }); }}
         notes={notes} onNotesChange={setNotes} disabled={!preferences.ready || isLoading || isCheckingDisclosure} />
       <ImportHelpPanel visible={panel === 'help'} onClose={() => setPanel(null)} onWebsiteSupport={handleWebsiteSupportPress} />
@@ -1056,7 +1073,8 @@ function ExtractScreenContent() {
 
 const styles = StyleSheet.create({
   // A flat form on the page (no card around the field): label row, field, sources, settings, visibility, Import.
-  linkComposer: { marginBottom: spacing.xl, gap: spacing.sm },
+  linkComposer: { marginBottom: spacing.lg, gap: spacing.sm },
+  activeImportCard: { marginBottom: spacing.lg, overflow: 'hidden' },
   detailsAction: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' },
   progressTrack: { height: 3, borderRadius: 2, overflow: 'hidden' },
   statusActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
