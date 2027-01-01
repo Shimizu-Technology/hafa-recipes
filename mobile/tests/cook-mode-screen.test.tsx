@@ -121,7 +121,8 @@ vi.mock('expo-router', () => {
   return {
     Stack,
     useLocalSearchParams: () => mocks.params,
-    useRouter: () => ({ back: mocks.back, replace: mocks.replace }),
+    useRouter: () => ({ back: mocks.back, replace: mocks.replace, dismissTo: mocks.dismissTo, setParams: vi.fn() }),
+    useNavigation: () => ({ getState: () => ({ routes: mocks.routes }) }),
     usePathname: () => mocks.pathname,
   };
 });

@@ -646,7 +646,7 @@ it('gives the recipe title its own 44pt target, separate from changing it', asyn
     const title = root.container.queryAll(node => node.props.accessibilityLabel === 'Open Chicken Kelaguen, Dinner')[0];
     expect(title.props.style[0].minHeight).toBeGreaterThanOrEqual(44);
     await act(async () => title.props.onPress());
-    expect(onView).toHaveBeenCalledWith('recipe-1');
+    expect(onView).toHaveBeenCalledWith(meal);
     expect(onChange).not.toHaveBeenCalled();
     await act(async () => root.container.queryAll(node => node.props.accessibilityLabel?.endsWith('Edit servings for Chicken Kelaguen'))[0].props.onPress());
     await act(async () => root.container.queryAll(node => node.props.accessibilityLabel === 'Change or remove Chicken Kelaguen, Dinner')[0].props.onPress());

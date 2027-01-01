@@ -10,7 +10,7 @@ vi.mock('react-native', () => ({
   useWindowDimensions: () => ({ fontScale: 1 }),
   ActivityIndicator: 'ActivityIndicator',
   Alert: { alert: vi.fn() },
-  KeyboardAvoidingView: 'KeyboardAvoidingView',
+  Keyboard: { addListener: () => ({ remove: () => undefined }), scheduleLayoutAnimation: () => undefined },
   Modal: 'Modal',
   Platform: { OS: 'ios' },
   ScrollView: 'ScrollView',
@@ -113,7 +113,7 @@ describe('RecipeOrganizer', () => {
     const root = createRoot({ textComponentTypes: ['Text'] });
     try {
       await act(async () => root.render(<RecipeOrganizer {...props} />));
-      await act(async () => root.container.queryAll(n => n.props.accessibilityLabel === 'Open Notes. Private note')[0].props.onPress());
+      await act(async () => root.container.queryAll(n => n.props.accessibilityLabel === 'Open Private note. View')[0].props.onPress());
       await act(async () => root.container.queryAll(n => n.props.accessibilityLabel === 'Edit private recipe note')[0].props.onPress());
       const shown = () => root.container.queryAll(n => n.props.accessibilityLabel === 'Save private recipe note')[0]
         .queryAll(n => n.type === 'Text' && n.props.accessible !== false)[0];
@@ -128,7 +128,7 @@ describe('RecipeOrganizer', () => {
     const root = createRoot({ textComponentTypes: ['Text'] });
     try {
       await act(async () => root.render(<RecipeOrganizer {...organizerProps()} />));
-      await act(async () => root.container.queryAll(n => n.props.accessibilityLabel === 'Open Notes. Private note')[0].props.onPress());
+      await act(async () => root.container.queryAll(n => n.props.accessibilityLabel === 'Open Private note. View')[0].props.onPress());
       await act(async () => root.container.queryAll(n => n.props.accessibilityLabel === 'Edit private recipe note')[0].props.onPress());
       const save = root.container.queryAll(n => n.props.accessibilityLabel === 'Save private recipe note')[0];
       const sizers = save.queryAll(n => n.type === 'Text' && n.props.accessible === false).map(n => n.props.children);
@@ -146,7 +146,7 @@ describe('RecipeOrganizer', () => {
       for (const label of [
         'Open Collections. 1 collection',
         'Open Plan. Sat, Aug 29',
-        'Open Notes. Private note',
+        'Open Private note. View',
       ]) {
         expect(renderer.container.queryAll(
           (instance) => instance.props.accessibilityLabel === label,
@@ -188,12 +188,11 @@ describe('RecipeOrganizer', () => {
     const renderer = createRoot({ textComponentTypes: ['Text'] });
 
     try {
-      await act(async () => renderer.render(React.createElement(RecipeOrganizer, { ...props, recipeNotes: 'Let the dough rest before baking.' })));
+      await act(async () => renderer.render(React.createElement(RecipeOrganizer, props)));
       const openNotes = renderer.container.queryAll(
-        (instance) => instance.props.accessibilityLabel === 'Open Notes. Private note',
+        (instance) => instance.props.accessibilityLabel === 'Open Private note. View',
       )[0];
       await act(async () => openNotes.props.onPress());
-      expect(renderer.container.queryAll(node => node.props.children === 'Let the dough rest before baking.')).toHaveLength(1);
       const editNote = renderer.container.queryAll(
         (instance) => instance.props.accessibilityLabel === 'Edit private recipe note',
       )[0];
@@ -217,6 +216,39 @@ describe('RecipeOrganizer', () => {
     }
   });
 
+  it('asks before words that aren’t saved are closed, swiped or cancelled away', async () => {
+    const props = organizerProps(), alert = vi.mocked(Alert.alert);
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    const find = (label: string) => renderer.container.queryAll(node => node.props.accessibilityLabel === label)[0];
+    const sheet = () => renderer.container.queryAll(node => node.type === 'Modal')[0].props;
+    const choose = (text: string) => act(async () => alert.mock.lastCall![2]!.find(one => one.text === text)!.onPress?.());
+    try {
+      await act(async () => renderer.render(<RecipeOrganizer {...props} />));
+      await act(async () => find('Open Private note. View').props.onPress());
+      await act(async () => find('Edit private recipe note').props.onPress());
+      // Nothing typed yet, so there is nothing to ask about.
+      expect(sheet().allowSwipeDismissal).toBe(true);
+      await act(async () => find('Private recipe note').props.onChangeText('Half the sugar'));
+      expect(sheet().allowSwipeDismissal).toBe(false);
+      alert.mockClear();
+      for (const leave of [() => find('Close recipe organizer').props.onPress(), () => sheet().onRequestClose(), () => find('Cancel note editing').props.onPress()]) {
+        await act(async () => leave());
+        await choose('Keep writing');
+        expect(find('Private recipe note').props.value).toBe('Half the sugar');
+      }
+      expect(alert).toHaveBeenCalledTimes(3);
+      props.onSaveNote.mockRejectedValueOnce(new Error('offline'));
+      await act(async () => find('Close recipe organizer').props.onPress());
+      await choose('Save note');
+      expect(sheet().visible).toBe(true);
+      expect(find('Private recipe note').props.value).toBe('Half the sugar');
+      await act(async () => find('Close recipe organizer').props.onPress());
+      await choose('Save note');
+      expect(props.onSaveNote).toHaveBeenLastCalledWith('Half the sugar');
+      expect(sheet().visible).toBe(false);
+    } finally { await act(async () => renderer.unmount()); }
+  });
+
   it('deletes a saved note only after asking, and offers it only when there is one', async () => {
     const onDeleteNote = vi.fn().mockResolvedValue(undefined), alert = vi.mocked(Alert.alert);
     const renderer = createRoot({ textComponentTypes: ['Text'] });
@@ -224,7 +256,7 @@ describe('RecipeOrganizer', () => {
     const draw = (savedNote: string) => act(async () => renderer.render(<RecipeOrganizer {...organizerProps()} savedNote={savedNote} onDeleteNote={onDeleteNote} compact />));
     try {
       await draw('Add more lemon next time.');
-      await act(async () => renderer.container.queryAll(node => String(node.props.accessibilityLabel).startsWith('Open Notes.'))[0].props.onPress());
+      await act(async () => renderer.container.queryAll(node => String(node.props.accessibilityLabel).startsWith('Open Private note.'))[0].props.onPress());
       await act(async () => remove()[0].props.onPress());
       expect(onDeleteNote).not.toHaveBeenCalled();
       await act(async () => alert.mock.calls[0][2]!.find(one => one.text === 'Delete note')!.onPress!());
@@ -238,7 +270,7 @@ describe('RecipeOrganizer', () => {
     const renderer = createRoot({ textComponentTypes: ['Text'] });
     try {
       await act(async () => renderer.render(<RecipeOrganizer {...organizerProps()} savedNote="More lemon." isNoteSaving onDeleteNote={vi.fn()} compact />));
-      await act(async () => renderer.container.queryAll(node => String(node.props.accessibilityLabel).startsWith('Open Notes.'))[0].props.onPress());
+      await act(async () => renderer.container.queryAll(node => String(node.props.accessibilityLabel).startsWith('Open Private note.'))[0].props.onPress());
       // The screen's own host still announces them, so this one stays quiet.
       expect(renderer.container.queryAll(node => node.type === 'ToastHost').map(node => node.props.announce)).toEqual([false]);
       for (const label of ['Edit private recipe note', 'Delete private recipe note'])
@@ -254,7 +286,7 @@ describe('RecipeOrganizer', () => {
     try {
       await act(async () => renderer.render(React.createElement(RecipeOrganizer, props)));
       const openNotes = renderer.container.queryAll(
-        (instance) => instance.props.accessibilityLabel === 'Open Notes. Private note',
+        (instance) => instance.props.accessibilityLabel === 'Open Private note. View',
       )[0];
       await act(async () => openNotes.props.onPress());
       const editNote = renderer.container.queryAll(
@@ -290,7 +322,7 @@ describe('RecipeOrganizer', () => {
     try {
       await act(async () => renderer.render(React.createElement(RecipeOrganizer, props)));
       await act(async () => renderer.container.queryAll(
-        (instance) => instance.props.accessibilityLabel === 'Open Notes. Private note',
+        (instance) => instance.props.accessibilityLabel === 'Open Private note. View',
       )[0].props.onPress());
       await act(async () => renderer.container.queryAll(
         (instance) => instance.props.accessibilityLabel === 'Edit private recipe note',
