@@ -12,6 +12,7 @@ type ImportActivityCardProps = {
   jobs: JobStatus[];
   captures?: { id: string; createdAt: number; content: ReactNode }[];
   active?: { id: string; createdAt: number; content: ReactNode } | null;
+  excludeJobId?: string | null;
   onOpenRecipe: (job: JobStatus) => void;
   onRestore: (job: JobStatus) => void;
   onCancel?: (job: JobStatus) => void;
@@ -106,13 +107,14 @@ export function importJobPresentation(job: JobStatus): ImportPresentation {
 
 /** A compact, explicit recovery surface for recent durable link imports. */
 export function ImportActivityCard({
-  jobs, captures = [], active,
+  jobs, captures = [], active, excludeJobId,
   onOpenRecipe,
   onRestore,
   onCancel,
 }: ImportActivityCardProps) {
   const colors = useColors();
-  const visibleJobs = jobs.filter((job) => job.status !== 'cancelled' && job.id !== active?.id &&
+  const excludedId = excludeJobId ?? active?.id;
+  const visibleJobs = jobs.filter((job) => job.status !== 'cancelled' && job.id !== excludedId &&
     !captures.some((capture) => capture.id === job.id));
   const rows = [
     ...visibleJobs.map((job) => ({ id: job.id, createdAt: Date.parse(job.created_at || '') || 0, job })),

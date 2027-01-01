@@ -10,21 +10,39 @@ interface ExtractionProgressProps {
   lowConfidence?: boolean; confidenceWarning?: string | null;
 }
 
-/** Optional import details. Stage percentages are not reliable time estimates. */
+const STEP_COPY: Record<string, string> = {
+  queued: 'Waiting to start. You can leave Håfa and check back later.',
+  initializing: 'Starting your import.',
+  detecting: 'Checking the link.',
+  metadata: 'Reading the video details.',
+  downloading: 'Reading the video.',
+  transcribing: 'Listening for the recipe.',
+  metadata_fallback: 'Reading the caption.',
+  fetching: 'Reading the recipe page.',
+  extracting: 'Putting the recipe together.',
+  saving: 'Saving your recipe to your library.',
+};
+
+/** Plain-language import details: what happened and what to do next, without internal counters. */
 export default function ExtractionProgress(props: ExtractionProgressProps) {
   const colors = useColors();
-  const elapsed = Math.max(0, Math.floor(props.elapsedTime));
-  const duration = elapsed >= 60 ? `${Math.floor(elapsed / 60)}m ${elapsed % 60}s` : `${elapsed}s`;
+  const nextStep = props.error && props.terminalStatus !== 'cancelled' && props.terminalStatus !== 'expired'
+    ? 'Try again, or paste the recipe text or scan photos instead.'
+    : null;
+  const activeStep = !props.error && !props.isRetrying && props.currentStep !== 'complete'
+    ? STEP_COPY[props.currentStep] || 'Working on your recipe. You can leave Håfa and check back later.'
+    : null;
+
   return <View style={[styles.details, { borderTopColor: colors.border }]}>
-    {props.message && <Text style={[styles.copy, { color: colors.textSecondary }]}>{props.message}</Text>}
-    {props.connectionNotice && <Text style={[styles.copy, { color: colors.textSecondary }]}>{props.connectionNotice}</Text>}
     {props.error && <Text style={[styles.copy, { color: colors.error }]}>{props.error}</Text>}
-    {props.isRetrying && <Text style={[styles.copy, { color: colors.textSecondary }]}>
-      Retrying automatically{props.maxAttempts ? ` · Attempt ${Math.min((props.attemptCount ?? 0) + 1, props.maxAttempts)} of ${props.maxAttempts}` : ''}
+    {nextStep && <Text style={[styles.copy, { color: colors.textSecondary }]}>{nextStep}</Text>}
+    {props.connectionNotice && <Text style={[styles.copy, { color: colors.textSecondary }]}>{props.connectionNotice}</Text>}
+    {props.isRetrying && !props.error && <Text style={[styles.copy, { color: colors.textSecondary }]}>
+      We’re trying again automatically. You don’t need to do anything.
     </Text>}
+    {activeStep && <Text style={[styles.copy, { color: colors.textSecondary }]}>{activeStep}</Text>}
     {props.currentStep === 'complete' && props.lowConfidence && props.confidenceWarning &&
       <Text style={[styles.copy, { color: colors.textSecondary }]}>{props.confidenceWarning}</Text>}
-    <Text style={[styles.copy, { color: colors.textMuted }]}>Elapsed · {duration}</Text>
   </View>;
 }
 
