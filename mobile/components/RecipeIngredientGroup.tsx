@@ -32,6 +32,8 @@ export function RecipeIngredientGroup({ title, caption, ingredients, scaleFactor
   const textScale = useContext(TextScaleContext);
   // Beside a price, larger words had so little room that they broke in the middle.
   const costUnder = fontScale * textScale >= 1.3;
+  // The widest words need the room more than the margin does.
+  const inset = fontScale * textScale >= 2 ? 46 : 60;
   if (ingredients.length === 0) return null;
   return <View style={styles.group}>
     {title ? <Text selectable={selectable} accessibilityRole="header" style={[styles.title, caption ? { marginBottom: 2 } : null, { color: colors.textSecondary, fontSize: scaleFontSize(17), lineHeight: scaleFontSize(24) }]}>{title}</Text> : null}
@@ -48,10 +50,10 @@ export function RecipeIngredientGroup({ title, caption, ingredients, scaleFactor
         const remarkText = remark?.(index);
         const cost = showCosts && typeof ingredient.estimatedCost === 'number'
           ? <Text style={[styles.cost, { color: colors.textSecondary, fontSize: scaleFontSize(15), lineHeight }]}>${(ingredient.estimatedCost * scaleFactor).toFixed(2)}</Text> : null;
-        return <View key={index} style={[styles.row, onToggle && styles.checkRow]}>
+        return <View key={index} style={[styles.row, onToggle && { paddingLeft: inset }]}>
           {onToggle && <TouchableOpacity accessibilityRole="checkbox" accessibilityLabel={spokenQuantity(`${prefix}${name}`)}
             accessibilityState={{ checked: isChecked }} onPress={() => onToggle(index)}
-            style={[styles.check, { top: 12 + (lineHeight * textScale * fontScale - 44) / 2 }]}>
+            style={[styles.check, { left: inset === 60 ? 6 : 0, top: 12 + (lineHeight * textScale * fontScale - 44) / 2 }]}>
             <Ionicons name={isChecked ? 'checkmark-circle' : 'ellipse-outline'} size={24} color={isChecked ? colors.actionText : colors.textSecondary} />
           </TouchableOpacity>}
           <View style={styles.main}>
@@ -71,7 +73,7 @@ export function RecipeIngredientGroup({ title, caption, ingredients, scaleFactor
             {costUnder && cost}
           </View>
           {!costUnder && cost}
-          {index < ingredients.length - 1 && <View pointerEvents="none" style={[styles.separator, { left: onToggle ? 60 : 16, backgroundColor: colors.hairline }]} />}
+          {index < ingredients.length - 1 && <View pointerEvents="none" style={[styles.separator, { left: onToggle ? inset : 16, backgroundColor: colors.hairline }]} />}
         </View>;
       })}
     </Card>
@@ -84,8 +86,7 @@ const styles = StyleSheet.create({
   caption: { marginBottom: 8 },
   card: { borderRadius: 12, overflow: 'hidden' },
   row: { minHeight: 48, paddingHorizontal: 16, paddingVertical: 12, flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
-  checkRow: { paddingLeft: 60 },
-  check: { position: 'absolute', left: 6, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  check: { position: 'absolute', width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   main: { flex: 1, minWidth: 0 },
   name: { fontSize: 17, lineHeight: 24 },
   amount: { fontWeight: '600' },

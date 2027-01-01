@@ -34,5 +34,5 @@ export function AllTickedNote({ total, ticked }: { total: number; ticked: number
 
 const styles = StyleSheet.create({
   note: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 32, marginTop: -8, marginBottom: 8 },
-  label: { fontSize: 15, lineHeight: 20, fontWeight: '500' },
+  label: { flexShrink: 1, fontSize: 15, lineHeight: 20, fontWeight: '500' },
 });

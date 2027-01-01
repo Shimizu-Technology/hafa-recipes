@@ -167,7 +167,9 @@ function RecipeDetailScreenContent() {
   const router = useRouter();
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const titleWidth = useWindowDimensions().width - layout.margin * 2;
+  const { width: windowWidth, fontScale } = useWindowDimensions();
+  const titleWidth = windowWidth - layout.margin * 2;
+  const hugeText = fontScale * useContext(TextScaleContext) >= 2;
   const scaleFontSize = (size: number) => size; // Shared Text applies the app preference.
   const [activeTab, selectTab] = useState<TabType>('ingredients');
   const [checkedIngredients, setCheckedIngredients] = useState<Set<string>>(new Set());
@@ -846,14 +848,14 @@ function RecipeDetailScreenContent() {
                       )}
                       <Card noPadding style={{ overflow: 'hidden' }}>
                       {component.steps.map((step, stepIndex) => (
-                        <RNView key={stepIndex} style={styles.stepRow}>
-                          <RNView style={styles.stepNumber}>
+                        <RNView key={stepIndex} style={[styles.stepRow, hugeText && styles.stepRowHuge]}>
+                          <RNView style={[styles.stepNumber, hugeText && styles.stepNumberHuge]}>
                             <Text style={[styles.stepNumberText, { color: colors.textSecondary }]}>{extracted.components.slice(0, compIndex).reduce((sum, part) => sum + part.steps.length, 0) + stepIndex + 1}</Text>
                           </RNView>
-                          <Text selectable style={[styles.stepText, { color: colors.text, fontSize: scaleFontSize(17), lineHeight: scaleFontSize(24) }]}>
+                          <Text selectable fitWidth={titleWidth - (hugeText ? 32 : 80)} style={[styles.stepText, hugeText && styles.stepTextHuge, { color: colors.text, fontSize: scaleFontSize(17), lineHeight: scaleFontSize(24) }]}>
                             {step}
                           </Text>
-                          {stepIndex < component.steps.length - 1 && <RNView style={[styles.stepSeparator, { backgroundColor: colors.hairline }]} />}
+                          {stepIndex < component.steps.length - 1 && <RNView style={[styles.stepSeparator, hugeText && { left: 16 }, { backgroundColor: colors.hairline }]} />}
                         </RNView>
                       ))}
                       </Card>
@@ -1617,6 +1619,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
   },
+  // Beside its number a step had room for one word a line.
+  stepRowHuge: { flexDirection: 'column' },
+  stepNumberHuge: { minWidth: 0, marginRight: 0 },
+  stepTextHuge: { flex: 0, alignSelf: 'stretch' },
   stepSeparator: { position: 'absolute', left: 60, right: 16, bottom: 0, height: StyleSheet.hairlineWidth },
   stepNumber: {
     minWidth: 32,

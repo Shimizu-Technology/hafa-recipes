@@ -21,6 +21,14 @@ it('keeps the longest word of a title on one line', () => {
   expect(largestScale(28, 1, { text: 'x'.repeat(60), width: 280 })).toBe(1);
 });
 
+it('leaves body text alone unless its longest word would break', () => {
+  expect(largestScale(17)).toBeUndefined();
+  expect(largestScale(17, 1, { text: 'Large pot', width: 338 })).toBeUndefined();
+  const scale = largestScale(17, 1, { text: 'Instant-read thermometer', width: 338 })!;
+  expect(scale).toBeGreaterThan(2.5);
+  expect(11 * 0.6 * 17 * scale).toBeLessThanOrEqual(339);
+});
+
 it("counts the app's text size toward a fixed limit, and on top of the large-text one", () => {
   expect(limitFromBase(1.6, 1)).toBe(1.6);
   expect(limitFromBase(1.6, 1.3)! * 1.3).toBeCloseTo(1.6, 1);
