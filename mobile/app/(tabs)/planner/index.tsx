@@ -70,6 +70,7 @@ import {
   parsePlannerRecipeParam,
   type MealPlanRecipe,
 } from '@/lib/plannerNavigation';
+import { CaptureAccountChangedError } from '@/lib/captureAccount';
 import { appRoutes } from '@/lib/routes';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -590,7 +591,9 @@ function PlannerScreenContent() {
         try {
           await deleteMeal.mutateAsync(entryId);
           successHaptic();
-        } catch {
+        } catch (error) {
+          // Signed out or switched meanwhile: it's no longer this person's plan to say anything about.
+          if (error instanceof CaptureAccountChangedError) return;
           // The meal is back in the list by now, so say why.
           Alert.alert('Couldn’t remove this meal', 'It’s still in your plan. Check your connection and try again.', [
             { text: 'Keep it', style: 'cancel' },

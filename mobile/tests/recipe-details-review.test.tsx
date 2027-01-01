@@ -93,6 +93,8 @@ describe('recipe editor draft preservation', () => {
     await act(async () => { tree = create(<EditRecipeScreen />); });
     try {
       expect(leaving.prevent).toBe(false);
+      // One box for the recipe, not one in every ingredient.
+      expect(host(tree, 'TextInput', p => p.accessibilityLabel === 'Equipment, one item per line')).toHaveLength(1);
       await act(async () => host(tree, 'TextInput', p => p.accessibilityLabel === 'Equipment, one item per line')[0].props.onChangeText('- Large pot\n\nWooden spoon '));
       expect(leaving.prevent).toBe(true);
       const action = { type: 'GO_BACK' };

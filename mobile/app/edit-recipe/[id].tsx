@@ -225,8 +225,11 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
   });
 
   // What the form held once the recipe was in it. Anything different is hers, and leaving asks first.
+  // Which fields she has touched only counts where a review saves it, so a typo put right is no change.
+  const reviewing = usesRecipeFieldReview(recipe?.extraction_evidence);
   const form = JSON.stringify([title, servings, prepTime, cookTime, totalTime, notes, equipment, tags, isPublic, newImageUri, recipeComponents, ingredients, steps,
-    estimatedNutrition, estimatedNutritionTotal, [...reviewedScalarPaths]]);
+    estimatedNutrition, estimatedNutritionTotal, nutritionRecalculated, reviewing && [...reviewedScalarPaths]],
+    (key, value) => value == null || value === false || key === 'beforeSiteSuggestion' || (!reviewing && (key === 'reviewed' || key === 'reviewedFields')) ? undefined : value);
   const [loadedForm, setLoadedForm] = useState<string | null>(null);
   const filling = useRef(false);
   // Before the effect that fills the form, so this reads the values that one set, a render later.
@@ -1292,10 +1295,6 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
                       Confirmed: this recipe doesn’t give an amount.
                     </Text>
                   )}
-                  <EquipmentField value={equipment} onChangeText={setEquipment} styles={{ section: styles.section, label: styles.label,
-              input: [styles.input, styles.notesInput, { backgroundColor: colors.backgroundSecondary, color: colors.text, borderColor: colors.border }] }} />
-
-            {/* Notes */}
                   <TextInput
                     style={[styles.input, { backgroundColor: colors.background, color: colors.text, borderColor: colors.border }]}
                     value={ingredient.notes}
@@ -1438,6 +1437,9 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
                 }} metadata={{ status: estimateInputsChanged ? 'stale' : nutritionRecalculated ? 'current' : recipe?.extracted.derivedData?.nutrition?.status }} isLoading={isEstimatingNutrition} />
               ) : <Text style={[styles.nutritionPlaceholderText, { color: colors.textMuted }]}>Estimate nutrition from your ingredients. Without a serving count, estimates cover the whole recipe.</Text>}
             </RNView>
+
+            <EquipmentField value={equipment} onChangeText={setEquipment} styles={{ section: styles.section, label: styles.label,
+              input: [styles.input, styles.notesInput, { backgroundColor: colors.backgroundSecondary, color: colors.text, borderColor: colors.border }] }} />
 
             {/* Notes */}
             <RNView style={styles.section}>

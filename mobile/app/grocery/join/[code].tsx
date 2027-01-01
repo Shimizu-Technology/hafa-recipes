@@ -48,7 +48,9 @@ export default function JoinGroceryListScreen() {
 
   const handleCancel = () => {
     haptics.light();
-    router.back();
+    // Opened straight from the link, or after signing in, there may be nothing under it.
+    if (router.canGoBack()) router.back();
+    else router.replace('/(tabs)/grocery');
   };
 
   // Not signed in
@@ -66,7 +68,8 @@ export default function JoinGroceryListScreen() {
           <TouchableOpacity
             accessibilityRole="button"
             style={[styles.primaryButton, { backgroundColor: colors.tint }]}
-            onPress={() => router.push({ pathname: '/(auth)/sign-in', params: code ? { entry: inviteEntry(code) } : {} })}
+            // In place of this page: signing in opens the invite again, and a second one would wait underneath.
+            onPress={() => router.replace({ pathname: '/(auth)/sign-in', params: code ? { entry: inviteEntry(code) } : {} })}
           >
             <Text style={[styles.primaryButtonText, { color: colors.onTint }]}>Sign In</Text>
           </TouchableOpacity>

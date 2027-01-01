@@ -25,6 +25,7 @@ import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import { clerkErrorMessage, isCancelledAppleSignIn } from '@/lib/accountAccess';
 import { useFailureMessage, useRevealMessage } from '@/hooks/useRevealMessage';
 import { beginAccountOnboarding, clearAccountOnboarding, failAccountOnboarding } from '@/lib/accountOnboarding';
+import { postSignInRoute } from '@/lib/authProtection';
 import { CLERK_ENVIRONMENT, getOrCreateInstallationId, onboardProductionAccount } from '@/lib/clerkMigration';
 import { authBackAccessibilityLabel, leaveAuthScreen } from '@/lib/authNavigation';
 
@@ -94,12 +95,12 @@ export default function SignUpScreen() {
 
       // The production access gate temporarily unmounts navigation; once it
       // verifies this owner, AuthProtection redirects from the auth screen.
-      if (!needsOnboarding) router.replace('/(tabs)/recipes');
+      if (!needsOnboarding) router.replace(postSignInRoute(entry));
     } catch (error) {
       if (needsOnboarding) failAccountOnboarding(sessionId, error);
       throw error;
     }
-  }, [clerk, router, setActive]);
+  }, [clerk, entry, router, setActive]);
 
   // Email/password sign up
   const handleEmailSignUp = async () => {

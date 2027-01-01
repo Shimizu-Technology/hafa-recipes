@@ -222,7 +222,7 @@ export default function SignInScreen() {
     } finally {
       setIsLoading(false);
     }
-  }, [isLoaded, signIn, setActive, router]);
+  }, [entry, isLoaded, signIn, setActive, router]);
 
   // Google Sign-In - uses web-based SSO flow on all platforms
   // NOTE: Native Google Sign-In was causing crashes, using web flow for stability
@@ -251,7 +251,7 @@ export default function SignInScreen() {
     } finally {
       setIsLoading(false);
     }
-  }, [isLoaded, signIn, setActive, router]);
+  }, [entry, isLoaded, signIn, setActive, router]);
 
   return (
     <View style={styles.container}><Stack.Screen options={{ headerShown: true, headerLargeTitleEnabled: true, headerLargeTitleStyle: { fontFamily: fontFamily.display, color: colors.text, fontSize: 34 }, headerShadowVisible: false,
@@ -475,7 +475,7 @@ export default function SignInScreen() {
               </RNView>
             )}
 
-            <Link href={'/(auth)/recover-account' as any} asChild>
+            <Link href={{ pathname: '/(auth)/recover-account', params: entry ? { entry } : {} } as any} asChild>
               <TouchableOpacity
                 style={StyleSheet.flatten([
                   styles.recoveryButton,

@@ -651,17 +651,17 @@ describe('GroceryScreen shopping views', () => {
     } finally { Object.assign(Platform, { OS: 'ios' }); await act(async () => root.unmount()); }
   });
 
-  it('shares from the list itself, with items or none', async () => {
-    for (const [items, words] of [[[item({ id: 'rice', name: 'Rice' })], 'Share list'], [[], 'Share with household']] as const) {
-      mocks.groceryState.items = [...items];
+  it('shares from the toolbar, with items or none, and keeps the view switch its room on a narrow phone', async () => {
+    for (const [width, items, words] of [[393, [item({ id: 'rice', name: 'Rice' })], ['Share']], [393, [], ['Share']], [320, [], []]] as const) {
+      mocks.groceryState.items = [...items]; mocks.windowWidth = width;
       const root = createRoot({ textComponentTypes: ['Text'] });
       try {
         await act(async () => root.render(<GroceryScreen />));
         const share = root.container.queryAll(node => node.type === 'TouchableOpacity' && node.props.accessibilityLabel === 'Share with household')[0];
-        expect(share.queryAll(node => node.type === 'Text').some(node => node.props.children === words)).toBe(true);
+        expect(share.queryAll(node => node.type === 'Text').map(node => node.props.children)).toEqual(words);
         await act(async () => share.props.onPress());
         expect(root.container.queryAll(node => node.type === 'GroceryListSettingsModal')[0].props.isVisible).toBe(true);
-      } finally { await act(async () => root.unmount()); }
+      } finally { await act(async () => root.unmount()); mocks.windowWidth = undefined; }
     }
   });
 
@@ -769,8 +769,7 @@ describe('GroceryScreen shopping views', () => {
     try {
       await act(async () => renderer.render(React.createElement(GroceryScreen)));
       const before = shape();
-      // How many are left, sharing, and Collapse all.
-      expect(before.children).toHaveLength(3);
+      expect(before.children).toHaveLength(2);
       // The long message can't sit beside Collapse all and push it to a second line: it's a full-width
       // sibling under the row that never wraps.
       expect(summaryRow(renderer).queryAll((node) => node.props.testID === 'grocery-sync-status')).toHaveLength(0);

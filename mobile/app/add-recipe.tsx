@@ -760,10 +760,7 @@ function ManualRecipeForm() {
                     </RNView>
                   </RNView>
                   
-                  <EquipmentField value={equipment} onChangeText={setEquipment} styles={{ section: styles.section, label: styles.label,
-              input: [styles.input, styles.textArea, { color: colors.text, borderColor: colors.border }] }} />
-
-            {/* Notes */}
+                  {/* Notes */}
                   <TextInput
                     style={[styles.input, { backgroundColor: colors.background, color: colors.text, borderColor: colors.border }]}
                     placeholder="Notes (e.g., diced, room temp)"
@@ -845,6 +842,9 @@ function ManualRecipeForm() {
                 onChangeText={setTags}
               />
             </RNView>
+
+            <EquipmentField value={equipment} onChangeText={setEquipment} styles={{ section: styles.section, label: styles.label,
+              input: [styles.input, styles.textArea, { color: colors.text, borderColor: colors.border }] }} />
 
             {/* Notes */}
             <RNView style={styles.section}>

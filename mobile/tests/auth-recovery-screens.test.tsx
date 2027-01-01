@@ -46,7 +46,7 @@ vi.mock('@clerk/expo/legacy', () => ({
     },
   }),
 }));
-vi.mock('expo-router', () => ({ Stack: { Screen: (props: any) => React.createElement(React.Fragment, null, props.options?.headerLeft?.(), props.options?.headerRight?.(), props.options?.title ? React.createElement('Text', null, props.options.title) : null) },  useRouter: () => routerMocks }));
+vi.mock('expo-router', () => ({ Stack: { Screen: (props: any) => React.createElement(React.Fragment, null, props.options?.headerLeft?.(), props.options?.headerRight?.(), props.options?.title ? React.createElement('Text', null, props.options.title) : null) },  useRouter: () => routerMocks, useLocalSearchParams: () => ({ entry: 'join-AB12CD34EF' }) }));
 vi.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ bottom: 0, top: 0 }),
 }));
@@ -219,7 +219,8 @@ describe('authentication recovery Back controls', () => {
         'durable-password',
       );
       expect(authMocks.setActive).toHaveBeenCalledWith({ session: 'sess_existing_owner' });
-      expect(routerMocks.replace).toHaveBeenCalledWith('/(tabs)/recipes');
+      // Back to the household invite that brought them here.
+      expect(routerMocks.replace).toHaveBeenCalledWith('/grocery/join/AB12CD34EF');
     } finally {
       await act(async () => renderer.unmount());
     }

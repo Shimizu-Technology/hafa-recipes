@@ -10,7 +10,7 @@ import {
   View as RNView,
 } from 'react-native';
 import { useSignIn } from '@clerk/expo/legacy';
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@/components/Icon';
 
@@ -25,6 +25,7 @@ import {
   completeExistingAccountPasswordRecovery,
   isUnknownRecoveryAccountError,
 } from '@/lib/accountRecovery';
+import { postSignInRoute } from '@/lib/authProtection';
 import { authBackAccessibilityLabel, leaveAuthScreen } from '@/lib/authNavigation';
 import { CLERK_ENVIRONMENT } from '@/lib/clerkMigration';
 
@@ -49,6 +50,7 @@ function completionErrorMessage(error: unknown): string {
 export default function RecoverAccountScreen() {
   const { signIn, setActive, isLoaded } = useSignIn();
   const router = useRouter();
+  const { entry } = useLocalSearchParams<{ entry?: string }>();
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const pillRoom = useTimerPillRoom();
@@ -152,7 +154,7 @@ export default function RecoverAccountScreen() {
       );
       if (result.status === 'complete') {
         await setActive({ session: result.sessionId });
-        if (shouldNavigateAfterSessionActivation(CLERK_ENVIRONMENT)) router.replace('/(tabs)/recipes');
+        if (shouldNavigateAfterSessionActivation(CLERK_ENVIRONMENT)) router.replace(postSignInRoute(entry));
         return;
       }
       setErrorMessage(result.status === 'needs_second_factor'
