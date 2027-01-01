@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { appPictures, pictureHeight, pictureSet, pictureWidth, type AppPicture } from '../appPictures';
 import { appStore } from '../site';
 
@@ -28,11 +28,13 @@ const steps: { name: AppPicture; title: string; text: string }[] = [
   { name: 'cook', title: 'Cook step by step', text: 'Big steps, the amounts you need and timers that keep running.' },
 ];
 
+// Real photos under CC BY 2.0. web/README.md says who took each one and what we changed.
+const commons = 'https://commons.wikimedia.org/wiki/File:';
 const dishes = [
-  { file: 'kelaguen', alt: 'Chicken kelaguen' },
-  { file: 'red-rice', alt: 'Red rice' },
-  { file: 'kadun-pika', alt: 'Kådun pika' },
-  { file: 'finadenne', alt: 'Fina’denne’' },
+  { file: 'kelaguen', name: 'Kelaguen', alt: 'A bowl of kelaguen with green onion and red pepper, titiyas beside it', by: 'Janine', photo: `${commons}Chamorro_sampler_(46480092422).jpg` },
+  { file: 'red-rice', name: 'red rice', alt: 'A scoop of red rice beside barbecued ribs', by: 'Daniel Ramirez', photo: `${commons}Eating_at_Terry%27s_in_Guam_(49331976971).jpg` },
+  { file: 'finadenne', name: 'fina’denne’', alt: 'A cup of fina’denne’ with onion and pepper, white rice beside it', by: 'Janine', photo: `${commons}Must_have_fina%27denne!_(3914403469).jpg` },
+  { file: 'barbecue', name: 'barbecue', alt: 'Barbecued meat on a plate of fried rice', by: 'Janine', photo: `${commons}Chamorro_bbq_meat_%26_fried_rice_plate_(3914403609).jpg` },
 ];
 
 export default function Home() {
@@ -100,13 +102,20 @@ export default function Home() {
             <h2>Made in Guam</h2>
             <p className="intro">For the recipes passed around a table, and the ones passed around a group chat. Håfa comes from Håfa Adai, a welcome. Our mark is inspired by the CHamoru latte stone.</p>
           </div>
-          <div className="table">
-            {dishes.map(({ file, alt }) => (
-              <img
-                key={file} src={`/images/dishes/${file}-640.webp`} srcSet={`/images/dishes/${file}-320.webp 320w, /images/dishes/${file}-640.webp 640w`}
-                sizes="(min-width: 56.25em) 290px, 210px" alt={alt} width="640" height="640" loading="lazy" decoding="async"
-              />
-            ))}
+          <div>
+            <div className="table">
+              {dishes.map(({ file, alt }) => (
+                <img
+                  key={file} src={`/images/dishes/${file}-640.webp`} srcSet={`/images/dishes/${file}-320.webp 320w, /images/dishes/${file}-640.webp 640w`}
+                  sizes="(min-width: 56.25em) 290px, 210px" alt={alt} width="640" height="640" loading="lazy" decoding="async"
+                />
+              ))}
+            </div>
+            <p className="credit">
+              Photos: {dishes.map(({ file, name, by, photo }, index) => (
+                <Fragment key={file}>{index > 0 && ', '}<a href={photo}>{name}</a> by {by}</Fragment>
+              ))}. <a href="https://creativecommons.org/licenses/by/2.0/">CC BY 2.0</a>, cropped.
+            </p>
           </div>
         </div>
       </section>

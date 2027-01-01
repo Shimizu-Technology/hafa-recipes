@@ -83,6 +83,9 @@ section { padding-block: var(--section); }
 .table img:nth-child(3) { width: 49.7%; right: 1.5%; bottom: 0; }
 .table img:nth-child(4) { width: 27.3%; left: 27.7%; bottom: 0; }
 
+.credit { max-width: 480px; margin: 20px auto 0; font-size: 0.9375rem; line-height: 1.6; text-align: center; color: var(--soft); }
+.credit a { color: inherit; padding-block: 13px; }
+
 .last { text-align: center; }
 .last .cta { margin-top: 24px; }
 
