@@ -181,6 +181,100 @@ export function RecipeOrganizer({
     { panel: 'notes', icon: 'pencil-outline', label: 'Private note', summary: noteSummary },
   ];
 
+  const noteCard = (
+    <RNView style={[styles.noteCard, isEditingNote && styles.writing, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}>
+      <RNView style={styles.noteHeader}>
+        <RNView style={styles.noteTitleRow}>
+          <Ionicons name="lock-closed-outline" size={18} color={colors.actionText} />
+          <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.noteTitle, { color: colors.text }]}>Only you can see this</Text>
+        </RNView>
+        {!isEditingNote && !isNoteLoading && (
+          <TouchableOpacity
+            onPress={() => setIsEditingNote(true)}
+            disabled={isNoteSaveInFlight}
+            accessibilityState={{ disabled: isNoteSaveInFlight }}
+            style={[styles.editButton, { backgroundColor: colors.tint + '15' }]}
+            accessibilityRole="button"
+            accessibilityLabel={savedNote ? 'Edit private recipe note' : 'Add private recipe note'}
+          >
+            <Text style={[styles.editButtonText, { color: colors.actionText }]}>
+              {savedNote ? 'Edit' : 'Add note'}
+            </Text>
+          </TouchableOpacity>
+        )}
+      </RNView>
+
+      {isNoteLoading ? (
+        <RNView style={styles.loadingRow}>
+          <ActivityIndicator size="small" color={colors.actionText} />
+          <Text style={[styles.supportingText, { color: colors.textMuted }]}>Loading your note…</Text>
+        </RNView>
+      ) : isEditingNote ? (
+        <>
+          <TextInput
+            style={[styles.noteInput, { color: colors.text, backgroundColor: colors.background, borderColor: colors.border }]}
+            placeholder="What would you change or remember next time?"
+            placeholderTextColor={colors.textMuted}
+            value={noteDraft}
+            onChangeText={setNoteDraft}
+            editable={!isNoteSaveInFlight}
+            multiline
+            autoFocus
+            textAlignVertical="top"
+            accessibilityLabel="Private recipe note"
+          />
+          <RNView style={styles.noteButtons}>
+            <TouchableOpacity
+              onPress={() => (hasUnsavedNote ? askAboutNote(stopEditing) : stopEditing())}
+              disabled={isNoteSaveInFlight}
+              style={[
+                styles.secondaryButton,
+                { borderColor: colors.border, opacity: isNoteSaveInFlight ? 0.5 : 1 },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel note editing"
+              accessibilityState={{ disabled: isNoteSaveInFlight }}
+            >
+              <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.secondaryButtonText, { color: colors.text }]}>Cancel</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => { void saveNote(); }}
+              disabled={!noteDraft.trim() || isNoteSaveInFlight}
+              style={[
+                styles.primaryButton,
+                {
+                  backgroundColor: colors.tint,
+                  opacity: !noteDraft.trim() || isNoteSaveInFlight ? 0.5 : 1,
+                },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Save private recipe note"
+              accessibilityState={{
+                disabled: !noteDraft.trim() || isNoteSaveInFlight,
+                busy: isNoteSaveInFlight,
+              }}
+            >
+              {/* "Saving…" replaces the label in the same width, so Cancel doesn't slide over (UI-07). */}
+              <StableLabel maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.primaryButtonText, { color: colors.onTint }]} label={isNoteSaveInFlight ? 'Saving…' : 'Save note'}
+                states={['Save note', 'Saving…']} />
+            </TouchableOpacity>
+          </RNView>
+        </>
+      ) : (
+        <Text selectable={Boolean(savedNote)} style={[styles.noteText, { color: savedNote ? colors.textSecondary : colors.textMuted }]}>
+          {savedNote || 'Add a private reminder, substitution, or idea for next time.'}
+        </Text>
+      )}
+      {Boolean(savedNote) && !isEditingNote && !isNoteLoading && onDeleteNote && <TouchableOpacity accessibilityRole="button" accessibilityLabel="Delete private recipe note"
+        disabled={isNoteSaveInFlight} style={styles.deleteNote} onPress={() => Alert.alert('Delete this note?', 'Only your note is deleted. The recipe stays as it is.', [
+          { text: 'Keep note', style: 'cancel' },
+          { text: 'Delete note', style: 'destructive', onPress: () => { void onDeleteNote().catch(() => undefined); } },
+        ])}>
+        <Text style={[styles.editButtonText, { color: colors.error }]}>Delete note</Text>
+      </TouchableOpacity>}
+    </RNView>
+  );
+
   return (
     <>
       <RNView
@@ -244,102 +338,9 @@ export function RecipeOrganizer({
 
           {/* The field takes what the keyboard leaves and scrolls inside it, so the line being typed and Save are always in view. */}
           <RNView style={[styles.sheetBody, { paddingBottom: keyboardHeight }]}>
-            <ScrollView
-              contentContainerStyle={[styles.sheetContent, isEditingNote && styles.writing, { paddingBottom: keyboardHeight ? spacing.md : insets.bottom + spacing.xl }]}
-              keyboardShouldPersistTaps="handled"
-            >
-              <RNView style={[styles.noteCard, isEditingNote && styles.writing, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}>
-                <RNView style={styles.noteHeader}>
-                  <RNView style={styles.noteTitleRow}>
-                    <Ionicons name="lock-closed-outline" size={18} color={colors.actionText} />
-                    <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.noteTitle, { color: colors.text }]}>Only you can see this</Text>
-                  </RNView>
-                  {!isEditingNote && !isNoteLoading && (
-                    <TouchableOpacity
-                      onPress={() => setIsEditingNote(true)}
-                      disabled={isNoteSaveInFlight}
-                      accessibilityState={{ disabled: isNoteSaveInFlight }}
-                      style={[styles.editButton, { backgroundColor: colors.tint + '15' }]}
-                      accessibilityRole="button"
-                      accessibilityLabel={savedNote ? 'Edit private recipe note' : 'Add private recipe note'}
-                    >
-                      <Text style={[styles.editButtonText, { color: colors.actionText }]}>
-                        {savedNote ? 'Edit' : 'Add note'}
-                      </Text>
-                    </TouchableOpacity>
-                  )}
-                </RNView>
-
-                {isNoteLoading ? (
-                  <RNView style={styles.loadingRow}>
-                    <ActivityIndicator size="small" color={colors.actionText} />
-                    <Text style={[styles.supportingText, { color: colors.textMuted }]}>Loading your note…</Text>
-                  </RNView>
-                ) : isEditingNote ? (
-                  <>
-                    <TextInput
-                      style={[styles.noteInput, { color: colors.text, backgroundColor: colors.background, borderColor: colors.border }]}
-                      placeholder="What would you change or remember next time?"
-                      placeholderTextColor={colors.textMuted}
-                      value={noteDraft}
-                      onChangeText={setNoteDraft}
-                      editable={!isNoteSaveInFlight}
-                      multiline
-                      autoFocus
-                      textAlignVertical="top"
-                      accessibilityLabel="Private recipe note"
-                    />
-                    <RNView style={styles.noteButtons}>
-                      <TouchableOpacity
-                        onPress={() => (hasUnsavedNote ? askAboutNote(stopEditing) : stopEditing())}
-                        disabled={isNoteSaveInFlight}
-                        style={[
-                          styles.secondaryButton,
-                          { borderColor: colors.border, opacity: isNoteSaveInFlight ? 0.5 : 1 },
-                        ]}
-                        accessibilityRole="button"
-                        accessibilityLabel="Cancel note editing"
-                        accessibilityState={{ disabled: isNoteSaveInFlight }}
-                      >
-                        <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.secondaryButtonText, { color: colors.text }]}>Cancel</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        onPress={() => { void saveNote(); }}
-                        disabled={!noteDraft.trim() || isNoteSaveInFlight}
-                        style={[
-                          styles.primaryButton,
-                          {
-                            backgroundColor: colors.tint,
-                            opacity: !noteDraft.trim() || isNoteSaveInFlight ? 0.5 : 1,
-                          },
-                        ]}
-                        accessibilityRole="button"
-                        accessibilityLabel="Save private recipe note"
-                        accessibilityState={{
-                          disabled: !noteDraft.trim() || isNoteSaveInFlight,
-                          busy: isNoteSaveInFlight,
-                        }}
-                      >
-                        {/* "Saving…" replaces the label in the same width, so Cancel doesn't slide over (UI-07). */}
-                        <StableLabel maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.primaryButtonText, { color: colors.onTint }]} label={isNoteSaveInFlight ? 'Saving…' : 'Save note'}
-                          states={['Save note', 'Saving…']} />
-                      </TouchableOpacity>
-                    </RNView>
-                  </>
-                ) : (
-                  <Text selectable={Boolean(savedNote)} style={[styles.noteText, { color: savedNote ? colors.textSecondary : colors.textMuted }]}>
-                    {savedNote || 'Add a private reminder, substitution, or idea for next time.'}
-                  </Text>
-                )}
-                {Boolean(savedNote) && !isEditingNote && !isNoteLoading && onDeleteNote && <TouchableOpacity accessibilityRole="button" accessibilityLabel="Delete private recipe note"
-                  disabled={isNoteSaveInFlight} style={styles.deleteNote} onPress={() => Alert.alert('Delete this note?', 'Only your note is deleted. The recipe stays as it is.', [
-                    { text: 'Keep note', style: 'cancel' },
-                    { text: 'Delete note', style: 'destructive', onPress: () => { void onDeleteNote().catch(() => undefined); } },
-                  ])}>
-                  <Text style={[styles.editButtonText, { color: colors.error }]}>Delete note</Text>
-                </TouchableOpacity>}
-              </RNView>
-            </ScrollView>
+            {isEditingNote
+              ? <RNView style={[styles.sheetContent, styles.writing, { paddingBottom: keyboardHeight ? spacing.md : insets.bottom + spacing.xl }]}>{noteCard}</RNView>
+              : <ScrollView contentContainerStyle={[styles.sheetContent, { paddingBottom: insets.bottom + spacing.xl }]}>{noteCard}</ScrollView>}
           </RNView>
         </View>
         {/* iOS draws this sheet over the screen's own toasts; that one still announces them. */}
@@ -466,7 +467,7 @@ const styles = StyleSheet.create({
   shortContent: { paddingHorizontal: layout.margin, paddingTop: spacing.md },
   sheetBody: { flex: 1 },
   sheetContent: { padding: spacing.lg },
-  writing: { flexGrow: 1 },
+  writing: { flex: 1 },
   noteCard: {
     padding: spacing.lg,
     borderWidth: 0,
