@@ -332,7 +332,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
     borderRadius: radius.full,
   },
-  pasteButtonText: { fontSize: fontSize.sm, fontWeight: fontWeight.semibold },
+  pasteButtonText: { flexShrink: 1, fontSize: fontSize.sm, fontWeight: fontWeight.semibold },
   textInput: {
     minHeight: 280,
     borderWidth: 1,

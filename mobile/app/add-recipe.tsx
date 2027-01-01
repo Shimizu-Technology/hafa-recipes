@@ -1026,6 +1026,7 @@ const styles = StyleSheet.create({
     borderStyle: 'dashed',
   },
   addButtonText: {
+    flexShrink: 1,
     fontSize: fontSize.md,
     fontWeight: fontWeight.medium,
   },
@@ -1122,6 +1123,7 @@ const styles = StyleSheet.create({
   aiButtonHidden: { opacity: 0 },
   aiButtonSpinner: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
   aiButtonText: {
+    flexShrink: 1,
     fontSize: fontSize.sm,
     fontWeight: fontWeight.medium,
   },

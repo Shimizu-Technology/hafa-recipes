@@ -586,6 +586,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   toggleText: {
+    flexShrink: 1,
     fontSize: fontSize.md,
     fontWeight: fontWeight.medium,
   },

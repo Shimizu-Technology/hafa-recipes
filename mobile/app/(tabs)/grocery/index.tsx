@@ -1011,7 +1011,7 @@ const styles = StyleSheet.create({
   toolbarButton: { minHeight: 36, borderRadius: 10, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6 },
   viewRowStacked: { flexDirection: 'column', alignItems: 'stretch', gap: 12 },
   toolbarButtonStacked: { justifyContent: 'center', paddingVertical: 6 },
-  toolbarLabel: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
+  toolbarLabel: { flexShrink: 1, fontSize: 15, lineHeight: 20, fontWeight: '600' },
   // Add field, toolbar and summary sit one spacing.md apart; the list starts a spacing.sm below the sync line.
   // Collapse all's whole 44pt target sits inside its row, so every point of it takes touches. The text and the
   // action carry the same fixed tap padding and sit at the row's top, so at any text size or wrap the summary

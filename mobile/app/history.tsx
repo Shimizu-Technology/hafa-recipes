@@ -885,6 +885,7 @@ const styles = StyleSheet.create({
   emptyWrite: { minWidth: 220 },
   emptySecondary: { minHeight: 44, justifyContent: 'center', marginTop: spacing.sm },
   emptyButtonText: {
+    flexShrink: 1,
     fontSize: fontSize.md,
     fontFamily: fontFamily.semibold, fontWeight: '600',
   },
@@ -985,6 +986,7 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
   },
   addToCollectionButtonText: {
+    flexShrink: 1,
     fontSize: fontSize.md,
     fontWeight: fontWeight.semibold,
   },

@@ -1203,6 +1203,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
   },
   shareAppText: {
+    flexShrink: 1,
     fontSize: fontSize.md,
     fontWeight: fontWeight.semibold,
   },

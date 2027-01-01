@@ -637,6 +637,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   searchButtonText: {
+    flexShrink: 1,
     fontSize: fontSize.md,
     fontWeight: fontWeight.semibold,
   },
@@ -696,6 +697,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   toggleText: {
+    flexShrink: 1,
     fontSize: fontSize.xs,
     fontWeight: fontWeight.medium,
   },
@@ -764,6 +766,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.full,
   },
   retryButtonText: {
+    flexShrink: 1,
     fontSize: fontSize.md,
     fontWeight: fontWeight.semibold,
   },

@@ -424,6 +424,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
   },
   actionLabel: {
+    flexShrink: 1,
     fontSize: fontSize.sm,
     fontWeight: fontWeight.semibold,
     marginTop: spacing.xs,

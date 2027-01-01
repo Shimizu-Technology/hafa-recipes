@@ -308,7 +308,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: spacing.sm,
   },
-  primaryButtonText: { fontFamily: fontFamily.semibold, fontWeight: '600', fontSize: fontSize.md },
+  primaryButtonText: { flexShrink: 1, fontFamily: fontFamily.semibold, fontWeight: '600', fontSize: fontSize.md },
   footer: {
     minHeight: 92,
     paddingTop: spacing.md,

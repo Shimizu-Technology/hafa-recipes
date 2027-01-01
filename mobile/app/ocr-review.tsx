@@ -533,6 +533,7 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
   },
   quickInfoText: {
+    flexShrink: 1,
     fontSize: fontSize.sm,
     fontWeight: fontWeight.medium,
   },
@@ -608,6 +609,7 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
   },
   editButtonText: {
+    flexShrink: 1,
     fontSize: fontSize.md,
     fontWeight: fontWeight.semibold,
   },

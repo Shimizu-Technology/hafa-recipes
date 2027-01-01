@@ -100,7 +100,7 @@ const styles = StyleSheet.create({
   target: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   circle: { width: HEADER_BUTTON_SIZE, height: HEADER_BUTTON_SIZE, borderRadius: HEADER_BUTTON_SIZE / 2, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center' },
   ask: { width: 'auto', flexDirection: 'row', gap: 6, paddingHorizontal: 12 },
-  askText: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
+  askText: { flexShrink: 1, fontSize: 15, lineHeight: 20, fontWeight: '600' },
   row: { flexDirection: 'row', alignItems: 'center' },
   scrim: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.32)' },
   sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 8 },

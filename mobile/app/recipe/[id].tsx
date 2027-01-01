@@ -1877,6 +1877,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   costMetaValue: {
+    flexShrink: 1,
     fontSize: fontSize.lg,
     fontWeight: fontWeight.semibold,
     marginBottom: spacing.xs,

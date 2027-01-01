@@ -1584,6 +1584,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.xs,
   },
   compactAddText: {
+    flexShrink: 1,
     fontSize: fontSize.sm,
     fontWeight: fontWeight.semibold,
   },
@@ -1718,6 +1719,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
   },
   addButtonText: {
+    flexShrink: 1,
     fontSize: fontSize.sm,
     fontWeight: fontWeight.medium,
   },
@@ -1774,6 +1776,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.full,
   },
   aiButtonText: {
+    flexShrink: 1,
     fontSize: fontSize.sm,
     fontWeight: fontWeight.medium,
   },
@@ -1834,6 +1837,7 @@ const styles = StyleSheet.create({
     marginBottom: spacing.lg,
   },
   restoreButtonText: {
+    flexShrink: 1,
     fontSize: fontSize.md,
     fontWeight: fontWeight.medium,
   },

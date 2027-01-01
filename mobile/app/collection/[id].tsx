@@ -407,6 +407,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   metaText: {
+    flexShrink: 1,
     fontSize: 13,
     lineHeight: 18,
   },

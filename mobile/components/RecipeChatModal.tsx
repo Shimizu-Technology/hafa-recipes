@@ -1516,6 +1516,7 @@ const styles = StyleSheet.create({
     marginBottom: spacing.md,
   },
   previousConvoText: {
+    flexShrink: 1,
     fontFamily: fontFamily.medium, fontWeight: '500',
     fontSize: fontSize.xs,
   },

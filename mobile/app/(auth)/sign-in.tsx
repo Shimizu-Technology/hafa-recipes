@@ -543,6 +543,7 @@ const styles = StyleSheet.create({
     marginBottom: spacing.lg,
   },
   backButtonText: {
+    flexShrink: 1,
     fontSize: fontSize.md,
     fontWeight: fontWeight.medium,
     marginLeft: 2,
@@ -582,6 +583,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   oauthButtonText: {
+    flexShrink: 1,
     fontSize: fontSize.md,
     fontWeight: fontWeight.medium,
   },

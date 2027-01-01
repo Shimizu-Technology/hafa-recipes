@@ -1259,6 +1259,7 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
   },
   addMealText: {
+    flexShrink: 1,
     fontSize: 17,
     lineHeight: 22,
     fontWeight: fontWeight.medium,

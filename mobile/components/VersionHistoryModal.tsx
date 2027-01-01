@@ -335,6 +335,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
   },
   versionBadgeText: {
+    flexShrink: 1,
     fontSize: fontSize.xs,
     fontWeight: fontWeight.medium,
   },
@@ -376,6 +377,7 @@ const styles = StyleSheet.create({
     borderWidth: 0,
   },
   restoreButtonText: {
+    flexShrink: 1,
     fontSize: fontSize.sm,
     fontWeight: fontWeight.medium,
   },

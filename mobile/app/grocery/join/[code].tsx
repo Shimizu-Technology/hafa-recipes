@@ -323,6 +323,7 @@ const styles = StyleSheet.create({
     marginBottom: spacing.md,
   },
   primaryButtonText: {
+    flexShrink: 1,
     fontSize: fontSize.md,
     fontWeight: fontWeight.semibold,
   },

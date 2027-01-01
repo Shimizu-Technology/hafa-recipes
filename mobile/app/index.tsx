@@ -1160,6 +1160,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   ocrProgressTitle: {
+    flexShrink: 1,
     fontSize: fontSize.xl,
     fontWeight: fontWeight.bold,
     marginTop: spacing.lg,
@@ -1247,6 +1248,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   galleryAddText: {
+    flexShrink: 1,
     fontSize: fontSize.xs,
     marginTop: spacing.xs,
   },
