@@ -79,3 +79,14 @@ it('puts running timers first, then paused, then finished, so a finished one nev
   const all = [timer('done first', 0, 10), timer('done last', 0, 20), timer('paused', 5, 15, true), timer('long', 900, 900), timer('soon', 30, 30)];
   expect(orderCookTimers(all).map((t) => t.recipeId)).toEqual(['soon', 'long', 'paused', 'done last', 'done first']);
 });
+
+it('reads times on an engine without named groups, like the phone’s', () => {
+  const matchAll = String.prototype.matchAll;
+  String.prototype.matchAll = function (this: string, pattern: RegExp) {
+    return [...matchAll.call(this, pattern)].map((match) => Object.assign(match, { groups: undefined }))[Symbol.iterator]() as ReturnType<typeof matchAll>;
+  };
+  try {
+    expect(stepTimes('Chill for at least 4 hours or overnight.').map(({ display }) => display)).toEqual(['4 hours']);
+    expect(stepTimes('Grill 45 minutes, baste, then half an hour more.').map(({ seconds }) => seconds)).toEqual([2700, 1800]);
+  } finally { String.prototype.matchAll = matchAll; }
+});

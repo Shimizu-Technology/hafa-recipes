@@ -26,11 +26,12 @@ const UNIT = '(hours?|hrs?|h|minutes?|mins?|seconds?|secs?)(?![a-z\\d])';
 const BETWEEN = '\\s*(?:-|–|—|\\bto\\b|\\bor\\b)\\s*';
 const MORE = '(?:\\s+(?:more|additional|extra|full))?';
 /** One amount or range with its unit, or a time said in words. Nothing right after a number, slash, dot or comma ("1,5 hours") is trusted. */
+// By position, not by name: the phone's engine gives a pattern built like this no named groups, which crashed Cook Mode while every test passed.
 const STEP_TIME = new RegExp([
-  `(?<![\\d/.,½¼¾⅓⅔a-z])(?<low>${AMOUNT})(?:${BETWEEN}(?<high>${AMOUNT}))?${MORE}[\\s-]*(?<unit>${UNIT})(?<half>\\s+and\\s+a\\s+half\\b)?`,
-  `\\b(?<part>half|(?:a\\s+)?quarter|three[\\s-]quarters)[\\s-]+(?:of\\s+)?(?:an?\\s+)?(?<partUnit>hour|minute)\\b`,
+  `(?<![\\d/.,½¼¾⅓⅔a-z])(${AMOUNT})(?:${BETWEEN}(${AMOUNT}))?${MORE}[\\s-]*(${UNIT})(\\s+and\\s+a\\s+half\\b)?`,
+  `\\b(half|(?:a\\s+)?quarter|three[\\s-]quarters)[\\s-]+(?:of\\s+)?(?:an?\\s+)?(hour|minute)\\b`,
   // "an hour", not "once an hour" or "an hour or two".
-  `(?<!\\b(?:once|twice|times|degrees)\\s)\\ban?\\s+(?<oneUnit>hour|minute)\\b(?<oneHalf>\\s+and\\s+a\\s+half\\b)?(?!\\s+or\\s+(?:two|three|more)\\b)`,
+  `(?<!\\b(?:once|twice|times|degrees)\\s)\\ban?\\s+(hour|minute)\\b(\\s+and\\s+a\\s+half\\b)?(?!\\s+or\\s+(?:two|three|more)\\b)`,
 ].join('|'), 'gi');
 
 function amountOf(text: string): number {
@@ -57,9 +58,9 @@ function findTimes(text: string): Found[] {
   const found: Found[] = [];
   let doubted = -1;
   for (const match of step.matchAll(STEP_TIME)) {
-    const { low, high, unit: name, half, part, partUnit, oneUnit, oneHalf } = match.groups ?? {};
-    const unit = { h: 3600, m: 60, s: 1 }[(name ?? partUnit ?? oneUnit)[0].toLowerCase() as 'h' | 'm' | 's'], start = match.index, end = start + match[0].length;
-    let least = part ? (/^half/i.test(part) ? 0.5 : /^three/i.test(part) ? 0.75 : 0.25) : oneUnit ? 1 : amountOf(low);
+    const [, low, high, name, , half, part, partUnit, oneUnit, oneHalf] = match as (string | undefined)[];
+    const unit = { h: 3600, m: 60, s: 1 }[(name ?? partUnit ?? oneUnit)![0].toLowerCase() as 'h' | 'm' | 's'], start = match.index, end = start + match[0].length;
+    let least = part ? (/^half/i.test(part) ? 0.5 : /^three/i.test(part) ? 0.75 : 0.25) : oneUnit ? 1 : amountOf(low!);
     let most = high ? amountOf(high) : undefined;
     if (half) { if (most) most += 0.5; else least += 0.5; }
     if (oneHalf) least += 0.5;
