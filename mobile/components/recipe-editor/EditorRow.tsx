@@ -92,7 +92,7 @@ const styles = StyleSheet.create({
   headingText: { fontWeight: '600' },
   detail: { fontSize: 15, lineHeight: 20 },
   open: { paddingHorizontal: spacing.md, paddingTop: spacing.xs, paddingBottom: spacing.sm, gap: spacing.sm },
-  top: { minHeight: 44, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  top: { minHeight: 44, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', alignContent: 'center', justifyContent: 'space-between', gap: spacing.sm },
   title: { flexShrink: 1, fontSize: 15, lineHeight: 20, fontWeight: '600' },
   done: { minWidth: 44, minHeight: 44, alignItems: 'flex-end', justifyContent: 'center' },
   actions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.lg },
