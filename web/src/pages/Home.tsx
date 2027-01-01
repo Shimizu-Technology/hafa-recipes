@@ -23,7 +23,7 @@ function Phone({ name, sizes, first = false }: { name: AppPicture; sizes: string
 
 const steps: { name: AppPicture; title: string; text: string }[] = [
   { name: 'plan', title: 'Plan the week', text: 'Put saved recipes on the days you’ll cook them.' },
-  { name: 'review', title: 'Shop from one list', text: 'Untick what you have. Share the list with your household.' },
+  { name: 'review', title: 'Shop from one list', text: 'Uncheck what you have. Share the list with your household.' },
   { name: 'cook', title: 'Cook step by step', text: 'Big steps, the amounts you need and timers that keep running.' },
 ];
 
@@ -55,7 +55,7 @@ export default function Home() {
       <section className="band">
         <div className="wrap">
           <h2 id="link-to-dinner">One recipe, from link to dinner</h2>
-          <p className="intro">In TikTok or Safari, tap Share and choose Håfa Recipes. It pulls out the ingredients and steps, and marks anything it isn’t sure about.</p>
+          <p className="intro">In TikTok or Safari, tap Share and choose Håfa Recipes. It pulls out the ingredients and steps, and points out details to check.</p>
           {/* Phones swipe this row, so it takes focus for anyone scrolling with a keyboard. */}
           <div className="steps" role="region" aria-labelledby="link-to-dinner" tabIndex={0}>
             {steps.map((step) => (
