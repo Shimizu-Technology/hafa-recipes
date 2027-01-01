@@ -15,46 +15,94 @@ export interface CookTimerState {
   endTime: number; // Unix timestamp (ms) when the timer will complete
 }
 
-const TIME = String.raw`\d+\s*(?:(?:-|–|to)\s*\d+\s*)?(?:hour|hr|minute|min|second|sec)s?\b`;
-const ONE_TIME = `${TIME}(?:\\s+(?:and\\s+)?${TIME})?`;
-const PER_SIDE = new RegExp(`${ONE_TIME}\\s+(?:(?:on|for)\\s+)?(?:per|each|a|every)\\s+side\\b(?!\\s+(?:rack|plate|burner|dish|table|bowl|pan|counter))|\\b(?:each|every)\\s+side,?\\s+(?:for\\s+)?(?:(?:about|around)\\s+)?${ONE_TIME}`, 'i');
-
-/** Whether the step's one time is for each side: not "2 minutes per side, then rest 5 minutes", which adds up to more. */
-export function timesOneSide(step: string): boolean {
-  return PER_SIDE.test(step) && (step.match(new RegExp(ONE_TIME, 'gi')) ?? []).length === 1;
-}
-
+const WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
+  fifteen: 15, eighteen: 18, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, ninety: 90 };
 const FRACTIONS: Record<string, number> = { '¼': 0.25, '½': 0.5, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3 };
-const AMOUNT = '\\d+(?:\\.\\d+)?(?:\\s*[¼½¾⅓⅔]|\\s+\\d/\\d)?|\\d/\\d|[¼½¾⅓⅔]';
-// "5", "1 1/2" or "1½", with the far end of a range ("5 to 6", "12-15") left out, then the unit.
-const STEP_TIME = `(?<![\\d/.])(${AMOUNT})(?:\\s*(?:-|–|—|to|or)\\s*(?:${AMOUNT}))?[\\s-]*(hour|hr|minute|min|second|sec)s?\\b`;
-const UNITS = { hour: { seconds: 3600, word: 'hour' }, minute: { seconds: 60, word: 'min' }, second: { seconds: 1, word: 'sec' } };
+const TENS = '(?:twenty|thirty|forty|fifty)[\\s-](?:one|two|three|four|five|six|seven|eight|nine)';
+const FRACTION = '[½¼¾⅓⅔]|[123]/[234](?!\\d)';
+// "5", "1.5", "1½", "1 1/2", "1-1/2", "2 and a half", "½", "ten", "forty-five".
+const AMOUNT = `(?:(?:\\d+(?:\\.\\d+)?|${TENS}|${Object.keys(WORDS).join('|')})(?:\\s+and\\s+(?:a\\s+half|${FRACTION})|\\s*[½¼¾⅓⅔]|(?:\\s+|-)[123]/[234](?!\\d))?|${FRACTION})`;
+const UNIT = '(hours?|hrs?|h|minutes?|mins?|seconds?|secs?)(?![a-z\\d])';
+const BETWEEN = '\\s*(?:-|–|—|\\bto\\b|\\bor\\b)\\s*';
+const MORE = '(?:\\s+(?:more|additional|extra|full))?';
+/** One amount or range with its unit, or a time said in words. Nothing right after a number, slash, dot or comma ("1,5 hours") is trusted. */
+const STEP_TIME = new RegExp([
+  `(?<![\\d/.,½¼¾⅓⅔a-z])(?<low>${AMOUNT})(?:${BETWEEN}(?<high>${AMOUNT}))?${MORE}[\\s-]*(?<unit>${UNIT})(?<half>\\s+and\\s+a\\s+half\\b)?`,
+  `\\b(?<part>half|(?:a\\s+)?quarter|three[\\s-]quarters)[\\s-]+(?:of\\s+)?(?:an?\\s+)?(?<partUnit>hour|minute)\\b`,
+  // "an hour", not "once an hour" or "an hour or two".
+  `(?<!\\b(?:once|twice|times|degrees)\\s)\\ban?\\s+(?<oneUnit>hour|minute)\\b(?<oneHalf>\\s+and\\s+a\\s+half\\b)?(?!\\s+or\\s+(?:two|three|more)\\b)`,
+].join('|'), 'gi');
 
 function amountOf(text: string): number {
-  return text.trim().split(/\s+|(?=[¼½¾⅓⅔])/).reduce((sum, part) => {
+  const clean = text.toLowerCase().trim();
+  if (new RegExp(`^${TENS}$`).test(clean)) return clean.split(/[\s-]/).reduce((sum, word) => sum + WORDS[word], 0);
+  return clean.replace(/\s+and\s+a\s+half/, ' ½').replace(/\s+and\s+/, ' ').split(/[\s-]+|(?=[½¼¾⅓⅔])/).reduce((sum, part) => {
     const [top, bottom] = part.split('/');
-    return sum + (FRACTIONS[part] ?? (bottom ? Number(top) / Number(bottom) : Number(part)));
+    return sum + (WORDS[part] ?? FRACTIONS[part] ?? (bottom ? Number(top) / Number(bottom) : Number(part)));
   }, 0);
+}
+
+/** "15 min", "1½ hours", "1 hour 15 min", "30 sec": how a length reads on a button. */
+export function timeWords(seconds: number): string {
+  const hours = Math.floor(seconds / 3600), minutes = Math.floor((seconds % 3600) / 60), rest = seconds % 60;
+  if (hours && minutes === 30 && !rest) return `${hours}½ hours`;
+  return [hours && `${hours} ${hours === 1 ? 'hour' : 'hours'}`, minutes && `${minutes} min`, rest && `${rest} sec`].filter(Boolean).join(' ');
+}
+
+type Found = { seconds: number; most?: number; unit: number; start: number; end: number; joined?: boolean };
+/** "1h 30m" spelled out: an "m" means minutes only right after hours. */
+const spelled = (step: string) => step.replace(/(\d)\s?h\s?(\d{1,2})\s?m\b/gi, '$1 h $2 min');
+function findTimes(text: string): Found[] {
+  const step = spelled(text);
+  const found: Found[] = [];
+  let doubted = -1;
+  for (const match of step.matchAll(STEP_TIME)) {
+    const { low, high, unit: name, half, part, partUnit, oneUnit, oneHalf } = match.groups ?? {};
+    const unit = { h: 3600, m: 60, s: 1 }[(name ?? partUnit ?? oneUnit)[0].toLowerCase() as 'h' | 'm' | 's'], start = match.index, end = start + match[0].length;
+    let least = part ? (/^half/i.test(part) ? 0.5 : /^three/i.test(part) ? 0.75 : 0.25) : oneUnit ? 1 : amountOf(low);
+    let most = high ? amountOf(high) : undefined;
+    if (half) { if (most) most += 0.5; else least += 0.5; }
+    if (oneHalf) least += 0.5;
+    // "one second" is an order as often as a time, "2/3 minutes" may be two to three, and a range that runs down isn't one.
+    const unsure = !(least > 0) || (unit === 1 && /^one$/i.test(low ?? '')) || (most !== undefined && !(most > least))
+      || (/^(?:2\/3|3\/4)$/.test(low ?? '') && /s$/i.test(name ?? '') && most === undefined);
+    const last = found[found.length - 1], between = last && step.slice(last.end, start);
+    const range = between !== undefined && /^\s*(?:-|–|—|to|or)\s*$/i.test(between);
+    const more = between !== undefined && /^\s*(?:,|and|&)?\s*$/i.test(between) && unit < last.unit;
+    // A time joined to one that couldn't be read would be only part of it.
+    if (unsure || (doubted >= 0 && /^\s*(?:,|and|&|-|–|—|to|or)?\s*$/i.test(step.slice(doubted, start)))) { doubted = end; if (range || more) found.pop(); continue; }
+    const seconds = Math.round(least * unit), upTo = most === undefined ? undefined : Math.round(most * unit);
+    if (range && seconds >= last.seconds && last.most === undefined) Object.assign(last, { most: seconds, unit, end, joined: true });
+    else if (more && last.most === undefined) Object.assign(last, { most: upTo === undefined ? undefined : last.seconds + upTo, seconds: last.seconds + seconds, unit, end, joined: true });
+    // "1 hour to 1 hour 30 minutes": the end of the range has the rest.
+    else if (more && last.most !== undefined) Object.assign(last, { most: last.most + seconds, unit, end });
+    else found.push({ seconds, most: upTo, unit, start, end });
+  }
+  // "1 hour 30" leaves its minutes unsaid, and an hour alone would be short.
+  return found.filter(({ end, unit }) => !(unit === 3600 && /^\s+(?:and\s+)?\d{1,2}\s*(?:[.,;)]|$)/.test(step.slice(end))));
 }
 
 /**
  * Every time in a step, in order and once each. "1 hour and 15 minutes" is one time; "grill for 45 minutes, then wrap and
- * cook for 30 minutes more" is two, and never adds up to a 75-minute timer nobody asked for. A range starts at its low end.
+ * cook for 30 minutes more" is two, and never adds up to a 75-minute timer nobody asked for. A range starts at its low end
+ * and shows both. A time that can't be read for sure gives none: a wrong timer is worse than no timer.
  */
 export function stepTimes(step: string): { seconds: number; display: string }[] {
-  const found: { seconds: number; display: string; unit: number; end: number }[] = [];
-  for (const match of step.matchAll(new RegExp(STEP_TIME, 'gi'))) {
-    const name = match[2].toLowerCase(), unit = name.startsWith('h') ? UNITS.hour : name.startsWith('m') ? UNITS.minute : UNITS.second;
-    const amount = amountOf(match[1]), seconds = Math.round(amount * unit.seconds);
-    if (!Number.isFinite(seconds) || seconds <= 0) continue;
-    const display = `${match[1].replace(/\s+/g, ' ')} ${unit.word}${unit === UNITS.hour && amount > 1 ? 's' : ''}`;
-    const last = found[found.length - 1];
-    if (last && unit.seconds < last.unit && /^\s*(?:,|and|&)?\s*$/i.test(step.slice(last.end, match.index))) {
-      last.seconds += seconds; last.display += ` ${display}`; last.unit = unit.seconds; last.end = match.index + match[0].length;
-    } else found.push({ seconds, display, unit: unit.seconds, end: match.index + match[0].length });
-  }
-  return found.filter((time, index) => found.findIndex(({ seconds }) => seconds === time.seconds) === index)
-    .map(({ seconds, display }) => ({ seconds, display }));
+  return findTimes(step).filter((time, index, all) => all.findIndex(({ seconds }) => seconds === time.seconds) === index).map(({ seconds, most, unit: written, joined }) => {
+    // As the step says it: "90 minutes" stays 90 min.
+    const words = (value: number) => written === 60 && !joined && value % 60 === 0 && value <= 7200 ? `${value / 60} min` : timeWords(value);
+    const low = words(seconds), high = most === undefined || most <= seconds ? '' : words(most);
+    const [, number, unit] = low.match(/^(\S+) (\D+)$/) ?? [], [, top, topUnit] = high.match(/^(\S+) (\D+)$/) ?? [];
+    return { seconds, display: !high ? low : unit && topUnit && unit[0] === topUnit[0] ? `${number}–${top} ${topUnit}` : `${low} to ${high}` };
+  });
+}
+
+const PER_SIDE = /^\s*(?:(?:on|for)\s+)?(?:per|each|a|every)\s+side\b(?!\s+(?:rack|plate|burner|dish|table|bowl|pan|counter))/i;
+const EACH_SIDE = /\b(?:each|every)\s+side,?\s+(?:for\s+)?(?:(?:about|around)\s+)?$/i;
+/** Whether the step's one time is for each side: not "2 minutes per side, then rest 5 minutes", which adds up to more. */
+export function timesOneSide(step: string): boolean {
+  const found = findTimes(step), words = spelled(step);
+  return found.length === 1 && (PER_SIDE.test(words.slice(found[0].end)) || EACH_SIDE.test(words.slice(0, found[0].start)));
 }
 
 export type CookTimerMap = Map<number, CookTimerState>;
