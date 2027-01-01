@@ -30,7 +30,7 @@ import {
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@/components/Icon';
-import { spokenQuantity } from '@/lib/quantityPresentation';
+import { cookAmount, countedName, spokenQuantity } from '@/lib/quantityPresentation';
 
 import { Button, Text, View, Card, Divider, useColors } from '@/components/Themed';
 import { TapOutside } from '@/components/TapOutside';
@@ -85,7 +85,7 @@ import { spacing, fontSize, fontWeight, layout, radius, shadows, fontFamily } fr
 import { AllTickedNote } from '@/components/AllTickedNote';
 import { useAuth, useUser } from '@clerk/expo';
 import { Ingredient } from '@/types/recipe';
-import { useScaledServings, scaleQuantity, scaleIngredient } from '@/hooks/useScaledServings';
+import { useScaledServings, scaleIngredient } from '@/hooks/useScaledServings';
 import {
   useBlockContributor,
   useCreateSafetyAppeal,
@@ -970,8 +970,7 @@ function RecipeDetailScreenContent() {
                           .map((ing, ingIndex) => {
                             const scaledCost = (ing.estimatedCost || 0) * scaleFactor;
                             const amount = getIngredientAmount(ing);
-                            const scaledQty = scaleQuantity(amount.quantity, scaleFactor, amount.unit);
-                            const unit = amount.unit || '';
+                            const { quantity: scaledQty, unit } = cookAmount(amount.quantity, amount.unit, scaleFactor);
                             
                             return (
                               <RNView 
@@ -980,7 +979,7 @@ function RecipeDetailScreenContent() {
                               >
                                 <RNView style={styles.costItemLeft}>
                                   <Text style={[styles.costItemName, { color: colors.text }]}>
-                                    {ing.name}
+                                    {countedName(ing.name, scaledQty, unit)}
                                   </Text>
                                   {scaledQty && (
                                     <Text accessibilityLabel={spokenQuantity(`${scaledQty}${unit ? ` ${unit}` : ''}${amount.isEstimate ? ' · AI estimate' : ''}`)} style={[styles.costItemQty, { color: colors.textMuted }]}>
