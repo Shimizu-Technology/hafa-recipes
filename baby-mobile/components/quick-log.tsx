@@ -10,7 +10,7 @@ import { messageFor, type BabyRecord, type Child } from "@/lib/models";
 import { feedTotals, retimedActions, runningFeed, runningLimit, touchedRecently, withFeedAction, type RunningFeed } from "@/lib/feed-reducer";
 import { careGlance, nextSide } from "@/lib/care-glance";
 import { amendCare, bottleStart, careWrite, changeUnit, holdLonger, lastAmountUnit, logCare, queueSleepEnds, sleepsChanged, stepAmount, takeBack, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
-import { nbsp, careSummary, contentWords, diaperColorSwatches, duration, friendlyTime, hasPoo, textureNoteLimit, textureOptions, withDiaperTexture, type PoopColor } from "@/lib/care-format";
+import { nbsp, dots, careSummary, contentWords, diaperColorSwatches, duration, friendlyTime, hasPoo, textureNoteLimit, textureOptions, withDiaperTexture, type PoopColor } from "@/lib/care-format";
 import { activeTimer, clockText, type FeedSide } from "@/lib/feed-timer";
 import { feedWrite, queueFeedTap, startFeed, type FeedControl, undoGrace, undoShown } from "@/lib/running-feed";
 import { router } from "expo-router";
@@ -449,7 +449,7 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
         <Text key={`l:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 19, color: c.text }}>{
           // An amount stays whole when the words wrap: "Formula, / 4 oz".
           saved.label.replace(/(\d) (oz|mL)\b/g, `$1${nbsp}$2`)}</Text>
-        <Text key={`s:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ ...typeScale.caption, color: c.muted }}>{detail}</Text>
+        <Text key={`s:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ ...typeScale.caption, color: c.muted }}>{dots(detail)}</Text>
       </View>
     </>,
     undo = !!saved.undo && <PressTarget accessibilityRole="button" accessibilityLabel={`Undo ${saved.label}`}
@@ -602,7 +602,7 @@ export function Panel({ title, detail, at, now, day, timeZone, needTime, onTime,
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
       {/* At most twice its size, so at the largest text the choices under it are still in sight without scrolling the panel. */}
       <Text key={fontScale} maxFontSizeMultiplier={statusTextLimit} style={{ flexShrink: 1, fontFamily: fonts.semibold, fontSize: 15, lineHeight: 19, color: c.text, paddingHorizontal: 2 }}>
-        {title}{detail ? <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: c.muted }}>{`  ${detail}`}</Text> : null}
+        {title}{detail ? <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: c.muted }}>{`  ${dots(detail)}`}</Text> : null}
       </Text>
       <TimeChip label={at ? friendlyTime(at, now, timeZone) : day ? "Choose a time" : "Now"} open={showing} asking={asking} onPress={() => { tap(); setOpen(!showing); }} />
     </View>

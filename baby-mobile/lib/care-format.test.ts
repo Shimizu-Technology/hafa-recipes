@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { birthMeasureLines, bothUnits, bottleIn, bottleNote, bottleTotal, bottleUnit, careSummary, defaultChild, duration, friendlyDate, friendlyTime, shortHours, timeAgo } from "./care-format";
+import { dots, birthMeasureLines, bothUnits, bottleIn, bottleNote, bottleTotal, bottleUnit, careSummary, defaultChild, duration, friendlyDate, friendlyTime, shortHours, timeAgo } from "./care-format";
 
 const now = new Date(2026, 9, 20, 18, 30);
 const at = (day: number, hour: number, min = 0) => new Date(2026, 9, day, hour, min).toISOString();
@@ -186,4 +186,9 @@ it("ties each number to its unit with a no-break space in durations and bottle a
   expect(bottleIn({ ml: 2580, oz: 0 }, "mL").text).toBe("2,580");
   expect(careSummary("feeding", { method: "bottle", amount: 3, unit: "oz" }, at(20, 18))).toBe("Bottle · 3\u00A0oz");
   expect(careSummary("pumping", { amount: 90, unit: "ml", duration_minutes: 15 }, at(20, 18))).toBe("Pumping · 90\u00A0mL · 15\u00A0min");
+});
+
+it("keeps each dot on the end of its line, so a wrapped line never starts with one", () => {
+  expect(dots("Diaper · Poo · White")).toBe("Diaper\u00a0· Poo\u00a0· White");
+  expect(dots("No dots")).toBe("No dots");
 });

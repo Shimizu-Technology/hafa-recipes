@@ -27,6 +27,7 @@ import {
   type ColorValue,
   type HostInstance,
 } from "react-native";
+import { dots } from "../lib/care-format";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
@@ -224,6 +225,11 @@ export function Icon({ name, size = 22, color }: { name: IconName; size?: number
     />
   );
 }
+/** `dots` for words written in the JSX too, which React hands over in pieces ("Texture · ", "Runny"). */
+function dotted(children: React.ReactNode) {
+  const parts = [children].flat();
+  return parts.every((part) => part === null || typeof part !== "object") ? dots(parts.filter((part) => typeof part === "string" || typeof part === "number").join("")) : children;
+}
 export function Copy({
   children,
   selectable,
@@ -268,7 +274,7 @@ export function Copy({
         textAlign: align,
       }}
     >
-      {children}
+      {dotted(children)}
     </Text>
   );
 }
@@ -1165,8 +1171,8 @@ export function QuietRow({ title, detail, spokenDetail, disabled, expanded, onPr
   return <PressTarget accessibilityRole="button" accessibilityLabel={[title, spokenDetail ?? detail].filter(Boolean).join(". ")} accessibilityState={disabled || expanded !== undefined ? { ...disabled ? { disabled } : {}, ...expanded !== undefined ? { expanded } : {} } : undefined} disabled={disabled} onPress={onPress}
     style={{ minHeight: 44, paddingVertical: 8, flexDirection: "row", alignItems: "center", gap: 8 }}>
     <View style={{ flex: 1, minWidth: 0 }}>
-      <Text key={fontScale} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.medium, fontSize: 15, lineHeight: 20, color: c.text }}>{title}</Text>
-      {!!detail && <Text key={`d:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.muted }}>{detail}</Text>}
+      <Text key={fontScale} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.medium, fontSize: 15, lineHeight: 20, color: c.text }}>{dots(title)}</Text>
+      {!!detail && <Text key={`d:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.muted }}>{dots(detail)}</Text>}
     </View>
     <Icon name={expanded === undefined ? "chevron-forward" : expanded ? "chevron-up" : "chevron-down"} size={16} color={c.muted} />
   </PressTarget>;

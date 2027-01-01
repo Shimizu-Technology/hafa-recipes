@@ -257,7 +257,7 @@ describe("an entry's own words and failures", () => {
     mock.params = { id: "Doctor said" };
     await mount(<RecordDetail />);
     const words = JSON.stringify(renderer!.toJSON());
-    expect(words).toContain("From your doctor · marked by you. Keep the original context and date with this note.");
+    expect(words).toContain("From your doctor\u00a0· marked by you. Keep the original context and date with this note.");
     expect(words).toContain("Photos & files");
     expect(words).not.toMatch(/Clinician instruction|Private attachments/);
   });
@@ -297,7 +297,7 @@ it.each(["personal", "family"])("Ask says which Nora a %s conversation is for", 
   mock.ask = { context: { scope: "all", record_id: null, child_id: which } };
   await mount(<AskEntry />);
   const said = renderer!.root.findAllByType("Text" as React.ElementType).map((n) => [n.props.children].flat().join("")).join(" | ");
-  expect(said).toContain(which === "personal" ? "Nora · Just me" : "Nora · Family");
+  expect(said).toContain(which === "personal" ? "Nora\u00a0· Just me" : "Nora\u00a0· Family");
 });
 describe("signing out from the recovery screen", () => {
   it("says what it would clear before it does, and the screen stays if she says no", async () => {
@@ -779,7 +779,7 @@ it("shows a retained scope beside the child, so a follow-up never quietly leaves
   mock.ask = { context: { scope: "care", record_id: null, child_id: "isla" }, messages: [{ role: "user", content: "Q" }] };
   await mount(<AskEntry />);
   const text = () => renderer!.root.findAllByType("Text" as React.ElementType).map((t) => t.props.children).join("|");
-  expect(text()).toContain("For Isla · Care logs only");
+  expect(text()).toContain("For Isla\u00a0· Care logs only");
   mock.ask = { context: { scope: "all", record_id: "entry", child_id: "isla" } };
   await act(async () => renderer!.update(<AskEntry />));
   expect(text()).toContain("For Isla");
@@ -1597,7 +1597,7 @@ describe("the chosen child across Journal and older links (#1206)", () => {
     mock.params = { filter: "journal", child: "kai" };
     await mount(<Journal />);
     await settle();
-    expect(text()).toContain("Entries for Bo · Born 2024-03-01, and those for no baby in particular.");
+    expect(text()).toContain("Entries for Bo\u00a0· Born 2024-03-01, and those for no baby in particular.");
   });
 
   it.each(["kai", null])("a missing or no-longer-shared child reads nothing and offers Journal (selected %s)", async (selected) => {

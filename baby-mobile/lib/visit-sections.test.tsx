@@ -55,8 +55,8 @@ function setup(records: BabyRecord[]) {
   mock.baby = account;
   return account;
 }
-/** The visit's page with its What they said sheet open over it, as the two are on the phone. */
-const Page = ({ visit }: { visit: React.ComponentProps<typeof VisitSections>["visit"] }) => <><VisitSections visit={visit} /><VisitSaid visit={visit} onSaved={mock.saved} open={(go) => go()} /></>;
+/** The visit's page with its question and What they said sheets, which open over it on the phone. */
+const Page = ({ visit }: { visit: React.ComponentProps<typeof VisitSections>["visit"] }) => <><VisitSections visit={visit} /><VisitQuestions visit={visit} /><VisitSaid visit={visit} onSaved={mock.saved} open={(go) => go()} /></>;
 /** Today's row for the next visit, and the sheet it opens (`/visit/question`). */
 const TodayRow = ({ items }: { items: EventOccurrence[] }) => { const { row, retry } = useVisitAsk(items, new Date()); return <>{row}{retry}</>; };
 const TodaySheet = ({ items }: { items: EventOccurrence[] }) => {
@@ -92,6 +92,11 @@ it("keeps what she typed when it can't be saved, and says why", async () => {
   // In a toast, so nothing lands above the box she's typing in (UI-07).
   expect(mock.toast).toHaveBeenCalledWith("Storage is full.");
   expect(all("Notice")).toHaveLength(0);
+});
+it("gives the card each question as a row of its own, so there's a line between two and none under the last", async () => {
+  setup([{ id: "q1", kind: "question", title: "", body: "One?", created_at: "2026-11-01T00:00:00Z", occurred_at: "2026-11-01T00:00:00Z", child_id: "baby", data: { event_id: "visit" } }, { id: "q2", kind: "question", title: "", body: "Two?", created_at: "2026-11-02T00:00:00Z", occurred_at: "2026-11-02T00:00:00Z", child_id: "baby", data: { event_id: "visit" } }] as never);
+  await mount(<VisitQuestions visit={{ id: "visit", child_id: "baby" }} />);
+  expect(React.Children.toArray(all("Grouped")[0].props.children)).toHaveLength(2);
 });
 it("keeps the box where it is when a question is added: it leads, and the new row goes under it (UI-07)", async () => {
   setup([]);
@@ -143,6 +148,37 @@ it("keeps a half-typed question and note when she leaves the appointment and com
   await act(async () => renderer!.unmount());
   await mount(<Page visit={{ id: "another-visit", child_id: "mia" }} />);
   expect(field("Add a question for the doctor").props.value).toBe("");
+});
+
+describe("asking from the visit's own page", () => {
+  const visit = { ...record("visit", "event", { category: "appointment", timezone: guam }), space_id: "f", child_id: "baby" }, ask = () => row("Add a question"),
+    as = (role: string) => { const b = setup([visit]); b.state.bootstrap.spaces = [{ id: "f", kind: "family", role }]; return b; };
+  it("opens Today's sheet for the date shown, and says what's typed there and not added yet", async () => {
+    as("parent");
+    await mount(<><VisitSections visit={visit} /><VisitQuestions visit={visit} /></>);
+    expect(ask().props).toMatchObject({ detail: "Write one down for this visit", detailLines: 1 });
+    await act(async () => ask().props.onPress());
+    expect(mock.push).toHaveBeenCalledWith({ pathname: "/visit/[part]", params: { part: "question", id: "visit", at: visit.occurred_at } });
+    await act(async () => { all("Field")[0].props.onChange("Is this\nrash "); });
+    expect(ask().props.detail).toBe("Not added yet: Is this rash");
+  });
+  it("lists what's saved under the row, so adding one never moves it (UI-07)", async () => {
+    const b = as("parent");
+    await mount(<VisitSections visit={visit} />);
+    await expectNothingAboveMoves(renderer!, () => ask(), async () => {
+      b.state = { ...b.state, records: [visit, record("How much sleep?", "question", { event_id: "visit" })] };
+      renderer!.update(<VisitSections visit={visit} />);
+    });
+    const titles = all("Row").map((n) => n.props.title);
+    expect(titles.indexOf("How much sleep?")).toBe(titles.indexOf("Add a question") + 1);
+  });
+  it("isn't offered to a caregiver, who still sees the questions", async () => {
+    const b = as("caregiver");
+    b.state.records = [visit, record("How much sleep?", "question", { event_id: "visit" })];
+    await mount(<VisitSections visit={visit} />);
+    expect(ask()).toBeUndefined();
+    expect(row("How much sleep?")).toBeDefined();
+  });
 });
 
 describe("a half-typed question when the app closes", () => {
@@ -208,7 +244,7 @@ describe("a half-typed question when the app closes", () => {
     vi.useFakeTimers();
     try {
       const b = setup([]), boxes = () => all("Field").filter((n) => n.props.label === label), rest = () => act(async () => { await vi.advanceTimersByTimeAsync(wordsRest * 2); });
-      await mount(<><VisitQuestions visit={visit} /><VisitSections visit={visit} /></>);
+      await mount(<><VisitQuestions visit={visit} /><VisitQuestions visit={visit} /></>);
       await act(async () => { boxes()[0].props.onChange("Rash"); });
       expect(boxes().map((n) => n.props.value)).toEqual(["Rash", "Rash"]);
       await act(async () => { boxes()[1].props.onChange("Rash on arms"); });
@@ -281,7 +317,7 @@ describe("a half-typed question when the app closes", () => {
       const b = setup([]), commit = b.commit.getMockImplementation(), rest = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
       const boxes = () => all("Field").filter((n) => n.props.label === label), adds = () => all("Button").filter((n) => n.props.title === "Add question");
       let land = () => {};
-      await mount(<><VisitQuestions visit={visit} /><VisitSections visit={visit} /></>);
+      await mount(<><VisitQuestions visit={visit} /><VisitQuestions visit={visit} /></>);
       await act(async () => { boxes()[1].props.onChange("Ask about rash"); });
       await rest(wordsRest);
       b.commit.mockImplementationOnce((change: any) => new Promise<void>((done) => { land = () => { void commit(change).then(done); }; }));
@@ -300,7 +336,7 @@ describe("a half-typed question when the app closes", () => {
   });
   it("is one write when both places leave at once", async () => {
     const b = setup([]);
-    await mount(<><VisitQuestions visit={visit} /><VisitSections visit={visit} /></>);
+    await mount(<><VisitQuestions visit={visit} /><VisitQuestions visit={visit} /></>);
     await type("Once");
     b.commit.mockClear();
     await act(async () => { for (const run of mock.appListeners) run("inactive"); });
@@ -1021,23 +1057,24 @@ describe("the visit page (D3a)", () => {
     expect(all("VisitActions")[0].props).toMatchObject({ visit: { id: "checkup" }, event: { id: "checkup" } });
     expect(all("VisitMeasurements")[0].props.adding).toBeFalsy();
     expect(all("VisitPapers")[0].props.adding).toBe(false);
-    expect(all("Field").map((n) => n.props.label)).toEqual(["Add a question for the doctor"]);
+    // Nothing to type into on the page itself: the keyboard would cover it, so its sheet does that.
+    expect(all("Field")).toHaveLength(0);
     // A note from before keeps showing, under What they said, and says whose it was.
     expect(row("mine").props.detail).toBe("A parent’s note");
     expect(row("said").props.detail).toBeUndefined();
   });
-  it("moves the same question field and next steps across both midnight transitions", async () => {
+  it("moves the same question row and next steps across both midnight transitions", async () => {
     at("2026-10-31");
     setup([visit]);
     const page = () => <VisitSections visit={visit}>{React.createElement("NextSteps")}</VisitSections>;
     await mount(page());
-    const field = all("Field")[0], steps = all("NextSteps")[0];
+    const ask = row("Add a question"), steps = all("NextSteps")[0];
     expect(stages()[0]).toBe("Questions for the doctor");
     for (const day of ["2026-11-01", "2026-11-02"]) {
       vi.setSystemTime(new Date(day + "T02:00:00Z"));
       await act(async () => renderer!.update(page()));
       expect(stages()[0]).toBe(day.endsWith("01") ? "At the visit" : "From the visit");
-      expect(all("Field")[0]).toBe(field);
+      expect(row("Add a question")).toBe(ask);
       expect(all("NextSteps")[0]).toBe(steps);
     }
   });

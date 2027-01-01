@@ -2,7 +2,7 @@ import type { DisplayUnits } from "../lib/units";
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { ScrollView, Text, View, useWindowDimensions, type PressableProps } from "react-native";
 import { router, type Href } from "expo-router";
-import { careSummary, summaryHoldsTitle } from "@/lib/care-format";
+import { careSummary, dots, summaryHoldsTitle } from "@/lib/care-format";
 import { kindName, type BabyRecord, type LocalFile } from "@/lib/models";
 import { feedProgress, runningFeedLabel } from "@/lib/feed-reducer";
 import { addDays, clockIn, keyDate, recordDay, weekOf } from "@/lib/tracker";
@@ -99,9 +99,9 @@ export function TimelineRow({ record, rows, day, timeZone, personalSpace, pendin
         <Icon name={recordIcon(record)} size={19} color={c.accentText} />
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text key={`t:${fontScale}`} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, color: c.text, fontVariant: ["tabular-nums"] }}>{title}</Text>
+        <Text key={`t:${fontScale}`} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, color: c.text, fontVariant: ["tabular-nums"] }}>{dots(title)}</Text>
         {!!mark && <Text key={`m:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, fontFamily: fonts.semibold, fontSize: 13, lineHeight: 17, color: c.error }}>{mark}</Text>}
-        {!!detail && <Text key={`d:${fontScale}`} numberOfLines={2} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, fontSize: 13, lineHeight: 17, color: c.muted, fontVariant: ["tabular-nums"] }}>{detail}</Text>}
+        {!!detail && <Text key={`d:${fontScale}`} numberOfLines={2} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, fontSize: 13, lineHeight: 17, color: c.muted, fontVariant: ["tabular-nums"] }}>{dots(detail)}</Text>}
       </View>
       {/* A diaper, concern, moment or milestone keeps this slot whether or not it has a photo, so adding one can't change how the row wraps. */}
       {holdsPhotos(record) && <View style={{ width: 16, alignItems: "center" }}>{!!photos && <Icon name="camera-outline" size={16} color={c.muted} />}</View>}

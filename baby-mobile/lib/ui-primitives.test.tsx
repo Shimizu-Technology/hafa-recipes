@@ -236,7 +236,7 @@ it("keeps full row labels and wrapping choices reachable at large text", async (
 it("gives each line of a fixed-line detail its own line, so a wrapped first line can't hide the second", async () => {
   mock.fontScale = 3.1;
   await mount(<Row title="Diapers" detail={"10 pee · 4 poo\nLeon logged the last one"} detailLines={2} onPress={() => {}} />);
-  const lines = renderer!.root.findAllByType("Text" as React.ElementType).filter((t) => ["10 pee · 4 poo", "Leon logged the last one"].includes([t.props.children].flat().join("")));
+  const lines = renderer!.root.findAllByType("Text" as React.ElementType).filter((t) => ["10 pee\u00a0· 4 poo", "Leon logged the last one"].includes([t.props.children].flat().join("")));
   expect(lines).toHaveLength(2);
   expect(lines.every((t) => t.props.numberOfLines === 1)).toBe(true);
   mock.fontScale = 1;
@@ -755,12 +755,12 @@ it("leaves the top inset to offline mode's banner, except in a modal, which stil
 it("says who logged the last feed when it's given a name, and nothing when it isn't", async () => {
   const now = new Date("2026-10-31T06:00:00Z"),
     feed = optimisticRecord({ id: "feed", kind: "feeding", child_id: "baby", title: "Feed", body: "", occurred_at: "2026-10-31T05:00:00Z", data: { method: "bottle", amount: 3, unit: "oz" } });
-  const detail = () => renderer!.root.findAllByType("Text" as React.ElementType).map(t => String(t.props.children)).find(text => text.startsWith("Bottle · 3\u00A0oz · "));
+  const detail = () => renderer!.root.findAllByType("Text" as React.ElementType).map(t => String(t.props.children)).find(text => text.startsWith("Bottle\u00a0· 3\u00A0oz\u00a0· "));
   await mount(<CareGlance child={{ id: "baby", name: "Isla", revision: 1 }} rows={[feed]} now={now} whoLogged={() => "Leon"} />);
-  expect(detail()).toMatch(/ · Leon$/);
+  expect(detail()).toMatch(/\u00a0· Leon$/);
   expect(renderer!.root.findByType("AnimatedPressable" as React.ElementType).props.accessibilityLabel).toMatch(/Leon\.$/);
   await mount(<CareGlance child={{ id: "baby", name: "Isla", revision: 1 }} rows={[feed]} now={now} whoLogged={() => ""} />);
-  expect(detail()).not.toMatch(/ · $/);
+  expect(detail()).not.toMatch(/·\s*$/);
   expect(detail()).not.toContain("Leon");
 });
 
@@ -774,7 +774,7 @@ it.each([1, 3.1])("keeps the feed number on one line at scale %s while preservin
   expect(number.props.adjustsFontSizeToFit).toBe(true);
   expect(number.props.numberOfLines).toBe(1);
   expect(number.props.style.fontSize).toBe(44);
-  const detail = texts.find(t => String(t.props.children).startsWith("Left · 15\u00A0min · "))!;
+  const detail = texts.find(t => String(t.props.children).startsWith("Left\u00a0· 15\u00A0min\u00a0· "))!;
   expect(detail.props.maxFontSizeMultiplier).toBe(0);
   await act(async () => renderer!.root.findByType("AnimatedPressable" as React.ElementType).props.onPress());
   expect(mock.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: "feed" } });
@@ -1012,13 +1012,13 @@ it.each([[1, false], [3.1, true]])("says the next side right after the time in l
   const feed = optimisticRecord({ id: "f", kind: "feeding", child_id: "baby", title: "Feed", body: "", occurred_at: new Date(now.getTime() - 66 * 60000).toISOString(), data: { method: "breast", side: "right", duration_minutes: 23, end_at: new Date(now.getTime() - 43 * 60000).toISOString() } });
   await mount(<CareGlance child={{ id: "baby", name: "Juniper", revision: 1 }} rows={[feed]} now={now} />);
   const words = renderer!.root.findAllByType("Text" as React.ElementType).map(t => String(t.props.children)),
-    side = words.indexOf("Next side"), about = words.findIndex(text => text.startsWith("Right · "));
+    side = words.indexOf("Next side"), about = words.findIndex(text => text.startsWith("Right\u00a0· "));
   expect(side).toBeGreaterThan(-1); expect(about).toBeGreaterThan(-1);
-  expect(words.filter(text => text.startsWith("Right · "))).toHaveLength(1);
+  expect(words.filter(text => text.startsWith("Right\u00a0· "))).toHaveLength(1);
   // On one row the side is beside the time, and the rest goes under both.
   expect(side < about).toBe(true);
   const card = renderer!.root.findAllByType("View" as React.ElementType).find(v => v.props.style?.flexDirection === (sideFirst ? "column" : "row") && v.props.style?.gap === 12)!;
-  expect(card.findAllByType("Text" as React.ElementType).some(t => String(t.props.children).startsWith("Right · "))).toBe(sideFirst);
+  expect(card.findAllByType("Text" as React.ElementType).some(t => String(t.props.children).startsWith("Right\u00a0· "))).toBe(sideFirst);
 });
 
 it("keeps the card's blocks and gaps in large text as a feed starts, so the log buttons don't move (UI-07)", async () => {
