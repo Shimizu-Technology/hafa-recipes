@@ -117,15 +117,19 @@ export default function AllContributorsModal({
               styles.sheet, 
               { 
                 backgroundColor: colors.background,
-                paddingTop: insets.top + spacing.md,
                 paddingBottom: insets.bottom + spacing.md,
               }
             ]}
           >
+          {/* Handle bar */}
+          <RNView style={styles.handleContainer}>
+            <RNView style={[styles.handle, { backgroundColor: colors.border }]} />
+          </RNView>
+
           {/* Header */}
           <RNView style={styles.header}>
             <Text style={[styles.title, { color: colors.text }]}>Top contributors</Text>
-            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close contributors" onPress={onClose} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close contributors" onPress={onClose} style={styles.closeButton}>
               <Ionicons name="close" size={24} color={colors.textMuted} />
             </TouchableOpacity>
           </RNView>
@@ -195,6 +199,21 @@ const styles = StyleSheet.create({
     borderTopRightRadius: radius.xl,
     maxHeight: '80%',
     minHeight: '50%',
+  },
+  handleContainer: {
+    alignItems: 'center',
+    paddingVertical: spacing.sm,
+  },
+  handle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+  },
+  closeButton: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   header: {
     flexDirection: 'row',

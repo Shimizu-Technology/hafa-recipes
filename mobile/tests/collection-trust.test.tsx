@@ -1,4 +1,8 @@
-vi.mock('@/components/chrome/HeaderButton', () => ({ HeaderIconButton: 'HeaderIconButton', headerRightOptions: (render: () => unknown) => ({ headerRight: render }) }));
+vi.mock('@/components/chrome/HeaderButton', () => ({
+  HeaderIconButton: 'HeaderIconButton',
+  HeaderMenuButton: 'HeaderMenuButton',
+  headerRightOptions: (render: () => unknown) => ({ headerRight: render }),
+}));
 import React from 'react';
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
@@ -55,6 +59,7 @@ vi.mock('@/components/Themed', () => ({
   }),
 }));
 vi.mock('@/components/CreateCollectionModal', () => ({ default: 'CreateCollectionModal' }));
+vi.mock('@/components/RecipePickerModal', () => ({ default: 'RecipePickerModal' }));
 vi.mock('@/hooks/useCollections', () => ({
   useCollectionRecipes: vi.fn(), useCollections: vi.fn(), useRemoveFromCollection: vi.fn(),
   useCreateCollection: vi.fn(), useUpdateCollection: vi.fn(), useDeleteCollection: vi.fn(),
@@ -552,4 +557,42 @@ it('shows the full long collection name in a wrapping content heading', async ()
     expect(heading.props.numberOfLines).toBeUndefined();
     expect(text(screen, '1 recipe')).toHaveLength(1);
   } finally { await act(async () => screen.unmount()); }
+});
+
+describe('adding recipes to a collection', () => {
+  it('offers Add recipes on an empty collection and adds picked library recipes', async () => {
+    vi.mocked(hooks.useCollectionRecipes).mockReturnValue({ data: [], refetch: retryRecipes } as any);
+    addRecipe.mockResolvedValue(undefined);
+    const screen = await mount(<CollectionScreen />);
+    const empty = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      const list = screen.container.queryAll(n => n.type === 'FlatList')[0];
+      await act(async () => empty.render(React.createElement(list.props.ListEmptyComponent)));
+      const addBtn = empty.container.queryAll(n => n.type === 'Button' && n.props.title === 'Add recipes')[0];
+      expect(addBtn).toBeDefined();
+      await act(async () => addBtn.props.onPress());
+      const picker = screen.container.queryAll(n => n.type === 'RecipePickerModal')[0];
+      expect(picker.props.visible).toBe(true);
+      expect(picker.props.scopes).toEqual(['all', 'mine', 'saved']);
+      await act(async () => picker.props.onAddSelected([{ id: 'r-1', title: 'Red Rice' }, { id: 'r-2', title: 'Kelaguen' }]));
+      expect(addRecipe).toHaveBeenCalledTimes(2);
+      expect(addRecipe).toHaveBeenNthCalledWith(1, { collectionId: 'collection-1', recipeId: 'r-1' });
+      expect(addRecipe).toHaveBeenNthCalledWith(2, { collectionId: 'collection-1', recipeId: 'r-2' });
+    } finally { await act(async () => empty.unmount()); await act(async () => screen.unmount()); }
+  });
+
+  it('offers Add recipes from the header menu of a non-empty collection', async () => {
+    const screen = await mount(<CollectionScreen />);
+    const headerRight = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      const stackScreen = screen.container.queryAll(n => n.type === 'StackScreen')[0];
+      await act(async () => headerRight.render(stackScreen.props.options.headerRight()));
+      const menu = headerRight.container.queryAll(n => n.type === 'HeaderMenuButton')[0];
+      expect(menu).toBeDefined();
+      const addAction = menu.props.actions.find((a: { title: string }) => a.title === 'Add recipes');
+      expect(addAction).toBeDefined();
+      await act(async () => addAction.onPress());
+      expect(screen.container.queryAll(n => n.type === 'RecipePickerModal')[0].props.visible).toBe(true);
+    } finally { await act(async () => headerRight.unmount()); await act(async () => screen.unmount()); }
+  });
 });

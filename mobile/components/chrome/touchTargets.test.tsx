@@ -10,11 +10,12 @@ vi.mock('./motion', () => ({ PressScale: 'Pressable', useIndicatorX: () => 0 }))
 vi.mock('expo-linear-gradient', () => ({ LinearGradient: 'LinearGradient' }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: 'Ionicons' }));
 vi.mock('expo-router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
-vi.mock('@/components/Themed', () => ({ Text: 'Text', useColors: () => ({ tint: 't', onTint: 'o', text: 'x', error: 'e', surface2: 'f', background: '#FFFFFF', textMuted: 'm', chromeIndicator: 'i', chromeSegment: 's', actionText: 'a' }) }));
+vi.mock('@/components/Themed', () => ({ Text: 'Text', LIST_HEADER_TEXT_SCALE: 2, useColors: () => ({ tint: 't', onTint: 'o', text: 'x', error: 'e', surface2: 'f', background: '#FFFFFF', textMuted: 'm', chromeIndicator: 'i', chromeSegment: 's', actionText: 'a' }) }));
 import { Chip, ChipRow, CHIP_HEIGHT } from './Chips';
 import { SegmentedControl, SEGMENT_HEIGHT } from './SegmentedControl';
 import { FilterButton, SearchLauncher, SearchRow } from './SearchField';
 import { MIN_TOUCH } from './touch';
+import { layout } from '@/constants/Colors';
 
 const flat = (style: any): any => Array.isArray(style) ? Object.assign({}, ...style.map(flat)) : typeof style === 'function' ? flat(style({ pressed: false })) : style ?? {};
 
@@ -46,17 +47,29 @@ it('makes each 32pt segment a 44pt touch target over a 36pt track', async () => 
   } finally { await act(async () => r.unmount()); }
 });
 
-it('extends the 40pt filter button and search launcher to 44pt inside their padded row', async () => {
+it('gives the filter button and search launcher a full 44pt pressable target', async () => {
   const r = createRoot();
   try {
     await act(async () => r.render(<SearchRow><SearchLauncher /><FilterButton count={2} onPress={vi.fn()} /></SearchRow>));
-    const row = flat(r.container.queryAll(n => n.type === 'View')[0].props.style);
-    for (const control of r.container.queryAll(n => n.type === 'Pressable')) {
-      const slop = control.props.hitSlop;
-      expect(40 + slop.top + slop.bottom).toBeGreaterThanOrEqual(MIN_TOUCH);
-      // The slop stays inside the row's padding, so Android delivers the touch.
-      expect(row.paddingVertical).toBeGreaterThanOrEqual(slop.top);
+    const filter = r.container.queryAll(n => n.props.testID === 'filter-button')[0];
+    const launcher = r.container.queryAll(n => n.props.testID === 'search-launcher')[0];
+    expect(flat(filter.props.style).minHeight).toBeGreaterThanOrEqual(MIN_TOUCH);
+    expect(flat(filter.props.style).minWidth).toBeGreaterThanOrEqual(MIN_TOUCH);
+    expect(flat(launcher.props.style).minHeight).toBeGreaterThanOrEqual(MIN_TOUCH);
+  } finally { await act(async () => r.unmount()); }
+});
+
+it('caps chip text scale so chips stay smaller than the screen title, and wraps when asked', async () => {
+  const r = createRoot();
+  try {
+    await act(async () => r.render(<ChipRow wrap><Chip label="Under 30 min" onPress={vi.fn()} /><Chip label="What can I make?" onPress={vi.fn()} /></ChipRow>));
+    expect(r.container.queryAll(n => n.type === 'ScrollView')).toHaveLength(0);
+    const wrapRow = r.container.queryAll(n => n.type === 'View' && flat(n.props.style).flexWrap === 'wrap')[0];
+    expect(wrapRow).toBeDefined();
+    for (const label of r.container.queryAll(n => n.type === 'Text')) {
+      expect(label.props.maxFontSizeMultiplier).toBeLessThanOrEqual(2);
     }
+    expect(layout.margin).toBe(16);
   } finally { await act(async () => r.unmount()); }
 });
 

@@ -26,6 +26,7 @@ vi.mock('react-native-safe-area-context', () => ({
 }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: 'Ionicons' }));
 vi.mock('@/components/Themed', async () => ({ TextInput: 'TextInput', TextScaleContext: (await import('react')).createContext(1),
+  Button: 'Button',
   Chip: 'Chip',
   Text: 'Text',
   View: 'View',
@@ -47,7 +48,11 @@ vi.mock('@/hooks/useRecipes', () => ({
       hasNextPage: mocks.more, isFetchingNextPage: false, fetchNextPage: mocks.fetchNextPage,
       isFetching: false, refetch: mocks.refetch };
   },
-  usePopularTags: () => ({ data: [{ tag: 'baking', count: 2 }] }),
+  usePopularTags: () => ({ data: [
+    { tag: 'baking', count: 2 },
+    ...Array.from({ length: 8 }, (_, i) => ({ tag: `tag-${i}`, count: 1 })),
+    { tag: 'chamoru', count: 3 },
+  ] }),
 }));
 vi.mock('@/constants/Colors', () => ({
   fontSize: { xs: 12, sm: 14, md: 16, lg: 18 },
@@ -192,7 +197,7 @@ it.each(['light', 'dark'] as const)('pairs selected picker foregrounds and fills
   try {
     await act(async () => renderer.render(<RecipePickerModal visible onClose={vi.fn()} onSelect={vi.fn()} />));
     await act(async () => filter().props.onPress());
-    for (const label of ['Under 30 min', 'baking']) {
+    for (const label of ['Under 30 min', 'Baking', 'CHamoru']) {
       await act(async () => control(label).props.onPress());
       expect(flatten(control(label).props.style).backgroundColor).toBe(tint);
       expect(flatten((control(label).props.children as React.ReactElement<any>).props.style).color).toBe(onTint);
