@@ -595,6 +595,18 @@ describe('CookModeScreen', () => {
         expect(textOf(r.root)).toContain('More below');
       } finally { mocks.fontScale = 1; await act(async () => r.unmount()); }
     });
+
+    it('doesn’t call the empty space under a step’s last ingredient more', async () => {
+      const r = await open('Add the rice.');
+      expect(textOf(r.root)).toContain('For this step');
+      const scroll = r.root.findAllByType('ScrollView' as any)[0].props;
+      const measure = (content: number) => act(async () => { scroll.onLayout({ nativeEvent: { layout: { height: 300 } } }); scroll.onContentSizeChange(320, content); });
+      await measure(336);
+      expect(textOf(r.root)).not.toContain('More below');
+      await measure(360);
+      expect(textOf(r.root)).toContain('More below');
+      await act(async () => r.unmount());
+    });
   });
 
   it('opens the equipment from the first step', async () => {

@@ -273,7 +273,9 @@ function CookModeScreenContent({ generation }: { generation: string }) {
   const stepSpace = useMemo(() => ({ view: 0, content: 0, y: 0 }), [currentStepIndex, view]);
   const measureStep = (change: Partial<typeof stepSpace>) => {
     const { view: height, content, y } = Object.assign(stepSpace, change);
-    setMoreBelow(height > 0 && content - height - y > 24);
+    // The empty space a step ends with isn't more to read: the scroll's own and the ingredient card's.
+    const emptyEnd = (largeText ? 4 : 16) + (forThisStep.length > 0 ? 16 : 0);
+    setMoreBelow(height > 0 && content - height - y > emptyEnd + 8);
   };
   const stepIngredients = useMemo(() => ingredientsByStep(steps, () => true), [steps]);
   const forThisStep = stepIngredients[currentStepIndex] ?? [];
