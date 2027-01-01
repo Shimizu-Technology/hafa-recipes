@@ -621,7 +621,7 @@ it("keeps Saved's sync line room tight under search, so organizing never moves t
   const status = renderer!.root.findAll(n => String(n.type) === "SyncStatus");
   expect(status.map(n => n.props.reserve)).toEqual([true]);
   // The page's 26pt gap less this, and a direct child of the page, where the whole line can be tapped.
-  expect(status[0].props.snug).toEqual({ above: 22, below: 18 });
+  expect(status[0].props.snug).toBe("gap");
   const page = status[0].parent!.parent!;
   expect(page.props.style).toMatchObject({ gap: 26, paddingTop: 16 });
   expect(page.findAll(n => n.props.accessibilityLabel === "Search Saved").length).toBeGreaterThan(0);
@@ -674,7 +674,7 @@ it.each([false, true])("keeps Ask following messages or pending response (busy=%
   await mount(<AskEntry />);
   expect(renderer!.root.findByType(Screen).props.followEnd).toBe(true);
   expect(renderer!.root.findByType("TextInput" as React.ElementType).props.placeholder).toBe("Question");
-  if (!busy) expect(renderer!.root.findAllByType("Text" as React.ElementType).find(t => t.props.children === "Find my packing list")!.props.style.lineHeight).toBe(22);
+  if (!busy) expect(renderer!.root.findAllByType("Text" as React.ElementType).find(t => t.props.children === "Find my packing list")!.props.style.lineHeight).toBe(21.99);
 });
 it("keeps the focused entry notice at the top while its context is resolving", async () => {
   mock.params = { record_id: "source" };

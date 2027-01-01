@@ -34,9 +34,9 @@ it("gives Tracker its one Help on a pushed Day and the tab header's Help on the 
 it.each(["app/edit.tsx", "app/add.tsx", "app/child.tsx", "app/birth.tsx", "app/profile.tsx", "app/people.tsx"])("leaves Help off the form %s", (file) => {
   expect(helps(source(file))).toBe(0);
 });
-it("gives the pushed Ask its own Help and the Ask tab only the tab header's, both the circle at every size (no room on an SE)", () => {
+it("gives the pushed Ask its own Help and the Ask tab only the tab header's, as the word like everywhere else", () => {
   const ask = source("components/ask-screen.tsx");
-  expect(ask).toContain("{back && <HelpButton icon />}");
-  expect(ask).toContain("<TabActions helpIcon action={actions} />");
+  expect(ask).toContain("{back && <HelpButton />}");
+  expect(ask).toContain("<TabActions action={actions} />");
   expect(count(ask, "HelpButton") + count(ask, "TabActions")).toBe(2);
 });

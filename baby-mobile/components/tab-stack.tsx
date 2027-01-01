@@ -51,7 +51,7 @@ export function HeaderPill({ title, onPress, disabled = false }: { title: string
   return <PressTarget accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
     style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}>
     <View style={{ minHeight: 36, paddingVertical: 6, paddingHorizontal: 14, borderRadius: 18, backgroundColor: c.headerFill, justifyContent: "center" }}>
-      <Text key={fontScale} maxFontSizeMultiplier={1.4} style={{ ...typeScale.subhead, fontFamily: fonts.semibold, color: c.text }}>{title}</Text>
+      <Text key={fontScale} numberOfLines={1} maxFontSizeMultiplier={1.4} style={{ ...typeScale.subhead, fontFamily: fonts.semibold, color: c.text }}>{title}</Text>
     </View>
   </PressTarget>;
 }
@@ -76,19 +76,18 @@ export function AccountButton() {
 
 /**
  * Help, the word in a pill: easier to spot half asleep than an icon, and a grandparent at the largest text looks for the
- * word (#909). It stays the word at every size, on every tab and pushed page; the bar's own title shortens first. `icon`
- * keeps the medkit circle instead, only for a header with no room for one more pill on an SE (Ask's, beside New chat and History).
+ * word (#909). It stays the word at every size, on every tab and pushed page; the bar's own title shortens first, and where a
+ * bar runs out of room its other buttons become icons (Ask's New chat and History).
  */
-export function HelpButton({ icon = false }: { icon?: boolean }) {
-  const open = () => router.push("/help");
-  return icon ? <HeaderIconButton icon="medkit-outline" label="Help" onPress={open} /> : <HeaderPill title="Help" onPress={open} />;
+export function HelpButton() {
+  return <HeaderPill title="Help" onPress={() => router.push("/help")} />;
 }
 
 /** Help on every tab, then a screen's contextual action, then the account circle; Add lives in the tab bar. */
-export function TabActions({ action, helpIcon = false }: { action?: ViewProps["children"]; helpIcon?: boolean }) {
+export function TabActions({ action }: { action?: ViewProps["children"] }) {
   return <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
     {/* One tap to 911 and the numbers to call from any tab, half asleep or mid-contraction. */}
-    <HelpButton icon={helpIcon} />
+    <HelpButton />
     {action}
     <AccountButton />
   </View>;

@@ -15,22 +15,22 @@ import { optimisticRecord } from "./models";
 const row = optimisticRecord({ id: "post", kind: "source", title: "Packing a diaper bag", body: "", child_id: null,
   occurred_at: "2026-10-30T00:00:00Z", data: { status: "ready", platform: "instagram", creator: "Example parent" } });
 afterEach(() => vi.unstubAllGlobals());
-const monogram = (renderer: ReturnType<typeof create>) => renderer.root.findAll(n => String(n.type) === "Text").map(n => n.props.children);
-it("shows a blush cover with the italic title, the platform and known creator without a redundant ready line", async () => {
+const cover = (renderer: ReturnType<typeof create>) => renderer.root.findAll(n => String(n.type) === "Icon" && n.props.name !== "chevron-forward").map(n => n.props.name);
+it("shows a simple drawing for the kind of post rather than the title twice, the platform and known creator without a redundant ready line", async () => {
   vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   let renderer!: ReturnType<typeof create>;
   await act(async () => { renderer = create(<SavedPostRow record={row} pending={false} />); });
-  expect(monogram(renderer)).toEqual(["Packing a diaper bag"]);
+  expect(cover(renderer)).toHaveLength(1);
   const copy = renderer.root.findAll(n => String(n.type) === "Copy");
   expect(copy.some(n => JSON.stringify(n.props.children).includes("Example parent"))).toBe(true);
   expect(copy.some(n => n.props.children === "Ready to read")).toBe(false);
   await act(async () => { renderer.update(<SavedPostRow record={{ ...row, data: { ...row.data, thumbnail_url: "https://example.com/thumbnail.jpg" } }} pending />); });
   expect(renderer.root.findAll(n => String(n.type) === "Image")).toHaveLength(1);
   // The cover stays under the photo while it loads, and takes over if it fails.
-  expect(monogram(renderer)).toEqual(["Packing a diaper bag"]);
+  expect(cover(renderer)).toHaveLength(1);
   await act(async () => renderer.root.findByType("Image" as React.ElementType).props.onError());
   expect(renderer.root.findAll(n => String(n.type) === "Image")).toHaveLength(0);
-  expect(monogram(renderer)).toEqual(["Packing a diaper bag"]);
+  expect(cover(renderer)).toHaveLength(1);
   expect(renderer.root.findAll(n => String(n.type) === "Copy").some(n => n.props.children === "Saved on this device")).toBe(true);
   await act(async () => renderer.unmount());
 });

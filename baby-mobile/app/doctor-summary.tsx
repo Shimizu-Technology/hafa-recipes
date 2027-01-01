@@ -8,14 +8,14 @@ import { useBaby } from "@/lib/context";
 import { customProblem, waitingEntries, type CareStats } from "@/lib/care-stats";
 import { kindWord, messageFor, type BabyRecord, type CareContact, type DeviceState } from "@/lib/models";
 import { diaperTexture, duration, friendlyTime } from "@/lib/care-format";
-import { ownReading, concernTitle, atBirthWords, checkupTotals, newbornReferenceShown, lastSummaryLevel, localEntries, logCounts, selectableHospitalLines, summaryEntries, SummaryReadConflict, SummaryTooLong, summaryFileName, summaryHtml, summaryMaxDays, summaryPreview, summaryWords, visitSummaryRange, withDoctor, withoutVideos, type HospitalSummaryLine, type SummaryPage, type SummaryPreview } from "@/lib/doctor-summary";
+import { bottlesLine, ownReading, concernTitle, atBirthWords, checkupTotals, newbornReferenceShown, lastSummaryLevel, localEntries, logCounts, selectableHospitalLines, summaryEntries, SummaryReadConflict, SummaryTooLong, summaryFileName, summaryHtml, summaryMaxDays, summaryPreview, summaryWords, visitSummaryRange, withDoctor, withoutVideos, type HospitalSummaryLine, type SummaryPage, type SummaryPreview } from "@/lib/doctor-summary";
 import { madeBy, visitMember } from "../lib/visits";
 import { accessFence } from "@/lib/family-access";
 import { fitOnePagePdf, shareOnePagePdf } from "@/lib/files";
 import { profileToday, timingChild } from "@/lib/timing";
 import { addDays, dayKey, keyDate, recordDay } from "@/lib/tracker";
 import { useCareStats } from "@/lib/use-care-stats";
-import { Button, Card, Chips, Choice, Copy, Grouped, Notice, PressTarget, QuietRow, Row, Screen, Section } from "@/components/ui";
+import { Button, Card, Chips, Choice, Copy, Grouped, Notice, PressTarget, QuietRow, Screen, Section } from "@/components/ui";
 import { mutationRecordId } from "../lib/outbox";
 import { DateField } from "@/components/date-field";
 import { SyncStatus } from "@/components/sync-status";
@@ -26,6 +26,8 @@ import { contactWords, summaryDoctor } from "../lib/contacts";
 import { careLogs } from "../lib/use-open-journal";
 import { newbornReferenceLine, newbornReferenceSource, newbornReferenceUrl } from "../lib/medical-wording";
 
+/** How much of a long note shows beside its tick. The page itself has all it can fit. */
+const clipped = 160;
 const isDay = (value?: string) => !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
 type Entries = ReturnType<typeof localEntries> & { visitGone?: boolean };
 type Dates = { from: string; to: string };
@@ -384,7 +386,9 @@ function SummaryReport() {
     list = (items: BabyRecord[], detail: (row: BabyRecord) => string, title: (row: BabyRecord) => string) => <Grouped separatorInset={16}>
       {items.map((row) => <View key={row.id} style={{ paddingHorizontal: 16 }}>
         <Choice label={title(row) || "Untitled"} detail={detail(row)} selected={on(row)} onPress={() => flip(row)} />
-        <Row title="Read full entry" detail={title(row) || "Untitled"} icon="reader-outline" onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id, ...(params.visit ? { fromVisit: params.visit, visitAt: params.visitAt ?? params.at } : {}) } })} />
+        {/* Only where the entry holds more than the line above already says: words that were cut, photos and files (one still
+            waiting to upload too), a diaper's color, or whose instruction it is. */}
+        {(!`${title(row)}\n${detail(row)}`.includes(row.body.trim()) || !!row.data.attachment_ids?.length || waitingFiles(b.state, row).length > 0 || !!row.data.color || row.data.provenance === "clinician_instruction") && <QuietRow title="Read full entry" spokenDetail={title(row) || "Untitled"} onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id, ...(params.visit ? { fromVisit: params.visit, visitAt: params.visitAt ?? params.at } : {}) } })} />}
       </View>)}
     </Grouped>,
     nonVideoPhotoWords = (row: BabyRecord) => {
@@ -392,7 +396,7 @@ function SummaryReport() {
       return photoWords(clean.row, clean.waiting);
     },
     when = (row: BabyRecord) => friendlyTime(row.occurred_at, nowDate, timezone),
-    herList = (items: BabyRecord[]) => list(items, (row) => `${when(row)}. ${[ownReading(row, b.units), row.body.trim().slice(0, 160)].filter(Boolean).join(" · ")}`, (row) => row.data.label ?? kindWord(row.kind));
+    herList = (items: BabyRecord[]) => list(items, (row) => `${when(row)}. ${[ownReading(row, b.units), row.body.trim().slice(0, clipped)].filter(Boolean).join(" · ")}`, (row) => row.data.label ?? kindWord(row.kind));
 
   function buildPage(numbers: CareStats | null, prepared: Date, hospitalLines: readonly HospitalSummaryLine[]): SummaryPage {
     return {
@@ -730,20 +734,14 @@ function SummaryReport() {
         </Card>
       </Section>
     </> : <>
-      <Copy kind="small" tone="muted">{visitOnly ? "Only shared questions and notes linked to this visit." : "One page with daily totals, your questions, health concerns and the notes you choose."}</Copy>
+      {visitOnly && <Copy kind="small" tone="muted">Only shared questions and notes linked to this visit.</Copy>}
       {rows?.visitGone && <Notice>This checkup is no longer available. The summary uses your selected dates.</Notice>}
       {!!params.visit && !rows?.visitGone && <Copy kind="label">{`For ${params.visitTitle || "this appointment"}`}</Copy>}
-      {/* What the page is made from, a tap away: every log to search, and the visits, the pregnancy's too. Not on the preview. */}
-      <View>
-        <QuietRow title="Care logs" detail="Search every feed, diaper and sleep" onPress={() => router.push({ ...careLogs, params: { ...careLogs.params, child: childId ?? undefined } })} />
-        <QuietRow title="Well visits & shots" detail="Past visits, including pregnancy" onPress={() => router.push({ pathname: "/well-visits", params: childId ? { child: childId } : {} })} />
-      </View>
       {!visitOnly && (children.length > 1 || offerMine) && <Chips scroll label="Whose summary" value={mePage ? herOwn : childId ?? ""} onChange={(id) => {
         setChild(id || null);
         if (!route.visit && id) router.setParams({ child: id });
       }}
         options={[...children.map((one) => ({ label: assignmentLabel(one, b.state.bootstrap!), value: one.id })), ...(offerMine ? [{ label: "Me", value: herOwn }] : [])]} />}
-      {child && !mineOnPage && <Copy kind="small" tone="muted">{`Only ${children.length > 1 ? assignmentLabel(child, b.state.bootstrap!) : child.name}’s entries. Other children’s, ones with no child, Just me entries and your own logs stay off this page.`}</Copy>}
       {mePage && <Copy kind="small" tone="muted">Your own logs, questions and notes with no child. Each child’s totals are on their own page.</Copy>}
       <Chips scroll label="Summary range" value={selectedRange} onChange={(value) => {
         if (value === "week" || value === "birth") setRange(value);
@@ -757,7 +755,6 @@ function SummaryReport() {
         <DateField dateOnly label="From" value={from} onChange={(from) => setRange({ from, to })} />
         <DateField dateOnly label="To" value={to} onChange={(to) => setRange({ from, to })} />
       </View> : <Copy numeric kind="small" tone="muted">{`${rangeLabel(from)} to ${rangeLabel(to)}`}</Copy>}
-      {!!pageDoctor && <Choice label={`Put ${contactWords(pageDoctor)} at the top of the page`} selected={doctorOnPage} disabled={!!busy} onPress={() => { if (!busy) setDoctorFor(doctorOnPage ? null : doctorKey); }} />}
       {!!problem && <Notice>{problem}</Notice>}
       {!!why && <>
         <Notice>{why}</Notice>
@@ -767,6 +764,7 @@ function SummaryReport() {
       {mePage || visitOnly ? null : ready && clinicOnly ? <Notice>Only completed checkup records are included. These dates haven’t started in your time zone, so there are no care totals yet.</Notice> : ready && stats ? <Section title="Totals">
         <Card>
           <Copy numeric>{`Feeds: ${stats.feeding.count}`}</Copy>
+          {!!bottlesLine(stats) && <Copy numeric>{bottlesLine(stats)}</Copy>}
           {!!stats.spit_ups?.count && <Copy numeric>{spitUpCountsLine(stats.spit_ups)}</Copy>}
           <Copy numeric>{`Diapers: ${stats.diapers.pee} pee · ${stats.diapers.poo} poo · ${stats.diapers.dry} dry`}</Copy>
           {stats.sleep.total_minutes > 0 && <Copy numeric>{`Sleep: ${duration(stats.sleep.total_minutes)}`}</Copy>}
@@ -783,6 +781,9 @@ function SummaryReport() {
           </PressTarget>
         </>}
       </Section> : !problem && !why && <Copy kind="small" tone="muted">Adding up your logs…</Copy>}
+      {child && !mineOnPage && <Copy kind="small" tone="muted">{`Only ${children.length > 1 ? assignmentLabel(child, b.state.bootstrap!) : child.name}’s entries. Other children’s, ones with no child, Just me entries and your own logs stay off this page.`}</Copy>}
+      {/* Once what's above it has settled: under "Adding up your logs…" the totals would push it down as she taps (UI-07). */}
+      {!!pageDoctor && (mePage || visitOnly || ready || !!problem || !!why) && <Choice label={`Put ${contactWords(pageDoctor)} at the top of the page`} selected={doctorOnPage} disabled={!!busy} onPress={() => { if (!busy) setDoctorFor(doctorOnPage ? null : doctorKey); }} />}
       {ready && clinicOnly && rows && <Copy>{logCounts(rows.logs)}</Copy>}
       {!!rows && !clinicOnly && <>
         <Section title={params.visit ? otherQuestions ? "Saved questions" : params.series === "1" ? "Questions for this repeating visit" : "Questions for this visit" : "Questions for the doctor"}>
@@ -794,7 +795,7 @@ function SummaryReport() {
           {list(rows.concerns, (row) => [when(row), privateRow(row) ? "Just me" : "", nonVideoPhotoWords(row), summaryWords(row).detail].filter(Boolean).join(". "), concernTitle)}
         </Section>}
         {rows.logNotes.length > 0 && <Section title="Notes on your logs">
-          {list(rows.logNotes, (row) => `${when(row)}. ${[row.kind === "diaper" && diaperTexture(row.data), row.kind === "spit_up" && spitUpFlags(row.data), nonVideoPhotoWords(row), row.body.trim().slice(0, 160)].filter(Boolean).join(" · ")}`, (row) => row.kind === "spit_up" ? spitUpLabel(row.data) : row.data.label ?? kindWord(row.kind))}
+          {list(rows.logNotes, (row) => `${when(row)}. ${[row.kind === "diaper" && diaperTexture(row.data), row.kind === "spit_up" && spitUpFlags(row.data), nonVideoPhotoWords(row), row.body.trim().slice(0, clipped)].filter(Boolean).join(" · ")}`, (row) => row.kind === "spit_up" ? spitUpLabel(row.data) : row.data.label ?? kindWord(row.kind))}
         </Section>}
         {hospitalChoices}
         {ready && (rows.logs.length > 0 || !!atBirthWords(child, rows.logs, timezone, rows.birth)) && <Section title="Also on the page">
@@ -809,6 +810,11 @@ function SummaryReport() {
           {rows.journal.length ? list(rows.journal, (row) => [when(row), row.space_id && row.space_id !== b.state.bootstrap!.personal_space_id ? "Family" : "Just me", summaryWords(row).detail].filter(Boolean).join(". "), (row) => summaryWords(row).title) : <Copy kind="small" tone="muted">Nothing in these dates.</Copy>}
         </Section>
       </>}
+      {/* What the page is made from, a tap away: every log to search, and the visits, the pregnancy's too. Not on the preview. */}
+      <View>
+        <QuietRow title="Care logs" detail="Search every feed, diaper and sleep" onPress={() => router.push({ ...careLogs, params: { ...careLogs.params, child: childId ?? undefined } })} />
+        <QuietRow title="Well visits & shots" detail="Past visits, including pregnancy" onPress={() => router.push({ pathname: "/well-visits", params: childId ? { child: childId } : {} })} />
+      </View>
     </>}
     {fontScale >= 1.5 && activeButtons}
   </Screen>;
