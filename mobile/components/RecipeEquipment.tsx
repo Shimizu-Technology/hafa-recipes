@@ -1,11 +1,6 @@
 import { StyleSheet, View } from 'react-native';
 import { Card, Text, useColors } from '@/components/Themed';
 
-/** Only the pieces with words in them: an import can leave a blank one. */
-export function usableEquipment(equipment: readonly string[] | null | undefined): string[] {
-  return (equipment ?? []).filter((item) => typeof item === 'string' && item.trim()).map((item) => item.trim());
-}
-
 /** What to get out, one piece a line, shared by the recipe page and Cook Mode. */
 export function RecipeEquipmentList({ equipment, selectable = false }: { equipment: readonly string[]; selectable?: boolean }) {
   const colors = useColors();

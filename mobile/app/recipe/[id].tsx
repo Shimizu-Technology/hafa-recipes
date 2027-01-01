@@ -42,7 +42,9 @@ import { RecipeOrganizer } from '@/components/RecipeOrganizer';
 import { RecipeHero } from '@/components/RecipeHero';
 import { RecipeDetailFrame, RecipeDetailScroll } from '@/components/RecipeDetailChrome';
 import { RecipeCookBar } from '@/components/RecipeCookBar';
-import { RecipeEquipmentList, usableEquipment } from '@/components/RecipeEquipment';
+import { RecipeEquipmentList } from '@/components/RecipeEquipment';
+import { usableEquipment } from '@/lib/recipeEquipment';
+import { servingsLabel, unscaledSteps } from '@/lib/servingsNote';
 import { RecipeMacros } from '@/components/RecipeMacros';
 import { macrosAtAGlance } from '@/lib/nutritionPresentation';
 import { RecipeDetailPreview } from '@/components/RecipeDetailPreview';
@@ -157,7 +159,7 @@ function RecipeDetailScreenRoute() {
 }
 
 function RecipeDetailScreenContent() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, note: openNote } = useLocalSearchParams<{ id: string; note?: string }>();
   const router = useRouter();
   const colors = useColors();
   const insets = useSafeAreaInsets();
@@ -751,12 +753,19 @@ function RecipeDetailScreenContent() {
               <RecipeDetailAction icon="cart-outline" title="Groceries" onPress={handleAddToGrocery} />
               {hasKnownServings && <RecipeDetailAction icon="people-outline" title="Scale" selected={showScale} onPress={() => setShowScale(value => !value)} />}
             </RNView>
+            {/* Picked servings are kept for next time, so a closed stepper still says so, in the same spot and height. */}
+            {!showScale && isScaled && <RNView style={[styles.servingsStepper, styles.servingsKept, { backgroundColor: colors.backgroundSecondary }]}>
+              <Text style={[styles.servingsKeptText, { color: colors.text }]}>{servingsLabel(currentServings, originalServings)}</Text>
+              <TouchableOpacity style={styles.servingsBack} onPress={() => { setShowScale(true); void resetServings(); }} accessibilityRole="button" accessibilityLabel={`Go back to ${originalServings} servings`}>
+                <Text style={{ color: colors.actionText, fontSize: 15, lineHeight: 20, fontWeight: '600' }}>{`Back to ${originalServings}`}</Text>
+              </TouchableOpacity>
+            </RNView>}
             {showScale && hasKnownServings && <RNView style={[styles.servingsStepper, { backgroundColor: colors.backgroundSecondary }]}>
               <TouchableOpacity style={styles.scaleButton} onPress={() => setScaledServings(Math.max(1, currentServings - 1))}
                 disabled={currentServings <= 1} accessibilityRole="button" accessibilityLabel="Decrease servings" accessibilityState={{ disabled: currentServings <= 1 }}>
                 <Ionicons name="remove" size={22} color={currentServings <= 1 ? colors.textMuted : colors.actionText} />
               </TouchableOpacity>
-              <Text style={styles.servingsLabel}>{currentServings} {currentServings === 1 ? 'serving' : 'servings'}</Text>
+              <Text style={styles.servingsLabel}>{servingsLabel(currentServings, isScaled ? originalServings : null)}</Text>
               <TouchableOpacity style={styles.scaleButton} onPress={() => setScaledServings(currentServings + 1)} accessibilityRole="button" accessibilityLabel="Increase servings">
                 <Ionicons name="add" size={22} color={colors.actionText} />
               </TouchableOpacity>
@@ -814,6 +823,11 @@ function RecipeDetailScreenContent() {
                     <Text accessibilityRole="header" style={styles.sectionTitle}>Equipment</Text>
                     <RecipeEquipmentList equipment={equipment} selectable />
                   </>}
+                  {equipment.length === 0 && isOwner && allIngredients.length > 0 && <TouchableOpacity onPress={() => router.push(`/edit-recipe/${id}?focus=equipment`)}
+                    style={styles.addEquipment} accessibilityRole="button" accessibilityHint="Opens this recipe to list what to get out">
+                    <Ionicons name="add" size={20} color={colors.actionText} />
+                    <Text style={{ color: colors.actionText, fontSize: 15, lineHeight: 20, fontWeight: '600', flexShrink: 1 }}>Add equipment</Text>
+                  </TouchableOpacity>}
                 </>
               )}
 
@@ -828,6 +842,7 @@ function RecipeDetailScreenContent() {
                       copiedMessage="Steps copied"
                     />
                   </RNView>
+                  {isScaled && instructionCount > 0 && <Text style={[styles.stepServings, { color: colors.textSecondary }]}>{unscaledSteps(originalServings, 'the steps', currentServings)}</Text>}
                   {/* Steps */}
                   {extracted.components.map((component, compIndex) => component.steps.length > 0 && (
                     <RNView key={compIndex} style={styles.componentSection}>
@@ -865,6 +880,7 @@ function RecipeDetailScreenContent() {
             {userId && (
               <RecipeOrganizer
                 compact panels={['notes']} recipeNotes={cookingNotes}
+                startNote={openNote === 'add'} onNoteStarted={() => router.setParams({ note: undefined })}
                 recipeTitle={extracted.title}
                 collections={recipeCollections}
                 areCollectionsLoading={isCollectionsLoading || isRecipeCollectionsLoading}
@@ -891,12 +907,12 @@ function RecipeDetailScreenContent() {
                 onPress={() => selectTab(activeTab === 'cost' ? 'ingredients' : 'cost')}
                 accessory={<Ionicons name={activeTab === 'cost' ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />} />}
               {activeTab === 'cost' && costSummary && (
-                <>
+                <RNView style={styles.costPanel}>
                   {costStatus && costStatus !== 'current' && (
                     <RNView style={[
                       styles.estimateNotice,
                       {
-                        backgroundColor: costStatus === 'stale' ? colors.warning + '14' : colors.backgroundSecondary,
+                        backgroundColor: costStatus === 'stale' ? colors.warning + '14' : colors.backgroundElevated,
                         borderColor: costStatus === 'stale' ? colors.warning : colors.border,
                       },
                     ]}>
@@ -920,14 +936,14 @@ function RecipeDetailScreenContent() {
                       </Text>
                       {isScaled && (
                         <Text style={[styles.costScaledNote, { color: colors.onTint }]}>
-                          (scaled for {currentServings} servings)
+                          for {servingsLabel(currentServings, originalServings)}
                         </Text>
                       )}
                     </RNView>
                     
                     {!hasKnownServings && <Text style={[styles.notesText, { color: colors.textSecondary }]}>For the whole recipe. A serving count was not provided.</Text>}
                     <RNView style={styles.costMetaRow}>
-                      {costSummary.perServing !== null && <RNView style={[styles.costMetaItem, { backgroundColor: colors.backgroundSecondary }]}>
+                      {costSummary.perServing !== null && <RNView style={[styles.costMetaItem, { backgroundColor: colors.backgroundElevated }]}>
                         <Text style={[styles.costMetaValue, { color: colors.text }]}>
                           ${costSummary.perServing!.toFixed(2)}
                         </Text>
@@ -935,7 +951,7 @@ function RecipeDetailScreenContent() {
                           per serving
                         </Text>
                       </RNView>}
-                      <RNView style={[styles.costMetaItem, { backgroundColor: colors.backgroundSecondary }]}>
+                      <RNView style={[styles.costMetaItem, { backgroundColor: colors.backgroundElevated }]}>
                         <RNView style={styles.costMetaValueRow}>
                           <Ionicons name="location-outline" size={16} color={colors.text} />
                           <Text style={[styles.costMetaValue, { color: colors.text, marginBottom: 0 }]}>
@@ -950,7 +966,7 @@ function RecipeDetailScreenContent() {
                   </RNView>
 
                   {/* Cost Breakdown */}
-                  <RNView style={[styles.costBreakdownSection, { paddingHorizontal: 16 }]}>
+                  <RNView style={styles.costBreakdownSection}>
                     <Text style={[styles.costBreakdownTitle, { color: colors.text }]}>
                       Ingredient Costs
                     </Text>
@@ -992,7 +1008,7 @@ function RecipeDetailScreenContent() {
                       </RNView>
                     ))}
                   </RNView>
-                </>
+                </RNView>
               )}
             {userId && (
               <RecipeOrganizer
@@ -1128,6 +1144,7 @@ function RecipeDetailScreenContent() {
           isVisible={showChatModal}
           onClose={() => setShowChatModal(false)}
           recipe={recipe}
+          servings={isScaled ? { making: currentServings, written: originalServings } : undefined}
         />
       )}
       
@@ -1266,7 +1283,12 @@ const styles = StyleSheet.create({
   factText: { fontSize: 14, lineHeight: 19 },
   factValue: { fontWeight: '600' },
   recipeActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  stepServings: { fontSize: 15, lineHeight: 20, marginTop: -4, marginBottom: 12 },
   servingsStepper: { flexDirection: 'row', alignItems: 'center', borderRadius: 12, paddingHorizontal: 4, marginTop: 8 },
+  addEquipment: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'flex-start' },
+  servingsKept: { flexWrap: 'wrap', justifyContent: 'space-between', columnGap: 12, minHeight: 44, paddingHorizontal: 16 },
+  servingsKeptText: { fontSize: 15, lineHeight: 20, fontWeight: '600', flexShrink: 1 },
+  servingsBack: { minHeight: 44, justifyContent: 'center' },
   servingsLabel: { flex: 1, textAlign: 'center', fontSize: 17, lineHeight: 22, fontWeight: '600' },
   reviewBanner: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, minHeight: 48, marginTop: 16 },
   reviewBannerCopy: { flex: 1, gap: 2 },
@@ -1819,8 +1841,9 @@ const styles = StyleSheet.create({
     fontSize: fontSize.sm,
   },
   // Cost tab styles
+  costPanel: { paddingHorizontal: 16, paddingTop: 4 },
   costSummaryCard: {
-    marginBottom: spacing.xl,
+    marginBottom: spacing.lg,
   },
   costTotalBox: {
     padding: spacing.xl,
@@ -1845,10 +1868,12 @@ const styles = StyleSheet.create({
   },
   costMetaRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.sm,
   },
   costMetaItem: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: 130,
     padding: spacing.md,
     borderRadius: radius.md,
     alignItems: 'center',

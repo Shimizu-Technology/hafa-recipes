@@ -10,10 +10,10 @@ import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
 import { cookTimerPlace, orderCookTimers, type CookTimer } from '@/lib/cookModeTimers';
 import { lightHaptic } from '@/utils/haptics';
 
+/** 4:05, and 3:00:00 once there are hours: 180:00 takes working out. */
 export function formatTime(seconds: number): string {
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
-  return `${mins}:${secs.toString().padStart(2, '0')}`;
+  const hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds / 60) % 60, rest = String(seconds % 60).padStart(2, '0');
+  return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`;
 }
 
 /** Opens cook mode at a timer's step, with its recipe underneath. */
