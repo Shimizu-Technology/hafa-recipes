@@ -824,15 +824,11 @@ export default function SettingsScreen() {
             <Divider />
 
             <Text style={[styles.aboutDescription, { color: colors.textSecondary }]}>
-              Transform cooking videos, recipe websites, and family recipe cards into
-              detailed, structured recipes using AI.
+              Save recipes from videos, websites, photos and family cards.
             </Text>
 
             <Divider />
 
-            <Text style={[styles.techLabel, { color: colors.textMuted }]}>
-              Built for dependable cooking workflows
-            </Text>
             <RNView style={styles.techList}>
               <Text style={[styles.techItem, { color: colors.textSecondary }]}>
                 • AI-assisted transcription and recipe import
@@ -1152,11 +1148,6 @@ const styles = StyleSheet.create({
   aboutDescription: {
     fontSize: fontSize.md,
     lineHeight: 22,
-  },
-  techLabel: {
-    fontSize: fontSize.xs,
-    fontWeight: fontWeight.semibold,
-    marginBottom: spacing.sm,
   },
   techList: {
     gap: spacing.xs,

@@ -234,8 +234,7 @@ function IngredientSearchScreenContent() {
 
     if (queryIngredients.length === 0) {
       return (
-        <EmptyState drawing="make" tight={showEditor} title="What’s in your kitchen?"
-          body="Add what you have. We’ll show what’s ready to cook and what needs a few extras." />
+        <EmptyState drawing="make" tight={showEditor} body={`${showEditor ? '' : 'Add what you have. '}We’ll show what’s ready to cook and what needs a few extras.`} />
       );
     }
     
@@ -261,9 +260,13 @@ function IngredientSearchScreenContent() {
             <Ionicons name="basket-outline" size={20} color={colors.actionText} />
             <RNView style={{ flex: 1, minWidth: 0 }}>
               <Text style={[styles.pantrySourceTitle, { color: colors.text }]}>My pantry</Text>
-              <Text style={{ color: colors.textSecondary, fontSize: fontSize.sm }}>
-                {pantry.isLoading ? 'Loading what you have…' : `${pantryNames.length} usable item${pantryNames.length === 1 ? '' : 's'} · ${pantry.data?.scope === 'household' ? 'household' : 'personal'}`}
-              </Text>
+              {/* When it couldn't load, the line below says so. Nothing here may call it empty, or count what may have changed. */}
+              {(pantry.isLoading || (pantry.data && !pantry.isError)) && <Text style={{ color: colors.textSecondary, fontSize: fontSize.sm }}>
+                {pantry.isLoading ? 'Loading what you have…'
+                  : !pantry.data?.items.length ? 'Your pantry is empty'
+                  : pantryNames.length === 0 ? 'Everything in it is used up or past its date'
+                  : `${pantryNames.length} usable item${pantryNames.length === 1 ? '' : 's'} · ${pantry.data.scope === 'household' ? 'household' : 'personal'}`}
+              </Text>}
             </RNView>
           </RNView>
           <TouchableOpacity accessibilityRole="button" onPress={() => router.push(appRoutes.pantry)} style={[styles.sourceAction, largeText && styles.sourceActionStacked]} accessibilityLabel="Manage pantry">
@@ -274,7 +277,7 @@ function IngredientSearchScreenContent() {
           <Ionicons name={useSavedPantry ? 'checkbox' : 'square-outline'} size={21} color={colors.actionText} />
           <Text style={{ color: colors.text, flexShrink: 1 }}>Search with pantry items</Text>
         </TouchableOpacity>}
-        {pantry.isError && <Text style={{ color: colors.warning }}>Pantry couldn’t load. You can still search manually.</Text>}
+        {pantry.isError && <Text style={{ color: colors.warning }}>{pantryNames.length > 0 ? 'Couldn’t check your pantry just now. This uses what was there last time.' : 'Pantry couldn’t load. You can still search manually.'}</Text>}
         {pantryNames.length > MAX_SEARCH_INGREDIENTS && <Text style={{ color: colors.warning }}>Search uses the first {MAX_SEARCH_INGREDIENTS} items. Narrow your pantry list for different matches.</Text>}
       </RNView>}
       {!showEditor && <TouchableOpacity onPress={() => setShowEditor(true)} style={[styles.compactEditor, { borderColor: colors.cardBorder, backgroundColor: colors.card }]} accessibilityRole="button" accessibilityLabel="Add or change search ingredients">
@@ -290,8 +293,7 @@ function IngredientSearchScreenContent() {
             <Ionicons name="nutrition-outline" size={22} color={colors.actionText} />
           </RNView>}
           <RNView style={styles.searchHeadingText}>
-            <Text style={[styles.searchTitle, { color: colors.text }]}>Cook with what you have</Text>
-            <Text style={[styles.searchHint, { color: colors.textMuted }]}>Paste a list or add ingredients a few at a time.</Text>
+            <Text style={[styles.searchHint, { color: colors.text }]}>Add what you have, a few at a time or as a pasted list.</Text>
           </RNView>
           <TouchableOpacity accessibilityRole="button" onPress={() => setShowEditor(false)} style={styles.sourceAction} accessibilityLabel="Collapse ingredient editor"><Ionicons name="chevron-up" size={20} color={colors.textMuted} /></TouchableOpacity>
         </RNView>
@@ -576,14 +578,9 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
   },
-  searchTitle: {
-    fontSize: fontSize.lg,
-    fontWeight: fontWeight.semibold,
-  },
   searchHint: {
-    fontSize: fontSize.sm,
-    lineHeight: 18,
-    marginTop: 2,
+    fontSize: fontSize.md,
+    lineHeight: 21,
   },
   inputContainer: {
     minHeight: 96,

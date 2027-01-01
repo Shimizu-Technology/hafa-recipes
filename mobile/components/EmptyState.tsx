@@ -22,14 +22,15 @@ const drawings = {
  */
 export function drawingHeight(windowHeight: number, textScale: number, tight = false): number {
   const room = windowHeight / textScale - (tight ? 180 : 0);
-  return room >= 760 ? 160 : room >= 620 ? 112 : room >= 560 ? 88 : 0;
+  return room >= 760 ? 160 : room >= 620 ? 112 : room >= 560 ? 88 : tight && room >= 480 ? 64 : 0;
 }
 
 /** What a screen is for before it has anything in it. The drawing is decoration, so VoiceOver skips it. */
 export function EmptyState({ drawing, tight, title, body, children }: {
   drawing?: keyof typeof drawings;
   tight?: boolean;
-  title: string;
+  /** Left out where the screen's own name already says it. */
+  title?: string;
   body: string;
   /** Its buttons. */
   children?: ReactNode;
@@ -42,8 +43,8 @@ export function EmptyState({ drawing, tight, title, body, children }: {
   return <View style={styles.root}>
     {drawing && size > 0 && <Image source={drawings[drawing][scheme]} style={{ width: size * 1.2, height: size, marginBottom: spacing.md }}
       accessible={false} accessibilityElementsHidden importantForAccessibility="no" />}
-    <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>{title}</Text>
-    <Text style={[styles.body, { color: colors.textSecondary }]}>{body}</Text>
+    {title ? <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>{title}</Text> : null}
+    <Text style={[styles.body, !title && { marginTop: 0 }, { color: colors.textSecondary }]}>{body}</Text>
     {children ? <View style={styles.actions}>{children}</View> : null}
   </View>;
 }

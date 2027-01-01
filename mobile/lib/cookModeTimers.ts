@@ -263,8 +263,8 @@ export const cookTimerPlace = (timer: CookTimer, currentRecipeId?: string) =>
   `Step ${timerStep(timer.stepIndex) + 1}${timer.recipeId === currentRecipeId ? '' : `, ${timer.recipeTitle}`}`;
 
 /** Counting first, soonest to end; then paused; then finished, latest first. A finished one never pushes a running one out of sight. */
-export function orderCookTimers(timers: Iterable<CookTimer>, finishedFirst = false): CookTimer[] {
-  const rank = (timer: CookTimer) => (timer.remaining === 0 ? finishedFirst ? -1 : 2 : timer.isPaused ? 1 : 0);
+export function orderCookTimers(timers: Iterable<CookTimer>): CookTimer[] {
+  const rank = (timer: CookTimer) => (timer.remaining === 0 ? 2 : timer.isPaused ? 1 : 0);
   return [...timers].sort((a, b) => rank(a) - rank(b) || (a.remaining === 0 ? b.endTime - a.endTime : a.remaining - b.remaining));
 }
 
