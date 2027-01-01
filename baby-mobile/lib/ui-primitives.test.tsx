@@ -598,7 +598,7 @@ it.each([[1, "pill"], [1.35, "pill"], [1.5, "pill"], [3.1, "pill"]] as const)("s
 // Ask sits beside Help in an entry's bar: its word where there's room for it and the page's title, else its sparkle.
 it.each([
   ["Visit", 1, false, true], ["Visit", 1.235, false, true], ["Visit", 3.1, false, true],
-  ["", 1, true, true], ["", 1.353, true, true], ["Saved post", 1.353, true, false], ["Doctor question", 1, false, false],
+  ["Temperature", 1, false, true], ["", 1, true, true], ["", 1.353, true, true], ["", 3.1, true, true], ["Journal entry", 1, false, false], ["Doctor question", 1, false, false],
 ] as const)("fits Ask beside Help on a 375-wide phone titled '%s' at %sx text (More actions: %s): %s", async (title, fontScale, menu, word) => {
   mock.fontScale = fontScale;
   expect(askWordFits({ width: 375, fontScale, title, menu })).toBe(word);
@@ -612,9 +612,12 @@ it.each([
   await act(async () => control.props.onPress());
   expect(ask).toHaveBeenCalledOnce();
 });
-it("gives Ask its word on an event with no Help, and on a narrower phone only under a short title", () => {
+it("gives Ask its word on an event with no Help, and not on a narrower phone that needs the room", () => {
   expect(askWordFits({ width: 375, fontScale: 1, title: "Class or workshop", help: false })).toBe(true);
-  expect(askWordFits({ width: 320, fontScale: 1, title: "Visit" })).toBe(true);
+  expect(askWordFits({ width: 320, fontScale: 1, title: "" })).toBe(true);
+  // Every size a 320-wide phone can't show a saved post's four buttons and Back side by side.
+  for (const fontScale of [1, 1.235, 1.353, 1.5, 3.1]) expect(askWordFits({ width: 320, fontScale, title: "", menu: true })).toBe(false);
+  expect(askWordFits({ width: 320, fontScale: 1.5, title: "Visit" })).toBe(false);
   expect(askWordFits({ width: 320, fontScale: 1, title: "Journal entry" })).toBe(false);
 });
 it("puts Help before the initials in a tab's header", async () => {

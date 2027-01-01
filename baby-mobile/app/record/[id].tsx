@@ -17,7 +17,7 @@ import { contractionDetail, contractionLimit, isContractionTiming, lasted, ownCo
 import { queueSessionAction } from "../../lib/quick-care";
 import { feedOverdue, feedProgress, feedTotals, reduceFeed, runningFeedLabel } from "@/lib/feed-reducer";
 import { clockText } from "../../lib/feed-timer";
-import { kindName, messageFor, type BabyRecord } from "@/lib/models";
+import { kindName, kindWord, messageFor, type BabyRecord } from "@/lib/models";
 import { moreKinds } from "../../lib/more-logs";
 import { shotTimeZone, useVisitInfo } from "../../lib/visit-titles";
 import { datedOnly, shotLabel } from "../../lib/well-visits";
@@ -198,7 +198,7 @@ export default function RecordDetail() {
     // isn't shown again.
     localFiles = [...waitingFiles(b.state, record), ...visitPapers(b.state, record).waiting.filter((file) => !!stuck[file.id])]
       .filter((file, index, all) => all.findIndex((other) => other.id === file.id) === index),
-    heading = data.label ?? (isConcern(record) ? concernLabel : isMoment(record) ? momentLabel : kindName[record.kind]);
+    heading = data.label ?? (isConcern(record) ? concernLabel : isMoment(record) ? momentLabel : kindWord(record.kind));
   return (
     <Screen
       // A saved post’s own title is its heading, so the bar just says back and Edit.

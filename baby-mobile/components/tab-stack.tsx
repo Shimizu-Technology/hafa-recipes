@@ -95,12 +95,12 @@ export function HelpButton() {
 
 /**
  * Whether a detail page's bar has room for Ask's word, next to Help, More actions (`menu`) and Edit, without cutting off the
- * page's own title: about 8 points a letter, and 52 for the back arrow and the edges. The pills' words grow up to 1.4x,
- * and Edit is its pencil alone from 1.5x.
+ * page's own title: about 8 points a letter, and the back button with the gaps and edges around it, which are wider on
+ * iOS 26. The pills' words grow up to 1.4x, and Edit is its pencil alone from 1.5x.
  */
 export function askWordFits({ width, fontScale, title, help = true, menu = false }: { width: number; fontScale: number; title: string; help?: boolean; menu?: boolean }) {
   const scale = Math.min(fontScale, 1.4), pills = (help ? 32 + 34 * scale : 0) + 55 + 28 * scale + (menu ? 48 : 0) + (fontScale >= 1.5 ? 44 : 28 + 28 * scale);
-  return pills + 52 + title.length * 8 <= width;
+  return pills + (liquidGlass ? 84 : 76) + title.length * 8 <= width;
 }
 
 /**
