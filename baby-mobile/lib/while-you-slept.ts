@@ -1,7 +1,8 @@
 import type { BabyRecord, Bootstrap, Kind } from "./models";
-import { duration, friendlyTime } from "./care-format";
+import { duration, friendlyTimeWithin } from "./care-format";
 import { instant, newestFirst } from "./feed-reducer";
 import { loggedByName } from "./logged-by";
+import { recordDay } from "./tracker";
 
 /** What the parent who was away asks about first. Everything else stays in Care logs and Tracker. */
 export const awayKinds: readonly Kind[] = ["feeding", "diaper", "sleep", "medicine"];
@@ -94,8 +95,6 @@ export function awayWords(person: AwayPerson) {
 }
 
 /** "Last at 5:10 AM", on the family's clock, or "Last one yesterday 3:48 PM". */
-export const awayLast = (person: AwayPerson, now = new Date(), timeZone?: string | null) => {
-  const when = friendlyTime(person.last, now, timeZone);
-  return /^\d/.test(when) ? `Last at ${when}` : `Last one ${when.replace(/^Yesterday/, "yesterday")}`;
-};
-export const awaySince = (since: string, now = new Date(), timeZone?: string | null) => `Since ${friendlyTime(since, now, timeZone).replace(/^Yesterday/, "yesterday")}`;
+export const awayLast = (person: AwayPerson, now = new Date(), timeZone?: string | null) =>
+  `${recordDay(person.last, timeZone) === recordDay(now.toISOString(), timeZone) ? "Last at" : "Last one"} ${friendlyTimeWithin(person.last, now, timeZone)}`;
+export const awaySince = (since: string, now = new Date(), timeZone?: string | null) => `Since ${friendlyTimeWithin(since, now, timeZone)}`;

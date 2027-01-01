@@ -1,5 +1,5 @@
 import { ApiError } from "./api";
-import React from "react";
+import React, { useEffect } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyChanges } from "./changes";
@@ -7,7 +7,7 @@ import { answer, day } from "./care-stats-fixtures";
 import type { StatsChoice } from "./care-stats";
 import { emptyState, optimisticRecord, type BabyRecord } from "./models";
 
-const mock = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), opened: vi.fn(), params: {} as Record<string, string>, stats: undefined as any, error: undefined as string | undefined, refresh: vi.fn(), readChoice: null as StatsChoice | null, shared: [] as string[], fitWait: null as Promise<void> | null, exportWait: null as Promise<void> | null, result: { level: 0, fits: true }, shareFits: true, dispatch: vi.fn(), guard: null as null | ((event: { data: { action: { type: string } } }) => void) }));
+const mock = vi.hoisted(() => ({ pages: 0, baby: null as any, push: vi.fn(), opened: vi.fn(), params: {} as Record<string, string>, stats: undefined as any, error: undefined as string | undefined, refresh: vi.fn(), readChoice: null as StatsChoice | null, shared: [] as string[], fitWait: null as Promise<void> | null, exportWait: null as Promise<void> | null, result: { level: 0, fits: true }, shareFits: true, dispatch: vi.fn(), guard: null as null | ((event: { data: { action: { type: string } } }) => void) }));
 vi.mock("react-native", () => ({ Linking: { openURL: async (url: string) => mock.opened(url) }, View: "View", Text: "Text", Pressable: "Pressable", Switch: "Switch", useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({
   Stack: { Screen: ({ options }: any) => options?.headerRight?.() ?? null },
@@ -52,7 +52,7 @@ vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
 vi.mock("@/components/ui", () => ({ PressTarget: "PressTarget", QuietRow: "QuietRow", Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Grouped: "Grouped", Notice: "Notice", Row: "Row", Section: "Section",
   useColors: () => ({ action: "action" }),
-  Screen: ({ children, footer }: { children: unknown; footer: unknown }) => [children, footer] }));
+  Screen: ({ children, footer }: { children: unknown; footer: unknown }) => { useEffect(() => { mock.pages++; }, []); return [children, footer]; } }));
 import DoctorSummary from "../app/doctor-summary";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
@@ -640,6 +640,19 @@ it("won't make a page for more than a month, and says so", async () => {
   await mount();
   expect(notices()).toContain("Choose 31 days or fewer");
   expect(footerButton().props.disabled).toBe(true);
+});
+it("opens the preview as a page of its own, at its top, and says nothing was shortened when it's only smaller print", async () => {
+  mock.result = { level: 1, fits: true };
+  await mount();
+  const opened = mock.pages;
+  await act(async () => { await footerButton().props.onPress(); });
+  expect(mock.pages).toBe(opened + 1);
+  expect(notices().join()).not.toContain("shortened or left out");
+  await act(async () => { button("Back to edit")!.props.onPress(); });
+  expect(mock.pages).toBe(opened + 2);
+  mock.result = { level: 2, fits: true };
+  await act(async () => { await footerButton().props.onPress(); });
+  expect(notices().join()).toContain("shortened or left out");
 });
 it("tells her when notes had to go to keep to one page, and when it still doesn't fit", async () => {
   // Smaller print, with every word still there, isn't worth a notice.

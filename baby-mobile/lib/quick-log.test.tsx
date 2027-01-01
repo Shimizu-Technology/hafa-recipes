@@ -113,6 +113,13 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
+/** The room above and below what just saved, on its row. */
+const savedRoom = (label: string) => {
+  const words = renderer!.root.findAll((n) => String(n.type) === "Text" && dotsIn(n.props.children) === label).map((n) => n.parent!).find((n) => n.props.style?.paddingVertical !== undefined)!;
+  return words.props.style.paddingVertical;
+};
+const dotsIn = (children: unknown) => String(children).replace(/\u00A0/g, " ");
+
 it("saves a left feed in two taps: inline sides with next highlighted, no system sheet, haptic and Undo", async () => {
   const b = setup(), rows = [breast("last", "right")];
   await mount(rows);
@@ -219,6 +226,13 @@ it("freezes on pause, acknowledges a delayed Resume once and counts only active 
   await press("Done");
   expect(b.records[0].data).toMatchObject({ side: "both", state: "finished", duration_minutes: 9, end_at: minute(16).toISOString() });
   expect(target("Undo Breastfeeding · Both sides · 9 min")).toBeDefined();
+  // Two lines of words get room above and below; one line keeps the row at its night-target height.
+  expect(savedRoom("Breastfeeding · Both sides · 9 min")).toBe(8);
+});
+it("keeps the saved row's height when its words fit on one line", async () => {
+  setup(); await mount();
+  await press("Diaper"); await press("Pee");
+  expect(savedRoom("Pee")).toBe(0);
 });
 
 it("keeps Undo for pause, resume and a paused stop, even after a long gap and a remount", async () => {
