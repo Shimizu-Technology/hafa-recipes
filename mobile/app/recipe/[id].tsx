@@ -11,7 +11,7 @@ import { getIngredientAmount, getCookingNotes } from '@/lib/recipeTrust';
 import { NutritionPanel } from '@/components/NutritionPanel';
 import { useNutritionRefresh } from '@/hooks/useNutritionRefresh';
 import { useContext, useState, useMemo, useEffect, useRef } from 'react';
-import { recipeCost, recipeLoadError, recipeDetailView, recipeFacts, recipeTagLabels } from '@/lib/recipeDetailPresentation';
+import { recipeCost, recipeLoadError, recipeDetailView, recipeFacts, recipeTags } from '@/lib/recipeDetailPresentation';
 import { type NutritionBasisId } from '@/lib/nutritionPresentation';
 import {
   StyleSheet,
@@ -615,7 +615,7 @@ function RecipeDetailScreenContent() {
     : null;
   const cookPresentation = getCookDraftPresentation(recipe.review_state, instructionCount);
   const facts = recipeFacts(hasKnownServings ? currentServings : null, extracted.times);
-  const tagLabels = recipeTagLabels(extracted.tags);
+  const tags = recipeTags(extracted.tags);
   const openCookMode = () => {
     captureUsageAction('cook_mode_started');
     router.push({
@@ -1062,8 +1062,13 @@ function RecipeDetailScreenContent() {
               onPress={() => router.push({ pathname: '/recipe-source-pages', params: { id } })} />}
             </RNView>
             </RNView>
-            {tagLabels.length > 0 && <RNView style={styles.tags} accessibilityLabel={`Tags: ${tagLabels.join(', ')}`} accessible>
-              {tagLabels.map((tag) => <Text key={tag} style={[styles.tag, { color: colors.tagForeground, backgroundColor: colors.tagBackground }]}>{tag}</Text>)}
+            {tags.length > 0 && <RNView style={styles.tags}>
+              {/* Your own recipe's tag finds more in your Library; someone else's finds more in Discover. */}
+              {tags.map(({ tag, label }) => <TouchableOpacity key={tag} style={styles.tagTarget} accessibilityRole="button" accessibilityLabel={`More with the tag ${label}`}
+                accessibilityHint={isOwner ? 'Opens your Library' : 'Opens Discover'}
+                onPress={() => router.dismissTo(isOwner ? appRoutes.recipesTag(tag) : appRoutes.discoverTag(tag))}>
+                <Text style={[styles.tag, { color: colors.tagForeground, backgroundColor: colors.tagBackground }]}>{label}</Text>
+              </TouchableOpacity>)}
             </RNView>}
 
 
@@ -1279,7 +1284,8 @@ const styles = StyleSheet.create({
   reviewBannerCopy: { flex: 1, gap: 2 },
   reviewBannerTitle: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
   reviewBannerText: { fontSize: 13, lineHeight: 18 },
-  tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 16 },
+  tags: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 8, marginTop: 8 },
+  tagTarget: { minHeight: 44, maxWidth: '100%', justifyContent: 'center' },
   tag: { fontSize: 13, lineHeight: 18, fontWeight: '600', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10, overflow: 'hidden' },
   body: { paddingHorizontal: layout.margin },
   container: {

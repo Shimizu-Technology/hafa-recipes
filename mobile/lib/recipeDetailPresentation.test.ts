@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { recipeCost, recipeLoadError, canRetainRecipeOnError, recipeDetailView, recipeFacts, recipeTagLabels, formatTagLabel, mergeFilterTags } from './recipeDetailPresentation';
+import { recipeCost, recipeLoadError, canRetainRecipeOnError, recipeDetailView, recipeFacts, recipeTags, formatTagLabel, mergeFilterTags } from './recipeDetailPresentation';
 
 describe('recipe detail cost and unavailable states', () => {
   it('scales the batch total while keeping the cost of one portion stable', () => {
@@ -70,13 +70,13 @@ describe('recipe detail facts and tags', () => {
   });
 
   it('humanises slugs and drops duplicates', () => {
-    expect(recipeTagLabels(['peanut-butter-cookies', 'three_ingredient', 'Easy', 'easy', ' ', 'Dinner']))
+    expect(recipeTags(['peanut-butter-cookies', 'three_ingredient', 'Easy', 'easy', ' ', 'Dinner']).map(({ label }) => label))
       .toEqual(['Peanut butter cookies', 'Three ingredient', 'Easy', 'Dinner']);
-    expect(recipeTagLabels(undefined)).toEqual([]);
+    expect(recipeTags(undefined)).toEqual([]);
   });
 
   it('shows CHamoru with capital C and H wherever chamoru appears as a word', () => {
-    expect(recipeTagLabels(['chamoru', 'CHamoru', 'traditional-chamoru', 'guam'])).toEqual([
+    expect(recipeTags(['chamoru', 'CHamoru', 'traditional-chamoru', 'guam']).map(({ label }) => label)).toEqual([
       'CHamoru',
       'Traditional CHamoru',
       'Guam',

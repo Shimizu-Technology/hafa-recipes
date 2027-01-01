@@ -11,7 +11,7 @@ import { createRoot } from 'test-renderer';
 import { expect, it, vi } from 'vitest';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-const m = vi.hoisted(() => ({ deleteNote: vi.fn(), userId: 'owner' as string | null, tags: [] as string[], times: {} as Record<string, string>, isPublic: false, moderationStatus: null as string | null, isOwner: true, saved: false, savedLoading: false, saveBusy: false, save: vi.fn(), unsave: vi.fn(), unavailable: false, revision: 1, servings: null as number | null, scaled: 1, theme: 'dark' as 'light' | 'dark', activeTab: 'ingredients', totalEstimatedCost: 12, push: vi.fn(), sharedCopy: null as null | { sharedBy: string | null }, setStringAsync: vi.fn().mockResolvedValue(true) }));
+const m = vi.hoisted(() => ({ deleteNote: vi.fn(), userId: 'owner' as string | null, tags: [] as string[], times: {} as Record<string, string>, isPublic: false, moderationStatus: null as string | null, isOwner: true, saved: false, savedLoading: false, saveBusy: false, save: vi.fn(), unsave: vi.fn(), unavailable: false, revision: 1, servings: null as number | null, scaled: 1, theme: 'dark' as 'light' | 'dark', activeTab: 'ingredients', totalEstimatedCost: 12, push: vi.fn(), dismissTo: vi.fn(), sharedCopy: null as null | { sharedBy: string | null }, setStringAsync: vi.fn().mockResolvedValue(true) }));
 function host(name: string) { return (props: any) => React.createElement(name, props, props.children); }
 vi.mock('react-native', () => ({
   useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }),
@@ -22,7 +22,7 @@ vi.mock('react-native', () => ({
   Alert: { alert: vi.fn() }, Share: {}, ActionSheetIOS: {}, Keyboard: {},
 }));
 vi.mock('expo-router', () => ({ useLocalSearchParams: () => ({ id: 'recipe-id' }),
-  useRouter: () => ({ push: m.push }), Stack: { Screen: () => null } }));
+  useRouter: () => ({ push: m.push, dismissTo: m.dismissTo }), Stack: { Screen: () => null } }));
 vi.mock('@clerk/expo', () => ({ useAuth: () => ({ userId: m.userId, isLoaded: true }), useUser: () => ({ user: {} }) }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: host('Icon') }));
@@ -229,8 +229,15 @@ it('shows only known facts, readable tags, and Scale only when servings are know
   try {
     await act(async () => root.render(<RecipeDetailScreen />));
     expect(texts(root).some(text => text.includes('—'))).toBe(false);
-    expect(root.container.queryAll(node => node.props.accessibilityLabel?.startsWith?.('Tags:'))[0].props.accessibilityLabel)
-      .toBe('Tags: Peanut butter cookies, Easy');
+    const tags = () => root.container.queryAll(node => node.type === 'TouchableOpacity' && !!node.props.accessibilityLabel?.startsWith?.('More with the tag'));
+    expect(tags().map(node => node.props.accessibilityLabel)).toEqual(['More with the tag Peanut butter cookies', 'More with the tag Easy']);
+    tags()[0].props.onPress();
+    expect(m.dismissTo).toHaveBeenLastCalledWith({ pathname: '/(tabs)/recipes', params: { tag: 'peanut-butter-cookies' } });
+    m.isOwner = false;
+    await act(async () => root.render(<RecipeDetailScreen />));
+    tags()[1].props.onPress();
+    expect(m.dismissTo).toHaveBeenLastCalledWith({ pathname: '/(tabs)/discover', params: { tag: 'easy' } });
+    m.isOwner = true;
     expect(scale(root)).toHaveLength(0);
     m.servings = 4; m.scaled = 4; m.times = { total: '25 min' };
     await act(async () => root.render(<RecipeDetailScreen />));

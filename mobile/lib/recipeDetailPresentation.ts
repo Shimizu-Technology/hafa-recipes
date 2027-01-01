@@ -63,15 +63,15 @@ export function formatTagLabel(tag: string): string {
   return (words.charAt(0).toUpperCase() + words.slice(1)).replace(/\bchamoru\b/gi, 'CHamoru');
 }
 
-/** Turn stored tag slugs ("peanut-butter-cookies") into readable chips ("Peanut butter cookies"), once each. */
-export function recipeTagLabels(tags: readonly string[] | null | undefined): string[] {
+/** A recipe's tags once each: the stored one to filter by, and what it reads as ("peanut-butter-cookies", "Peanut butter cookies"). */
+export function recipeTags(tags: readonly string[] | null | undefined): { tag: string; label: string }[] {
   const seen = new Set<string>();
   return (tags ?? []).flatMap((tag) => {
     const label = formatTagLabel(tag);
     const key = label.toLowerCase();
     if (!label || seen.has(key)) return [];
     seen.add(key);
-    return [label];
+    return [{ tag, label }];
   });
 }
 
