@@ -107,6 +107,7 @@ import PlannerScreen, { MealSlot } from '../app/(tabs)/planner';
 import * as planHooks from '@/hooks/useMealPlan';
 import { useRecipe } from '@/hooks/useRecipes';
 import { scrollTabToTop } from '@/lib/tabScrollToTop';
+import { getToast, hideToast } from '@/lib/toast';
 
 function groceryReview(): any {
   return { list_id: 'household-a', preview_token: 'review-token', items_added: 2, items_missing_amount: 1, items_unscaled: 0, recipes_processed: 1,
@@ -413,6 +414,51 @@ describe('planner loading recovery', () => {
       await act(async () => renderer.container.queryAll(node => node.props.title === 'Save changes')[0].props.onPress());
       expect(reviewMocks.update).toHaveBeenCalledWith({ entryId: meal.id, update: { planned_servings: 6 } });
     } finally { await act(async () => renderer.unmount()); }
+  });
+
+  async function openMeal() {
+    const meal = entry('ready');
+    vi.mocked(planHooks.useMealPlanWeek).mockReturnValue({ data: { days: [{ date: localDate(new Date()), dinner: [meal] }] }, refetch } as any);
+    vi.mocked(planHooks.formatFullDayLabel).mockReturnValue('Sunday, Nov 1');
+    reviewMocks.update.mockClear(); vi.mocked(Alert.alert).mockClear(); hideToast();
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    await act(async () => renderer.render(<PlannerScreen />));
+    const sheet = () => renderer.container.queryAll(node => node.type === 'Modal' && node.props.presentationStyle === 'pageSheet' && node.queryAll(one => one.props.title === 'Save changes').length > 0);
+    await act(async () => renderer.container.queryAll(node => node.props.accessibilityLabel?.endsWith('Edit servings for Chicken Kelaguen'))[0].props.onPress());
+    const press = (find: (props: any) => boolean) => act(async () => renderer.container.queryAll(node => find(node.props))[0].props.onPress());
+    return { meal, renderer, sheet, press };
+  }
+
+  it('moves a meal once however often Save is tapped, then says where it went', async () => {
+    const { meal, renderer, sheet, press } = await openMeal();
+    let finish = (_value: object) => {};
+    reviewMocks.update.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    try {
+      await press(props => props.accessibilityRole === 'radio' && props.accessibilityLabel === 'Lunch');
+      const save = renderer.container.queryAll(node => node.props.title === 'Save changes')[0];
+      await act(async () => { save.props.onPress(); save.props.onPress(); });
+      expect(reviewMocks.update).toHaveBeenCalledOnce();
+      expect(reviewMocks.update).toHaveBeenCalledWith({ entryId: meal.id, update: { meal_type: 'lunch' } });
+      expect(sheet()).toHaveLength(1);
+      await act(async () => finish({}));
+      expect(sheet()).toHaveLength(0);
+      expect(getToast()?.message).toBe('Moved to Sunday, Nov 1, lunch');
+    } finally { await act(async () => renderer.unmount()); hideToast(); }
+  });
+
+  it('keeps the meal open with what was chosen when a move fails, and can be tried again', async () => {
+    const { renderer, sheet, press } = await openMeal();
+    reviewMocks.update.mockRejectedValueOnce(new Error('offline'));
+    try {
+      await press(props => props.accessibilityRole === 'radio' && props.accessibilityLabel === 'Lunch');
+      await press(props => props.title === 'Save changes');
+      expect(Alert.alert).toHaveBeenCalledWith('Couldn’t change this meal', expect.stringContaining('wasn’t changed'));
+      expect(sheet()).toHaveLength(1);
+      expect(getToast()).toBeNull();
+      await press(props => props.title === 'Save changes');
+      expect(reviewMocks.update).toHaveBeenCalledTimes(2);
+      expect(sheet()).toHaveLength(0);
+    } finally { await act(async () => renderer.unmount()); hideToast(); }
   });
 
   it('reviews week totals and missing amounts before sending a replay-safe addition', async () => {

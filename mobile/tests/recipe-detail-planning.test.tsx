@@ -11,7 +11,7 @@ import { createRoot } from 'test-renderer';
 import { expect, it, vi } from 'vitest';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-const m = vi.hoisted(() => ({ userId: 'owner' as string | null, tags: [] as string[], times: {} as Record<string, string>, isPublic: false, moderationStatus: null as string | null, isOwner: true, saved: false, savedLoading: false, saveBusy: false, save: vi.fn(), unsave: vi.fn(), unavailable: false, revision: 1, servings: null as number | null, scaled: 1, theme: 'dark' as 'light' | 'dark', activeTab: 'ingredients', totalEstimatedCost: 12, push: vi.fn(), sharedCopy: null as null | { sharedBy: string | null }, setStringAsync: vi.fn().mockResolvedValue(true) }));
+const m = vi.hoisted(() => ({ deleteNote: vi.fn(), userId: 'owner' as string | null, tags: [] as string[], times: {} as Record<string, string>, isPublic: false, moderationStatus: null as string | null, isOwner: true, saved: false, savedLoading: false, saveBusy: false, save: vi.fn(), unsave: vi.fn(), unavailable: false, revision: 1, servings: null as number | null, scaled: 1, theme: 'dark' as 'light' | 'dark', activeTab: 'ingredients', totalEstimatedCost: 12, push: vi.fn(), sharedCopy: null as null | { sharedBy: string | null }, setStringAsync: vi.fn().mockResolvedValue(true) }));
 function host(name: string) { return (props: any) => React.createElement(name, props, props.children); }
 vi.mock('react-native', () => ({
   useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }),
@@ -69,8 +69,11 @@ vi.mock('@/hooks/useRecipes', () => ({
     extracted: { title: 'Rice', servings: m.servings, totalEstimatedCost: m.totalEstimatedCost, tags: m.tags, times: m.times, sharedCopy: m.sharedCopy,
       components: [{ name: 'Main', ingredients: [{ name: 'rice', quantity: '1', unit: 'cup' }], steps: ['Cook'] }] } } }),
   useToggleRecipeSharing: () => ({}), useIsRecipeSaved: () => ({ data: m.savedLoading ? undefined : { is_saved: m.saved }, isLoading: m.savedLoading }), useSaveRecipe: () => ({ mutate: m.save, isPending: m.saveBusy }),
-  useUnsaveRecipe: () => ({ mutate: m.unsave, isPending: false }), useRecipeNote: () => ({}), useUpdateRecipeNote: () => ({}), useDeleteRecipeNote: () => ({}), useSimilarRecipes: () => ({ data: [] }),
+  useUnsaveRecipe: () => ({ mutate: m.unsave, isPending: false }), useRecipeNote: () => ({}), useUpdateRecipeNote: () => ({}), useDeleteRecipeNote: () => ({ mutateAsync: m.deleteNote }), useSimilarRecipes: () => ({ data: [] }),
 }));
+import { Alert } from 'react-native';
+import { CaptureAccountChangedError } from '../lib/captureAccount';
+import { showToast } from '@/lib/toast';
 import { guestRecipeIntent } from '../lib/guestRecipeIntent';
 import RecipeDetailScreen from '../app/recipe/[id]';
 
@@ -90,6 +93,26 @@ it.each([[null, 1, undefined], [4, 8, '8'], [1, 1, '1']] as const)(
     } finally { await act(async () => renderer.unmount()); }
   },
 );
+
+it('deletes a note from the recipe, and keeps the note sheet’s promise when it can’t', async () => {
+  const alert = vi.mocked(Alert.alert).mockClear(); m.deleteNote.mockReset().mockResolvedValue({}); vi.mocked(showToast).mockClear();
+  const renderer = createRoot();
+  try {
+    await act(async () => renderer.render(<RecipeDetailScreen />));
+    const notes = () => renderer.container.queryAll(node => node.type === 'RecipeOrganizer' && node.props.panels?.includes('notes'))[0].props;
+    await act(async () => notes().onDeleteNote());
+    expect(m.deleteNote).toHaveBeenCalledWith('recipe-id');
+    expect(showToast).toHaveBeenCalledWith({ message: 'Note deleted', tone: 'success' });
+    m.deleteNote.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => expect(notes().onDeleteNote()).rejects.toThrow('offline'));
+    expect(alert).toHaveBeenCalledWith('Couldn’t delete note', expect.stringContaining('still here'));
+    alert.mockClear();
+    // Someone else is signed in by now: it isn't their note to hear about.
+    m.deleteNote.mockRejectedValueOnce(new CaptureAccountChangedError());
+    await act(async () => notes().onDeleteNote());
+    expect(alert).not.toHaveBeenCalled();
+  } finally { await act(async () => renderer.unmount()); }
+});
 
 it('retires the mounted detail contents when the same subject changes stable owner', async () => {
   await offlineRecipes.bindSubject('detail-subject'); await offlineRecipes.verify('detail-subject', 'owner-a');

@@ -581,10 +581,15 @@ function PlannerScreenContent() {
     router.replace(appRoutes.plannerDate(formatDateForApi(selectedDate)));
   }, [router, selectedDate]);
 
+  // A second tap can land before the first has disabled the buttons.
+  const mealWrite = useRef(false);
+
   const removeMeal = async (entryId: string) => {
+    if (mealWrite.current) return;
+    mealWrite.current = true;
     try {
       await deleteMeal.mutateAsync(entryId);
-      setChangingMeal(null);
+      setChangingMeal(current => current?.id === entryId ? null : current);
       successHaptic();
     } catch (error) {
       // Signed out or switched meanwhile: it's no longer this person's plan to say anything about.
@@ -594,15 +599,18 @@ function PlannerScreenContent() {
         { text: 'Keep it', style: 'cancel' },
         { text: 'Try again', onPress: () => { void removeMeal(entryId); } },
       ]);
+    } finally {
+      mealWrite.current = false;
     }
   };
 
   const changeMeal = async (update: PlannedMealUpdate) => {
     const entry = changingMeal;
-    if (!entry) return;
+    if (!entry || mealWrite.current) return;
+    mealWrite.current = true;
     try {
       await updateMeal.mutateAsync({ entryId: entry.id, update });
-      setChangingMeal(null);
+      setChangingMeal(current => current?.id === entry.id ? null : current);
       successHaptic();
       // It may have left the week on screen, so say where it went.
       if (update.date || update.meal_type) {
@@ -612,6 +620,8 @@ function PlannerScreenContent() {
     } catch (error) {
       if (error instanceof CaptureAccountChangedError) return;
       Alert.alert('Couldn’t change this meal', 'Your plan wasn’t changed. Check your connection and try again.');
+    } finally {
+      mealWrite.current = false;
     }
   };
 

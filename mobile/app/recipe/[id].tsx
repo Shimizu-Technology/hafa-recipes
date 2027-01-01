@@ -98,6 +98,7 @@ import type { ReportCategory, SafetyTargetType } from '@/types/communitySafety';
 import { RecipeThumbnail } from '@/components/RecipeThumbnail';
 import { openRecipeSource } from '@/lib/openRecipeSource';
 import { showToast } from '@/lib/toast';
+import { CaptureAccountChangedError } from '@/lib/captureAccount';
 import { haptics } from '@/utils/haptics';
 
 type TabType = 'ingredients' | 'steps' | 'nutrition' | 'cost';
@@ -275,6 +276,7 @@ function RecipeDetailScreenContent() {
       await deleteNoteMutation.mutateAsync(id);
       showToast({ message: 'Note deleted', tone: 'success' });
     } catch (error) {
+      if (error instanceof CaptureAccountChangedError) return;
       Alert.alert('Couldn’t delete note', 'Your note is still here. Check your connection and try again.');
       throw error;
     }

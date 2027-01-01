@@ -18,6 +18,7 @@ import Ionicons from '@/components/Icon';
 import { Text, View, useColors } from '@/components/Themed';
 import { fontFamily, fontSize, fontWeight, radius, spacing } from '@/constants/Colors';
 import type { Collection, MealPlanEntry } from '@/types/recipe';
+import { ToastHost } from './Toast';
 import { RecipeDetailRow } from './RecipeDetailRow';
 import { StableLabel } from './StableLabel';
 import { RecipeCollectionsCard } from './RecipeCollectionsCard';
@@ -208,6 +209,8 @@ export function RecipeOrganizer({
                     {!isEditingNote && !isNoteLoading && (
                       <TouchableOpacity
                         onPress={() => setIsEditingNote(true)}
+                        disabled={isNoteSaveInFlight}
+                        accessibilityState={{ disabled: isNoteSaveInFlight }}
                         style={[styles.editButton, { backgroundColor: colors.tint + '15' }]}
                         accessibilityRole="button"
                         accessibilityLabel={savedNote ? 'Edit private recipe note' : 'Add private recipe note'}
@@ -296,7 +299,7 @@ export function RecipeOrganizer({
                       {savedNote || 'Add a private reminder, substitution, or idea for next time.'}
                     </Text>
                   )}
-                  {savedNote && !isEditingNote && !isNoteLoading && onDeleteNote && <TouchableOpacity accessibilityRole="button" accessibilityLabel="Delete private recipe note"
+                  {Boolean(savedNote) && !isEditingNote && !isNoteLoading && onDeleteNote && <TouchableOpacity accessibilityRole="button" accessibilityLabel="Delete private recipe note"
                     disabled={isNoteSaveInFlight} style={styles.deleteNote} onPress={() => Alert.alert('Delete this note?', 'Only your note is deleted. The recipe stays as it is.', [
                       { text: 'Keep note', style: 'cancel' },
                       { text: 'Delete note', style: 'destructive', onPress: () => { void onDeleteNote().catch(() => undefined); } },
@@ -333,6 +336,8 @@ export function RecipeOrganizer({
             </ScrollView>
           )}
         </View>
+        {/* iOS draws this sheet over the screen's own toasts; that one still announces them. */}
+        <ToastHost announce={false} />
       </Modal>
     </>
   );

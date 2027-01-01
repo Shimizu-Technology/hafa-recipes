@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, IconButton, Text, TextInput, View, useColors } from '@/components/Themed';
 import { useSheetTop } from '@/hooks/useSheetTop';
 import { formatDateForApi, formatFullDayLabel, getWeekStart, parseDateFromApi } from '@/hooks/useMealPlan';
+import { spokenDays } from '@/lib/planGroceries';
 import { radius, spacing } from '@/constants/Colors';
 import type { MealPlanEntry, MealType } from '@/types/recipe';
 
@@ -40,8 +41,11 @@ export function PlannedMealSheet({ entry, meals, saving, onSave, onRemove, onClo
   const choice = (on: boolean) => [styles.choice, { backgroundColor: on ? colors.tint : colors.surface2 }];
   const ink = (on: boolean) => ({ color: on ? colors.onTint : colors.text });
   const week = weekOf ? Array.from({ length: 7 }, (_, index) => addDays(weekOf, index)) : [];
+  // VoiceOver hears the month as a word, and the year once the weeks leave this one.
+  const spoken = (day: Date) => spokenDays(formatFullDayLabel(day)) + (day.getFullYear() === new Date().getFullYear() ? '' : `, ${day.getFullYear()}`);
+  const close = () => { if (!saving) onClose(); };
   const short = (day: Date) => `${MONTHS[day.getMonth()]} ${day.getDate()}`;
-  return <Modal visible={!!entry} onRequestClose={onClose} animationType="slide" presentationStyle="pageSheet">
+  return <Modal visible={!!entry} onRequestClose={close} allowSwipeDismissal={!saving} animationType="slide" presentationStyle="pageSheet">
     <View style={[styles.sheet, { paddingTop: sheetTop }]}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.lg }]}>
         <RNView>
@@ -49,15 +53,15 @@ export function PlannedMealSheet({ entry, meals, saving, onSave, onRemove, onClo
           <Text style={[styles.detail, { color: colors.textSecondary }]}>{entry?.recipe_title}</Text>
         </RNView>
         <RNView style={styles.section}>
-          <RNView style={styles.week}>
-            <Text style={[styles.label, styles.fill]}>{week.length ? `${short(week[0])} – ${short(week[6])}` : 'Day'}</Text>
+          <RNView style={[styles.week, styles.top]}>
+            <Text style={[styles.label, styles.weekLabel]}>{week.length ? `${short(week[0])} – ${short(week[6])}` : 'Day'}</Text>
             <IconButton icon="chevron-back" accessibilityLabel="Earlier week" onPress={() => setWeekOf(current => current && addDays(current, -7))} />
             <IconButton icon="chevron-forward" accessibilityLabel="Later week" onPress={() => setWeekOf(current => current && addDays(current, 7))} />
           </RNView>
           <RNView style={styles.choices}>
             {week.map(day => {
               const value = formatDateForApi(day), on = value === date;
-              return <TouchableOpacity key={value} accessibilityRole="radio" accessibilityLabel={formatFullDayLabel(day)} accessibilityState={{ selected: on }}
+              return <TouchableOpacity key={value} accessibilityRole="radio" accessibilityLabel={spoken(day)} accessibilityState={{ checked: on }}
                 onPress={() => setDate(value)} style={[...choice(on), styles.day]}>
                 <Text style={[styles.dayName, ink(on)]}>{WEEKDAYS[day.getDay()]}</Text>
                 <Text style={[styles.dayNumber, ink(on)]}>{day.getDate()}</Text>
@@ -68,7 +72,7 @@ export function PlannedMealSheet({ entry, meals, saving, onSave, onRemove, onClo
         <RNView style={styles.section}>
           <Text style={styles.label}>Meal</Text>
           <RNView style={styles.choices}>
-            {meals.map(({ type, label }) => <TouchableOpacity key={type} accessibilityRole="radio" accessibilityState={{ selected: type === meal }}
+            {meals.map(({ type, label }) => <TouchableOpacity key={type} accessibilityRole="radio" accessibilityState={{ checked: type === meal }}
               accessibilityLabel={label} onPress={() => setMeal(type)} style={choice(type === meal)}>
               <Text style={[styles.choiceText, ink(type === meal)]}>{label}</Text>
             </TouchableOpacity>)}
@@ -85,7 +89,7 @@ export function PlannedMealSheet({ entry, meals, saving, onSave, onRemove, onClo
         </RNView>
         <RNView style={styles.buttons}>
           <Button title="Save changes" disabled={saving || !validServings || Object.keys(update).length === 0} onPress={() => onSave(update)} />
-          <Button title="Cancel" variant="secondary" onPress={onClose} />
+          <Button title="Cancel" variant="secondary" disabled={saving} onPress={close} />
           <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Remove ${entry?.recipe_title ?? 'this meal'} from your plan`} onPress={onRemove} disabled={saving} style={styles.remove}>
             <Text style={[styles.choiceText, { color: colors.error }]}>Remove from plan</Text>
           </TouchableOpacity>
@@ -102,15 +106,18 @@ const styles = StyleSheet.create({
   detail: { fontSize: 15, lineHeight: 20, marginTop: 4 },
   section: { gap: 8 },
   label: { fontSize: 17, lineHeight: 22, fontWeight: '600' },
-  fill: { flex: 1 },
   week: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  // The arrows stay put when a longer range takes a second line.
+  top: { alignItems: 'flex-start' },
+  weekLabel: { flex: 1, paddingTop: 11 },
   choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  choice: { minHeight: 44, paddingHorizontal: 14, paddingVertical: 10, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
-  choiceText: { fontSize: 16, lineHeight: 21, fontWeight: '600' },
+  choice: { minHeight: 44, maxWidth: '100%', paddingHorizontal: 14, paddingVertical: 10, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
+  choiceText: { fontSize: 16, lineHeight: 21, fontWeight: '600', flexShrink: 1, textAlign: 'center' },
   day: { minWidth: 64, flexGrow: 1, paddingHorizontal: 8, paddingVertical: 8 },
   dayName: { fontSize: 13, lineHeight: 18 },
   dayNumber: { fontSize: 17, lineHeight: 22, fontWeight: '600' },
-  servings: { minWidth: 72, minHeight: 44, borderRadius: radius.md, paddingHorizontal: 12, fontSize: 17, textAlign: 'center' },
+  // A fixed share of the row: “4 people” and “5” leave the + where it is.
+  servings: { flex: 1, minWidth: 0, maxWidth: 160, minHeight: 44, borderRadius: radius.md, paddingHorizontal: 12, fontSize: 17, textAlign: 'center' },
   buttons: { gap: 12 },
   remove: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
 });

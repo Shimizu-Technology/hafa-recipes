@@ -1,6 +1,6 @@
 import { TextInput } from '@/components/Themed';
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
-import { useState, useCallback, useEffect, useMemo } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   StyleSheet,
   TouchableOpacity,
@@ -32,6 +32,7 @@ import {
 import { IngredientMatchCard } from '@/components/IngredientMatchCard';
 import AddIngredientsModal from '@/components/AddIngredientsModal';
 import { api } from '@/lib/api';
+import { CaptureAccountChangedError } from '@/lib/captureAccount';
 import { useAddFromRecipe } from '@/hooks/useGrocery';
 import { appRoutes } from '@/lib/routes';
 import { usePantrySnapshot } from '@/hooks/usePantry';
@@ -133,17 +134,24 @@ function IngredientSearchScreenContent() {
     setInputText(ingredients.join(', '));
   }, [inputText]);
 
+  // A second tap can land before the first has disabled the buttons, and a slow answer after this screen has closed.
+  const opening = useRef(false), closed = useRef(false);
+  useEffect(() => { closed.current = false; return () => { closed.current = true; }; }, []);
+
   const handleAddMissing = useCallback(async (result: IngredientMatchResult) => {
-    if (pendingGroceryRecipeId) return;
+    if (opening.current) return;
+    opening.current = true;
     setPendingGroceryRecipeId(result.recipe.id);
     try {
       setPicking({ recipe: await api.getRecipe(result.recipe.id), missing: result.missing_ingredients });
-    } catch {
+    } catch (error) {
+      if (closed.current || error instanceof CaptureAccountChangedError) return;
       Alert.alert('Couldn’t open the ingredients', 'Check your connection and try again. Your grocery list was not changed.');
     } finally {
+      opening.current = false;
       setPendingGroceryRecipeId(null);
     }
-  }, [pendingGroceryRecipeId]);
+  }, []);
 
   const handleConfirmMissing = (ingredients: Ingredient[]) => {
     if (!picking || addFromRecipeMutation.isPending) return;
@@ -151,7 +159,7 @@ function IngredientSearchScreenContent() {
     addFromRecipeMutation.mutate({ recipeId: recipe.id, recipeTitle: recipe.extracted.title, ingredients }, {
       onSuccess: () => {
         haptics.success();
-        setPicking(null);
+        setPicking(current => current?.recipe.id === recipe.id ? null : current);
         setAddedGroceryRecipeIds((current) => new Set(current).add(recipe.id));
         showToast({
           message: `${ingredients.length} ingredient${ingredients.length === 1 ? '' : 's'} added to your grocery list`,
@@ -160,7 +168,7 @@ function IngredientSearchScreenContent() {
           onAction: () => router.push(appRoutes.grocery),
         });
       },
-      onError: () => Alert.alert('Couldn’t add ingredients', 'Your grocery list was not changed. Please try again.'),
+      onError: error => { if (!(error instanceof CaptureAccountChangedError)) Alert.alert('Couldn’t add ingredients', 'Your grocery list was not changed. Please try again.'); },
     });
   };
 
@@ -177,6 +185,7 @@ function IngredientSearchScreenContent() {
       isGroceryActionDisabled={pendingGroceryRecipeId !== null || addFromRecipeMutation.isPending}
     />
   ), [
+    addFromRecipeMutation.isPending,
     addedGroceryRecipeIds,
     handleAddMissing,
     isSignedIn,

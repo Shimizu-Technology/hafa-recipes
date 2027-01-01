@@ -2,6 +2,7 @@ import React from 'react';
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { CaptureAccountChangedError } from '@/lib/captureAccount';
 import { getToast, runToastAction } from '@/lib/toast';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   isSignedIn: false,
   groceryPending: false,
   addFromRecipeMutate: vi.fn(),
+  renderItem: undefined as unknown,
   getRecipe: vi.fn(),
   alert: vi.fn(),
   refetch: vi.fn(),
@@ -41,8 +43,9 @@ vi.mock('react-native', () => ({
     data: unknown[];
     renderItem: (info: { item: unknown; index: number }) => React.ReactNode;
     ListEmptyComponent: React.ComponentType;
-  }) =>
-    React.createElement(
+  }) => {
+    mocks.renderItem = renderItem;
+    return React.createElement(
       'FlatList',
       null,
       data.length > 0
@@ -52,7 +55,8 @@ vi.mock('react-native', () => ({
             renderItem({ item, index }),
           ))
         : React.createElement(ListEmptyComponent),
-    ),
+    );
+  },
   Keyboard: { dismiss: vi.fn() },
   KeyboardAvoidingView: host('KeyboardAvoidingView'),
   Platform: { OS: 'ios' },
@@ -66,7 +70,8 @@ vi.mock('react-native', () => ({
 vi.mock('expo-router', () => {
   const Stack = () => null;
   Stack.Screen = () => null;
-  return { Stack, useRouter: () => ({ push: mocks.routerPush }), useFocusEffect: vi.fn() };
+  const router = { push: mocks.routerPush };
+  return { Stack, useRouter: () => router, useFocusEffect: vi.fn() };
 });
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: host('Ionicons') }));
@@ -404,5 +409,50 @@ describe('IngredientSearchScreen', () => {
     } finally {
       await act(async () => renderer.unmount());
     }
+  });
+
+  const offline = { recipe: { id: 'recipe-1' }, missing_ingredients: ['lemon'] } as never;
+  const card = (renderer: ReturnType<typeof createRoot>) => renderer.container.queryAll((instance) => instance.type === 'IngredientMatchCard')[0];
+
+  it('locks the result while an addition that starts later is pending', async () => {
+    mocks.isSignedIn = true;
+    mocks.searchState.data = { total: 1, results: [offline] };
+    const renderer = createRoot({ textComponentTypes: ['ThemedText'] });
+    try {
+      await act(async () => renderer.render(React.createElement(IngredientSearchScreen)));
+      const before = mocks.renderItem;
+      mocks.groceryPending = true;
+      await act(async () => renderer.render(React.createElement(IngredientSearchScreen)));
+      expect(card(renderer).props.isGroceryActionDisabled).toBe(true);
+      // A list only redraws its rows when it's handed a new way to draw them.
+      expect(mocks.renderItem).not.toBe(before);
+    } finally { await act(async () => renderer.unmount()); }
+  });
+
+  it('opens a match once when tapped twice', async () => {
+    mocks.isSignedIn = true;
+    mocks.searchState.data = { total: 1, results: [offline] };
+    mocks.getRecipe.mockReset().mockResolvedValue({ id: 'recipe-1', extracted: { title: 'Kelaguen', components: [] } });
+    const renderer = createRoot({ textComponentTypes: ['ThemedText'] });
+    try {
+      await act(async () => renderer.render(React.createElement(IngredientSearchScreen)));
+      const { onAddMissing } = card(renderer).props;
+      await act(async () => { onAddMissing(); onAddMissing(); });
+      expect(mocks.getRecipe).toHaveBeenCalledOnce();
+    } finally { await act(async () => renderer.unmount()); }
+  });
+
+  it.each(['the account changed', 'the screen closed'])('says nothing about a recipe that couldn’t be opened after %s', async (why) => {
+    mocks.isSignedIn = true;
+    mocks.searchState.data = { total: 1, results: [offline] };
+    let fail = (_error: Error) => {};
+    mocks.getRecipe.mockReset().mockImplementation(() => new Promise((_resolve, reject) => { fail = reject; }));
+    const renderer = createRoot({ textComponentTypes: ['ThemedText'] });
+    await act(async () => renderer.render(React.createElement(IngredientSearchScreen)));
+    await act(async () => { card(renderer).props.onAddMissing(); });
+    if (why === 'the screen closed') await act(async () => renderer.unmount());
+    await act(async () => fail(why === 'the screen closed' ? new Error('offline') : new CaptureAccountChangedError()));
+    expect(mocks.alert).not.toHaveBeenCalled();
+    if (why !== 'the screen closed') await act(async () => renderer.unmount());
   });
 });

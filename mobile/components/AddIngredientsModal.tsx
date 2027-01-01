@@ -2,20 +2,21 @@
  * Modal for selecting which ingredients to add to grocery list
  */
 
-import { useState, useEffect } from 'react';
+import { useContext, useState, useEffect } from 'react';
 import {
   StyleSheet,
   Modal,
   TouchableOpacity,
   ScrollView,
   View as RNView,
+  useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSheetTop } from '@/hooks/useSheetTop';
 import Ionicons from '@/components/Icon';
 import { inflectUnit, joinAmountAndUnit, spokenQuantity } from '@/lib/quantityPresentation';
 
-import { Text, View, useColors } from './Themed';
+import { Text, TextScaleContext, View, useColors } from './Themed';
 import { Ingredient } from '@/types/recipe';
 import { layout, spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 import { scaleQuantity, scaleIngredient } from '@/hooks/useScaledServings';
@@ -28,7 +29,7 @@ import {
 } from '../lib/recipeTrust';
 
 /** The same as the API's `_normalize_ingredient_name`, whose names come back as the missing ones. */
-const nameKey = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}_]+/gu, ' ').trim();
+const nameKey = (name: string) => name.toLowerCase().replace(/ß/g, 'ss').replace(/[^\p{L}\p{N}_]+/gu, ' ').trim();
 
 interface AddIngredientsModalProps {
   visible: boolean;
@@ -59,6 +60,7 @@ export default function AddIngredientsModal({
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const sheetTop = useSheetTop();
+  const { width, fontScale } = useWindowDimensions(), textScale = useContext(TextScaleContext);
   
   // Track which ingredients are selected (all selected by default)
   const [selected, setSelected] = useState<Set<number>>(new Set());
@@ -119,7 +121,17 @@ export default function AddIngredientsModal({
   const isScaled = scaleFactor !== 1;
 
   const selectedCount = selected.size;
-  const allSelected = selectedCount === ingredients.length;
+  const allSelected = selectedCount > 0 && selectedCount === ingredients.length;
+  const stacked = width < 360 || fontScale * textScale >= 1.3;
+
+  const title = (
+    <RNView style={[styles.headerTitleContainer, stacked && styles.headerTitleAbove]}>
+      <Text style={[styles.headerTitle, { color: colors.text }]}>Add Ingredients</Text>
+      <Text style={[styles.headerSubtitle, { color: colors.textMuted }]} numberOfLines={1}>{recipeTitle}</Text>
+      {/* On its own line: after a long title it was the part cut off. */}
+      {isScaled && !!currentServings && <Text style={[styles.headerSubtitle, { color: colors.textMuted }]}>{currentServings} servings</Text>}
+    </RNView>
+  );
 
   return (
     <Modal
@@ -130,16 +142,13 @@ export default function AddIngredientsModal({
     >
       <View style={[styles.container, { paddingTop: sheetTop }]}>
         {/* Header */}
-        <RNView style={[styles.header, { borderBottomColor: colors.hairline }]}>
+        <RNView style={[styles.header, stacked && styles.headerStacked, { borderBottomColor: colors.hairline }]}>
+          {/* Large text or a narrow phone leaves no room for a title between the two buttons, so it goes above them. */}
+          {stacked && title}
           <TouchableOpacity accessibilityRole="button" onPress={onClose} style={styles.headerButton}>
             <Text style={[styles.headerButtonText, { color: colors.actionText }]}>Cancel</Text>
           </TouchableOpacity>
-          <RNView style={styles.headerTitleContainer}>
-            <Text style={[styles.headerTitle, { color: colors.text }]}>Add Ingredients</Text>
-            <Text style={[styles.headerSubtitle, { color: colors.textMuted }]} numberOfLines={1}>{recipeTitle}</Text>
-            {/* On its own line: after a long title it was the part cut off. */}
-            {isScaled && !!currentServings && <Text style={[styles.headerSubtitle, { color: colors.textMuted }]}>{currentServings} servings</Text>}
-          </RNView>
+          {!stacked && title}
           <TouchableOpacity
             accessibilityRole="button"
             accessibilityLabel={`Add ${selectedCount} ${selectedCount === 1 ? 'ingredient' : 'ingredients'} to the grocery list`}
@@ -247,6 +256,8 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md,
     borderBottomWidth: 1,
   },
+  headerStacked: { flexWrap: 'wrap', rowGap: spacing.xs },
+  headerTitleAbove: { flex: 0, width: '100%' },
   headerButton: {
     minWidth: 80,
     minHeight: 44,
@@ -270,6 +281,8 @@ const styles = StyleSheet.create({
   },
   selectAllRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    columnGap: spacing.md,
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: spacing.lg,

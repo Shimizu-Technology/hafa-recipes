@@ -20,11 +20,12 @@ import type { MealPlanEntry } from '@/types/recipe';
 const entry = { id: 'entry-1', date: '2026-12-30', meal_type: 'dinner', recipe_title: 'Chicken Kelaguen', servings: '4 people', planned_servings: null } as MealPlanEntry;
 const meals = [{ type: 'lunch', label: 'Lunch' }, { type: 'dinner', label: 'Dinner' }] as const;
 
-async function open(meal = entry) {
-  const root = createRoot({ textComponentTypes: ['Text'] }), onSave = vi.fn(), onRemove = vi.fn();
-  await act(async () => root.render(<PlannedMealSheet entry={meal} meals={meals} saving={false} onSave={onSave} onRemove={onRemove} onClose={vi.fn()} />));
-  const find = (label: string) => root.container.queryAll(node => node.props.accessibilityLabel === label || node.props.title === label)[0];
-  return { root, onSave, onRemove, find, press: (label: string) => act(async () => find(label).props.onPress()) };
+async function open(meal = entry, saving = false) {
+  const root = createRoot({ textComponentTypes: ['Text'] }), onSave = vi.fn(), onRemove = vi.fn(), onClose = vi.fn();
+  await act(async () => root.render(<PlannedMealSheet entry={meal} meals={meals} saving={saving} onSave={onSave} onRemove={onRemove} onClose={onClose} />));
+  const named = (label: string | RegExp, value: unknown) => typeof label === 'string' ? value === label : label.test(String(value));
+  const find = (label: string | RegExp) => root.container.queryAll(node => named(label, node.props.accessibilityLabel) || named(label, node.props.title))[0];
+  return { root, onSave, onRemove, onClose, find, press: (label: string | RegExp) => act(async () => find(label).props.onPress()) };
 }
 
 it('moves a meal into next year’s first week, sending only what changed', async () => {
@@ -32,12 +33,12 @@ it('moves a meal into next year’s first week, sending only what changed', asyn
   try {
     expect(find('Save changes').props.disabled).toBe(true);
     await press('Later week');
-    await press('Monday, Jan 4');
+    await press(/^Monday, January 4/);
     await press('Lunch');
     await press('Save changes');
     expect(onSave).toHaveBeenCalledWith({ date: '2027-01-04', meal_type: 'lunch' });
     // Back where it was, there is nothing to save.
-    await press('Earlier week'); await press('Wednesday, Dec 30'); await press('Dinner');
+    await press('Earlier week'); await press(/^Wednesday, December 30/); await press('Dinner');
     expect(find('Save changes').props.disabled).toBe(true);
   } finally { await act(async () => root.unmount()); }
 });
@@ -52,5 +53,26 @@ it('steps servings from words or a number, never below one', async () => {
     await press('One serving fewer');
     await press('Save changes');
     expect(onSave).toHaveBeenCalledWith({ planned_servings: 1 });
+  } finally { await act(async () => root.unmount()); }
+});
+
+it('says the year of a day outside this one, and which day is chosen', async () => {
+  vi.useFakeTimers({ now: new Date(2026, 11, 30, 12), toFake: ['Date'] });
+  const { root, find, press } = await open();
+  try {
+    expect(find('Wednesday, December 30').props.accessibilityState).toEqual({ checked: true });
+    await press('Later week');
+    expect(find('Monday, January 4, 2027').props.accessibilityState).toEqual({ checked: false });
+  } finally { await act(async () => root.unmount()); vi.useRealTimers(); }
+});
+
+it('stays open until a change has been saved', async () => {
+  const { root, onClose, find } = await open(entry, true);
+  try {
+    for (const label of ['Save changes', 'Cancel']) expect(find(label).props.disabled).toBe(true);
+    const sheet = root.container.queryAll(node => node.type === 'Modal')[0].props;
+    expect(sheet.allowSwipeDismissal).toBe(false);
+    await act(async () => sheet.onRequestClose());
+    expect(onClose).not.toHaveBeenCalled();
   } finally { await act(async () => root.unmount()); }
 });
