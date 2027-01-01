@@ -24,6 +24,7 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
+import { useAuth } from '@clerk/expo';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
@@ -37,6 +38,8 @@ import { useTimerSoundPreference, getTimerSoundFile } from '@/hooks/useTimerSoun
 import { cancelTimerAlert, cookTimerScope, hasScheduledAlert, useBackgroundTimer } from '@/hooks/useBackgroundTimer';
 import { useTimerContext } from '@/contexts/TimerContext';
 import { CookTimerStrip } from '@/components/CookTimerStrip';
+import { RecipeEquipmentList, usableEquipment } from '@/components/RecipeEquipment';
+import RecipeChatModal from '@/components/RecipeChatModal';
 import { CookIngredientsList } from '@/components/CookIngredientsList';
 import { RecipeIngredientGroup } from '@/components/RecipeIngredientGroup';
 import { ingredientsByStep } from '@/lib/stepIngredients';
@@ -53,6 +56,7 @@ import {
   type AwayWindow,
   type CookTimer,
   type CookTimerState,
+  stepTimes,
   timesOneSide,
 } from '@/lib/cookModeTimers';
 
@@ -89,68 +93,6 @@ interface CookingStep {
   componentName: string | null;
   stepNumber: number;
   totalSteps: number;
-}
-
-// Extract time patterns from step text
-function extractTimeFromStep(step: string): { time: number; unit: string; display: string } | null {
-  let totalMinutes = 0;
-  let totalSeconds = 0;
-  let displayParts: string[] = [];
-  
-  // Pattern for hours (handles "1 hour", "2 hours", "1-2 hours", "1 to 2 hours")
-  const hourPattern = /(\d+)\s*(?:[-–to]+\s*\d+\s*)?(?:hour|hr)s?/gi;
-  const hourMatches = step.matchAll(hourPattern);
-  for (const match of hourMatches) {
-    const hours = parseInt(match[1], 10);
-    totalMinutes += hours * 60;
-    displayParts.push(`${hours} hour${hours > 1 ? 's' : ''}`);
-  }
-  
-  // Pattern for minutes (handles "15 minutes", "30 min", "15-20 minutes")
-  const minutePattern = /(\d+)\s*(?:[-–to]+\s*\d+\s*)?(?:minute|min)s?/gi;
-  const minuteMatches = step.matchAll(minutePattern);
-  for (const match of minuteMatches) {
-    const minutes = parseInt(match[1], 10);
-    totalMinutes += minutes;
-    displayParts.push(`${minutes} min`);
-  }
-  
-  // Pattern for seconds (handles "30 seconds", "45 sec")
-  const secondPattern = /(\d+)\s*(?:[-–to]+\s*\d+\s*)?(?:second|sec)s?/gi;
-  const secondMatches = step.matchAll(secondPattern);
-  for (const match of secondMatches) {
-    const seconds = parseInt(match[1], 10);
-    totalSeconds += seconds;
-    displayParts.push(`${seconds} sec`);
-  }
-  
-  // If we found any time
-  if (totalMinutes > 0 || totalSeconds > 0) {
-    // Convert everything to the most appropriate unit
-    if (totalMinutes > 0 && totalSeconds > 0) {
-      // Both minutes and seconds - convert all to seconds
-      const totalInSeconds = (totalMinutes * 60) + totalSeconds;
-      return { 
-        time: totalInSeconds, 
-        unit: 'seconds', 
-        display: displayParts.join(' ') 
-      };
-    } else if (totalMinutes > 0) {
-      return { 
-        time: totalMinutes, 
-        unit: 'minutes', 
-        display: displayParts.join(' ') 
-      };
-    } else {
-      return { 
-        time: totalSeconds, 
-        unit: 'seconds', 
-        display: displayParts.join(' ') 
-      };
-    }
-  }
-  
-  return null;
 }
 
 export default function CookModeScreen() {
@@ -194,7 +136,9 @@ function CookModeScreenContent({ generation }: { generation: string }) {
   
   const [stepIndex, setCurrentStepIndex] = useState(0);
   const [showComplete, setShowComplete] = useState(false);
-  const [showIngredients, setShowIngredients] = useState(false);
+  const [view, setView] = useState<'steps' | 'ingredients' | 'equipment'>('steps');
+  const [showChat, setShowChat] = useState(false);
+  const { isSignedIn } = useAuth();
   const [showCustomTimer, setShowCustomTimer] = useState(false);
   const [showEditTimer, setShowEditTimer] = useState(false);
   const [customHours, setCustomHours] = useState('');
@@ -307,8 +251,9 @@ function CookModeScreenContent({ generation }: { generation: string }) {
     // "To taste" is not an amount to read off while cooking.
     (ingredient) => /[\d⅛¼⅓⅜½⅝⅔¾⅞]/.test(getIngredientAmount(ingredient).quantity ?? '')), [steps]);
   const forThisStep = stepIngredients[currentStepIndex] ?? [];
-  const detectedTime = currentStep ? extractTimeFromStep(currentStep.step) : null;
-  const detectedSeconds = detectedTime ? detectedTime.time * (detectedTime.unit === 'seconds' ? 1 : 60) : 0;
+  const detectedTimes = useMemo(() => currentStep ? stepTimes(currentStep.step) : [], [currentStep]);
+  const detectedTime = detectedTimes[0];
+  const equipment = usableEquipment(recipe?.extracted?.equipment);
   const currentTimer = activeTimers.get(currentStepIndex);
   // Room for a running timer from the start, so starting or stopping one moves nothing below it:
   // the card and one line under it, or two rows and two lines once large text wraps them.
@@ -483,26 +428,6 @@ function CookModeScreenContent({ generation }: { generation: string }) {
   };
 
   // Timer controls - with background notification support
-  const startTimer = async () => {
-    if (detectedTime && !currentTimer) {
-      mediumHaptic();
-      const totalSeconds = detectedSeconds;
-      
-      const endTime = Date.now() + (totalSeconds * 1000);
-      
-      putTimer(currentStepIndex, { remaining: totalSeconds, total: totalSeconds, isPaused: false, endTime });
-      
-      // Schedule background notification
-      await scheduleTimerNotification(
-        currentStepIndex,
-        totalSeconds,
-        currentStep?.step || 'Timer complete!',
-        soundPreference,
-        endTime,
-      );
-    }
-  };
-
   const startCustomTimer = async (minutes: number) => {
     await startTimerWithSeconds(minutes * 60);
   };
@@ -543,14 +468,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
 
   const openEditTimer = () => {
     if (detectedTime) {
-      // Pre-fill with detected time
-      const totalMins = detectedTime.unit === 'seconds' 
-        ? Math.floor(detectedTime.time / 60) 
-        : detectedTime.time;
-      const hours = Math.floor(totalMins / 60);
-      const mins = totalMins % 60;
-      const secs = detectedTime.unit === 'seconds' ? detectedTime.time % 60 : 0;
-      
+      const { seconds } = detectedTime, hours = Math.floor(seconds / 3600), mins = Math.floor(seconds / 60) % 60, secs = seconds % 60;
       setCustomHours(hours > 0 ? hours.toString() : '');
       setCustomMinutes(mins > 0 ? mins.toString() : '');
       setCustomSeconds(secs > 0 ? secs.toString() : '');
@@ -616,7 +534,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
   const openTimer = (timer: CookTimer) => {
     lightHaptic();
     if (timer.recipeId === id) {
-      setShowIngredients(false);
+      setView('steps');
       if (timer.stepIndex < steps.length) setCurrentStepIndex(timer.stepIndex);
       return;
     }
@@ -689,12 +607,12 @@ function CookModeScreenContent({ generation }: { generation: string }) {
   const marks = steps.length <= MAX_STEP_MARKS ? steps.length : 1;
 
   // The step on screen shows its own timer; every other one stays in view here.
-  const otherTimers = [...timers.values()].filter(timer => showIngredients || timer.recipeId !== id || timer.stepIndex !== currentStepIndex);
+  const otherTimers = [...timers.values()].filter(timer => view !== 'steps' || timer.recipeId !== id || timer.stepIndex !== currentStepIndex);
   const timerStrip = <CookTimerStrip recipeId={id} onOpen={openTimer}
     onDismiss={timer => { lightHaptic(); putAway(timer); }} timers={otherTimers} />;
 
   // Sits above Back and Next, which stay pinned to the bottom when it appears after a timer starts (UI-07).
-  const alertsRow = (!showIngredients || activeTimers.size > 0) && (hasPermission === false || hasAlertFailure) && (
+  const alertsRow = (view === 'steps' || activeTimers.size > 0) && (hasPermission === false || hasAlertFailure) && (
     <RNView style={{ paddingHorizontal: 16, paddingBottom: 4, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
       <Text style={{ color: cook.textMuted, fontSize: 13, lineHeight: 18 }} accessibilityLiveRegion="polite">Alerts are off outside the app ·</Text>
       {hasPermission !== true ? <TouchableOpacity onPress={() => { void Linking.openSettings().catch(() => Alert.alert('Could not open Settings', 'Open your device Settings to allow notifications for Håfa Recipes.')); }} accessibilityRole="button" accessibilityLabel="Open notification settings" style={{ minHeight: 44, justifyContent: 'center' }}>
@@ -709,23 +627,31 @@ function CookModeScreenContent({ generation }: { generation: string }) {
     <View style={styles.container}>
       <Stack.Screen options={{ headerShown: true, title: recipe?.extracted.title || 'Cook', headerShadowVisible: false,
         headerTitleStyle: { fontFamily: fontFamily.recipeTitle, fontSize: Math.round(17 * appTextScale), color: cook.text },
-        headerLeft: () => <TouchableOpacity onPress={handleClose} style={styles.headerButton} accessibilityRole="button" accessibilityLabel="Exit cook mode"><Ionicons name="close" size={24} color={cook.text} /></TouchableOpacity> }} />
+        headerLeft: () => <TouchableOpacity onPress={handleClose} style={styles.headerButton} accessibilityRole="button" accessibilityLabel="Exit cook mode"><Ionicons name="close" size={24} color={cook.text} /></TouchableOpacity>,
+        headerRight: () => isSignedIn ? <TouchableOpacity onPress={() => { lightHaptic(); setShowChat(true); }} style={styles.askButton} accessibilityRole="button"
+          accessibilityLabel={`Ask Håfa about step ${currentStepIndex + 1}`} accessibilityHint="Opens chat. Your step and timers stay where they are.">
+          <Ionicons name="sparkles" size={20} color={cook.actionText} />
+          <Text maxFontSizeMultiplier={1.3} style={styles.askText}>Ask</Text>
+        </TouchableOpacity> : null }} />
       <StatusBar barStyle={appearance === 'dark' ? 'light-content' : 'dark-content'} />
 
       {(usingOffline || error) && <Text accessibilityRole="alert" style={{ color: cook.text, padding: 12 }}>
         {['Offline copy', updatedOn(offlineSavedAt)].filter(Boolean).join(' · ')}. Changes may be missing.
       </Text>}
       <RNView style={{ marginHorizontal: layout.margin, marginVertical: largeText ? 4 : 12 }}>
-        <ViewSwitch accessibilityLabel="Cook mode view" value={showIngredients ? 'ingredients' : 'steps'}
-          onChange={value => setShowIngredients(value === 'ingredients')}
-          options={[{ value: 'steps', label: 'Steps' }, { value: 'ingredients', label: 'Ingredients' }]} />
+        <ViewSwitch accessibilityLabel="Cook mode view" value={view} onChange={setView}
+          options={[{ value: 'steps', label: 'Steps' }, { value: 'ingredients', label: 'Ingredients' },
+            ...(equipment.length > 0 ? [{ value: 'equipment' as const, label: 'Equipment' }] : [])]} />
       </RNView>
-      {showIngredients ? <>
+      {view !== 'steps' ? <>
+        {view === 'ingredients' ? <>
         {displayedServings != null && <Text style={{ color: colors.textSecondary, fontSize: scaleFontSize(15), lineHeight: scaleFontSize(20), paddingHorizontal: layout.margin, paddingTop: 12 }}>
           {`${displayedServings} ${displayedServings === 1 ? 'serving' : 'servings'}${isScaled ? ' (scaled)' : ''}`}
         </Text>}
         <CookIngredientsList ingredients={allIngredients} components={recipe.extracted.components} scaleFactor={scaleFactor} isScaled={isScaled}
-        warningColor={colors.warning} scaleFontSize={scaleFontSize} />
+        warningColor={colors.warning} scaleFontSize={scaleFontSize} /></> : <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: layout.margin, paddingVertical: 16 }}>
+          <RecipeEquipmentList equipment={equipment} />
+        </ScrollView>}
         {(otherTimers.length > 0 || alertsRow) && <RNView style={{ paddingBottom: insets.bottom }}>{timerStrip}{alertsRow}</RNView>}</> : <>
       {/* Step Counter & Progress */}
       <RNView style={[styles.progressSection, largeText && { paddingBottom: 4 }]}>
@@ -766,6 +692,12 @@ function CookModeScreenContent({ generation }: { generation: string }) {
           contentContainerStyle={[styles.stepScrollContent, largeText && { paddingVertical: 4 }]}
           showsVerticalScrollIndicator={false}
         >
+          {/* Before anything is hot: what to get out, one tap from the whole list. */}
+          {currentStepIndex === 0 && equipment.length > 0 && <TouchableOpacity onPress={() => setView('equipment')} style={styles.getOut}
+            accessibilityRole="button" accessibilityLabel={`Get out: ${equipment.join(', ')}`} accessibilityHint="Shows the equipment list">
+            <Text style={styles.getOutText} numberOfLines={2}><Text style={styles.nextStepLabel}>Get out  </Text>{equipment.join(', ')}</Text>
+            <Ionicons name="chevron-forward" size={18} color={cook.textMuted} />
+          </TouchableOpacity>}
           <Text style={[styles.stepText, stepTextSize(currentStep.step, largeText)]}>
             {currentStep.step}
           </Text>
@@ -843,10 +775,12 @@ function CookModeScreenContent({ generation }: { generation: string }) {
               </RNView>
           ) : detectedTime ? (
               <RNView style={styles.detectedTimerRow}>
-                <TouchableOpacity onPress={startTimer} style={styles.timerButton} accessibilityRole="button" accessibilityLabel={`Start ${detectedTime.display} timer`}>
+                {detectedTimes.slice(0, 3).map(({ seconds, display }, index) => <TouchableOpacity key={seconds} onPress={() => { void startTimerWithSeconds(seconds); }}
+                  style={styles.timerButton} accessibilityRole="button" accessibilityLabel={`Start ${display} timer`}>
                   <Ionicons name="timer-outline" size={22} color={cook.text} />
-                  <Text style={styles.timerButtonText}>Start {detectedTime.display} timer</Text>
-                </TouchableOpacity>
+                  {/* One time reads as a sentence; with more, each button is its own time. */}
+                  <Text style={styles.timerButtonText}>{detectedTimes.length > 1 ? display : `Start ${display} timer`}</Text>
+                </TouchableOpacity>)}
                 <TouchableOpacity
                   onPress={openEditTimer}
                   style={styles.editTimerButton}
@@ -864,7 +798,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
             )}
             {currentTimer && currentTimer.remaining > 0 ? (
               <Text style={styles.timerNote} accessibilityLiveRegion="polite">
-                {currentTimer.isPaused ? 'Clock paused' : timesOneSide(currentStep.step) && currentTimer.total === detectedSeconds ? 'Times one side' : 'Clock running'}{' · '}
+                {currentTimer.isPaused ? 'Clock paused' : timesOneSide(currentStep.step) && currentTimer.total === detectedTime?.seconds ? 'Times one side' : 'Clock running'}{' · '}
                 {currentTimer.isPaused ? 'Alert paused' : alertStatus(currentStepIndex) === 'scheduling' ? 'Setting up alert…' : hasPermission !== false && hasScheduledNotification(currentStepIndex) ? 'Alert scheduled' : 'No alert scheduled'}
               </Text>
             ) : detectedTime && timesOneSide(currentStep.step) ? (
@@ -918,6 +852,13 @@ function CookModeScreenContent({ generation }: { generation: string }) {
       </RNView>
 
       </>}
+
+      {/* Over Cook Mode, so closing it is back at the same step with the same timers. */}
+      {isSignedIn && <RecipeChatModal isVisible={showChat} onClose={() => setShowChat(false)} recipe={recipe}
+        cooking={{ step: currentStepIndex + 1, total: steps.length, text: currentStep.step,
+          scaled: isScaled ? `${currentServings} servings, scaled from ${recipe.extracted.servings}` : undefined }}
+        timers={<CookTimerStrip recipeId={id} timers={[...timers.values()]} onOpen={timer => { setShowChat(false); openTimer(timer); }}
+          onDismiss={timer => { lightHaptic(); putAway(timer); }} />} />}
 
       {/* Completion Modal */}
       <Modal
@@ -1218,6 +1159,8 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
     alignItems: 'center',
     borderRadius: 22,
   },
+  askButton: { minWidth: 44, minHeight: 44, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  askText: { color: cook.text, fontSize: 15, lineHeight: 20, fontWeight: fontWeight.semibold },
   headerCenter: {
     flex: 1,
     alignItems: 'center',
@@ -1298,6 +1241,8 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
     paddingHorizontal: layout.margin,
     paddingTop: spacing.sm,
   },
+  getOut: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, marginBottom: 12 },
+  getOutText: { flex: 1, color: cook.textSecondary, fontSize: 15, lineHeight: 20 },
   nextStepLabel: {
     color: cook.text,
     fontWeight: fontWeight.semibold,

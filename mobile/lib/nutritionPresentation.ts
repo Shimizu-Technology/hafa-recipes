@@ -82,6 +82,26 @@ export function selectNutritionBasis(bases: NutritionBasis[], selectedBasisId?: 
     ?? bases[0];
 }
 
+const MACROS = ['calories', 'protein', 'carbs', 'fat'] as const;
+
+/**
+ * Calories and the three macros for one line on the recipe page, in whole numbers, with a caption that says what they
+ * are for and how they're known. Null when there's nothing to show. Uses the same basis as the full panel.
+ */
+export function macrosAtAGlance(nutrition?: Nutrition | null, metadata?: Partial<DerivedValueMetadata>,
+  scaleFactor = 1, selectedBasisId?: NutritionBasisId, recipeServings?: number | null) {
+  const basis = selectNutritionBasis(nutritionBases(nutrition, scaleFactor, recipeServings), selectedBasisId);
+  const values = MACROS.flatMap((key) => basis?.values.filter((item) => item.key === key) ?? [])
+    .map((item) => ({ key: item.key, label: item.label, unit: item.unit, value: item.value > 0 && item.value < 0.5 ? '<1' : Math.round(item.value).toLocaleString('en-US') }));
+  if (!basis || values.length === 0) return null;
+  const known = metadata?.status === 'stale' ? 'may be out of date'
+    : metadata?.status === 'unverified' || !metadata?.status ? 'older estimate'
+    : metadata.source === 'source' ? 'from the recipe'
+    : metadata.source === 'user_provided' ? 'entered by hand'
+    : metadata.source === 'source_and_ai_estimate' ? 'partly estimated' : 'estimated';
+  return { values, caption: `${basis.label} · ${known}`, outOfDate: metadata?.status === 'stale' };
+}
+
 /** Preserve both stores: an empty metadata array must not conceal saved assumptions. */
 export function nutritionAssumptions(nutrition?: Nutrition | null, metadata?: Partial<DerivedValueMetadata>) {
   return [...new Set([...(metadata?.assumptions ?? []), ...(nutrition?.assumptions ?? [])]

@@ -61,6 +61,12 @@ export const TextScaleContext = createContext(1);
 const TextMetricsContext = createContext<{ fontSize: number; lineHeight: number } | null>(null);
 
 // Nested text keeps its parent's metrics, including recipe text-size overrides.
+/**
+ * iOS draws a paragraph into the box it measured, and leaves out the last line if that box came out a hair short, which
+ * rounding does on a long page ("6 English cucumbers, thinly slic"). A line this much lower gives every box that hair back.
+ */
+const LINE_SLACK = 0.01;
+
 /** Recreate native text for Dynamic Type so Fabric refreshes its measured bounds. */
 function MeasuredText(props: DefaultText['props']) {
   const { fontScale } = useWindowDimensions();
@@ -97,7 +103,7 @@ export function Text(props: TextProps) {
     : largestScale(resolved?.fontSize ?? typography.body.fontSize, scale, fitWidth && typeof props.children === 'string' ? { text: props.children, width: fitWidth } : undefined);
   return (
     <TextMetricsContext.Provider value={{ fontSize: size, lineHeight: leading }}>
-      <MeasuredText maxFontSizeMultiplier={limit} style={[defaults, style, { fontSize: size, lineHeight: leading }, face]} {...otherProps} />
+      <MeasuredText maxFontSizeMultiplier={limit} style={[defaults, style, { fontSize: size, lineHeight: leading - LINE_SLACK }, face]} {...otherProps} />
     </TextMetricsContext.Provider>
   );
 }

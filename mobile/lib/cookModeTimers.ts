@@ -24,6 +24,39 @@ export function timesOneSide(step: string): boolean {
   return PER_SIDE.test(step) && (step.match(new RegExp(ONE_TIME, 'gi')) ?? []).length === 1;
 }
 
+const FRACTIONS: Record<string, number> = { '¼': 0.25, '½': 0.5, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3 };
+const AMOUNT = '\\d+(?:\\.\\d+)?(?:\\s*[¼½¾⅓⅔]|\\s+\\d/\\d)?|\\d/\\d|[¼½¾⅓⅔]';
+// "5", "1 1/2" or "1½", with the far end of a range ("5 to 6", "12-15") left out, then the unit.
+const STEP_TIME = `(?<![\\d/.])(${AMOUNT})(?:\\s*(?:-|–|—|to|or)\\s*(?:${AMOUNT}))?[\\s-]*(hour|hr|minute|min|second|sec)s?\\b`;
+const UNITS = { hour: { seconds: 3600, word: 'hour' }, minute: { seconds: 60, word: 'min' }, second: { seconds: 1, word: 'sec' } };
+
+function amountOf(text: string): number {
+  return text.trim().split(/\s+|(?=[¼½¾⅓⅔])/).reduce((sum, part) => {
+    const [top, bottom] = part.split('/');
+    return sum + (FRACTIONS[part] ?? (bottom ? Number(top) / Number(bottom) : Number(part)));
+  }, 0);
+}
+
+/**
+ * Every time in a step, in order and once each. "1 hour and 15 minutes" is one time; "grill for 45 minutes, then wrap and
+ * cook for 30 minutes more" is two, and never adds up to a 75-minute timer nobody asked for. A range starts at its low end.
+ */
+export function stepTimes(step: string): { seconds: number; display: string }[] {
+  const found: { seconds: number; display: string; unit: number; end: number }[] = [];
+  for (const match of step.matchAll(new RegExp(STEP_TIME, 'gi'))) {
+    const name = match[2].toLowerCase(), unit = name.startsWith('h') ? UNITS.hour : name.startsWith('m') ? UNITS.minute : UNITS.second;
+    const amount = amountOf(match[1]), seconds = Math.round(amount * unit.seconds);
+    if (!Number.isFinite(seconds) || seconds <= 0) continue;
+    const display = `${match[1].replace(/\s+/g, ' ')} ${unit.word}${unit === UNITS.hour && amount > 1 ? 's' : ''}`;
+    const last = found[found.length - 1];
+    if (last && unit.seconds < last.unit && /^\s*(?:,|and|&)?\s*$/i.test(step.slice(last.end, match.index))) {
+      last.seconds += seconds; last.display += ` ${display}`; last.unit = unit.seconds; last.end = match.index + match[0].length;
+    } else found.push({ seconds, display, unit: unit.seconds, end: match.index + match[0].length });
+  }
+  return found.filter((time, index) => found.findIndex(({ seconds }) => seconds === time.seconds) === index)
+    .map(({ seconds, display }) => ({ seconds, display }));
+}
+
 export type CookTimerMap = Map<number, CookTimerState>;
 
 /** A timer with the recipe and step it belongs to, so it can be shown and reopened from anywhere. */

@@ -58,7 +58,8 @@ import { MealPlanEntry, MealType, RecipeListItem } from '@/types/recipe';
 import { useRecipe } from '@/hooks/useRecipes';
 import { layout, spacing, fontSize, fontWeight, radius, fontFamily } from '@/constants/Colors';
 import { reportScreenDock, useTabScrollEndPadding } from '@/lib/bottomOverlay';
-import { useAskPillScroll } from '@/lib/askPill';
+import { openAskHafa } from '@/lib/askPill';
+import { AskBarButton } from '@/components/RecipeCookBar';
 import { mealServings, shoppingDays, shoppingDaysLabel, spokenDays } from '@/lib/planGroceries';
 import { useToday } from '@/hooks/useToday';
 import { useTabScrollToTop } from '@/lib/tabScrollToTop';
@@ -348,8 +349,7 @@ function PlannerScreenContent() {
   }>();
   const insets = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
-  const endPadding = useTabScrollEndPadding(spacing.xl, { askPill: true });
-  const onAskPillScroll = useAskPillScroll();
+  const endPadding = useTabScrollEndPadding(spacing.xl);
   const colors = useColors();
   const { isSignedIn, isLoaded, userId, sessionId } = useAuth();
 
@@ -698,11 +698,14 @@ function PlannerScreenContent() {
   const daysLabel = days ? shoppingDaysLabel(days, today) : '';
   // An addition that lost its connection can be finished from any week.
   const unfinished = pendingReview.current !== null;
-  const showDock = isSignedIn === true && (unfinished || (Boolean(weekPlan) && days !== null));
+  const shopsThisWeek = unfinished || days !== null;
+  const showGroceries = shopsThisWeek && (unfinished || Boolean(weekPlan));
+  // Ask is always here, so nothing floats over a meal. A week that has passed has nothing to shop for, and only Ask.
+  const showDock = isSignedIn === true;
   const canShop = unfinished || mealsToShopFor > 0;
   const dockLabel = unfinished ? `Finish adding, ${reviewDays.label}` : canShop ? `Add groceries, ${daysLabel}` : `No meals to shop for, ${daysLabel}`;
 
-  // The bar's height lifts the Ask button, the cook timer and toasts while Plan is on screen.
+  // The bar's height lifts the cook timer and toasts while Plan is on screen.
   const dockHeight = useRef(0);
   const focused = useRef(false);
   useFocusEffect(useCallback(() => {
@@ -829,8 +832,6 @@ function PlannerScreenContent() {
           onLayout={event => { scrollSize.current.height = event.nativeEvent.layout.height; scrollToRequestedDay(); }}
           onContentSizeChange={(_width, height) => { scrollSize.current.contentHeight = height; scrollToRequestedDay(); }}
           onScrollBeginDrag={event => { tabScroll.onScrollBeginDrag(event); pendingScrollDate.current = null; }}
-          onScroll={onAskPillScroll}
-          scrollEventThrottle={32}
           onScrollToTop={() => { pendingScrollDate.current = null; }}
           contentInsetAdjustmentBehavior="automatic"
         style={[styles.content, { backgroundColor: colors.groupedBackground }]}
@@ -943,7 +944,8 @@ function PlannerScreenContent() {
       {/* Always in reach, however long the week is. */}
       {showDock && <RNView style={[styles.dock, { backgroundColor: colors.groupedBackground, borderTopColor: colors.hairline }]}
         testID="plan-dock" onLayout={event => { dockHeight.current = event.nativeEvent.layout.height; if (focused.current) reportScreenDock(focused, dockHeight.current); }}>
-        <TouchableOpacity
+        {/* While the week loads, Ask keeps its place at the end and the groceries button's room stays empty. */}
+        {showGroceries ? <TouchableOpacity
           style={[styles.groceryButton, { backgroundColor: canShop ? colors.tint : colors.surface2 }]}
           onPress={handleAddToGrocery}
           accessibilityRole="button"
@@ -962,7 +964,8 @@ function PlannerScreenContent() {
               </Text>
             </>
           )}
-        </TouchableOpacity>
+        </TouchableOpacity> : shopsThisWeek && <RNView style={styles.groceryButton} />}
+        <AskBarButton onPress={openAskHafa} fill={!shopsThisWeek} />
       </RNView>}
 
       <Modal visible={mealTypeDate !== null} onRequestClose={() => setMealTypeDate(null)} animationType="slide" presentationStyle="pageSheet">
@@ -1312,8 +1315,9 @@ const styles = StyleSheet.create({
     fontSize: fontSize.sm,
     fontWeight: fontWeight.semibold,
   },
-  dock: { paddingHorizontal: layout.margin, paddingVertical: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth },
+  dock: { flexDirection: 'row', gap: 8, paddingHorizontal: layout.margin, paddingVertical: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth },
   groceryButton: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

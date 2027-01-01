@@ -22,6 +22,12 @@ export function useAskPillCollapsed(): boolean {
   return useSyncExternalStore(subscribe, get, get);
 }
 
+const openers = new Set<() => void>();
+/** Opens the tabs' one chat from a button of a screen's own, such as Plan's bar. */
+export function openAskHafa() { openers.forEach(open => open()); }
+/** The chat itself listens here (`AskHafaFloating`). */
+export function onOpenAskHafa(open: () => void) { openers.add(open); return () => { openers.delete(open); }; }
+
 /** Folding decision for one scroll update; null leaves the pill as it is. */
 export function askPillCollapseFor(previousY: number, y: number): boolean | null {
   if (y <= TOP) return false;
@@ -42,10 +48,10 @@ export function useAskPillScroll() {
   }, []);
 }
 
-/** Tabs whose lists can share the screen with the pill; Grocery rows end in their own controls. */
-const ASK_TABS = new Set(['recipes', 'discover', 'planner']);
+/** Tabs whose lists can share the screen with the pill. Grocery rows end in their own controls, and Plan has Ask in its bar. */
+const ASK_TABS = new Set(['recipes', 'discover']);
 
-/** Whether the floating pill belongs on this route (signed-in tab roots except Grocery). */
+/** Whether the floating pill belongs on this route (signed in, on Library and Discover). */
 export function showsAskPill(segments: readonly string[], signedIn: boolean): boolean {
   return signedIn && segments[0] === '(tabs)' && ASK_TABS.has(segments[1] ?? 'recipes');
 }
