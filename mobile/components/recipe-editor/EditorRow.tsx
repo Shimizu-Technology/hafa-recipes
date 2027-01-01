@@ -28,6 +28,7 @@ export function ClosedRow({ number, text, detail, waiting, missing, accessibilit
   const scale = useWindowDimensions().fontScale * useContext(TextScaleContext);
   /** In large text a few words already take three lines, and the rest would be out of sight. */
   const lines = (most: number) => scale >= 1.3 ? undefined : most;
+  const numberAbove = scale >= 1.6;
   const available = ROW_ACTIONS.filter(({ name }) => name === 'moveUp' ? moves.canMoveUp : name === 'moveDown' ? moves.canMoveDown : moves.canRemove);
   return <TouchableOpacity style={[styles.closed, !!number && styles.numbered, isHeading && styles.heading]} onPress={onOpen} accessibilityRole="button" accessibilityLabel={accessibilityLabel}
     accessibilityHint="Opens it to edit" accessibilityState={{ expanded: false }} accessibilityActions={available}
@@ -36,9 +37,11 @@ export function ClosedRow({ number, text, detail, waiting, missing, accessibilit
       else if (actionName === 'moveUp') moves.onMove(-1);
       else if (actionName === 'moveDown') moves.onMove(1);
     }}>
-    {/* Wide enough for "20.", so the words of every step start at the same place. */}
-    {number && <Text style={[styles.text, { minWidth: 28 * scale, color: colors.textSecondary }]}>{number}</Text>}
+    {/* Wide enough for "20.", so the words of every step start at the same place. In large text it goes above them: beside
+        them it leaves so little room that a word like "cucumbers" splits. */}
+    {number && !numberAbove && <Text style={[styles.text, { minWidth: 28 * scale, color: colors.textSecondary }]}>{number}</Text>}
     <View style={styles.words}>
+      {number && numberAbove && <Text style={[styles.text, { color: colors.textSecondary }]}>{number}</Text>}
       {!!text && <Text numberOfLines={isHeading ? undefined : lines(3)} style={[styles.text, isHeading && styles.headingText]}>{text}</Text>}
       {missing && <Text style={[styles.text, { color: colors.error }]}>{missing}</Text>}
       {!!detail && <Text numberOfLines={isHeading ? undefined : lines(2)} style={[styles.detail, { color: colors.textSecondary }]}>{detail}</Text>}
