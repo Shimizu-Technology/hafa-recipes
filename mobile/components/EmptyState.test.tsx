@@ -22,7 +22,8 @@ it('gives the words the room: the drawing shrinks, then goes', () => {
   expect(drawingHeight(667, 1.3)).toBe(0);
   expect(drawingHeight(874, 3.1)).toBe(0); // The largest text.
   expect(drawingHeight(874, 1, true)).toBe(112); // More above it.
-  expect(drawingHeight(667, 1, true)).toBe(0);
+  expect(drawingHeight(667, 1, true)).toBe(64);
+  expect(drawingHeight(667, 1.1, true)).toBe(0);
 });
 
 it.each(['light', 'dark'])('leaves the drawing out of VoiceOver and reads the title as a heading in %s', async scheme => {

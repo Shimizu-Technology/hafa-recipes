@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   options: {} as Record<string, unknown>,
   fontScale: 1,
   isSignedIn: false,
+  pantry: {} as Record<string, unknown>,
   groceryPending: false,
   addFromRecipeMutate: vi.fn(),
   renderItem: undefined as unknown,
@@ -125,6 +126,7 @@ vi.mock('@/hooks/usePantry', () => ({
     isLoading: false,
     isError: false,
     refetch: mocks.refetch,
+    ...mocks.pantry,
   }),
 }));
 vi.mock('@/constants/Colors', () => ({
@@ -157,6 +159,7 @@ describe('IngredientSearchScreen', () => {
   beforeEach(() => {
     mocks.fontScale = 1;
     mocks.isSignedIn = false;
+    mocks.pantry = {};
     mocks.groceryPending = false;
     mocks.addFromRecipeMutate.mockReset();
     mocks.alert.mockReset();
@@ -265,6 +268,33 @@ describe('IngredientSearchScreen', () => {
       mocks.fontScale = 1;
       await act(async () => renderer.unmount());
     }
+  });
+
+  const salt = { id: 'a', name: 'Salt', quantity: null, date_value: null };
+  it.each([
+    ['an empty pantry', { data: { scope: 'household', items: [] } }, 'Your pantry is empty'],
+    ['only things past their date', { data: { scope: 'household', items: [{ ...salt, date_value: '2000-01-01' }] } }, 'Everything in it is used up or past its date'],
+    ['something usable', { data: { scope: 'household', items: [salt] } }, '1 usable item · household'],
+    ['a pantry that didn’t load', { data: undefined, isError: true }, 'Pantry couldn’t load. You can still search manually.'],
+  ])('says what the pantry holds, and never calls one that failed empty: %s', async (_state, pantry, words) => {
+    mocks.isSignedIn = true;
+    mocks.pantry = pantry;
+    const renderer = createRoot({ textComponentTypes: ['ThemedText'] });
+    try {
+      await act(async () => renderer.render(React.createElement(IngredientSearchScreen)));
+      expect(textNodes(renderer, words)).toHaveLength(1);
+      expect(textNodes(renderer, 'Your pantry is empty')).toHaveLength(words === 'Your pantry is empty' ? 1 : 0);
+    } finally { await act(async () => renderer.unmount()); }
+  });
+
+  it('has one heading before a search: the screen’s own name', async () => {
+    const renderer = createRoot({ textComponentTypes: ['ThemedText'] });
+    try {
+      await act(async () => renderer.render(React.createElement(IngredientSearchScreen)));
+      expect(mocks.options.title).toBe('What can I make?');
+      expect(textNodes(renderer, 'Cook with what you have')).toHaveLength(0);
+      expect(renderer.container.queryAll((node) => node.type === 'EmptyState')[0].props.title).toBeUndefined();
+    } finally { await act(async () => renderer.unmount()); }
   });
 
   it('includes saved recipes in signed-in searches', async () => {

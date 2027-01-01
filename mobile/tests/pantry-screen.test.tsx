@@ -180,7 +180,23 @@ describe('PantryScreen', () => {
     }
   });
 
+  const findRecipesButton = (renderer: ReturnType<typeof createRoot>) => renderer.container.queryAll((node) => node.type === 'TouchableOpacity' && node.props.children?.some?.((child: { props?: { children?: string } }) => child?.props?.children === 'Find recipes from my pantry'))[0];
+
+  it.each([
+    ['empty', [], true],
+    ['all used up or past its date', [{ id: 'a', name: 'Milk', quantity: null, date_value: '2000-01-01', date_kind: 'use_by' }, { id: 'b', name: 'Rice', quantity: '0', date_value: null }], true],
+    ['holding something usable', [{ id: 'a', name: 'Rice', quantity: null, date_value: null }], false],
+  ])('turns the recipe search off only when there is nothing to search with: %s', async (_state, items, off) => {
+    mocks.items = items;
+    const renderer = createRoot();
+    try {
+      await act(async () => renderer.render(React.createElement(PantryScreen)));
+      expect(findRecipesButton(renderer).props).toMatchObject({ disabled: off, accessibilityState: { disabled: off } });
+    } finally { await act(async () => renderer.unmount()); }
+  });
+
   it('bulk adds pasted names and opens recipe search', async () => {
+    mocks.items = [{ id: 'a', name: 'Salt', quantity: null, date_value: null }];
     const renderer = createRoot();
     try {
       await act(async () => renderer.render(React.createElement(PantryScreen)));
@@ -190,8 +206,7 @@ describe('PantryScreen', () => {
       expect(mocks.write).toHaveBeenCalledTimes(2);
       expect(mocks.write).toHaveBeenNthCalledWith(1, { operation: 'add', item: expect.objectContaining({ name: 'Rice' }) });
       expect(mocks.write).toHaveBeenNthCalledWith(2, { operation: 'add', item: expect.objectContaining({ name: 'eggs' }) });
-      const findRecipes = renderer.container.queryAll((node) => node.type === 'TouchableOpacity' && node.props.children?.some?.((child: { props?: { children?: string } }) => child?.props?.children === 'Find recipes from my pantry'))[0];
-      await act(async () => findRecipes.props.onPress());
+      await act(async () => findRecipesButton(renderer).props.onPress());
       expect(mocks.push).toHaveBeenCalledWith('/ingredient-search');
     } finally {
       await act(async () => renderer.unmount());

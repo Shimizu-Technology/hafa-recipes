@@ -539,7 +539,9 @@ export function DiscoverScreen({ active = true, initialTag }: { active?: boolean
     </ChipRow>
   </>;
 
-  const hasOtherFilters = sourceFilter !== 'all' || timeFilter !== 'all' || selectedTags.length > 0 || mealTypeFilter !== 'all' || hideMyRecipes;
+  // The chip in the row above already says this one, and turns it off.
+  const onlyQuick = timeFilter === 'quick' && !selectedExtractor && sourceFilter === 'all' && selectedTags.length === 0 && mealTypeFilter === 'all' && !hideMyRecipes;
+  const hasOtherFilters = !onlyQuick && (sourceFilter !== 'all' || timeFilter !== 'all' || selectedTags.length > 0 || mealTypeFilter !== 'all' || hideMyRecipes);
 
   return (
     // No touchable around the page: it would stop a drag that starts between two cards (see TapOutside).
@@ -650,7 +652,7 @@ export function DiscoverScreen({ active = true, initialTag }: { active?: boolean
           ListHeaderComponent={<>
             {discoverTools}
             {!isSignedIn && <SignInBanner message="Sign in to save recipes" />}
-            {hasVisibleFilters && <RNView style={styles.activeFiltersRow}>
+            {(selectedExtractor || hasOtherFilters) && <RNView style={styles.activeFiltersRow}>
               {selectedExtractor && <RNView style={[styles.activeFilterChip, { backgroundColor: colors.ink, borderColor: colors.ink }]}>
                 <Ionicons name="person-outline" size={16} color={colors.onInk} />
                 <Text style={[styles.activeFilterChipText, { color: colors.onInk }]}>{selectedExtractor.name}</Text>
@@ -667,7 +669,7 @@ export function DiscoverScreen({ active = true, initialTag }: { active?: boolean
                 <Text style={[styles.activeFilterChipText, { color: colors.text }]}>{[sourceFilter !== 'all' && SOURCE_FILTERS.find(filter => filter.key === sourceFilter)?.label, timeFilter !== 'all' && cookTimeLabel(timeFilter), ...selectedTags.map(formatTagLabel), mealTypeFilter !== 'all' && mealTypeFilter, hideMyRecipes && 'Mine hidden'].filter(Boolean).join(' · ')} ×</Text>
               </TouchableOpacity>}
             </RNView>}
-            {Boolean(displayRecipes?.length) && <Text style={{ fontFamily: fontFamily.displaySemibold, fontWeight: '600', fontSize: 20, lineHeight: 25, marginBottom: 12 }}>All recipes</Text>}
+            {Boolean(displayRecipes?.length) && <Text style={{ fontFamily: fontFamily.displaySemibold, fontWeight: '600', fontSize: 20, lineHeight: 25, marginBottom: 12 }}>{onlyQuick ? 'Under 30 min' : hasVisibleFilters ? 'Matching recipes' : 'All recipes'}</Text>}
           </>}
           ListEmptyComponent={hasPrimaryLoadError ? renderError() : renderEmpty()}
           ListFooterComponent={renderFooter()}
