@@ -88,6 +88,10 @@ export function FloatingTimerOverlay() {
   const foreground = isUrgent ? colors.onError : colors.text;
   const clock = isUrgent ? colors.onError : colors.actionText;
 
+  // "paused · 1 more · 2 done": what the clock beside it leaves out.
+  const others = [!isDone && primaryTimer.isPaused && 'paused', otherTimersCount > 0 && `${otherTimersCount} more`,
+    otherDoneCount > 0 && `${otherDoneCount} ${isDone ? 'more' : 'done'}`].filter(Boolean).join(' · ');
+
   const strip = cookTimerStrip({ inTabs, tabInset, windowInset: insets.bottom, dock });
 
   return (
@@ -120,16 +124,8 @@ export function FloatingTimerOverlay() {
           {isDone ? 'Done' : formatTime(primaryTimer.remaining)}
         </Text>
 
-        {primaryTimer.isPaused && (
-          <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.statusText, { color: foreground }]} numberOfLines={1}>paused</Text>
-        )}
-
-        {otherTimersCount > 0 && (
-          <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.statusText, { color: foreground }]} numberOfLines={1}>+{otherTimersCount}</Text>
-        )}
-
-        {otherDoneCount > 0 && (
-          <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.statusText, { color: foreground }]} numberOfLines={1}>{isDone ? `+${otherDoneCount}` : `${otherDoneCount} done`}</Text>
+        {!!others && (
+          <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.statusText, { color: foreground }]} numberOfLines={1}>{others}</Text>
         )}
 
         <RNView style={[styles.separator, { backgroundColor: foreground, opacity: 0.3 }]} />
@@ -177,6 +173,7 @@ const styles = StyleSheet.create({
     color: 'rgba(255,255,255,0.75)',
     fontSize: fontSize.xs,
     fontWeight: fontWeight.medium,
+    flexShrink: 1,
   },
   separator: {
     width: 1,
