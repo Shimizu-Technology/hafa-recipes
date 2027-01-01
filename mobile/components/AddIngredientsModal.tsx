@@ -14,7 +14,6 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSheetTop } from '@/hooks/useSheetTop';
 import Ionicons from '@/components/Icon';
-import { combineIngredients } from '@/lib/combineIngredients';
 import { cookAmount, countedName, spokenQuantity } from '@/lib/quantityPresentation';
 
 import { Text, TextScaleContext, View, useColors } from './Themed';
@@ -116,7 +115,7 @@ export default function AddIngredientsModal({
         // Scale cost estimate
         estimatedCost: ing.estimatedCost ? ing.estimatedCost * scaleFactor : ing.estimatedCost,
       }));
-    onConfirm(combineIngredients(selectedIngredients));
+    onConfirm(selectedIngredients);
   };
   
   const isScaled = scaleFactor !== 1;
