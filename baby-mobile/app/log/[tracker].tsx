@@ -8,7 +8,7 @@ import { Button, Notice, QuietRow, TopBar, space, useColors, useToast } from "@/
 import { useMinuteClock } from "@/components/care-glance";
 import { useLogFlow, type Saved } from "@/components/quick-log";
 import { InSheet, SavedLog, TrackerPanel } from "@/components/tracker-panel";
-import { OverPage } from "../../components/over-page";
+import { OverPage, onceOnTop } from "../../components/over-page";
 import { HelpButton } from "@/components/tab-stack";
 import { useBaby } from "@/lib/context";
 import { messageFor } from "@/lib/models";
@@ -68,11 +68,11 @@ export default function LogSheet() {
       closing.current = true;
       setHolding(true);
       const form = opened.current;
-      void keyboardGone().then(() => {
+      void keyboardGone().then(() => onceOnTop(navigation as never, () => {
         if (removed.current || form !== opened.current) return;
         owned.current = removed.current = true;
         go();
-      });
+      }));
     },
     afterSave = (saved: Saved, current: boolean) => {
       // Decided when the save finishes, from the baby as they are then, the same way the saved row decides it.

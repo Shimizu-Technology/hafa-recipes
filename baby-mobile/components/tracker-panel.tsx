@@ -2,7 +2,7 @@ import { maternalWeightWords } from "../lib/hospital-visit";
 import { babyFeverLine, babyFeverUrl, babyTemperatureNote, babyIllnessUrl, cdcWarningSignsUrl, postpartumBloodPressureLine, postpartumBloodPressureRoute, postpartumBloodPressureUrl } from "../lib/medical-wording";
 import { MedicalSource } from "./medical-source";
 import { FeverCall } from "./fever-call";
-import { useOpenHelp } from "./over-page";
+import { OverPage, useOpenHelp } from "./over-page";
 import { readingFever } from "../lib/fever-call";
 import { bodyLimit, overBy } from "../lib/text-limits";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
@@ -62,8 +62,10 @@ const notAhead = (iso: string | null) => (iso && new Date(iso).getTime() > Date.
 /** What just saved, with Undo, wherever the panel was opened from. */
 export function SavedLog({ flow, now, day, timeZone }: { flow: Flow; now: Date; day?: PastDay; timeZone?: string | null }) {
   const { saved, setSaved, notice, setNotice, panel, amend, undo } = flow, b = useBaby();
-  // Leaving ends the fever line, so a row that fades while she's away can't bring it back when she returns.
-  usePlaceBackOnLeaving(setSaved, () => setNotice(null));
+  // Leaving ends the fever line, so a row that fades while she's away can't bring it back when she returns. In a sheet
+  // she only leaves it for Help on top, and the call line is still there when she's back.
+  const over = useContext(OverPage);
+  usePlaceBackOnLeaving((change) => { if (!over) setSaved(change); }, () => { if (!over) setNotice(null); });
   const fever = !!notice && readingFever(notice, b.state);
   return <>
     {saved && <SavedRow key={saved.key} saved={saved} compact={!!panel} now={now} day={day} timeZone={timeZone} onUndo={() => void undo()}

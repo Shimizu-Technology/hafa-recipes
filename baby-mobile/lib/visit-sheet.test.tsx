@@ -4,12 +4,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { optimisticRecord, type BabyRecord } from "./models";
 import { visitDayOf } from "./visits";
 
-const m = vi.hoisted(() => ({ baby: null as any, params: {} as Record<string, string>, back: vi.fn(), goBack: vi.fn(), push: vi.fn(), keyboard: false, hidden: [] as (() => void)[], arrive: [] as (() => void)[], removals: [] as (() => void)[] }));
+const m = vi.hoisted(() => ({ baby: null as any, params: {} as Record<string, string>, back: vi.fn(), goBack: vi.fn(), push: vi.fn(), keyboard: false, hidden: [] as (() => void)[], arrive: [] as (() => void)[], removals: [] as (() => void)[], returns: [] as (() => void)[], covered: false }));
 vi.mock("react-native", () => ({ View: "View", ScrollView: "ScrollView",
   Keyboard: { isVisible: () => m.keyboard, dismiss: vi.fn(), addListener: (_: string, done: () => void) => { m.hidden.push(done); return { remove() {} }; } } }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 34 }) }));
 vi.mock("expo-router", () => ({ router: { back: m.back, push: m.push }, useLocalSearchParams: () => m.params,
-  useNavigation: () => ({ canGoBack: () => true, goBack: m.goBack, addListener: (event: string, heard: () => void) => { (event === "beforeRemove" ? m.removals : m.arrive).push(heard); return () => {}; } }) }));
+  useNavigation: () => ({ canGoBack: () => true, goBack: m.goBack, isFocused: () => !m.covered, addListener: (event: string, heard: () => void) => { (event === "beforeRemove" ? m.removals : event === "focus" ? m.returns : m.arrive).push(heard); return () => {}; } }) }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
 vi.mock("@/lib/events", () => import("./events"));
 vi.mock("@/components/ui", () => ({ Copy: "Copy", Notice: "Notice", TopBar: "TopBar", space: {}, useColors: () => ({}) }));
@@ -28,7 +28,7 @@ const open = async (part: string, role = "parent", event: BabyRecord = visit, at
   m.baby = { records: [event], state: { bootstrap: { spaces: [{ id: "fam", kind: "family", role }] } } };
   await act(async () => { renderer = create(<VisitSheet />); });
 };
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.clearAllMocks(); m.keyboard = false; m.hidden = []; m.arrive = []; m.removals = []; });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.clearAllMocks(); m.keyboard = false; m.hidden = []; m.arrive = []; m.removals = []; m.returns = []; m.covered = false; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 it("opens each button's form on the date shown, and closes once on Save", async () => {
@@ -65,6 +65,16 @@ it("lets the keyboard go first, and opens Journal's editor only once the sheet h
   expect(m.goBack).toHaveBeenCalledTimes(1);
   expect(go).toHaveBeenCalledTimes(1);
   expect(m.goBack.mock.invocationCallOrder[0]).toBeLessThan(go.mock.invocationCallOrder[0]);
+});
+it("has Help before Close, and leaves it up when a save finishes under it", async () => {
+  await open("numbers");
+  expect(all("TopBar")[0].props.help.type).toBe("HelpButton");
+  m.covered = true;
+  await act(async () => { all("VisitMeasurements")[0].props.onSaved(); });
+  expect(m.goBack).not.toHaveBeenCalled();
+  m.covered = false;
+  await act(async () => { m.returns.forEach((heard) => heard()); });
+  expect(m.goBack).toHaveBeenCalledTimes(1);
 });
 it("adds nothing for a caregiver, a visit this phone doesn't hold, or a part it doesn't know", async () => {
   for (const [part, role, id] of [["numbers", "caregiver", "visit"], ["shots", "caregiver", "visit"], ["numbers", "parent", "gone"], ["papers", "parent", "visit"]]) {

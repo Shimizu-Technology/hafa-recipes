@@ -41,7 +41,10 @@ it("calls and texts the numbers it lists, each one tappable", async () => {
   }
 });
 it("over a log form, closes back to it and leaves the list as it is", async () => {
-  await signedIn({ profile: { timezone: "Pacific/Guam", care_contacts: { people: { entries: [], call_sheet: [] } } } });
+  await signedIn({ contacts: {}, children: [expecting], care_contacts: { space_id: null, revision: 0, shared: false, people: { entries: [], call_sheet: [] } } });
+  const on = (type: string) => renderer!.root.findAll((n) => String(n.type) === type);
+  expect(buttons().map((n) => n.props.title)).toContain("Edit");
+  expect(on("QuietRow")).not.toHaveLength(0);
   await act(async () => { renderer!.update(<HelpPage over />); });
   expect(renderer!.root.findAll((n) => String(n.type) === "Screen")[0].props).toMatchObject({ back: false, close: true });
   expect(buttons().map((n) => n.props.title)).not.toContain("Edit");

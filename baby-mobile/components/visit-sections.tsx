@@ -1,4 +1,5 @@
-import { Fragment, useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
+import { Fragment, useCallback, useContext, useEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
+import { OverPage } from "./over-page";
 import { View, useWindowDimensions, type TextInput } from "react-native";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import * as Crypto from "expo-crypto";
@@ -61,7 +62,13 @@ function VisitCapture({ visit, kind, onSaved, open, inputRef }: { visit: Visit; 
     box = useVisitWords(b, kind, visit, defaultShared, offered), setShared = box.choose, shared = family?.role === "caregiver" ? false : box.shared, current = useRef(box);
   current.current = box;
   useEffect(() => { if (offered && family?.role === "caregiver") current.current.choose(false); }, [offered, family?.role, target]);
-  useFocusEffect(useCallback(() => { if (!current.current.text.trim()) current.current.choose(defaultShared); }, [target, defaultShared]));
+  // In a sheet, coming back is from Help on top of it, and who sees this stays as she chose.
+  const over = useContext(OverPage), chosenFor = useRef<string | null>(null);
+  useFocusEffect(useCallback(() => {
+    if (over && chosenFor.current === target) return;
+    chosenFor.current = target;
+    if (!current.current.text.trim()) current.current.choose(defaultShared);
+  }, [target, defaultShared]));
   if (!offered) return null;
   /** The doctor's words with photos, in Journal's editor: what she's typed so far goes along, with the same sharing. */
   async function withPhotos() {

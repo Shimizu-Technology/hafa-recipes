@@ -445,6 +445,8 @@ export function Screen({
   action?: React.ReactNode;
   scroll?: boolean;
 }) {
+  /** When Close or Back was last tapped. */
+  const left = useRef(0);
   const inheritedNativeHeader = useContext(NativeHeaderContext),
     nativeHeader = nativeHeaderOverride ?? inheritedNativeHeader, safeArea = useSafeAreaInsets(),
     // Under offline mode's banner, which has taken the top inset. A modal (nativeHeader={false}) still covers it.
@@ -540,7 +542,12 @@ export function Screen({
         ...(grouped && action ? { headerRight: () => action } : {}),
         headerLeft: close || (back && !router.canGoBack())
           ? () => <HeaderAction title={close ? "Close" : "Back"}
-            onPress={() => router.canGoBack() ? router.back() : router.replace("/(tabs)/(today)")} /> : undefined,
+            onPress={() => {
+              // A double tap closes this page only, not the one under it.
+              if (Date.now() - left.current < 500) return;
+              left.current = Date.now();
+              if (router.canGoBack()) router.back(); else router.replace("/(tabs)/(today)");
+            }} /> : undefined,
       }} />}
       <TopBar back={!nativeHeader && back && !close} close={!nativeHeader && close} />
       {/* Only the screen she's on makes room for the keyboard, so a page under a sheet stays put while she types in the sheet. */}

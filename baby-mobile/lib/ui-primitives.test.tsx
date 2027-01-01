@@ -39,7 +39,7 @@ vi.mock("react-native", () => ({
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView", useSafeAreaInsets: () => ({ top: 62, bottom: 34, left: 0, right: 0 }) }));
 vi.mock("@expo/vector-icons", () => ({ Ionicons: "Icon", MaterialCommunityIcons: "CareIcon" }));
 vi.mock("expo-haptics", () => ({ selectionAsync: async () => {} }));
-vi.mock("expo-router", () => ({ router: { push: mock.push, back: mock.back, replace: mock.replace, canGoBack: () => mock.canGoBack }, useSegments: () => ["(tabs)", "index"], useScrollToTop: (ref: any) => { mock.scrollToTop.push(ref); }, Stack: Object.assign(({ screenOptions }: any) => React.createElement("Stack", null, headerElement(screenOptions)), { Screen: ({ options }: any) => { mock.options.push(options); return headerElement(options); } }), Tabs: Object.assign(({ children }: any) => React.createElement("Tabs", null, children), { Screen: () => null }) }));
+vi.mock("expo-router", () => ({ router: { push: mock.push, navigate: mock.push, back: mock.back, replace: mock.replace, canGoBack: () => mock.canGoBack }, useSegments: () => ["(tabs)", "index"], useScrollToTop: (ref: any) => { mock.scrollToTop.push(ref); }, Stack: Object.assign(({ screenOptions }: any) => React.createElement("Stack", null, headerElement(screenOptions)), { Screen: ({ options }: any) => { mock.options.push(options); return headerElement(options); } }), Tabs: Object.assign(({ children }: any) => React.createElement("Tabs", null, children), { Screen: () => null }) }));
 vi.mock("../components/brand-mark", () => ({ BrandMark: "BrandMark" }));
 vi.mock("@/lib/input-purpose", () => ({ inputTraits: () => ({}) }));
 vi.mock("expo-router/react-navigation", () => ({ useIsFocused: () => true, NavigationContext: React.createContext(undefined) }));
@@ -55,7 +55,7 @@ import { optimisticRecord } from "./models";
 import { HeaderSearch } from "../components/header-search";
 import { MedicalSource } from "../components/medical-source";
 import * as uiForIcon from "../components/ui";
-import { AccountButton, CareActions, HeaderIconButton, HeaderPill, HelpButton, TabActions, TabStack, headerActions, initials } from "../components/tab-stack";
+import { AccountButton, CareActions, HeaderIconButton, HeaderPill, HelpButton, SearchButton, TabActions, TabStack, headerActions, initials } from "../components/tab-stack";
 import { Choice, Copy, OnSurface, PressTarget, Row, Chips, chipScroll, ToastProvider, Button, palettes, useToast, Screen, useColors, NativeHeaderContext, TabScreenContext, FilterChips, Card, Field, KeyboardSave, Section, sectionHeadingLimit, space, swipesAway } from "../components/ui";
 import { SyncStatus } from "../components/sync-status";
 import { heldReleased } from "./held-release";
@@ -549,6 +549,15 @@ it("keeps every header control's target at least 44×44 while the circles and pi
     expect(shape.height ?? shape.minHeight).toBeLessThan(44);
   }
 });
+it("searches everything from a header, on the baby the page shows", async () => {
+  await mount(<><SearchButton /><SearchButton child="baby" /></>);
+  const both = renderer!.root.findAllByType("AnimatedPressable" as React.ElementType);
+  expect(both.map((one) => one.props.accessibilityLabel)).toEqual(["Search everything", "Search everything"]);
+  await act(async () => both[0].props.onPress());
+  expect(mock.push).toHaveBeenLastCalledWith("/search");
+  await act(async () => both[1].props.onPress());
+  expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/search", params: { child: "baby" } });
+});
 it("opens Help over a sheet as its own sheet, so the form under it stays", async () => {
   await mount(<OverPage.Provider value><HelpButton /></OverPage.Provider>);
   await act(async () => renderer!.root.findAllByType("AnimatedPressable" as React.ElementType)[0].props.onPress());
@@ -917,8 +926,13 @@ it.each(["back", "close"])("keeps a cold-linked native %s screen escapable witho
   await act(async () => control.props.onPress());
   expect(mock.replace).toHaveBeenCalledWith("/(tabs)/(today)");
   mock.canGoBack = true;
+  // A double tap is one way out, so it can't take the page underneath too.
+  await act(async () => control.props.onPress());
+  expect(mock.back).not.toHaveBeenCalled();
+  const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1000);
   await act(async () => control.props.onPress());
   expect(mock.back).toHaveBeenCalledOnce();
+  later.mockRestore();
 });
 
 

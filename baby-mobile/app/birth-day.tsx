@@ -392,10 +392,10 @@ export default function BirthDay() {
     removeUnsentText(pending);
   });
 
-  if (!child) return <Screen title="Birth day" back><Notice>{pendingText.current && awaitingChild(b.state, pendingText.current)
+  if (!child) return <Screen title="Birth day" back><Stack.Screen options={headerActions(<CareActions />)} /><Notice>{pendingText.current && awaitingChild(b.state, pendingText.current)
     ? "Syncing this baby. Stay here while we check access to your draft."
     : "This baby isn’t on this phone."}</Notice></Screen>;
-  if (!canChangeBaby(bootstrap, child)) return <Screen title="Birth day" back><Notice>Only a parent can see and change the birth day.</Notice></Screen>;
+  if (!canChangeBaby(bootstrap, child)) return <Screen title="Birth day" back><Stack.Screen options={headerActions(<CareActions />)} /><Notice>Only a parent can see and change the birth day.</Notice></Screen>;
 
   // Shared steps as Birth day shows them, reconciled with the outbox, and her own private checks under their visits.
   const born = bornAt(child, timeZone),

@@ -35,6 +35,7 @@ export default function Growth() {
   const b = useBaby(), { child } = useLocalSearchParams<{ child?: string }>();
   // Opened for one baby, it stays theirs. One whose profile has gone, or who this account no longer sees, isn't swapped for a sibling (#1206).
   if (child && !b.state.bootstrap!.children.some((one) => one.id === child)) return <Screen title="Growth" back>
+    <Stack.Screen options={headerActions(<CareActions />)} />
     <Notice>That baby’s profile is no longer available.</Notice>
     <Button secondary title="Open Growth" onPress={() => router.setParams({ child: undefined })} />
   </Screen>;

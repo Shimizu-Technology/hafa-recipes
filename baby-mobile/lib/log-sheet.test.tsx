@@ -27,9 +27,11 @@ vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, router: { push: s
   // The page's focus callbacks, run when a sheet over it closes.
   useFocusEffect: (effect: () => void) => { scope.focus.add(effect); },
   useNavigation: () => scope.navigation }));
+/** Help on top of the sheet, and what waits for it to close. */
+const covered = { by: "", back: [] as (() => void)[] };
 // One navigation object for the sheet's route, as the real one is.
-scope.navigation = { dispatch: scope.dispatch, goBack: scope.back, canGoBack: () => true, addListener: (event: string, listener: any) => {
-  const list = event === "transitionEnd" ? scope.arrive : event === "beforeRemove" ? scope.removals : [];
+scope.navigation = { dispatch: scope.dispatch, goBack: scope.back, canGoBack: () => true, isFocused: () => !covered.by, addListener: (event: string, listener: any) => {
+  const list = event === "transitionEnd" ? scope.arrive : event === "beforeRemove" ? scope.removals : event === "focus" ? covered.back : [];
   list.push(listener);
   return () => { const at = list.indexOf(listener); if (at >= 0) list.splice(at, 1); };
 } };
@@ -148,7 +150,7 @@ async function open(label: string) {
 beforeEach(() => {
   vi.useFakeTimers({ now });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  Page = Today; scope.params = {}; scope.focus.clear(); scope.keyboard = false; scope.hidden = []; scope.focused = null; scope.alerts = []; scope.prevent = false; scope.onPrevent = null; scope.platform.OS = "ios"; scope.removals.length = 0; scope.arrive.length = 0;
+  Page = Today; scope.params = {}; scope.focus.clear(); scope.keyboard = false; scope.hidden = []; scope.focused = null; scope.alerts = []; scope.prevent = false; scope.onPrevent = null; scope.platform.OS = "ios"; scope.removals.length = 0; covered.by = ""; covered.back.length = 0; scope.arrive.length = 0;
   for (const spy of [scope.toast, scope.push, scope.back, scope.replace, scope.scrollTo, scope.dismiss, scope.dispatch]) spy.mockReset();
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
@@ -423,6 +425,31 @@ describe("the log sheet", () => {
     expect(scope.push).toHaveBeenCalledExactlyOnceWith("/help-sheet");
     expect(scope.back).not.toHaveBeenCalled();
     expect(all("Field").find((n) => n.props.label === "Temperature")!.props.value).toBe("99.1");
+  });
+
+  it("leaves Help up when a save finishes under it, and closes once it's closed", async () => {
+    const b = setup([newborn]);
+    await sheet("temperature", newborn);
+    await type("Temperature", "99.1");
+    covered.by = "help-sheet";
+    await save("Save temperature");
+    expect(b.state.outbox).toHaveLength(1);
+    expect(scope.back).not.toHaveBeenCalled();
+    covered.by = "";
+    await act(async () => { [...covered.back].forEach((heard) => heard()); });
+    expect(scope.back).toHaveBeenCalledOnce();
+  });
+
+  it("still says to call after Help is opened from a fever reading and closed", async () => {
+    setup([newborn]);
+    const blurs: (() => void)[] = [];
+    await sheet("temperature", newborn);
+    await type("Temperature", "100.4");
+    await save("Save temperature");
+    expect(texts()).toContain("Call your pediatrician now");
+    await act(async () => scope.focus.forEach((focused) => { const blurred = (focused as unknown as () => (() => void) | void)(); if (blurred) blurs.push(blurred); }));
+    await act(async () => blurs.forEach((blurred) => blurred()));
+    expect(texts()).toContain("Call your pediatrician now");
   });
 
   it("ignores future growth for both Last and the default measurement units", async () => {
