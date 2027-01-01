@@ -12,7 +12,8 @@ import type {
 function orderedItems(items: GroceryItem[]): GroceryItem[] {
   return [...items].sort((left, right) => {
     if (left.checked !== right.checked) return left.checked ? 1 : -1;
-    const createdOrder = right.created_at.localeCompare(left.created_at);
+    // The phone writes "…00.123Z" and the server "…00.123456+00:00", so compare the moments first.
+    const createdOrder = Date.parse(right.created_at) - Date.parse(left.created_at) || right.created_at.localeCompare(left.created_at);
     return createdOrder || left.id.localeCompare(right.id);
   });
 }

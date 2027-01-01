@@ -59,6 +59,14 @@ describe('durable grocery mutations', () => {
     expect(result).toMatchObject({ total: 2, checked: 0, unchecked: 2 });
   });
 
+  it('orders by the moment, whichever way the phone or the server wrote the time', () => {
+    randomUUID.mockReturnValueOnce('mutation-add').mockReturnValueOnce('item-add');
+    const base = snapshot();
+    base.items[0].created_at = '2026-08-21T09:00:00+10:00';
+    const result = applyOptimisticGroceryMutation(base, createAddMutation('list-a', { name: 'Eggs' }), '2026-08-21T00:00:00.123Z');
+    expect(result.items.map(item => item.name)).toEqual(['Eggs', 'Milk']);
+  });
+
   it('sets a desired checked state idempotently instead of toggling', () => {
     randomUUID.mockReturnValue('mutation-check');
     const mutation = createCheckedMutation('list-a', 'item-a', true);

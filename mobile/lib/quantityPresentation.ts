@@ -105,7 +105,8 @@ export function countedName(name: string, quantity: string | null | undefined, u
   return name.replace(/^([^,(]*?)([\p{L}]+)(\s*(?:[,(].*)?)$/su, (all, before: string, word: string, after: string) => {
     // The spice, not the vegetable.
     if (/^peppers?$/i.test(word) && /\b(?:black|white|cayenne|ground|cracked|lemon|sichuan|szechuan)\s+$/i.test(before)) return all;
-    const other = (value < 1.05 ? counted : plurals)[word.toLowerCase()];
+    // Up to here the amount is shown as "1" (formatQuantity's 3%).
+    const other = (value <= 1 / 0.97 ? counted : plurals)[word.toLowerCase()];
     return other ? `${before}${word[0]}${other.slice(1)}${after}` : all;
   });
 }
