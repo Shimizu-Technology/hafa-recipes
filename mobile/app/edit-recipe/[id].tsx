@@ -214,7 +214,9 @@ function Editor({ recipe, capture, owner, guard, newer, onReload }: {
   };
 
   const refreshRecipe = () => {
-    for (const queryKey of [['recipes'], ['recipe', id], ['recipe-original', id], ['recipeVersions', 'list', id], ['recipeVersions', 'count', id]]) queryClient.invalidateQueries({ queryKey });
+    for (const queryKey of [['recipes'], ['recipe', id], ['recipe-original', id], ['recipeVersions', 'list', id], ['recipeVersions', 'count', id],
+      // Everywhere else its name and photo show.
+      ['savedRecipes'], ['discover'], ['collections'], ['meal-plans'], ['recipeShareLink'], ['similarRecipes']]) queryClient.invalidateQueries({ queryKey });
   };
   /** From the tap on Save until it fails or the page leaves. */
   const submitting = useRef(false);

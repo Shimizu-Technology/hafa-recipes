@@ -3,6 +3,7 @@
 import io
 import json
 import os
+from datetime import date
 
 import pytest
 from fastapi import UploadFile
@@ -13,14 +14,17 @@ from starlette.datastructures import Headers
 from app.auth import ClerkUser
 from app.db.database import Base
 from app.models.identity import AppUser
+from app.models.meal_plan import MealPlanEntry
 from app.models.recipe import Recipe, RecipeVersion
 from app.routers import recipes as recipes_router
+from app.routers.meal_plans import get_week_plan
 from app.routers.recipes import (
     RecipeEdit,
     edit_recipe,
     edit_recipe_with_image,
     get_recipe,
     restore_original_recipe,
+    restore_recipe_version,
 )
 from app.services.storage import storage_service
 from tests.database_safety import require_disposable_test_database
@@ -158,3 +162,73 @@ async def test_phones_that_do_not_ask_keep_the_photo(database, multipart):
     response, stored = await reopened(database, recipe_id)
     assert stored.thumbnail_url == PHOTO and response.thumbnail_url is not None
     assert stored.extracted["media"]["thumbnail"] == PHOTO
+
+
+@pytest.mark.parametrize("owned", [True, False])
+async def test_restoring_the_version_that_had_the_photo_brings_it_back(database, monkeypatch, owned):
+    # Only a photo we keep ourselves: a link to someone else's picture may be long dead.
+    monkeypatch.setattr(storage_service, "thumbnail_origin", lambda _url: "app_owned" if owned else "external")
+    recipe_id = await add_recipe(database)
+    async with database() as db:
+        await edit_recipe(recipe_id, RecipeEdit(**SAME, remove_photo=True), db, OWNER)
+        version = (await db.execute(select(RecipeVersion).where(RecipeVersion.recipe_id == recipe_id))).scalar_one()
+        await restore_recipe_version(recipe_id, version.id, db, OWNER)
+    response, stored = await reopened(database, recipe_id)
+    assert stored.thumbnail_url == (PHOTO if owned else None)
+    assert stored.extracted["media"]["thumbnail"] == stored.thumbnail_url
+    assert (response.thumbnail_url is not None) is owned
+
+
+async def test_restoring_an_older_version_keeps_the_photo_the_recipe_has_now(database, monkeypatch):
+    monkeypatch.setattr(storage_service, "thumbnail_origin", lambda _url: "app_owned")
+    recipe_id = await add_recipe(database)
+    async with database() as db:
+        await edit_recipe(recipe_id, RecipeEdit(**SAME), db, OWNER)
+        version = (await db.execute(select(RecipeVersion).where(RecipeVersion.recipe_id == recipe_id))).scalar_one()
+        recipe = await db.get(Recipe, recipe_id)
+        recipe.thumbnail_url = NEW_PHOTO
+        await db.commit()
+        await restore_recipe_version(recipe_id, version.id, db, OWNER)
+    _, stored = await reopened(database, recipe_id)
+    assert stored.thumbnail_url == NEW_PHOTO
+
+
+async def test_the_meal_plan_shows_the_photo_the_recipe_has_now(database):
+    recipe_id, day = await add_recipe(database), date(2027, 1, 6)
+    async with database() as db:
+        db.add(MealPlanEntry(user_id=OWNER.id, date=day, meal_type="dinner", recipe_id=recipe_id, recipe_title="Rice", recipe_thumbnail=PHOTO))
+        await db.commit()
+
+    async def planned():
+        async with database() as db:
+            week = await get_week_plan(day, db, OWNER)
+        return next(entry for one in week.days for entry in one.dinner).recipe_thumbnail
+
+    assert await planned() == PHOTO
+    async with database() as db:
+        await edit_recipe(recipe_id, RecipeEdit(**SAME, remove_photo=True), db, OWNER)
+    assert await planned() is None
+
+
+async def test_a_new_photo_that_cannot_be_stored_never_costs_the_old_one(database, monkeypatch):
+    async def fail(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(storage_service, "upload_thumbnail_from_bytes", fail)
+    monkeypatch.setattr(recipes_router, "validate_image_bytes", lambda data, **_kwargs: type("Image", (), {"data": data, "content_type": "image/jpeg"}))
+    recipe_id = await add_recipe(database)
+    image = UploadFile(io.BytesIO(b"photo"), filename="rice.jpg", headers=Headers({"content-type": "image/jpeg"}))
+    async with database() as db:
+        await edit_recipe_with_image(recipe_id, json.dumps({**SAME, "remove_photo": True}), image, db, OWNER)
+        version = (await db.execute(select(RecipeVersion).where(RecipeVersion.recipe_id == recipe_id))).scalar_one()
+        assert "Removed photo" not in version.change_summary
+    _, stored = await reopened(database, recipe_id)
+    assert stored.thumbnail_url == PHOTO and stored.extracted["media"]["thumbnail"] == PHOTO
+
+
+async def test_history_says_the_photo_went_even_when_only_the_row_had_it(database):
+    recipe_id = await add_recipe(database, extracted={"title": "Rice", "servings": 4, "ingredients": SAME["ingredients"], "steps": ["Cook"], "media": {"thumbnail": None}})
+    async with database() as db:
+        await edit_recipe(recipe_id, RecipeEdit(**SAME, remove_photo=True), db, OWNER)
+        version = (await db.execute(select(RecipeVersion).where(RecipeVersion.recipe_id == recipe_id))).scalar_one()
+        assert "Removed photo" in version.change_summary

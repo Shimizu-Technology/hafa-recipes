@@ -394,7 +394,7 @@ export function useRecipe(id: string, enabled = true) {
     const url = query.data.thumbnail_url?.trim() || null;
     const previous = previousPhoto.current;
     previousPhoto.current = { id, userId, url };
-    if (!previous || previous.id !== id || previous.userId !== userId || previous.url === url || !url) return;
+    if (!previous || previous.id !== id || previous.userId !== userId || previous.url === url) return;
     // Cover changes affect all card feeds, but must never refetch this detail recursively.
     void queryClient.invalidateQueries({ predicate: (cached) => {
       const root = cached.queryKey[0];
