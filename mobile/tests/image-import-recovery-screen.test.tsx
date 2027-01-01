@@ -424,23 +424,40 @@ describe('classified image recovery', () => {
   const hintFor = (renderer: ReactTestRenderer, text: string) => renderer.root.findAllByType('ThemedText' as unknown as React.ComponentType)
     .find(node => node.props.children === text);
 
-  it.each([
-    ['opens at the waiting import, once, from a Library chip', 'imports', null, 1],
-    ['stays at the top when opened to add a recipe', undefined, null, 0],
-    ['stays put once the person has moved the page', 'imports', (root: ReactTestRenderer['root']) => root.findAllByType('ScrollView' as any).find(node => node.props.onScrollBeginDrag)!.props.onScrollBeginDrag(), 0],
-    ['stays put once the person has started a link', 'imports', (root: ReactTestRenderer['root']) => root.findByProps({ accessibilityLabel: 'Recipe link' }).props.onFocus(), 0],
-  ] as const)('%s', async (_name, show, first, times) => {
+  // What the page reads from top to bottom, by its headings.
+  const order = (renderer: ReactTestRenderer) => {
+    const page = JSON.stringify(renderer.toJSON());
+    return ['Unfinished imports', 'Recipe link"]', 'Other ways to add', '"Imports"'].map(words => [words.replace(/[^a-z ]/gi, ''), page.indexOf(words)] as const)
+      .filter(([, at]) => at >= 0).sort((a, b) => a[1] - b[1]).map(([words]) => words);
+  };
+
+  it('puts the waiting import first when opened from the Library, and last when opened to add a recipe', async () => {
     mocks.inboxEntries = [cardEntry()];
-    mocks.params.show = show;
-    const scrollTo = vi.fn();
+    for (const [show, expected] of [['imports', ['Unfinished imports', 'Recipe link', 'Other ways to add']], [undefined, ['Recipe link', 'Other ways to add', 'Imports']]] as const) {
+      mocks.params.show = show;
+      let renderer!: ReactTestRenderer;
+      try {
+        await act(async () => { renderer = create(<ExtractScreen />); });
+        expect(order(renderer)).toEqual(expected);
+        expect(renderer.root.findAll(node => node.type === 'TouchableOpacity' as any && node.props.accessibilityLabel === 'Remove waiting import')).toHaveLength(1);
+      } finally { await act(async () => renderer?.unmount()); }
+    }
+  });
+
+  it('keeps finished imports, and anything started after opening, below the ways to add a recipe', async () => {
+    const job = { created_at: '2026-08-01T00:00:00Z', job_kind: 'extract', progress: 40, url: 'https://example.com/a' };
+    mocks.params.show = 'imports';
+    mocks.jobs = [{ ...job, id: 'saved', status: 'completed', recipe_id: 'r1' }];
     let renderer!: ReactTestRenderer;
     try {
-      await act(async () => { renderer = create(<ExtractScreen />, { createNodeMock: (element) => element.type === 'ScrollView' ? { scrollTo } : null }); });
-      const list = renderer.root.findAllByType('NativeView' as any).filter(node => node.props.onLayout && node.findAllByProps({ accessibilityLabel: 'Remove waiting import' }).length).at(-1)!;
-      await act(async () => first?.(renderer.root));
-      // Nothing in the list yet, then the import, then a second one.
-      for (const height of [0, 90, 150]) await act(async () => list.props.onLayout({ nativeEvent: { layout: { y: 480, height } } }));
-      expect(scrollTo.mock.calls).toEqual(Array(times).fill([{ y: 480, animated: false }]));
+      await act(async () => { renderer = create(<ExtractScreen />); });
+      expect(order(renderer)).toEqual(['Recipe link', 'Other ways to add', 'Imports']);
+      mocks.inboxEntries = [cardEntry({ createdAt: Date.now() + 60_000 })];
+      await act(async () => renderer.update(<ExtractScreen />));
+      expect(order(renderer)).toEqual(['Recipe link', 'Other ways to add', 'Imports']);
+      mocks.jobs = [...mocks.jobs, { ...job, id: 'stopped', status: 'failed', recipe_id: null }];
+      await act(async () => renderer.update(<ExtractScreen />));
+      expect(order(renderer)).toEqual(['Unfinished imports', 'Recipe link', 'Other ways to add', 'Imports']);
     } finally { await act(async () => renderer?.unmount()); }
   });
 

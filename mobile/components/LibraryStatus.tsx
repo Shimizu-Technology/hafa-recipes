@@ -19,7 +19,7 @@ export function LibraryStatus({ needsCheck, anyToCheck, checking, onNeedsCheck, 
   offline: { count: number; failed: boolean; disconnected: boolean };
 }) {
   const router = useRouter();
-  // The list sits under the ways to add a recipe, below the first screen on a small phone.
+  // Import lists what's unfinished under the ways to add a recipe, below the first screen on a small phone. From here it comes first.
   const openImports = () => router.push({ pathname: '/', params: { show: 'imports' } });
   const { isSignedIn } = useAuth();
   const jobs = useExtractionJobs('extract', active && Boolean(isSignedIn));
