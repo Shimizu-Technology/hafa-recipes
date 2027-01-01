@@ -1530,6 +1530,8 @@ class ApiClient {
       notes?: string | null;
       tags?: string[] | null;
       is_public?: boolean;
+      /** Takes the saved photo away. A new photo is sent instead of this. */
+      remove_photo?: boolean;
       nutrition?: NutritionEstimateValues | null;
       nutrition_total?: NutritionEstimateValues | null;
       nutrition_serving_basis?: 'source' | 'recipe_servings' | 'whole_recipe';

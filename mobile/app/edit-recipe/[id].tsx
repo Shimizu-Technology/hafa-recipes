@@ -20,7 +20,7 @@ import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
 import { usePrivateRecipeDraft } from '@/hooks/usePrivateRecipeDraft';
 import { usePublishingDisclosure } from '@/hooks/usePublishingDisclosure';
 import { useRecipeMutation as useMutation, useRecipeQuery as useQuery, useRecipeQueryClient as useQueryClient } from '@/hooks/useRecipeQuery';
-import { invalidateCreatedRecipeQueries } from '@/hooks/useRecipes';
+import { invalidateCreatedRecipeQueries, recipeKeys } from '@/hooks/useRecipes';
 import { useScaledServings } from '@/hooks/useScaledServings';
 import { api, type RecipeImageUpload } from '@/lib/api';
 import { getApiErrorMessage } from '@/lib/apiErrorMessage';
@@ -144,7 +144,9 @@ function Editor({ recipe, capture, owner, guard, newer, onReload }: {
   const [reviewedPaths, setReviewedPaths] = useState(() => Object.values(REVIEWED_AT).filter(path => isRecipePathVerified(recipe.extraction_evidence, path)));
   const [isPublic, setIsPublic] = useState(recipe.is_public);
   const [newImageUri, setNewImageUri] = useState<string | null>(null);
-  const photoUri = newImageUri || recipe.thumbnail_url || null;
+  const [isPhotoRemoved, setIsPhotoRemoved] = useState(false);
+  const photoUri = newImageUri || (isPhotoRemoved ? null : recipe.thumbnail_url) || null;
+  const setPhoto = (uri: string | null, removed = false) => { setNewImageUri(uri); setIsPhotoRemoved(removed); };
   const scaled = useScaledServings(id, recipe.extracted.servings || 1);
   const { data: originalStatus } = useQuery({
     queryKey: ['recipe-original', id, owner],
@@ -160,18 +162,18 @@ function Editor({ recipe, capture, owner, guard, newer, onReload }: {
 
   // Anything different from what the recipe opened with is the cook's, and is kept. Which fields were touched only
   // counts where a review saves it, so a typo put right is no change.
-  const content = JSON.stringify([words, listsContent(editor.lists, reviewing), isPublic, newImageUri, nutrition.perServing, nutrition.total, nutrition.isNew, reviewing && [...reviewedPaths].sort()]);
+  const content = JSON.stringify([words, listsContent(editor.lists, reviewing), isPublic, newImageUri, isPhotoRemoved, nutrition.perServing, nutrition.total, nutrition.isNew, reviewing && [...reviewedPaths].sort()]);
   const [openedWith] = useState(content);
   const isChanged = !capture && content !== openedWith;
   const revision = Number(recipe.content_revision ?? 1);
   const draft = usePrivateRecipeDraft(capture?.ownerId ?? inbox.ownerId, capture ? 'recovery' : `edit:${id}`, {
     ...(capture && { originalPages: capture.originalPages, recipe: capture.recipe, captureId: capture.id }),
-    ...form.draft, isPublic, imageUri: newImageUri, reviewedPaths, revision,
+    ...form.draft, isPublic, imageUri: newImageUri, isPhotoRemoved, reviewedPaths, revision,
   }, capture ? form.hasAnything : isChanged, saved => {
     if (!saved.ingredients) return;
     form.restore(saved); setIsPublic(saved.isPublic);
     if (capture) return;
-    setNewImageUri(saved.imageUri ?? null); setReviewedPaths(saved.reviewedPaths ?? []);
+    setPhoto(saved.imageUri ?? null, saved.isPhotoRemoved ?? false); setReviewedPaths(saved.reviewedPaths ?? []);
   }, capture ? undefined : saved => saved.title);
   useEffect(() => { if (capture && draft.available?.captureId === capture.id) draft.resume(); }, [capture?.resume, draft.available]);
   // Until this account's drafts can be reached there's nowhere to keep changes, so leaving still asks.
@@ -179,14 +181,15 @@ function Editor({ recipe, capture, owner, guard, newer, onReload }: {
   /** The changes are in the recipe, or let go of on purpose. */
   const finish = () => inbox.ownerId || capture ? draft.finish().catch(() => draft.leave()) : edits.allowLeave();
 
-  const choosePhoto = useRecipePhoto({ ownerId: inbox.ownerId, onPick: setNewImageUri, onRemove: newImageUri ? () => setNewImageUri(null) : undefined,
-    removeLabel: recipe.thumbnail_url ? 'Put back the saved photo' : undefined });
+  const choosePhoto = useRecipePhoto({ ownerId: inbox.ownerId, onPick: uri => setPhoto(uri),
+    onPutBack: recipe.thumbnail_url && photoUri !== recipe.thumbnail_url ? () => setPhoto(null) : undefined,
+    onRemove: photoUri ? () => setPhoto(null, !!recipe.thumbnail_url) : undefined });
 
   /** One immutable version of the form: the publishing preview and the save describe the same recipe. */
   const snapshotOf = (publicly = isPublic): EditSnapshot => {
     const saved = form.toSave();
     const data: EditRecipeData = {
-      ...saved, is_public: publicly,
+      ...saved, is_public: publicly, ...(isPhotoRemoved && !newImageUri && { remove_photo: true }),
       nutrition: nutrition.perServing, nutrition_total: nutrition.total, nutrition_serving_basis: nutrition.basis, nutrition_assumptions: nutrition.assumptions,
       nutrition_recalculated: nutrition.isNew && !form.isNutritionStale, nutrition_model: nutrition.model,
     };
@@ -212,7 +215,9 @@ function Editor({ recipe, capture, owner, guard, newer, onReload }: {
   };
 
   const refreshRecipe = () => {
-    for (const queryKey of [['recipes'], ['recipe', id], ['recipe-original', id], ['recipeVersions', 'list', id], ['recipeVersions', 'count', id]]) queryClient.invalidateQueries({ queryKey });
+    for (const queryKey of [['recipes'], ['recipe', id], ['recipe-original', id], ['recipeVersions', 'list', id], ['recipeVersions', 'count', id],
+      // Everywhere else its name and photo show.
+      ['savedRecipes'], ['discover'], ['collections'], ['meal-plans'], ['recipeShareLink'], ['similarRecipes']]) queryClient.invalidateQueries({ queryKey });
   };
   /** From the tap on Save until it fails or the page leaves. */
   const submitting = useRef(false);
@@ -235,6 +240,9 @@ function Editor({ recipe, capture, owner, guard, newer, onReload }: {
       // Retire reads started before the save, then replace every current-owner detail variant before leaving.
       await queryClient.cancelQueries({ queryKey: ['recipe', id] });
       queryClient.setQueriesData<Recipe>({ queryKey: ['recipe', id] }, updated);
+      // The recipe's own page, which Save goes back to, so it never opens on the words and photo from before.
+      await queryClient.cancelQueries({ queryKey: [...recipeKeys.details(), id] });
+      queryClient.setQueriesData<Recipe>({ queryKey: [...recipeKeys.details(), id] }, before => before && { ...before, ...updated });
       refreshRecipe();
       if (!alive.current) return;
       await finish();

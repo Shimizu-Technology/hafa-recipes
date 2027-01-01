@@ -55,6 +55,7 @@ def _schema():
         Column("extracted", JSON),
         Column("extraction_evidence", JSON),
         Column("content_revision", Integer),
+        Column("thumbnail_url", String(500)),
     )
     user_blocks = Table(
         "user_blocks",

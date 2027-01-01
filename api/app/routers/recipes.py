@@ -160,7 +160,7 @@ def normalized_recipe_extracted(recipe: Recipe) -> dict:
     return result
 
 
-def generate_change_summary(old_extracted: dict, new_extracted: dict) -> str:
+def generate_change_summary(old_extracted: dict, new_extracted: dict, *, removed_photo: bool = False) -> str:
     """
     Compare old and new recipe data to generate a detailed human-readable change summary.
 
@@ -225,6 +225,9 @@ def generate_change_summary(old_extracted: dict, new_extracted: dict) -> str:
             changes.append("Removed notes")
         else:
             changes.append("Modified notes")
+
+    if removed_photo:
+        changes.append("Removed photo")
 
     # Compare tags
     old_tags = set(old_extracted.get("tags") or [])
@@ -347,7 +350,8 @@ async def create_recipe_version(
     change_type: str,
     user_id: str,
     change_summary: str = None,
-    new_extracted: dict = None
+    new_extracted: dict = None,
+    removed_photo: bool = False,
 ) -> RecipeVersion:
     """
     Create a new version snapshot of a recipe.
@@ -359,6 +363,7 @@ async def create_recipe_version(
         user_id: ID of user making the change
         change_summary: Optional description of what changed (auto-generated if new_extracted provided)
         new_extracted: The new extracted data (for generating change summary)
+        removed_photo: Whether this change takes the recipe's photo away
 
     Returns:
         The created RecipeVersion
@@ -370,7 +375,8 @@ async def create_recipe_version(
     if change_summary is None and new_extracted is not None:
         change_summary = generate_change_summary(
             recipe.extracted if recipe.extracted else {},
-            new_extracted
+            new_extracted,
+            removed_photo=removed_photo and bool(recipe.thumbnail_url),
         )
     elif change_summary is None:
         change_summary = f"Recipe {change_type}"
@@ -483,6 +489,8 @@ class RecipeEdit(BaseModel):
     notes: Optional[str] = None
     tags: Optional[List[str]] = None
     is_public: Optional[bool] = None
+    # Takes the recipe's own photo away. Phones that don't know about it never send it, and a new photo wins over it.
+    remove_photo: bool = False
     nutrition: Optional[ManualNutrition] = None
     nutrition_total: Optional[ManualNutrition] = None
     nutrition_serving_basis: Optional[Literal["source", "recipe_servings", "whole_recipe"]] = None
@@ -643,6 +651,8 @@ def _build_edited_extracted(
         "media": (
             {"thumbnail": thumbnail_url}
             if thumbnail_url is not None
+            else {"thumbnail": None}
+            if edit.remove_photo
             else old_extracted.get("media", {"thumbnail": None})
         ),
         "totalEstimatedCost": old_extracted.get("totalEstimatedCost"),
@@ -2507,7 +2517,8 @@ async def edit_recipe(
         recipe=recipe,
         change_type="edit",
         user_id=user.id,
-        new_extracted=new_extracted  # For generating change summary
+        new_extracted=new_extracted,  # For generating change summary
+        removed_photo=edit.remove_photo,
     )
 
     # For extracted recipes, save original on first edit
@@ -2533,6 +2544,9 @@ async def edit_recipe(
     )
     if correction_event:
         db.add(correction_event)
+    if edit.remove_photo:
+        # Only this recipe lets go of it: the file stays for Version history and for anyone's copy.
+        recipe.thumbnail_url = None
     recipe.total_minutes = compute_total_minutes(new_extracted)  # Update for SQL filtering
     if recipe.is_public:
         require_recipe_publishable(recipe)
@@ -2619,7 +2633,9 @@ async def edit_recipe_with_image(
     target_is_public = edit.is_public if edit.is_public is not None else recipe.is_public
     if target_is_public:
         reject_shared_copy_publish(recipe.extracted)
-    thumbnail_url = uploaded_url or recipe.thumbnail_url
+    # A new photo that couldn't be stored never costs the recipe the one it has.
+    removes_photo = edit.remove_photo and image is None
+    thumbnail_url = uploaded_url or (None if removes_photo else recipe.thumbnail_url)
 
     old_extracted = dict(recipe.extracted or {})
     before_review_state = recipe.review_state
@@ -2637,7 +2653,8 @@ async def edit_recipe_with_image(
         recipe=recipe,
         change_type="edit",
         user_id=user.id,
-        new_extracted=new_extracted  # For generating change summary
+        new_extracted=new_extracted,  # For generating change summary
+        removed_photo=removes_photo,
     )
 
     # For extracted recipes, save original on first edit
@@ -3467,6 +3484,10 @@ async def restore_recipe_version(
     restored_method = evidence_source_method(version_to_restore.extraction_evidence)
     if restored_method:
         recipe.extraction_method = restored_method
+    # A removed photo comes back with the version that had it, from our own storage. One the recipe has now stays.
+    earlier_photo = version_to_restore.thumbnail_url
+    if not recipe.thumbnail_url and earlier_photo and storage_service.thumbnail_origin(earlier_photo) == "app_owned":
+        recipe.thumbnail_url = earlier_photo
     restored_extracted = preserve_current_thumbnail(
         dict(version_to_restore.extracted),
         recipe.thumbnail_url,
