@@ -479,7 +479,7 @@ describe('SettingsScreen accessibility', () => {
       const versionNode = renderer.root.findAll(n => n.type === ('ThemedText' as unknown) && textOf(n).includes('Version'))[0];
       expect(flat(nativeParent(versionNode).props.style).flex).toBe(1);
 
-      const timerSoundLabel = renderer.root.findAll(n => n.type === ('ThemedText' as unknown) && textOf(n) === 'Timer Sound')[0];
+      const timerSoundLabel = renderer.root.findAll(n => n.type === ('ThemedText' as unknown) && textOf(n) === 'Timer sound')[0];
       expect(flat(nativeParent(timerSoundLabel).props.style).flex).toBe(1);
     } finally {
       mocks.fontScale = 1;
@@ -491,7 +491,7 @@ describe('SettingsScreen accessibility', () => {
     const flat = (style: unknown): Record<string, unknown> => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
     const renderer = await renderSettings();
     try {
-      const voiceRow = touchables(renderer).find(n => textOf(n).includes('AI Voice'))!;
+      const voiceRow = touchables(renderer).find(n => textOf(n).includes('AI voice'))!;
       await act(async () => voiceRow.props.onPress());
       const closeBtn = byLabel(renderer, 'Close AI Voice picker')!;
       expect(closeBtn).toBeDefined();
