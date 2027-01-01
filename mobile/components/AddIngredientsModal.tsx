@@ -14,12 +14,13 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSheetTop } from '@/hooks/useSheetTop';
 import Ionicons from '@/components/Icon';
-import { inflectUnit, joinAmountAndUnit, spokenQuantity } from '@/lib/quantityPresentation';
+import { combineIngredients } from '@/lib/combineIngredients';
+import { cookAmount, countedName, spokenQuantity } from '@/lib/quantityPresentation';
 
 import { Text, TextScaleContext, View, useColors } from './Themed';
 import { Ingredient } from '@/types/recipe';
 import { layout, spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
-import { scaleQuantity, scaleIngredient } from '@/hooks/useScaledServings';
+import { scaleIngredient } from '@/hooks/useScaledServings';
 import {
   getIngredientAmount,
   getCookingNotes,
@@ -115,7 +116,7 @@ export default function AddIngredientsModal({
         // Scale cost estimate
         estimatedCost: ing.estimatedCost ? ing.estimatedCost * scaleFactor : ing.estimatedCost,
       }));
-    onConfirm(selectedIngredients);
+    onConfirm(combineIngredients(selectedIngredients));
   };
   
   const isScaled = scaleFactor !== 1;
@@ -189,7 +190,7 @@ export default function AddIngredientsModal({
             const isSelected = selected.has(index);
             const amount = getIngredientAmount(ingredient);
             const hasAmount = hasStatedIngredientAmount(amount.quantity);
-            const normalizedUnit = amount.unit;
+            const shown = cookAmount(amount.quantity, amount.unit, scaleFactor), name = countedName(ingredient.name, shown.quantity, shown.unit);
             const cookingNotes = getCookingNotes(ingredient.notes);
             return (
               <TouchableOpacity
@@ -209,14 +210,14 @@ export default function AddIngredientsModal({
                   color={isSelected ? colors.actionText : colors.textMuted}
                 />
                 <RNView style={styles.ingredientContent}>
-                  <Text accessibilityLabel={spokenQuantity(`${hasAmount ? `${joinAmountAndUnit(scaleQuantity(amount.quantity!, scaleFactor, amount.unit), normalizedUnit)} ` : ''}${ingredient.name}`)} style={[styles.ingredientName, { color: colors.text }]}>
+                  <Text accessibilityLabel={spokenQuantity([hasAmount && shown.quantity, hasAmount && shown.unit, name].filter(Boolean).join(' '))} style={[styles.ingredientName, { color: colors.text }]}>
                     {hasAmount && (
                       <Text style={isScaled ? { color: colors.actionText, fontWeight: fontWeight.semibold } : {}}>
-                        {scaleQuantity(amount.quantity!, scaleFactor, amount.unit)}{' '}
+                        {shown.quantity}{' '}
                       </Text>
                     )}
-                    {hasAmount && normalizedUnit && `${inflectUnit(scaleQuantity(amount.quantity!, scaleFactor, amount.unit), normalizedUnit)} `}
-                    {ingredient.name}
+                    {hasAmount && shown.unit && `${shown.unit} `}
+                    {name}
                   </Text>
                   {(amount.isEstimate || !hasAmount) && (
                     <Text style={[styles.missingAmount, { color: colors.warning }]}>

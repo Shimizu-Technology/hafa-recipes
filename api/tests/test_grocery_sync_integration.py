@@ -27,8 +27,10 @@ from app.models.grocery import (
 )
 from app.models.identity import AppUser
 from app.routers.grocery import (
+    AddFromRecipeRequest,
     GroceryItemCreate,
     GroceryMutationRequest,
+    add_from_recipe,
     add_grocery_item,
     get_grocery_snapshot,
     join_list,
@@ -300,6 +302,27 @@ async def test_legacy_app_writes_advance_the_shared_revision(grocery_database):
 
     assert snapshot.list.revision == 2
     assert snapshot.items[0].checked is True
+
+
+@pytest.mark.asyncio
+async def test_a_recipes_groceries_keep_its_own_order(grocery_database):
+    await _seed_list(grocery_database, "stable_user")
+    names = [f"Ingredient {number}" for number in range(12)]
+    async with grocery_database() as db:
+        recipe_row = recipe.Recipe(source_url="manual://order", source_type="manual", extracted={"title": "Kelaguen"}, user_id="stable_user")
+        db.add(recipe_row)
+        await db.commit()
+        recipe_id = recipe_row.id
+    async with grocery_database() as db:
+        await add_from_recipe(
+            AddFromRecipeRequest(recipe_id=recipe_id, recipe_title="Kelaguen", ingredients=[{"name": name} for name in names]),
+            db,
+            _user("stable_user"),
+        )
+    async with grocery_database() as db:
+        snapshot = await get_grocery_snapshot(db, _user("stable_user"))
+
+    assert [item.name for item in snapshot.items] == names
 
 
 @pytest.mark.asyncio

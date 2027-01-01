@@ -1,6 +1,6 @@
 import { shortDate } from './shortDate';
 import type { Recipe } from '@/types/recipe';
-import { formatQuantity, joinAmountAndUnit, parseQuantity } from './quantityPresentation';
+import { cookAmount, countedName } from './quantityPresentation';
 import { getCookingNotes, getIngredientAmount } from './recipeTrust';
 
 /** Every Håfa recipe link lives here; the website serves /r/* and the app claims it as a universal link. */
@@ -82,10 +82,8 @@ export function formatShareIngredient(ingredient: ShareIngredient, scaleFactor =
     const rest = notes && notes.trim().toLowerCase() !== amount.quantity ? ` (${notes})` : '';
     return `${ingredient.name}, ${amount.quantity}${rest}`;
   }
-  const parsed = amount.quantity ? parseQuantity(amount.quantity) : null;
-  const scaled = parsed === null ? amount.quantity : formatQuantity(String(parsed * scaleFactor), amount.unit);
-  const quantity = joinAmountAndUnit(scaled, amount.unit);
-  return `${amount.isEstimate ? '≈ ' : ''}${quantity ? `${quantity} ` : ''}${ingredient.name}${suffix}`;
+  const shown = cookAmount(amount.quantity, amount.unit, scaleFactor), quantity = [shown.quantity, shown.unit].filter(Boolean).join(' ');
+  return `${amount.isEstimate ? '≈ ' : ''}${quantity ? `${quantity} ` : ''}${countedName(ingredient.name, shown.quantity, shown.unit)}${suffix}`;
 }
 
 export type RecipeShareTextOptions = {

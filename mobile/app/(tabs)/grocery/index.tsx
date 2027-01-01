@@ -30,7 +30,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import Ionicons from '@/components/Icon';
-import { formatIngredientAmount, spokenQuantity } from '@/lib/quantityPresentation';
+import { countedName, formatIngredientAmount, spokenQuantity } from '@/lib/quantityPresentation';
 import { useAuth } from '@clerk/expo';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { usePantrySnapshot, useTransferGroceriesToPantry } from '@/hooks/usePantry';
@@ -120,7 +120,8 @@ function GroceryItemRow({
   const normalizedUnit = normalizeIngredientUnit(item.unit);
   const displayedAmount = formatIngredientAmount(item.quantity, normalizedUnit);
   const hasNotes = Boolean(item.notes && item.notes !== 'null');
-  const itemName = [hasAmount && displayedAmount, item.name]
+  const name = hasAmount ? countedName(item.name, item.quantity, normalizedUnit) : item.name;
+  const itemName = [hasAmount && displayedAmount, name]
     .filter(Boolean)
     .join(' ');
   // The row groups its children, so read every visible detail in order.
@@ -160,7 +161,7 @@ function GroceryItemRow({
         accessibilityActions={[{ name: 'remove', label: `Remove ${item.name}` }]}
         onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'remove') onDelete(); }}>
         <RNView style={styles.itemText}>
-          <Text style={[styles.itemName, { fontSize: scaleFontSize(17), lineHeight: scaleFontSize(22), color: item.checked ? colors.textSecondary : colors.text }, item.checked && styles.itemNameChecked]}>{item.name}</Text>
+          <Text style={[styles.itemName, { fontSize: scaleFontSize(17), lineHeight: scaleFontSize(22), color: item.checked ? colors.textSecondary : colors.text }, item.checked && styles.itemNameChecked]}>{name}</Text>
           {(hasAmount || showMissingAmount || hasNotes || (isSharedList && item.added_by_name)) && <Text style={{ color: colors.textSecondary, fontSize: scaleFontSize(15), lineHeight: scaleFontSize(21), marginTop: 4 }}>
             {[hasAmount && displayedAmount, showMissingAmount && MISSING_AMOUNT_LABEL, hasNotes && item.notes, isSharedList && item.added_by_name && `Added by ${item.added_by_name}`].filter(Boolean).join(' · ')}
           </Text>}
@@ -546,7 +547,7 @@ function GroceryScreenContent() {
       const qtyUnit = amount ? `${amount} ` : '';
       const notes = item.notes && item.notes !== 'null' ? ` (${item.notes})` : '';
       const amountWarning = item.recipe_id && !hasAmount ? ` — ${MISSING_AMOUNT_LABEL}` : '';
-      return `${marker} ${qtyUnit}${item.name}${notes}${amountWarning}`;
+      return `${marker} ${qtyUnit}${hasAmount ? countedName(item.name, item.quantity, item.unit) : item.name}${notes}${amountWarning}`;
     };
 
     sections.forEach((section, index) => {

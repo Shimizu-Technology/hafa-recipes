@@ -2,9 +2,8 @@ import { useContext } from 'react';
 import { TextScaleContext } from '@/components/Themed';
 import { Alert, StyleSheet, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import Ionicons from '@/components/Icon';
-import { joinAmountAndUnit, spokenQuantity } from '@/lib/quantityPresentation';
+import { cookAmount, countedName, spokenQuantity } from '@/lib/quantityPresentation';
 import { Card, Text, useColors } from '@/components/Themed';
-import { scaleQuantity } from '@/hooks/useScaledServings';
 import { getCookingNotes, getIngredientAmount } from '@/lib/recipeTrust';
 import { getMissingQuantityLabel } from '@/lib/recipeReviewPresentation';
 import type { Ingredient } from '@/types/recipe';
@@ -38,25 +37,24 @@ export function RecipeIngredientGroup({ title, caption, ingredients, scaleFactor
     <Card noPadding style={styles.card}>
       {ingredients.map((ingredient, index) => {
         const amount = getIngredientAmount(ingredient);
-        const quantity = scaleQuantity(amount.quantity, scaleFactor, amount.unit);
-        // scaleQuantity already formats the amount; only the unit is added here.
-        const prefix = quantity ? `${joinAmountAndUnit(quantity, amount.unit)} ` : '';
+        const shown = cookAmount(amount.quantity, amount.unit, scaleFactor), name = countedName(ingredient.name, shown.quantity, shown.unit);
+        const prefix = shown.quantity ? `${[shown.quantity, shown.unit].filter(Boolean).join(' ')} ` : '';
         const notes = getCookingNotes(ingredient.notes);
         const uncertainty = getMissingQuantityLabel(null, ingredient);
         const isChecked = checked?.(index) ?? false;
         const color = isChecked ? colors.textSecondary : colors.text;
         const remarkText = remark?.(index);
         return <View key={index} style={[styles.row, onToggle && styles.checkRow]}>
-          {onToggle && <TouchableOpacity accessibilityRole="checkbox" accessibilityLabel={spokenQuantity(`${prefix}${ingredient.name}`)}
+          {onToggle && <TouchableOpacity accessibilityRole="checkbox" accessibilityLabel={spokenQuantity(`${prefix}${name}`)}
             accessibilityState={{ checked: isChecked }} onPress={() => onToggle(index)}
             style={[styles.check, { top: 12 + (lineHeight * textScale * fontScale - 44) / 2 }]}>
             <Ionicons name={isChecked ? 'checkmark-circle' : 'ellipse-outline'} size={24} color={isChecked ? colors.actionText : colors.textSecondary} />
           </TouchableOpacity>}
           <View style={styles.main}>
             {/* With a checkbox, the checkbox says the ingredient, so VoiceOver doesn't stop on it twice. */}
-            <Text selectable={selectable} {...(onToggle ? { accessible: false, importantForAccessibility: 'no' as const } : { accessibilityLabel: spokenQuantity(`${prefix}${ingredient.name}`) })} style={[styles.name, { color, fontSize: scaleFontSize(17), lineHeight }, isChecked && styles.checked]}>
+            <Text selectable={selectable} {...(onToggle ? { accessible: false, importantForAccessibility: 'no' as const } : { accessibilityLabel: spokenQuantity(`${prefix}${name}`) })} style={[styles.name, { color, fontSize: scaleFontSize(17), lineHeight }, isChecked && styles.checked]}>
               {prefix ? <Text style={[styles.amount, isScaled && !isChecked && { color: colors.actionText }]}>{prefix}</Text> : null}
-              {ingredient.name}
+              {name}
             </Text>
             {notes ? <Text selectable={selectable} style={[styles.secondary, { color: colors.textSecondary, fontSize: scaleFontSize(15), lineHeight: scaleFontSize(21) }]}>{notes}</Text> : null}
             {remarkText ? <Text style={[styles.secondary, { color: colors.textSecondary, fontSize: scaleFontSize(15), lineHeight: scaleFontSize(21) }]}>{remarkText}</Text> : null}

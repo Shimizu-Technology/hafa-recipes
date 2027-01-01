@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import List, Literal, Optional
 from uuid import UUID
 
@@ -609,8 +609,10 @@ async def add_plan_to_grocery(request: AddToGroceryRequest, db: AsyncSession = D
             name = recipe_name(item["recipe_title"])
             if name and item["recipe_id"] and str(item["recipe_id"]) not in listed:
                 item["recipe_id"] = groups.setdefault(name, str(item["recipe_id"]))
-    for item in rows:
-        db.add(GroceryItem(user_id=user.id, list_id=grocery_list.id, checked=False, added_by_name=user.display_name,
+    # The list shows the newest first, so each is a moment older than the one before it: the recipes' own order.
+    added_at = datetime.now(timezone.utc)
+    for position, item in enumerate(rows):
+        db.add(GroceryItem(user_id=user.id, list_id=grocery_list.id, checked=False, added_by_name=user.display_name, created_at=added_at - timedelta(microseconds=position),
             **from_plan, **{key: UUID(value) if key == "recipe_id" and value else value for key, value in item.items() if key != "unscaled"}))
     grocery_list.revision = (getattr(grocery_list, "revision", 0) or 0) + 1
     await db.commit()
