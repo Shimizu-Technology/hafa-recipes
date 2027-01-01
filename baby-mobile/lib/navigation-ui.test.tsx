@@ -1273,6 +1273,43 @@ describe("the rest of Saved, under its shelves", () => {
     expect(shelves()).toEqual(before);
     expect(posts()).toEqual(["d", "loose"]);
     expect(bareWords()).toEqual([]);
+    // One saved since, here or on another phone, still goes to the top, with its suggestion.
+    const fresh = { ...post("fresh", 25), data: { suggested_category: labor } } as any;
+    hold([fresh, ...newest, folder, loose]);
+    mock.history = { rows: [fresh, ...newest, loose], more: false };
+    await act(async () => renderer!.update(<Library />));
+    expect(shelves().join(" ")).toContain("Not sorted yet");
+    expect(offers("Add “fresh” to Labor prep")).toBe(true);
+    expect(posts()).toEqual(["d", "loose"]);
+  });
+  it("puts an older post on its shelf once it's filed", async () => {
+    const old = post("old", 2), shelf = { ...folder, id: "first-weeks", title: "First weeks", data: { record_ids: ["old"] } };
+    hold([...newest, folder]);
+    mock.history = { rows: newest, more: true };
+    await mount(<Library />);
+    await press("Show more posts");
+    hold([...newest, folder, old]);
+    mock.history = { rows: [...newest, old], more: false };
+    await act(async () => renderer!.update(<Library />));
+    expect(posts()).toEqual(["d", "old"]);
+    await press("Select");
+    await press("Choose category · 0 selected");
+    mock.baby.commit = async () => hold([...newest, folder, old, shelf]);
+    await act(async () => mock.picker.onSaved(shelf, ["old"]));
+    await act(async () => renderer!.update(<Library />));
+    expect(words().join(" ")).toContain("First weeks");
+    expect(posts()).toEqual(["d"]);
+  });
+  it("closes again after a search", async () => {
+    hold([...newest, folder]);
+    mock.history = { rows: newest };
+    await mount(<Library />);
+    await press("Show more posts");
+    const search = () => renderer!.root.findAllByType("TextInput" as React.ElementType)[0];
+    await act(async () => search().props.onChangeText("bag"));
+    await act(async () => search().props.onChangeText(""));
+    expect(offers("Show more posts")).toBe(true);
+    expect(posts()).toEqual([]);
   });
   it("loads them at once when everything here is already on a shelf, and starts over for another child", async () => {
     hold([newest[0], folder]);
