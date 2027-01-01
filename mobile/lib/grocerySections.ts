@@ -6,6 +6,8 @@ export const OTHER_GROCERY_SECTION_TITLE = 'Added by hand';
 export const OLD_OTHER_GROCERY_SECTION_TITLE = 'Other items';
 
 export interface GrocerySection {
+  /** The most items it has had since the list was last put in order; its header keeps that count's room. */
+  room?: number;
   key: string;
   title: string;
   recipeId: string | null;

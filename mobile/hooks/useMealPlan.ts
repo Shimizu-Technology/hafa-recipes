@@ -1,6 +1,7 @@
 import { useRecipeQueryClient as useQueryClient } from '@/hooks/useRecipeQuery';
 import { useRecipeQuery as useQuery, useRecipeMutation as useMutation } from './useRecipeQuery';
 import { scopedRecipeKey } from '@/lib/recipeQueryScope';
+import { PLAN_TO_GROCERY_KEY } from '@/lib/steadyGroceries';
 /**
  * React Query hooks for meal planning functionality.
  * Includes optimistic updates for instant UI feedback.
@@ -264,6 +265,7 @@ export function useAddPlanToGrocery() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    mutationKey: PLAN_TO_GROCERY_KEY,
     mutationFn: ({ startDate, endDate, review }: { startDate: string; endDate: string; review?: Parameters<typeof api.addMealPlanToGrocery>[2] }) =>
       api.addMealPlanToGrocery(startDate, endDate, review),
     onSuccess: () => {

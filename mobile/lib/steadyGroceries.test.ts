@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { GroceryItem } from '@/types/recipe';
-import { noteOwnGroceryChange, seatedSections, seatGroceries, type GrocerySeating, type OwnGroceryChanges } from './steadyGroceries';
+import { noteOwnGroceryChange, takeBackOwnGroceryChange, seatedSections, seatGroceries, type GrocerySeating, type OwnGroceryChanges } from './steadyGroceries';
 
 const item = (id: string, more: Partial<GroceryItem> = {}): GroceryItem => ({
   id, name: id, quantity: null, unit: null, notes: null, checked: false, recipe_id: null, recipe_title: null,
@@ -80,6 +80,39 @@ describe('seatGroceries', () => {
     const before = seatGroceries(null, [item('rice')], options(own));
     const [row] = seatedSections(seatGroceries(before, [item('rice', { name: 'Brown rice', added_by_name: 'Ana' })], options(own)))[0].data;
     expect(row).toMatchObject({ name: 'Brown rice', added_by_name: null });
+  });
+
+  it('takes a refused delete back, so a later one by someone else holds the seat', () => {
+    const own = nothing(), items = [item('rice'), item('eggs')];
+    const before = seatGroceries(null, items, options(own));
+    noteOwnGroceryChange({ operation: 'delete', item_id: 'rice' }, own);
+    const deleted = seatGroceries(before, [item('eggs')], options(own));
+    takeBackOwnGroceryChange({ operation: 'delete', item_id: 'rice' }, own);
+    const refused = seatGroceries(deleted, items, options(own));
+    expect(shown(seatGroceries(refused, [item('eggs')], options(own)))).toEqual(['Added by hand: rice (removed), eggs']);
+  });
+
+  it('brings a ticked last item back with Undo', () => {
+    const own = nothing(), ticked = item('rice', { checked: true });
+    const before = seatGroceries(seatGroceries(null, [item('rice')], options(own)), [ticked], options(own));
+    noteOwnGroceryChange({ operation: 'delete', item_id: 'rice' }, own);
+    // Shown deleted, then confirmed by the server.
+    const deleted = seatGroceries(seatGroceries(before, [], options(own)), [], options(own));
+    expect(shown(deleted)).toEqual([]);
+    noteOwnGroceryChange({ operation: 'add', item_id: 'rice-again' }, own);
+    own.returned.set('rice-again', 'rice');
+    expect(shown(seatGroceries(deleted, [item('rice-again', { checked: true })], options(own)))).toEqual(['Added by hand: rice-again✓']);
+  });
+
+  it('counts a whole recipe in its heading, leaves what was just added to its own, and keeps the widest count’s room', () => {
+    const own = nothing();
+    const counts = (seating: GrocerySeating) => seatedSections(seating).map(({ title, checkedCount, totalCount, room }) => [title, checkedCount, totalCount, room]);
+    const before = seatGroceries(null, [item('pork', adobo), item('soy', { ...adobo, checked: true }), item('rice')], options(own));
+    expect(counts(before)).toEqual([['Added by hand', 0, 1, 1], ['Adobo', 1, 2, 2]]);
+    const added = seatGroceries(before, [item('bay', adobo), item('pork', adobo), item('soy', { ...adobo, checked: true }), item('rice')], options(own));
+    expect(counts(added)).toEqual([['Added by hand', 0, 1, 1], ['Adobo', 1, 2, 2], ['Just added', 0, 1, 1]]);
+    const removed = seatGroceries(added, [item('bay', adobo), item('rice')], options(own));
+    expect(counts(removed)).toEqual([['Added by hand', 0, 1, 1], ['Adobo', 0, 0, 2], ['Just added', 0, 1, 1]]);
   });
 
   it('starts again for another account, list or view, and when no row is left to hold', () => {

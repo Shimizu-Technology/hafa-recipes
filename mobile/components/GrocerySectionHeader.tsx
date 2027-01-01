@@ -38,6 +38,7 @@ export function GrocerySectionHeader({ section, isCollapsed, isCollapsible = tru
   const { title } = section;
   const progress = sectionProgressLabel(section);
   const folded = isCollapsible && isCollapsed;
+  const room = Math.max(section.room ?? 0, section.totalCount);
 
   const rotation = useRef(new Animated.Value(folded ? 0 : 1)).current;
   useEffect(() => {
@@ -66,8 +67,8 @@ export function GrocerySectionHeader({ section, isCollapsed, isCollapsible = tru
     <Text numberOfLines={stacked ? undefined : 2} fitWidth={stacked ? width - layout.margin * 2 - 64 - 44 : undefined} style={[styles.title, { color: colors.text }]}>{title}</Text>
     <View style={!stacked && styles.countInline}>
       {/* "13 left" turns into "12 of 13 left" on the first tick. The longer one's room is kept from the start, so the
-          title never wraps to a second line and moves the rows under the finger. */}
-      {!stacked && <Text numberOfLines={1} accessibilityElementsHidden importantForAccessibility="no" style={[styles.count, styles.held]}>{`${section.totalCount} of ${section.totalCount} left`}</Text>}
+          title never wraps to a second line and moves the rows under the finger, also when someone else takes items off. */}
+      {!stacked && <Text numberOfLines={1} accessibilityElementsHidden importantForAccessibility="no" style={[styles.count, styles.held]}>{`${room} of ${room} left`}</Text>}
       <Text numberOfLines={1} style={[styles.count, { color: colors.accent, backgroundColor: colors.accentSoft }, !stacked && styles.countOver]}>{progress}</Text>
     </View>
   </View>;

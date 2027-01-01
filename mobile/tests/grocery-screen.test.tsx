@@ -5,7 +5,7 @@ vi.mock('@/components/TabChrome', () => ({ AccountHeaderButton: 'AccountHeaderBu
 import React from 'react';
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -58,6 +58,7 @@ const mocks = vi.hoisted(() => ({
   storageGate: null as Promise<void> | null,
   accountScopeId: 'gacct_a' as string | undefined,
   listId: 'list-1',
+  onTheWay: false,
   focusers: new Set<() => void | (() => void)>(),
   blurs: [] as (() => void)[],
   appState: new Set<(state: string) => void>(),
@@ -246,10 +247,12 @@ vi.mock('@/hooks/useGrocery', () => ({
   useDeleteGroceryItem: () => ({ ...mutation(), mutate: mocks.deleteItem }),
   useRestoreGroceryItem: () => ({ ...mutation(), mutate: mocks.restoreItem }),
   useDeleteGroceryItems: () => ({ ...mutation(), mutate: mocks.deleteItems }),
+  useGroceriesOnTheWay: () => mocks.onTheWay,
   useGroceryList: (includeChecked: boolean, isSignedIn: boolean) => {
     mocks.listEnabledArgs.push(isSignedIn);
     return {
-      data: mocks.groceryState.items?.filter((item) => includeChecked || !item.checked),
+      // The query hands the same list back until it changes.
+      data: includeChecked ? mocks.groceryState.items : mocks.groceryState.items?.filter((item) => !item.checked),
       isLoading: mocks.groceryState.isLoading,
       isError: mocks.groceryState.isError,
       isRefetchError: mocks.groceryState.isRefetchError,
@@ -269,6 +272,8 @@ vi.mock('@/hooks/useGrocery', () => ({
 }));
 
 import { ownGroceryChanges } from '@/lib/steadyGroceries';
+import { QUIET_MS } from '@/hooks/useSteadyGroceries';
+import { CaptureAccountChangedError } from '@/lib/captureAccount';
 import GroceryScreen from '../app/(tabs)/grocery';
 
 
@@ -1329,14 +1334,22 @@ describe('GroceryScreen while someone shops', () => {
     await act(async () => mocks.blurs.forEach((blur) => blur()));
     await act(async () => mocks.focusCallback());
   };
+  const quiet = () => act(async () => { vi.advanceTimersByTime(QUIET_MS); });
   const open = async () => {
     const r = createRoot({ textComponentTypes: ['Text'] });
     await act(async () => r.render(<GroceryScreen />));
     await act(async () => mocks.focusCallback());
+    await quiet();
     return r;
   };
+  const ghosts = (r: ReturnType<typeof createRoot>) => r.container.queryAll((node) => node.type === 'NativeView' && / removed from the list$/.test(node.props.accessibilityLabel ?? '')).length;
+  const collapseAll = (r: ReturnType<typeof createRoot>) => r.container.queryAll((node) => node.type === 'TouchableOpacity' && /^(Collapse|Expand) all recipes$/.test(node.props.accessibilityLabel ?? ''));
 
+  afterEach(() => vi.useRealTimers());
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    mocks.onTheWay = false;
+    mocks.groceryState.isRefetching = false;
     Object.assign(mocks.authState, { isLoaded: true, isSignedIn: true });
     mocks.listInfoState.is_shared = false;
     delete (mocks.listInfoState as { members?: unknown }).members;
@@ -1423,25 +1436,104 @@ describe('GroceryScreen while someone shops', () => {
     } finally { await act(async () => r.unmount()); }
   });
 
-  it('lets the latest list come in first, until a finger is on it', async () => {
-    mocks.listInfoState.is_shared = true;
-    for (const touched of [false, true]) {
+  it('lets the latest list come in first, until it is quiet or a finger is on it', async () => {
+    for (const reason of ['refetch', 'plan', 'sign-in'] as const) for (const touched of [false, true]) {
+      if (reason === 'sign-in' && touched) continue;
+      const busy = (on: boolean) => {
+        if (reason === 'refetch') mocks.groceryState.isRefetching = on;
+        if (reason === 'plan') mocks.onTheWay = on;
+        if (reason === 'sign-in') { mocks.authState.isLoaded = !on; mocks.groceryState.items = on ? undefined : [manual('rice', 'Rice'), manual('eggs', 'Eggs')]; }
+      };
       mocks.groceryState.items = [manual('rice', 'Rice'), manual('eggs', 'Eggs')];
-      let answer = () => {};
-      mocks.refetch.mockReturnValue(new Promise<void>((resolve) => { answer = resolve; }));
+      busy(true);
       const r = await open();
       try {
         if (touched) await act(async () => r.container.queryAll((node) => node.type === 'SectionList')[0].props.onTouchStart());
+        busy(false);
         mocks.groceryState.items = [manual('eggs', 'Eggs')];
         await act(async () => r.render(<GroceryScreen />));
-        const ghosts = () => r.container.queryAll((node) => node.type === 'NativeView' && / removed from the list$/.test(node.props.accessibilityLabel ?? '')).length;
-        expect(ghosts()).toBe(touched ? 1 : 0);
-        await act(async () => answer());
+        expect(ghosts(r)).toBe(touched ? 1 : 0);
+        await quiet();
         mocks.groceryState.items = [];
         await act(async () => r.render(<GroceryScreen />));
-        expect(ghosts()).toBe(touched ? 2 : 1);
+        expect(ghosts(r)).toBe(touched ? 2 : 1);
       } finally { await act(async () => r.unmount()); }
     }
+  });
+
+  it('takes what was ticked on the widget in the usual order after coming back to the app', async () => {
+    const r = await open();
+    try {
+      await act(async () => mocks.appState.forEach((listener) => listener('background')));
+      await act(async () => mocks.appState.forEach((listener) => listener('active')));
+      // The refetch shows a moment later, and the widget's tick a moment after that.
+      await act(async () => { vi.advanceTimersByTime(QUIET_MS - 1); });
+      mocks.groceryState.isRefetching = true;
+      await act(async () => r.render(<GroceryScreen />));
+      await quiet();
+      mocks.groceryState.isRefetching = false;
+      change('rice', { checked: true });
+      await act(async () => r.render(<GroceryScreen />));
+      expect(ticks(r)).toEqual(['[ ] Eggs', '[ ] Milk']);
+    } finally { await act(async () => r.unmount()); }
+  });
+
+  it('brings in no "Collapse all" and recounts no heading for what someone else adds', async () => {
+    mocks.groceryState.items = [item({ id: 'lemons', name: 'Lemons' })];
+    const r = await open();
+    const heading = () => r.container.queryAll((node) => node.type === 'GrocerySectionHeader').map(({ props: { section } }) => [section.title, section.totalCount]);
+    try {
+      expect(collapseAll(r)).toHaveLength(0);
+      mocks.groceryState.items = [item({ id: 'onions', name: 'Onions' }), ...mocks.groceryState.items];
+      await act(async () => r.render(<GroceryScreen />));
+      expect(heading()).toEqual([['Chicken Kelaguen', 1], ['Just added', 1]]);
+      expect(collapseAll(r)).toHaveLength(0);
+    } finally { await act(async () => r.unmount()); }
+  });
+
+  it('says nothing about a change that signing out dropped', async () => {
+    mocks.toggleItem.mockRejectedValue(new CaptureAccountChangedError());
+    mocks.addItem.mockRejectedValue(new CaptureAccountChangedError());
+    const r = await open();
+    try {
+      await act(async () => rows(r)[0].props.onPress());
+      await act(async () => r.container.queryAll((node) => node.type === 'TextInput')[0].props.onChangeText('Vitamins'));
+      await act(async () => r.container.queryAll((node) => node.type === 'TextInput')[0].props.onSubmitEditing());
+      expect(mocks.addItem).toHaveBeenCalledOnce();
+      expect(mocks.alert).not.toHaveBeenCalled();
+    } finally { await act(async () => r.unmount()); }
+  });
+
+  it('takes the next tap after someone else removes the row that was swiped open', async () => {
+    const r = await open();
+    try {
+      const swipeable = r.container.queryAll((node) => typeof node.props.onPanResponderRelease === 'function')[0];
+      await act(async () => swipeable.props.onPanResponderRelease({}, { dx: -80 }));
+      mocks.groceryState.items = [manual('eggs', 'Eggs'), manual('milk', 'Milk')];
+      await act(async () => r.render(<GroceryScreen />));
+      await act(async () => rows(r)[0].props.onPress());
+      expect(mocks.toggleItem).toHaveBeenCalledWith({ id: 'eggs', checked: true });
+    } finally { await act(async () => r.unmount()); }
+  });
+
+  it('exports the search matches on screen, ticked ones too, and offers the pantry only what is still ticked', async () => {
+    mocks.toggleItem.mockImplementation(() => new Promise(() => {}));
+    change('milk', { checked: true });
+    const r = await open();
+    try {
+      await act(async () => rows(r)[0].props.onPress());
+      await act(async () => r.container.queryAll((node) => node.type === 'NativeSearch')[0].props.onChangeText({ nativeEvent: { text: 'Rice' } }));
+      await act(async () => r.container.queryAll((node) => node.props.accessibilityLabel === 'More grocery list actions')[0].props.onPress());
+      await act(async () => mocks.alert.mock.calls.at(-1)![2].find((option: { text: string }) => /Search matches/.test(option.text)).onPress());
+      expect(mocks.share.mock.calls.at(-1)![0].message).toContain('[x] Rice');
+
+      await act(async () => r.container.queryAll((node) => node.type === 'NativeSearch')[0].props.onChangeText({ nativeEvent: { text: '' } }));
+      await act(async () => r.container.queryAll((node) => node.type === 'SegmentedControl')[0].props.onChange('all'));
+      const pantry = () => r.container.queryAll((node) => node.type === 'TouchableOpacity' && / to pantry$/.test(node.props.accessibilityLabel ?? ''))[0];
+      expect(pantry().props.disabled).toBe(false);
+      await act(async () => rows(r).find((row) => row.props.accessibilityLabel === 'Milk')!.props.onPress());
+      expect(pantry().props.disabled).toBe(true);
+    } finally { await act(async () => r.unmount()); }
   });
 
   it('shows a typed item on top, under the field', async () => {
