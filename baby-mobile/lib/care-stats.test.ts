@@ -214,7 +214,7 @@ describe("a sleep split at midnight", () => {
     const stats = answer([one], "custom");
     stats.sleep.longest_minutes = 26;
     expect(longestSleep(stats, true, zone, [sleep("juniper-night", "2026-11-03T23:06:00Z", "2026-11-04T00:26:00Z")])).toEqual({ minutes: 80, clipped: false, crosses: true });
-    expect(longestSleep(stats, true, zone, [])).toEqual({ minutes: 26, clipped: true, crosses: true });
+    expect(longestSleep(stats, true, zone, [])).toEqual({ minutes: 26, clipped: true, crosses: false });
     // A sleep that starts right at midnight isn't clipped once its record confirms it.
     expect(longestSleep(stats, true, zone, [sleep("juniper-night", "2026-11-04T00:00:00Z", "2026-11-04T00:26:00Z")])).toEqual({ minutes: 26, clipped: false, crosses: false });
     // One that runs on past the day's own end counts as crossing too.
@@ -235,7 +235,7 @@ describe("a sleep split at midnight", () => {
     expect(longestSleep(both, true, zone, [sleep("juniper-night", "2026-11-03T23:06:00Z", "2026-11-04T00:26:00Z")])).toEqual({ minutes: 90, clipped: false, crosses: false });
     both.sleep.longest_minutes = 45;
     both.days[0].sleep.spans![1].to = "2026-11-04T09:45:00Z";
-    expect(longestSleep(both, true, zone, [sleep("juniper-nap", "2026-11-04T09:00:00Z", "2026-11-04T09:45:00Z")])).toEqual({ minutes: 45, clipped: true, crosses: true });
+    expect(longestSleep(both, true, zone, [sleep("juniper-nap", "2026-11-04T09:00:00Z", "2026-11-04T09:45:00Z")])).toEqual({ minutes: 45, clipped: true, crosses: false });
   });
 });
 

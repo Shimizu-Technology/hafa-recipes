@@ -252,7 +252,7 @@ export function longestSleep(stats: CareStats, single: boolean, timeZone?: strin
       row = byId.get(span.record_id), began = row ? time(row.occurred_at) : NaN,
       stop = typeof row?.data?.end_at === "string" ? time(row.data.end_at) : NaN;
     if (row && Number.isFinite(began) && Number.isFinite(stop) && stop > began) intervals.push([began, stop]);
-    else if (edge) return { minutes: reported, clipped: true, crosses: true };
+    else if (edge) return { minutes: reported, clipped: true, crosses: false };
     else if (Number.isFinite(a) && Number.isFinite(b) && b > a) intervals.push([a, b]);
   }
   // Merge overlapping sleeps as the API does so a night logged twice still gives one stretch.
