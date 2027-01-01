@@ -1116,7 +1116,7 @@ describe('recipe detail deletion navigation', () => {
       await act(async () => { renderer = create(<QueryClientProvider client={client}><Detail /></QueryClientProvider>); });
       await act(async () => { request(); const press = confirm(); press(); press(); });
       expect(back).not.toHaveBeenCalled(); expect(mocks.deleteRecipe).toHaveBeenCalledTimes(1);
-      expect(mocks.alert).toHaveBeenLastCalledWith('Error', expect.stringContaining('Please try again'));
+      expect(mocks.alert).toHaveBeenLastCalledWith('Couldn’t delete this recipe', expect.stringContaining('Please try again'));
       await act(async () => { request(); confirm()(); });
       expect(mocks.deleteRecipe).toHaveBeenCalledTimes(2); expect(back).toHaveBeenCalledOnce();
     } finally { await act(async () => renderer.unmount()); client.clear(); }

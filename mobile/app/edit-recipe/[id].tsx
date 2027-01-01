@@ -3,6 +3,7 @@ import { TextInput } from '@/components/Themed';
 import { useRecipeQueryClient as useQueryClient } from '@/hooks/useRecipeQuery';
 import { useRecipeQuery as useQuery, useRecipeMutation as useMutation } from '@/hooks/useRecipeQuery';
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
+import { askForAccess } from '@/lib/photoAccess';
 import { isSharedCopy, SHARED_COPY_PUBLISH_NOTE } from '@/lib/recipeShare';
 import { recoverFailedCaptureSave } from '@/lib/captureSaveRecovery';
 import { importInbox } from '@/lib/importInbox';
@@ -590,7 +591,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
   const handleRestoreOriginal = () => {
     Alert.alert(
       'Restore Original',
-      'This will revert all your changes to the original AI-extracted version. This cannot be undone.',
+      'This will put back the recipe as it was first imported. The version you have now stays in Version history.',
       [
         { text: 'Cancel', style: 'cancel' },
         { 
@@ -662,7 +663,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
   const handlePickImage = async () => {
     const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (status !== 'granted') {
-      Alert.alert('Permission needed', 'Please grant camera roll access to add photos.');
+      askForAccess('photos');
       return;
     }
 
@@ -681,7 +682,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
   const handleTakePhoto = async () => {
     const { status } = await ImagePicker.requestCameraPermissionsAsync();
     if (status !== 'granted') {
-      Alert.alert('Permission needed', 'Please grant camera access to take photos.');
+      askForAccess('camera');
       return;
     }
 

@@ -244,7 +244,7 @@ describe('OCRReviewScreen visibility', () => {
   it('preserves the explicit private choice and opens the saved recipe', async () => {
     const renderer = await renderRecipe({ lowConfidence: false });
     const submit = renderer.root.findAllByType('Button' as unknown as React.ComponentType)
-      .find((node) => node.props.children === 'Save Private Recipe');
+      .find((node) => node.props.children === 'Save private');
 
     await act(async () => submit!.props.onPress());
 
@@ -267,7 +267,7 @@ describe('OCRReviewScreen visibility', () => {
 
     expect(publicOption!.props.accessibilityState.checked).toBe(true);
     const submit = renderer.root.findAllByType('Button' as unknown as React.ComponentType)
-      .find((node) => node.props.children === 'Publish Recipe');
+      .find((node) => node.props.children === 'Publish');
     await act(async () => submit!.props.onPress());
 
     expect(mocks.requestPublishing).toHaveBeenCalledTimes(1);
@@ -287,7 +287,7 @@ describe('OCRReviewScreen visibility', () => {
 
     expect(publicOption!.props.accessibilityState.checked).toBe(false);
     expect(renderer.root.findAllByType('Button' as unknown as React.ComponentType)
-      .some((node) => node.props.children === 'Save Private Recipe')).toBe(true);
+      .some((node) => node.props.children === 'Save private')).toBe(true);
   });
 
   it('saves privately on Keep private instead of discarding the save', async () => {
@@ -295,7 +295,7 @@ describe('OCRReviewScreen visibility', () => {
     mocks.requestPublishing.mockResolvedValueOnce(false);
     const renderer = await renderRecipe({});
     const submit = renderer.root.findAllByType('Button' as unknown as React.ComponentType)
-      .find(node => node.props.children === 'Publish Recipe')!;
+      .find(node => node.props.children === 'Publish')!;
     await act(async () => submit.props.onPress());
     expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ is_public: false }));
     expect(mocks.replace).toHaveBeenCalledWith('/recipe/recipe-1');
@@ -307,7 +307,7 @@ describe('OCRReviewScreen visibility', () => {
     mocks.requestPublishing.mockResolvedValueOnce(false);
     const renderer = await renderRecipe({});
     const submit = renderer.root.findAllByType('Button' as unknown as React.ComponentType)
-      .find(node => node.props.children === 'Publish Recipe')!;
+      .find(node => node.props.children === 'Publish')!;
     await act(async () => submit.props.onPress());
     expect(mocks.save).not.toHaveBeenCalled();
     expect(mocks.replace).not.toHaveBeenCalled();
@@ -324,7 +324,7 @@ describe('OCRReviewScreen visibility', () => {
 
     expect(publicOption!.props.accessibilityState.checked).toBe(true);
     expect(renderer.root.findAllByType('Button' as unknown as React.ComponentType)
-      .some((node) => node.props.children === 'Publish Recipe')).toBe(true);
+      .some((node) => node.props.children === 'Publish')).toBe(true);
   });
   it('retries a failed save without a tags or nutrition prompt', async () => {
     mocks.params.saveFailed = 'true';
@@ -342,7 +342,7 @@ describe('OCRReviewScreen visibility', () => {
   it('retires the matching recovered inbox capture before navigating after a successful save', async () => {
     mocks.entries = [{ id: mocks.params.captureId, ownerId: 'owner-a', state: 'waiting' }];
     const renderer = await renderRecipe({});
-    await act(async () => renderer.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Save Private Recipe')!.props.onPress());
+    await act(async () => renderer.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Save private')!.props.onPress());
     expect(mocks.patchInbox).toHaveBeenCalledExactlyOnceWith(mocks.params.captureId, { state: 'accepted', recipeId: 'recipe-1', error: undefined });
     expect(mocks.entries[0]).toMatchObject({ ownerId: 'owner-a', state: 'accepted', recipeId: 'recipe-1' });
     expect(mocks.patchInbox.mock.invocationCallOrder[0]).toBeLessThan(mocks.replace.mock.invocationCallOrder[0]);
@@ -352,7 +352,7 @@ describe('OCRReviewScreen visibility', () => {
   it('does not retire a similarly identified capture owned by another account', async () => {
     mocks.entries = [{ id: mocks.params.captureId, ownerId: 'owner-b', state: 'waiting' }];
     const renderer = await renderRecipe({});
-    await act(async () => renderer.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Save Private Recipe')!.props.onPress());
+    await act(async () => renderer.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Save private')!.props.onPress());
     expect(mocks.patchInbox).not.toHaveBeenCalled(); expect(mocks.entries[0].state).toBe('waiting');
     await act(async () => renderer.unmount());
   });
@@ -366,7 +366,7 @@ describe('OCRReviewScreen visibility', () => {
     });
     const renderer = await renderRecipe({});
     let submit!: Promise<void>;
-    await act(async () => { submit = renderer.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Save Private Recipe')!.props.onPress(); });
+    await act(async () => { submit = renderer.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Save private')!.props.onPress(); });
     mocks.ownerId = 'owner-b';
     await act(async () => renderer.update(<OCRReviewScreen />));
     await act(async () => { finish(); await submit; });
@@ -380,7 +380,7 @@ describe('OCRReviewScreen visibility', () => {
     mocks.save.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     const renderer = await renderRecipe({});
     let submit!: Promise<void>;
-    await act(async () => { submit = renderer.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Save Private Recipe')!.props.onPress(); });
+    await act(async () => { submit = renderer.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Save private')!.props.onPress(); });
     mocks.ownerId = 'owner-b';
     await act(async () => renderer.update(<OCRReviewScreen />));
     await act(async () => { finish({ id: 'recipe-a', is_public: false }); await submit; });

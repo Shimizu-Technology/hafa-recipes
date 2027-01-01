@@ -52,8 +52,8 @@ type RecipeOrganizerProps = {
 
 const PANEL_TITLES: Record<OrganizerPanel, string> = {
   collections: 'Collections',
-  plan: 'Meal plan',
-  notes: 'My notes',
+  plan: 'Plan',
+  notes: 'Notes',
 };
 
 /** Keep a recipe's private organization tools compact until the cook needs one. */

@@ -374,6 +374,7 @@ async def test_failed_source_draft_is_private_empty_idempotent_and_owner_scoped(
                 increment_revision=True,
             )
             await db.commit()
+            edited_revision = reviewed_original_recipe.content_revision
 
             restored_original = await restore_original_recipe(
                 reviewed_original_recipe.id,
@@ -394,6 +395,16 @@ async def test_failed_source_draft_is_private_empty_idempotent_and_owner_scoped(
                 field["status"] == "user_verified"
                 for field in restored_original.extraction_evidence["fields"]
             )
+            # The edit it replaced stays in Version history, with what was known about it then.
+            replaced = await db.scalar(
+                select(RecipeVersion).where(
+                    RecipeVersion.recipe_id == reviewed_original_recipe.id,
+                    RecipeVersion.version_number == 2,
+                )
+            )
+            assert replaced.extracted["title"] == "Reviewed edited recipe"
+            assert replaced.change_summary == "Before restoring the original"
+            assert replaced.content_revision == edited_revision
 
             partially_verified_original = {
                 **reviewed_original_extracted,
@@ -417,7 +428,7 @@ async def test_failed_source_draft_is_private_empty_idempotent_and_owner_scoped(
             db.add(
                 RecipeVersion(
                     recipe_id=reviewed_original_recipe.id,
-                    version_number=2,
+                    version_number=3,
                     extracted=partially_verified_original,
                     review_state=partial_original_assessment.state,
                     extraction_evidence=partial_original_assessment.evidence,

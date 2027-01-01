@@ -13,7 +13,7 @@ export function captureSaveFailure(error: unknown): CaptureFailure {
   const message = kind === 'auth' ? 'Sign in again before retrying this save.'
     : kind === 'invalid' ? getApiErrorMessage(error, 'Some recipe details could not be saved. Edit the recipe to correct them.')
     : kind === 'conflict' ? 'This import was already saved with different details. Check your Library for the saved recipe.'
-    : getApiErrorMessage(error, 'The connection was interrupted. Your extracted recipe is still here.');
+    : getApiErrorMessage(error, 'The connection was interrupted. Your imported recipe is still here.');
   return { kind, message };
 }
 

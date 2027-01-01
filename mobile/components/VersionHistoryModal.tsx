@@ -12,7 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSheetTop } from '@/hooks/useSheetTop';
 import Ionicons from '@/components/Icon';
 
-import { Text, View, useColors } from './Themed';
+import { Button, Text, View, useColors } from './Themed';
 import { useRecipeVersions, useRestoreRecipeVersion } from '@/hooks/useRecipes';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 
@@ -32,7 +32,7 @@ export default function VersionHistoryModal({
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const sheetTop = useSheetTop();
-  const { data: versions, isLoading, error } = useRecipeVersions(recipeId, visible);
+  const { data: versions, isLoading, isFetching, error, refetch } = useRecipeVersions(recipeId, visible);
   const restoreMutation = useRestoreRecipeVersion();
   const [restoringId, setRestoringId] = useState<string | null>(null);
 
@@ -48,10 +48,10 @@ export default function VersionHistoryModal({
             setRestoringId(version.id);
             try {
               await restoreMutation.mutateAsync({ recipeId, versionId: version.id });
-              Alert.alert('Restored!', `Recipe restored to version ${version.version_number}`);
+              Alert.alert('Restored', `Recipe restored to version ${version.version_number}`);
               onClose();
             } catch (e: any) {
-              Alert.alert('Error', e.message || 'Failed to restore version');
+              Alert.alert('Couldn’t restore that version', e.message || 'Please try again.');
             } finally {
               setRestoringId(null);
             }
@@ -93,7 +93,7 @@ export default function VersionHistoryModal({
       case 'edit':
         return 'Edited';
       case 're-extract':
-        return 'Re-extracted';
+        return 'Imported again';
       default:
         return changeType;
     }
@@ -135,15 +135,16 @@ export default function VersionHistoryModal({
           <RNView style={styles.emptyContainer}>
             <Ionicons name="alert-circle-outline" size={48} color={colors.error} />
             <Text style={[styles.emptyText, { color: colors.textMuted }]}>
-              Failed to load version history
+              Couldn’t load the version history. Check your connection and try again.
             </Text>
+            <Button title={isFetching ? 'Trying again…' : 'Try again'} disabled={isFetching} onPress={() => { void refetch(); }} />
           </RNView>
         ) : !versions || versions.length === 0 ? (
           <RNView style={styles.emptyContainer}>
             <Ionicons name="time-outline" size={48} color={colors.textMuted} />
             <Text style={[styles.emptyTitle, { color: colors.text }]}>No Version History</Text>
             <Text style={[styles.emptyText, { color: colors.textMuted }]}>
-              Versions are created when you edit or re-extract recipes
+              Versions are created when you edit a recipe or import it again
             </Text>
           </RNView>
         ) : (

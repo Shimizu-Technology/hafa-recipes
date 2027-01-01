@@ -64,11 +64,11 @@ export default function GroceryListSettingsModal({
       
       // Keep it simple - make the code prominent and easy to copy
       await Share.share({
-        message: `Join my household groceries and pantry on Håfa Recipes!\n\nOpen your invite:\n${invite.deep_link}\n\nOr enter this code: ${invite.invite_code}\n\nOpen the app → Grocery → Settings → "Join a List" → Enter the code above`,
+        message: `Join my household groceries and pantry on Håfa Recipes!\n\nOpen your invite:\n${invite.deep_link}\n\nOr enter this code: ${invite.invite_code}\n\nOpen the app → Grocery → Share → "Join a household" → Enter the code above`,
       });
     } catch (error) {
       console.error('Error creating invite:', error);
-      Alert.alert('Error', 'Failed to create invite. Please try again.');
+      Alert.alert('Couldn’t create an invite', 'Check your connection and try again.');
     }
   };
 
@@ -81,13 +81,13 @@ export default function GroceryListSettingsModal({
       setTimeout(() => setCopiedCode(false), 2000);
     } catch (error) {
       console.error('Error copying code:', error);
-      Alert.alert('Error', 'Failed to copy code. Please try again.');
+      Alert.alert('Couldn’t copy the code', 'Check your connection and try again.');
     }
   };
 
   const handleLeaveList = () => {
     Alert.alert(
-      'Leave Shared List?',
+      'Leave this household?',
       'Your personal grocery items and private pantry will be available again. Items in the household pantry stay with the household.',
       [
         { text: 'Cancel', style: 'cancel' },
@@ -102,7 +102,7 @@ export default function GroceryListSettingsModal({
               Alert.alert('You left the household', 'Your personal groceries and pantry are available again.');
             } catch (error) {
               console.error('Error leaving list:', error);
-              Alert.alert('Error', 'Failed to leave the list. Please try again.');
+              Alert.alert('Couldn’t leave the household', 'Check your connection and try again.');
             }
           },
         },
@@ -112,8 +112,8 @@ export default function GroceryListSettingsModal({
 
   const handleRemoveMember = (userId: string, displayName: string | null) => {
     Alert.alert(
-      'Remove Member?',
-      `Remove ${displayName || 'this person'} from the shared list?`,
+      'Remove this person?',
+      `Remove ${displayName || 'this person'} from the household?`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -125,7 +125,7 @@ export default function GroceryListSettingsModal({
               await removeMemberMutation.mutateAsync(userId);
             } catch (error) {
               console.error('Error removing member:', error);
-              Alert.alert('Error', 'Failed to remove member. Please try again.');
+              Alert.alert('Couldn’t remove this person', 'Check your connection and try again.');
             }
           },
         },
@@ -136,7 +136,7 @@ export default function GroceryListSettingsModal({
   const handleJoinWithCode = async () => {
     const code = joinCode.trim().toUpperCase();
     if (!code) {
-      Alert.alert('Enter Code', 'Please enter an invite code to join a list.');
+      Alert.alert('Enter a code', 'Type the invite code to join that household.');
       return;
     }
 
@@ -148,8 +148,8 @@ export default function GroceryListSettingsModal({
       Alert.alert('Household joined', 'The shared grocery list and pantry are now available. Your private pantry stays yours.');
     } catch (error: any) {
       console.error('Error joining list:', error);
-      const message = error?.response?.data?.detail || 'Failed to join. Please check the code and try again.';
-      Alert.alert('Error', message);
+      const message = error?.response?.data?.detail || 'Check the code and your connection, then try again.';
+      Alert.alert('Couldn’t join that household', message);
       haptics.warning();
     }
   };
@@ -247,10 +247,10 @@ export default function GroceryListSettingsModal({
                   </RNView> : <Text style={{ color: colors.textMuted }}>A household manager can invite new members.</Text>}
                 </RNView>
 
-                {/* Join a List Section */}
+                {/* Join a household */}
                 <RNView style={styles.section}>
                   <Text style={[styles.sectionTitle, { color: colors.text }]}>
-                    Join a list
+                    Join a household
                   </Text>
                   <Text style={[styles.sectionDescription, { color: colors.textMuted }]}>
                     Have an invite code? Join that household’s groceries and pantry. Your private pantry remains yours.

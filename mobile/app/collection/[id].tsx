@@ -204,8 +204,9 @@ export default function CollectionDetailScreen() {
         No recipes yet
       </Text>
       <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
-        Add recipes to this collection from the recipe detail page
+        Open a recipe and choose Collections to add it here.
       </Text>
+      <Button title="Find a recipe" onPress={() => router.push('/(tabs)/recipes')} style={{ marginTop: spacing.lg }} />
     </RNView>
   );
 
