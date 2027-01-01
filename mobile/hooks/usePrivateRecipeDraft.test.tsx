@@ -12,7 +12,7 @@ vi.mock('@/lib/privateRecipeDrafts', () => ({ privateRecipeDrafts: { assert: () 
 import { usePrivateRecipeDraft } from './usePrivateRecipeDraft';
 let current: ReturnType<typeof usePrivateRecipeDraft<{ title: string }>>;
 const restore = vi.fn();
-function Harness({ title }: { title: string }) { current = usePrivateRecipeDraft('stable-a', 'manual', { title }, !!title, restore); return null; }
+function Harness({ title }: { title: string }) { current = usePrivateRecipeDraft('stable-a', 'manual', { title }, !!title, restore, saved => saved.title); return null; }
 describe('private draft recovery and dismissal', () => {
   beforeEach(() => { vi.useFakeTimers(); mocks.read.mockReset().mockResolvedValue(null); mocks.write.mockClear(); mocks.remove.mockClear(); mocks.dispatch.mockClear(); mocks.alert.mockClear(); restore.mockClear(); });
   it('requires Resume/Discard before overwriting prior work and restores it explicitly', async () => {
@@ -23,7 +23,48 @@ describe('private draft recovery and dismissal', () => {
       await act(async () => vi.advanceTimersByTime(500));
       expect(mocks.write).not.toHaveBeenCalled();
       await act(async () => current.resume());
+      // What's on the page isn't replaced without saying so.
+      expect(restore).not.toHaveBeenCalled();
+      expect(mocks.alert.mock.calls.at(-1)![0]).toBe('Replace what you’ve written?');
+      await act(async () => mocks.alert.mock.calls.at(-1)![2].find((item: any) => item.text === 'Resume draft').onPress());
       expect(restore).toHaveBeenCalledWith({ title: 'Family recipe' });
+    } finally { await act(async () => renderer.unmount()); vi.useRealTimers(); }
+  });
+  it.each([['Keep the new one', 1], ['Keep the older one', 0]] as const)('asks which to keep when an older draft is still saved: %s', async (choice, writes) => {
+    mocks.read.mockResolvedValue({ title: 'Family recipe' });
+    const renderer = createRoot();
+    try {
+      await act(async () => renderer.render(<Harness title="New recipe" />));
+      await act(async () => mocks.guard({ data: { action: { type: 'GO_BACK' } } }));
+      const [title, message, buttons] = mocks.alert.mock.calls.at(-1)!;
+      expect(title).toBe('Which draft do you want to keep?');
+      expect(message).toContain('“Family recipe”');
+      expect(message).toContain('The other is deleted.');
+      await act(async () => buttons.find((item: any) => item.text === choice).onPress());
+      expect(mocks.write).toHaveBeenCalledTimes(writes);
+      if (writes) expect(mocks.write).toHaveBeenCalledWith(expect.anything(), 'manual', { title: 'New recipe' });
+      expect(mocks.remove).not.toHaveBeenCalled();
+      expect(mocks.dispatch).toHaveBeenCalledWith({ type: 'GO_BACK' });
+    } finally { await act(async () => renderer.unmount()); vi.useRealTimers(); }
+  });
+  it('leaves an older draft alone when the recipe on the page is saved', async () => {
+    mocks.read.mockResolvedValue({ title: 'Family recipe' });
+    const renderer = createRoot();
+    try {
+      await act(async () => renderer.render(<Harness title="New recipe" />));
+      await act(async () => { void current.finish(); });
+      expect(mocks.remove).not.toHaveBeenCalled();
+    } finally { await act(async () => renderer.unmount()); vi.useRealTimers(); }
+  });
+  it('stays, and says why, when a draft can’t be saved', async () => {
+    const renderer = createRoot();
+    try {
+      await act(async () => renderer.render(<Harness title="Rice" />));
+      mocks.write.mockRejectedValueOnce(new Error('This draft is too large to save on this device.'));
+      await act(async () => mocks.guard({ data: { action: { type: 'GO_BACK' } } }));
+      await act(async () => mocks.alert.mock.calls.at(-1)![2].find((item: any) => item.text === 'Keep draft and leave').onPress());
+      expect(mocks.alert.mock.calls.at(-1)).toEqual(['You’re still here', 'This draft is too large to save on this device.']);
+      expect(mocks.dispatch).not.toHaveBeenCalled();
     } finally { await act(async () => renderer.unmount()); vi.useRealTimers(); }
   });
   it('leaves as soon as Discard is chosen, with the draft gone', async () => {

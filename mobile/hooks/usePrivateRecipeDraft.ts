@@ -5,8 +5,11 @@ import { useNavigation } from 'expo-router';
 import { usePreventRemove } from 'expo-router/react-navigation';
 import { privateRecipeDrafts, type RecipeDraftKind } from '@/lib/privateRecipeDrafts';
 
-/** Private local recovery, with an explicit choice before replacing prior work. */
-export function usePrivateRecipeDraft<T>(owner: string | null, kind: RecipeDraftKind, value: T, hasContent: boolean, restore: (value: T) => void) {
+/**
+ * Private local recovery, with an explicit choice before replacing prior work.
+ * `nameOf` is for a form that's typed into: it names the draft, and Resume asks before replacing what's there.
+ */
+export function usePrivateRecipeDraft<T>(owner: string | null, kind: RecipeDraftKind, value: T, hasContent: boolean, restore: (value: T) => void, nameOf?: (value: T) => string) {
   const authority = useRecipeOwnerGeneration();
   const navigation = useNavigation();
   const [available, setAvailable] = useState<T | null>(null);
@@ -23,11 +26,13 @@ export function usePrivateRecipeDraft<T>(owner: string | null, kind: RecipeDraft
   const finished = useRef(false);
   const ownWrite = useRef(false);
   const receipt = useRef<T | null>(null);
+  /** What this screen itself saved or resumed. An older draft that's only on offer is never this. */
+  const mine = useRef<T | null>(null);
   const current = useRef({ value, hasContent, owner });
   current.current = { value, hasContent, owner };
   useEffect(() => {
     let alive = true;
-    setLoadedAuthority(null); setReady(false); setAvailable(null); finished.current = false;
+    setLoadedAuthority(null); setReady(false); setAvailable(null); finished.current = false; mine.current = null;
     const refresh = () => {
       if (!lease || ownWrite.current) return;
       void privateRecipeDrafts.read(lease, kind).then(saved => {
@@ -41,13 +46,14 @@ export function usePrivateRecipeDraft<T>(owner: string | null, kind: RecipeDraft
   useEffect(() => { if (!hasContent) { finished.current = false; setLeaving(false); } }, [hasContent]);
   const flush = async () => {
     if (!lease || lease.owner !== current.current.owner || finished.current) return;
-    if (available) throw new Error('Choose Resume draft or Discard draft before replacing your saved work.');
-    if (current.current.hasContent) {
-      const snapshot = current.current.value;
-      ownWrite.current = true;
-      try { await privateRecipeDrafts.write(lease, kind, snapshot); receipt.current = snapshot; }
-      finally { ownWrite.current = false; }
-    }
+    if (available) throw new Error('Resume or discard the saved draft first. This phone keeps one.');
+    if (current.current.hasContent) await save();
+  };
+  const save = async () => {
+    const snapshot = current.current.value;
+    ownWrite.current = true;
+    try { await privateRecipeDrafts.write(lease!, kind, snapshot); receipt.current = mine.current = snapshot; }
+    finally { ownWrite.current = false; }
   };
   useEffect(() => {
     if (!ready || available || !hasContent) return;
@@ -58,19 +64,45 @@ export function usePrivateRecipeDraft<T>(owner: string | null, kind: RecipeDraft
     return () => { clearTimeout(timer); subscription.remove(); };
   }, [value, ready, available, hasContent]);
   usePreventRemove(!!owner && hasContent && !leaving && !finished.current, ({ data }) => {
+    // Said here: the notice with the error can be far up the form.
+    const leaveAfter = (job: () => Promise<void>) => { void job().then(() => { void allowLeave().then(() => navigation.dispatch(data.action)); })
+      .catch((e: Error) => { finished.current = false; setError(e.message); Alert.alert('You’re still here', e.message); }); };
+    if (available) {
+      const older = nameOf?.(available).trim();
+      Alert.alert('Which draft do you want to keep?', `${older ? `“${older}”` : 'An older draft'} is already saved, and this phone keeps one. The other is deleted.`, [
+        { text: 'Stay', style: 'cancel' },
+        { text: 'Keep the new one', onPress: () => leaveAfter(save) },
+        { text: 'Keep the older one', onPress: () => leaveAfter(async () => { finished.current = true; }) },
+      ]);
+      return;
+    }
     Alert.alert('Keep your recipe draft?', 'Drafts stay private on this device and are cleared when you sign out.', [
       { text: 'Stay', style: 'cancel' },
-      { text: 'Keep draft and leave', onPress: () => { void flush().then(() => { void allowLeave().then(() => navigation.dispatch(data.action)); }).catch((e: Error) => setError(e.message)); } },
-      { text: 'Discard', style: 'destructive', onPress: () => { void finish().then(() => { void allowLeave().then(() => navigation.dispatch(data.action)); }).catch((e: Error) => setError(e.message)); } },
+      { text: 'Keep draft and leave', onPress: () => leaveAfter(flush) },
+      { text: 'Discard', style: 'destructive', onPress: () => leaveAfter(finish) },
     ]);
   });
   useEffect(() => { if (leaving) leaveWaiters.current.splice(0).forEach(resolve => resolve()); }, [leaving]);
-  const finish = async () => { finished.current = true; if (lease) await privateRecipeDrafts.remove(lease, kind, receipt.current ?? current.current.value); await allowLeave(); };
+  // An older draft still on offer isn't what was just saved or thrown away, so it stays.
+  const finish = async () => {
+    finished.current = true;
+    const own = mine.current ?? (available ? null : receipt.current ?? current.current.value);
+    if (lease && own) await privateRecipeDrafts.remove(lease, kind, own);
+    await allowLeave();
+  };
   return {
-    available: loadedAuthority === authority ? available : null, ready: loadedAuthority === authority && ready, error, flush, finish, hasContent,
+    available: loadedAuthority === authority ? available : null, name: available ? nameOf?.(available).trim() : undefined, ready: loadedAuthority === authority && ready, error, flush, finish, hasContent,
     async leave() { finished.current = true; await allowLeave(); },
     pause() { if (lease) privateRecipeDrafts.assert(lease); setAvailable(current.current.value); },
-    resume() { if (lease) privateRecipeDrafts.assert(lease); if (available) restore(available); setAvailable(null); },
-    async discard() { if (lease) await privateRecipeDrafts.remove(lease, kind, receipt.current ?? current.current.value); setAvailable(null); },
+    resume() {
+      if (lease) privateRecipeDrafts.assert(lease);
+      const take = () => { if (available) { restore(available); mine.current = available; } setError(null); setAvailable(null); };
+      if (!available || !nameOf || !hasContent || JSON.stringify(value) === JSON.stringify(available)) { take(); return; }
+      Alert.alert('Replace what you’ve written?', 'Resuming the draft clears what’s on this page.', [
+        { text: 'Keep writing', style: 'cancel' },
+        { text: 'Resume draft', style: 'destructive', onPress: take },
+      ]);
+    },
+    async discard() { if (lease) await privateRecipeDrafts.remove(lease, kind, receipt.current ?? current.current.value); setError(null); setAvailable(null); },
   };
 }

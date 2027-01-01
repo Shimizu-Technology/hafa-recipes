@@ -49,6 +49,8 @@ vi.mock('react-native', async () => {
     ActivityIndicator: host('ActivityIndicator'),
     Alert: { alert: mocks.alert },
     Image: host('Image'),
+    Keyboard: { dismiss: vi.fn() },
+    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
     KeyboardAvoidingView: host('KeyboardAvoidingView'),
     Platform: { OS: 'ios' },
     ScrollView: host('ScrollView'),
@@ -95,6 +97,7 @@ vi.mock('@tanstack/react-query', () => ({
   }),
   useQueryClient: () => ({}),
 }));
+vi.mock('@/components/UnitPicker', () => ({ UnitPicker: 'UnitPicker' }));
 vi.mock('@/components/Themed', async () => {
   const ReactModule = await import('react');
   const host = (name: string) => (props: Record<string, unknown>) =>
@@ -138,6 +141,7 @@ vi.mock('@/components/RecipeVisibilitySelector', async () => {
   };
 });
 vi.mock('@/constants/Colors', () => ({
+  layout: { margin: 20 },
   fontSize: { xs: 10, sm: 12, md: 14, lg: 18, xl: 24 },
   fontWeight: { medium: '500', semibold: '600', bold: '700' },
   radius: { sm: 4, md: 8, lg: 12 },
@@ -448,6 +452,35 @@ describe('AddRecipeScreen accessibility', () => {
     const save = headerAction(renderer, 'Save private');
     expect(save.props.accessibilityRole).toBe('button');
     expect(save.props.accessibilityState).toEqual({ disabled: false, busy: false });
+  });
+
+  it('names the missing part before the publishing question, and leads to it', async () => {
+    mocks.params.initialData = JSON.stringify({ title: 'Rice', ingredients: [{ name: 'rice' }], steps: [] });
+    mocks.requestPublishing.mockClear(); mocks.createManualRecipe.mockClear(); mocks.alert.mockClear();
+    const renderer = await renderRecipe();
+    await act(async () => visibilityOption(renderer, 'Public in Discover').props.onPress());
+    await act(async () => headerAction(renderer, 'Publish').props.onPress());
+    expect(mocks.alert).toHaveBeenCalledWith('Add a step', expect.any(String), expect.any(Array));
+    expect(mocks.requestPublishing).not.toHaveBeenCalled();
+    expect(mocks.createManualRecipe).not.toHaveBeenCalled();
+  });
+
+  it('opens a new ingredient with the cursor in its name, and puts a chosen unit on the right one', async () => {
+    const renderer = await renderRecipe();
+    const input = (label: string) => renderer.root.findAllByType('TextInput' as unknown as React.ComponentType).find(node => node.props.accessibilityLabel === label)!;
+    const before = renderer.root.findAllByType('TextInput' as unknown as React.ComponentType).filter(node => /^Ingredient \d+ name$/.test(node.props.accessibilityLabel)).length;
+    const add = renderer.root.findAllByType('TouchableOpacity' as unknown as React.ComponentType)
+      .find(node => node.findAllByType('ThemedText' as unknown as React.ComponentType).some(text => text.props.children === 'Add Ingredient'))!;
+    await act(async () => add.props.onPress());
+    expect(input(`Ingredient ${before + 1} name`).props.autoFocus).toBe(true);
+    expect(input('Ingredient 1 name').props.autoFocus).toBe(false);
+    await act(async () => button(renderer, 'Choose unit for ingredient 1')!.props.onPress());
+    const picker = () => renderer.root.findByType('UnitPicker' as unknown as React.ComponentType).props;
+    expect(picker().visible).toBe(true);
+    await act(async () => { picker().onChoose('dash'); picker().onClose(); });
+    expect(input('Ingredient 1 unit').props.value).toBe('dash');
+    expect(input('Ingredient 2 unit').props.value).not.toBe('dash');
+    expect(picker().visible).toBe(false);
   });
 
   it('enables step removal once there is more than one step', async () => {

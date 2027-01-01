@@ -106,7 +106,7 @@ function PasteRecipeForm() {
 
   const draft = usePrivateRecipeDraft(inbox.ownerId, 'paste', { recipeText, isPublic, selectedLocation }, !!recipeText.trim(), saved => {
     setRecipeText(saved.recipeText); setIsPublic(saved.isPublic); setSelectedLocation(saved.selectedLocation);
-  });
+  }, saved => saved.recipeText.trim().split('\n')[0].slice(0, 60));
 
   const handlePaste = async () => {
     try {
@@ -122,7 +122,7 @@ function PasteRecipeForm() {
   };
 
   const handleExtract = async () => {
-    if (!canExtract || importInFlight.current || !draft.ready || draft.available) return;
+    if (!canExtract || importInFlight.current || !draft.ready) return;
     const originalOwner = inbox.ownerId;
     if (!originalOwner) { Alert.alert('Sign In to Import', 'Please sign in and wait for your recipe library to load.'); return; }
     const guardOwner = () => {
@@ -280,7 +280,7 @@ function PasteRecipeForm() {
           <Button
             title={isExtracting ? 'Importing Recipe...' : 'Import Recipe'}
             onPress={handleExtract}
-            disabled={!canExtract || !draft.ready || !!draft.available}
+            disabled={!canExtract || !draft.ready}
             loading={isExtracting}
             size="lg"
           />
