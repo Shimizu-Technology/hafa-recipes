@@ -564,6 +564,8 @@ class ManualRecipeCreate(BaseModel):
     total_time: Optional[str] = None
     ingredients: List[ManualIngredient]
     steps: List[str]
+    # The recipe's parts. When sent, they are the recipe, and the flat lists above are only for an older API.
+    components: Optional[List[ManualComponent]] = None
     equipment: EquipmentInput
     notes: Optional[str] = None
     tags: Optional[List[str]] = None
@@ -914,15 +916,26 @@ async def create_manual_recipe(
             raise HTTPException(status_code=422, detail=str(e)) from e
 
     # Build the extracted JSONB structure to match extracted recipes
-    ingredients_list = [
+    parts = recipe_input.components or [
+        ManualComponent(name="Main", ingredients=recipe_input.ingredients, steps=recipe_input.steps)
+    ]
+    components = [
         {
-            "name": ing.name,
-            "quantity": ing.quantity,
-            "unit": ing.unit,
-            "notes": ing.notes,
-            **({"quantityEstimate": ing.quantityEstimate.model_dump()} if ing.quantityEstimate else {}),
+            "name": part.name.strip() or "Main",
+            "ingredients": [
+                {
+                    "name": ing.name,
+                    "quantity": ing.quantity,
+                    "unit": ing.unit,
+                    "notes": ing.notes,
+                    **({"quantityEstimate": ing.quantityEstimate.model_dump()} if ing.quantityEstimate else {}),
+                }
+                for ing in part.ingredients
+            ],
+            "steps": part.steps,
+            **({"notes": part.notes} if part.notes else {}),
         }
-        for ing in recipe_input.ingredients
+        for part in parts
     ]
 
     extracted = {
@@ -934,15 +947,10 @@ async def create_manual_recipe(
             "cook": recipe_input.cook_time,
             "total": recipe_input.total_time,
         },
-        "components": [
-            {
-                "name": "Main",
-                "ingredients": ingredients_list,
-                "steps": recipe_input.steps,
-            }
-        ],
-        "ingredients": ingredients_list,  # Legacy field
-        "steps": recipe_input.steps,  # Legacy field
+        "components": components,
+        # Kept flat too, for older app versions and search.
+        "ingredients": [ing for part in components for ing in part["ingredients"]],
+        "steps": [step for part in components for step in part["steps"]],
         "equipment": _clean_equipment(recipe_input.equipment or []),
         "notes": recipe_input.notes,
         "tags": recipe_input.tags or [],
