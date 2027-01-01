@@ -111,12 +111,21 @@ export type CookTimerMap = Map<number, CookTimerState>;
 export interface CookTimer extends CookTimerState {
   recipeId: string;
   recipeTitle: string;
+  /** The step, plus 1000 for each earlier time in it (see `timerSlot`). One number, so alerts and saved timers keep their shape. */
   stepIndex: number;
   stepText: string;
   sound: TimerSoundOption;
   scaleFactor?: number;
   servings?: number;
+  /** Cooking a planned meal, at the servings it was planned for. */
+  planned?: boolean;
 }
+
+const PER_STEP = 1000;
+/** "Grill for 45 minutes, baste, then 30 more" has two timers, and each rings on its own. The first is the step's own number. */
+export const timerSlot = (step: number, slot: number) => step + slot * PER_STEP;
+/** The step a timer belongs to, whichever of its times it is. */
+export const timerStep = (stepIndex: number) => stepIndex % PER_STEP;
 
 /** Every timer in every recipe, keyed by `cookTimerKey`. */
 export type CookTimers = Map<string, CookTimer>;
@@ -128,12 +137,12 @@ export function timersForRecipe(timers: CookTimers, recipeId: string | undefined
 
 /** What to call a timer away from its own step. The step comes first, so a long title can be cut short. */
 export const cookTimerPlace = (timer: CookTimer, currentRecipeId?: string) =>
-  `Step ${timer.stepIndex + 1}${timer.recipeId === currentRecipeId ? '' : `, ${timer.recipeTitle}`}`;
+  `Step ${timerStep(timer.stepIndex) + 1}${timer.recipeId === currentRecipeId ? '' : `, ${timer.recipeTitle}`}`;
 
 /** Counting first, soonest to end; then paused; then finished, latest first. A finished one never pushes a running one out of sight. */
-export function orderCookTimers(timers: Iterable<CookTimer>): CookTimer[] {
-  const rank = (timer: CookTimer) => (timer.remaining === 0 ? 2 : timer.isPaused ? 1 : 0);
-  return [...timers].sort((a, b) => rank(a) - rank(b) || (rank(a) === 2 ? b.endTime - a.endTime : a.remaining - b.remaining));
+export function orderCookTimers(timers: Iterable<CookTimer>, finishedFirst = false): CookTimer[] {
+  const rank = (timer: CookTimer) => (timer.remaining === 0 ? finishedFirst ? -1 : 2 : timer.isPaused ? 1 : 0);
+  return [...timers].sort((a, b) => rank(a) - rank(b) || (a.remaining === 0 ? b.endTime - a.endTime : a.remaining - b.remaining));
 }
 
 const HOUR = 60 * 60 * 1000;

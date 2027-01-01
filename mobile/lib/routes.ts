@@ -21,4 +21,9 @@ export const appRoutes = {
     pathname: '/recipe/[id]' as const,
     params: { id: recipeId },
   }),
+  /** From a planned meal: the recipe and Cook Mode open at the servings it was planned for. */
+  plannedRecipe: (recipeId: string, planned?: number | null) => ({
+    pathname: '/recipe/[id]' as const,
+    params: { id: recipeId, ...(planned ? { planned: String(planned) } : {}) },
+  }),
 };

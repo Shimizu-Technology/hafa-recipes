@@ -3,15 +3,14 @@ import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   ScrollView,
   StyleSheet,
   TouchableOpacity,
   View as RNView,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { useSheetTop } from '@/hooks/useSheetTop';
 import Ionicons from '@/components/Icon';
 
@@ -40,7 +39,6 @@ type RecipeOrganizerProps = {
   onPlanRecipe: () => void;
   onRetryPlan: () => void;
   savedNote?: string | null;
-  recipeNotes?: string | null;
   isNoteLoading: boolean;
   isNoteSaving: boolean;
   onSaveNote: (note: string) => Promise<void>;
@@ -56,7 +54,7 @@ type RecipeOrganizerProps = {
 const PANEL_TITLES: Record<OrganizerPanel, string> = {
   collections: 'Collections',
   plan: 'Plan',
-  notes: 'Notes',
+  notes: 'Private note',
 };
 
 /** Keep a recipe's private organization tools compact until the cook needs one. */
@@ -74,7 +72,6 @@ export function RecipeOrganizer({
   onPlanRecipe,
   onRetryPlan,
   savedNote,
-  recipeNotes,
   isNoteLoading,
   isNoteSaving,
   onSaveNote,
@@ -91,7 +88,10 @@ export function RecipeOrganizer({
   const [isEditingNote, setIsEditingNote] = useState(false);
   const [isSubmittingNote, setIsSubmittingNote] = useState(false);
   const [noteDraft, setNoteDraft] = useState(savedNote || '');
+  const keyboardHeight = useKeyboardHeight();
   const isNoteSaveInFlight = isSubmittingNote || isNoteSaving;
+  /** Words typed since the last save. Nothing but Save or a clear yes throws them away. */
+  const hasUnsavedNote = isEditingNote && Boolean(noteDraft.trim()) && noteDraft.trim() !== (savedNote || '').trim();
 
   useEffect(() => {
     if (!isEditingNote) setNoteDraft(savedNote || '');
@@ -105,11 +105,38 @@ export function RecipeOrganizer({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the callback is new each render; the request isn't.
   }, [startNote, isNoteLoading]);
 
-  const closeSheet = () => {
-    if (isNoteSaveInFlight) return;
-    setActivePanel(null);
+  const stopEditing = () => {
     setIsEditingNote(false);
     setNoteDraft(savedNote || '');
+  };
+
+  /** True once it's saved. Otherwise the screen has said why, and the words stay in the field. */
+  const saveNote = async () => {
+    const nextNote = noteDraft.trim();
+    if (!nextNote || isNoteSaveInFlight) return false;
+    setIsSubmittingNote(true);
+    try {
+      await onSaveNote(nextNote);
+      setIsEditingNote(false);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      setIsSubmittingNote(false);
+    }
+  };
+
+  const askAboutNote = (leave: () => void) => Alert.alert('Save your note?', 'You have words here that aren’t saved yet.', [
+    { text: 'Save note', onPress: () => { void saveNote().then(saved => { if (saved) leave(); }); } },
+    { text: 'Don’t save', style: 'destructive', onPress: () => { stopEditing(); leave(); } },
+    { text: 'Keep writing', style: 'cancel' },
+  ]);
+
+  const closeSheet = () => {
+    if (isNoteSaveInFlight) return;
+    if (hasUnsavedNote) { askAboutNote(() => setActivePanel(null)); return; }
+    setActivePanel(null);
+    stopEditing();
   };
 
   const closeThen = (action: () => void) => {
@@ -129,7 +156,7 @@ export function RecipeOrganizer({
       : planEntries[0]
         ? formatMealPlanDate(planEntries[0].date)
         : 'Not planned';
-  const noteSummary = isNoteLoading ? 'Checking…' : savedNote ? 'Private note' : 'Add a note';
+  const noteSummary = isNoteLoading ? 'Checking…' : savedNote ? 'View' : 'Add';
 
   const organizerActions: Array<{
     panel: OrganizerPanel;
@@ -139,7 +166,7 @@ export function RecipeOrganizer({
   }> = [
     { panel: 'collections', icon: 'folder-outline', label: 'Collections', summary: collectionSummary },
     { panel: 'plan', icon: 'calendar-outline', label: 'Plan', summary: planSummary },
-    { panel: 'notes', icon: 'pencil-outline', label: 'Notes', summary: noteSummary },
+    { panel: 'notes', icon: 'pencil-outline', label: 'Private note', summary: noteSummary },
   ];
 
   return (
@@ -178,7 +205,7 @@ export function RecipeOrganizer({
         visible={activePanel !== null}
         animationType="slide"
         presentationStyle="pageSheet"
-        allowSwipeDismissal={!isNoteSaveInFlight}
+        allowSwipeDismissal={!isNoteSaveInFlight && !hasUnsavedNote}
         onRequestClose={closeSheet}
       >
         <View style={[styles.sheet, { paddingTop: sheetTop }]}>
@@ -204,16 +231,13 @@ export function RecipeOrganizer({
           </RNView>
 
           {activePanel === 'notes' ? (
-            <KeyboardAvoidingView
-              style={styles.sheetBody}
-              behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            >
+            // The field takes what the keyboard leaves and scrolls inside it, so the line being typed and Save are always in view.
+            <RNView style={[styles.sheetBody, { paddingBottom: keyboardHeight }]}>
               <ScrollView
-                contentContainerStyle={[styles.sheetContent, { paddingBottom: insets.bottom + spacing.xl }]}
+                contentContainerStyle={[styles.sheetContent, isEditingNote && styles.writing, { paddingBottom: keyboardHeight ? spacing.md : insets.bottom + spacing.xl }]}
                 keyboardShouldPersistTaps="handled"
               >
-                {recipeNotes && <RNView style={{ gap: 8, marginBottom: 24 }}><Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '600' }}>Recipe notes</Text><Text selectable style={{ color: colors.textSecondary, fontSize: 17, lineHeight: 24 }}>{recipeNotes}</Text></RNView>}
-                <RNView style={[styles.noteCard, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}>
+                <RNView style={[styles.noteCard, isEditingNote && styles.writing, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}>
                   <RNView style={styles.noteHeader}>
                     <RNView style={styles.noteTitleRow}>
                       <Ionicons name="lock-closed-outline" size={18} color={colors.actionText} />
@@ -256,10 +280,7 @@ export function RecipeOrganizer({
                       />
                       <RNView style={styles.noteButtons}>
                         <TouchableOpacity
-                          onPress={() => {
-                            setNoteDraft(savedNote || '');
-                            setIsEditingNote(false);
-                          }}
+                          onPress={() => (hasUnsavedNote ? askAboutNote(stopEditing) : stopEditing())}
                           disabled={isNoteSaveInFlight}
                           style={[
                             styles.secondaryButton,
@@ -272,20 +293,7 @@ export function RecipeOrganizer({
                           <Text style={[styles.secondaryButtonText, { color: colors.text }]}>Cancel</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
-                          onPress={async () => {
-                            const nextNote = noteDraft.trim();
-                            if (!nextNote || isNoteSaveInFlight) return;
-                            setIsSubmittingNote(true);
-                            try {
-                              await onSaveNote(nextNote);
-                              setIsEditingNote(false);
-                            } catch {
-                              // The screen owns user-facing error reporting. Keep the
-                              // editor open so the draft is not lost and can be retried.
-                            } finally {
-                              setIsSubmittingNote(false);
-                            }
-                          }}
+                          onPress={() => { void saveNote(); }}
                           disabled={!noteDraft.trim() || isNoteSaveInFlight}
                           style={[
                             styles.primaryButton,
@@ -321,7 +329,7 @@ export function RecipeOrganizer({
                   </TouchableOpacity>}
                 </RNView>
               </ScrollView>
-            </KeyboardAvoidingView>
+            </RNView>
           ) : (
             <ScrollView
               style={styles.sheetBody}
@@ -432,6 +440,7 @@ const styles = StyleSheet.create({
   },
   sheetBody: { flex: 1 },
   sheetContent: { padding: spacing.lg },
+  writing: { flexGrow: 1 },
   noteCard: {
     padding: spacing.lg,
     borderWidth: 0,
@@ -474,7 +483,9 @@ const styles = StyleSheet.create({
   },
   supportingText: { fontSize: fontSize.sm },
   noteInput: {
-    minHeight: 150,
+    flexGrow: 1,
+    flexBasis: 0,
+    minHeight: 96,
     borderWidth: 0,
     borderRadius: radius.md,
     padding: spacing.md,
@@ -489,6 +500,7 @@ const styles = StyleSheet.create({
   },
   noteButtons: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
     gap: spacing.sm,
     marginTop: spacing.md,

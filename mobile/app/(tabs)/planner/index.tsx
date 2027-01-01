@@ -195,7 +195,7 @@ export function MealSlot({
   colors: ReturnType<typeof useColors>;
   onAdd: () => void;
   onChange: (entry: MealPlanEntry) => void;
-  onViewRecipe: (recipeId: string) => void;
+  onViewRecipe: (entry: MealPlanEntry) => void;
   pendingRecipeTitle?: string;
   isAdding: boolean;
   isAddDisabled: boolean;
@@ -256,7 +256,7 @@ export function MealSlot({
               ]}
             >
               {/* At the largest text sizes the title needs the photo's width. */}
-              {textScale < 1.6 && <TouchableOpacity onPress={() => onViewRecipe(entry.recipe_id)} accessible={false}>
+              {textScale < 1.6 && <TouchableOpacity onPress={() => onViewRecipe(entry)} accessible={false}>
               <RecipeThumbnail
                 uri={entry.recipe_thumbnail}
                 style={styles.mealThumbnail}
@@ -266,7 +266,7 @@ export function MealSlot({
               <RNView style={styles.mealCardContent}>
                 {/* Two 44pt targets side by side, or one above the other when the title needs the width. */}
                 <RNView style={stacked(entry) ? null : styles.mealCardRow}>
-                  <ScalePressable onPress={() => onViewRecipe(entry.recipe_id)} style={[{ minHeight: 44, justifyContent: 'center' }, !stacked(entry) && { flex: 1 }]}
+                  <ScalePressable onPress={() => onViewRecipe(entry)} style={[{ minHeight: 44, justifyContent: 'center' }, !stacked(entry) && { flex: 1 }]}
                     accessibilityRole="button" accessibilityLabel={`Open ${entry.recipe_title}, ${mealType.label}`}>
                     <Text style={[styles.mealCardTitle, { color: colors.text }]}>{entry.recipe_title}</Text>
                     <Text style={[styles.mealCardLabel, { color: colors.textSecondary }]}>{mealType.label}</Text>
@@ -591,6 +591,7 @@ function PlannerScreenContent() {
       await deleteMeal.mutateAsync(entryId);
       setChangingMeal(current => current?.id === entryId ? null : current);
       successHaptic();
+      showToast({ message: 'Removed from your plan. Groceries you added for it stay on your list.', tone: 'success', actionLabel: 'View list', onAction: () => router.push('/(tabs)/grocery') });
     } catch (error) {
       // Signed out or switched meanwhile: it's no longer this person's plan to say anything about.
       if (error instanceof CaptureAccountChangedError) return;
@@ -667,8 +668,9 @@ function PlannerScreenContent() {
 
   // View recipe detail
   const handleViewRecipe = useCallback(
-    (recipeId: string) => {
-      router.push(`/recipe/${recipeId}`);
+    // Meals planned before servings could be changed have none of their own, and open as the recipe is, like their groceries.
+    (entry: MealPlanEntry) => {
+      router.push(appRoutes.plannedRecipe(entry.recipe_id, entry.planned_servings));
     },
     [router]
   );
