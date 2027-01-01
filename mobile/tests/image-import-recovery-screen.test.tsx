@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   pendingCapture: null as any,
   ownerId: 'owner-a' as string | null,
   signedIn: true, authLoaded: true,
-  params: { entry: undefined as string | undefined, sharedUrl: undefined as string | undefined, sharedReceiptId: undefined as string | undefined, captureToken: undefined as string | undefined, inboxCaptureId: undefined as string | undefined },
+  params: { entry: undefined as string | undefined, sharedUrl: undefined as string | undefined, sharedReceiptId: undefined as string | undefined, captureToken: undefined as string | undefined, inboxCaptureId: undefined as string | undefined, show: undefined as string | undefined },
   uuid: vi.fn(),
   setParams: vi.fn(),
   inboxEntries: [] as any[],
@@ -258,7 +258,7 @@ describe('classified image recovery', () => {
   beforeEach(() => {
     mocks.realInbox = false;
     mocks.draftsReady = true; mocks.scanAvailable = null; mocks.manualAvailable = null; mocks.platform = 'ios';
-    mocks.preferences.ready = true; mocks.preferences.isPublic = true; mocks.preferences.location = 'Guam'; mocks.pendingCapture = null; mocks.params.entry = undefined; mocks.params.captureToken = undefined; mocks.params.inboxCaptureId = undefined; mocks.inboxEntries = []; mocks.inboxHydrated = true;
+    mocks.preferences.ready = true; mocks.preferences.isPublic = true; mocks.preferences.location = 'Guam'; mocks.pendingCapture = null; mocks.params.entry = undefined; mocks.params.captureToken = undefined; mocks.params.inboxCaptureId = undefined; mocks.params.show = undefined; mocks.inboxEntries = []; mocks.inboxHydrated = true;
     mocks.focused = true; mocks.ownerId = 'owner-a'; mocks.signedIn = true; mocks.authLoaded = true;
     legacyShareReceipts.clearRoute();
     mocks.uuid.mockReset(); mocks.uuid.mockReturnValue('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
@@ -423,6 +423,26 @@ describe('classified image recovery', () => {
 
   const hintFor = (renderer: ReactTestRenderer, text: string) => renderer.root.findAllByType('ThemedText' as unknown as React.ComponentType)
     .find(node => node.props.children === text);
+
+  it.each([
+    ['opens at the waiting import, once, from a Library chip', 'imports', null, 1],
+    ['stays at the top when opened to add a recipe', undefined, null, 0],
+    ['stays put once the person has moved the page', 'imports', (root: ReactTestRenderer['root']) => root.findAllByType('ScrollView' as any).find(node => node.props.onScrollBeginDrag)!.props.onScrollBeginDrag(), 0],
+    ['stays put once the person has started a link', 'imports', (root: ReactTestRenderer['root']) => root.findByProps({ accessibilityLabel: 'Recipe link' }).props.onFocus(), 0],
+  ] as const)('%s', async (_name, show, first, times) => {
+    mocks.inboxEntries = [cardEntry()];
+    mocks.params.show = show;
+    const scrollTo = vi.fn();
+    let renderer!: ReactTestRenderer;
+    try {
+      await act(async () => { renderer = create(<ExtractScreen />, { createNodeMock: (element) => element.type === 'ScrollView' ? { scrollTo } : null }); });
+      const list = renderer.root.findAllByType('NativeView' as any).filter(node => node.props.onLayout && node.findAllByProps({ accessibilityLabel: 'Remove waiting import' }).length).at(-1)!;
+      await act(async () => first?.(renderer.root));
+      // Nothing in the list yet, then the import, then a second one.
+      for (const height of [0, 90, 150]) await act(async () => list.props.onLayout({ nativeEvent: { layout: { y: 480, height } } }));
+      expect(scrollTo.mock.calls).toEqual(Array(times).fill([{ y: 480, animated: false }]));
+    } finally { await act(async () => renderer?.unmount()); }
+  });
 
   it('labels a share waiting on its publishing confirmation as waiting, not as a failure', async () => {
     mocks.inboxEntries = [cardEntry({ error: 'Review public sharing to finish this import.' })];

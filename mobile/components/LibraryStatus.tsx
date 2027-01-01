@@ -19,6 +19,8 @@ export function LibraryStatus({ needsCheck, anyToCheck, checking, onNeedsCheck, 
   offline: { count: number; failed: boolean; disconnected: boolean };
 }) {
   const router = useRouter();
+  // The list sits under the ways to add a recipe, below the first screen on a small phone.
+  const openImports = () => router.push({ pathname: '/', params: { show: 'imports' } });
   const { isSignedIn } = useAuth();
   const jobs = useExtractionJobs('extract', active && Boolean(isSignedIn));
   const inbox = useImportInbox();
@@ -34,9 +36,9 @@ export function LibraryStatus({ needsCheck, anyToCheck, checking, onNeedsCheck, 
   return <ChipRow accessibilityLabel="Library status">
     {showOffline && <Chip label={`Opens offline · ${offline.count}`} icon="arrow-down-circle-outline" onPress={() => router.push('/offline-recipes')} accessibilityLabel={`${offline.count} ${offline.count === 1 ? 'recipe opens' : 'recipes open'} without a connection, view offline recipes`} />}
     {toCheck && <Chip label={needsCheck ? `Needs a check · ${needsCheck}` : 'Needs a check'} selected={checking} onPress={onNeedsCheck} icon="alert-circle-outline" />}
-    {needsAttention && <Chip label="Imports need attention" tone="alert" icon="warning-outline" onPress={() => router.push('/')} accessibilityLabel="Imports need attention, view options" />}
-    {!needsAttention && needsReview && <Chip label="Ready to review" icon="checkmark-circle-outline" onPress={() => router.push('/')} accessibilityLabel="Import ready to review, view options" />}
-    {!needsAttention && !needsReview && importing && <Chip label={importCount > 1 ? `Importing · ${importCount}` : 'Importing'} icon="cloud-download-outline" onPress={() => router.push('/')} accessibilityLabel="Import in progress, view progress" />}
+    {needsAttention && <Chip label="Imports need attention" tone="alert" icon="warning-outline" onPress={openImports} accessibilityLabel="Imports need attention, view options" />}
+    {!needsAttention && needsReview && <Chip label="Ready to review" icon="checkmark-circle-outline" onPress={openImports} accessibilityLabel="Import ready to review, view options" />}
+    {!needsAttention && !needsReview && importing && <Chip label={importCount > 1 ? `Importing · ${importCount}` : 'Importing'} icon="cloud-download-outline" onPress={openImports} accessibilityLabel="Import in progress, view progress" />}
     {showOfflineFailed && <Chip label="Offline unavailable" tone="alert" icon="cloud-offline-outline" onPress={() => router.push('/offline-recipes')} accessibilityLabel="Offline recipes unavailable, view offline recipes" />}
   </ChipRow>;
 }

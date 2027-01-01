@@ -72,7 +72,9 @@ function ExtractScreenContent() {
   const { fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { isSignedIn, isLoaded: isAuthLoaded } = useAuth();
-  const { sharedUrl, sharedReceiptId, captureToken, inboxCaptureId, entry } = useLocalSearchParams<{
+  const { sharedUrl, sharedReceiptId, captureToken, inboxCaptureId, entry, show } = useLocalSearchParams<{
+    /** 'imports' opens at the imports list, for the Library's chips about them. */
+    show?: 'imports';
     entry?: 'scan' | 'photos';
     sharedUrl?: string;
     sharedReceiptId?: string;
@@ -97,6 +99,8 @@ function ExtractScreenContent() {
   const importScroll = useRef<ScrollView>(null);
   const composerTop = useRef(0);
   const linkFocused = useRef(false);
+  // Once, when the list first has something in it, and never after the person has moved the page or started a link.
+  const revealImports = useRef(show === 'imports');
   useEffect(() => {
     const subscription = Keyboard.addListener('keyboardDidShow', () => {
       if (linkFocused.current) importScroll.current?.scrollTo({ y: composerTop.current, animated: true });
@@ -837,6 +841,7 @@ function ExtractScreenContent() {
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         keyboardVerticalOffset={insets.top + 64}>
         <ScrollView ref={importScroll} contentContainerStyle={[styles.scrollContent, { paddingBottom: spacing.md + (pillRoom && pillRoom + insets.bottom) }]}
+          onScrollBeginDrag={() => { revealImports.current = false; }}
           keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           {!isSignedIn && <SignInBanner message="Sign in to import recipes" onSignIn={signInToImport} />}
           <RNView onLayout={(event) => { composerTop.current = event.nativeEvent.layout.y; }}
@@ -864,6 +869,7 @@ function ExtractScreenContent() {
               autoCapitalize="none" autoCorrect={false} editable={!isLoading}
               onFocus={() => {
                 linkFocused.current = true;
+                revealImports.current = false;
                 if (Keyboard.isVisible()) importScroll.current?.scrollTo({ y: composerTop.current, animated: true });
               }}
               onBlur={() => { linkFocused.current = false; }} />
@@ -1023,6 +1029,12 @@ function ExtractScreenContent() {
           </RNView>
           <RecipeDraftNotice draft={scanDraft} />
           <RecipeDraftNotice draft={recoveryDraft} />
+          <RNView onLayout={(event) => {
+            const { y, height } = event.nativeEvent.layout;
+            if (!revealImports.current || !height) return;
+            revealImports.current = false;
+            importScroll.current?.scrollTo({ y, animated: false });
+          }}>
           <ImportActivityCard jobs={isSignedIn ? recentImports.data || [] : []}
             excludeJobId={extraction.jobId}
             captures={[...(pendingShares > 0 ? [{ id: 'native-waiting', createdAt: 0, content: <RNView style={[styles.pendingShareNotice, { borderColor: colors.border }]}>
@@ -1055,6 +1067,7 @@ function ExtractScreenContent() {
             active={null}
             onOpenRecipe={(job) => { if (job.recipe_id) router.push(`/recipe/${job.recipe_id}`); }}
             onRestore={extraction.restoreJob} onCancel={handleCancel} />
+          </RNView>
           <RNView style={styles.helpActions}>
             <TouchableOpacity style={styles.textAction} onPress={() => { Keyboard.dismiss(); setPanel('help'); }}
               accessibilityRole="button" accessibilityLabel="Import help">
