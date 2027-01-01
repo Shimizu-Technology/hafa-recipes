@@ -139,7 +139,8 @@ function SimilarRecipeCard({
       <RecipeThumbnail
         uri={item.thumbnail_url}
         style={styles.similarImage}
-        accessibilityLabel={`${item.title} photo`}
+        // The card reads its title itself.
+        accessible={false}
       />
       <RNView style={styles.similarCardContent}>
         <Text 

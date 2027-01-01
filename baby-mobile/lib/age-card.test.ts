@@ -96,7 +96,7 @@ describe("right now", () => {
     expect(facts.map((fact) => fact.record?.id)).toEqual(["f1", "d1", "s1", "g1"]);
     expect(facts[0].title).toBe("Last feed 1:40 AM");
     expect(facts[2].title).toBe("Awake since 1:30 AM");
-    expect(facts[3]).toMatchObject({ title: "Latest weight 8 lb 2 oz", detail: "Dec 20" });
+    expect(facts[3]).toMatchObject({ title: "Latest weight 8\u00A0lb\u00A02\u00A0oz", detail: "Dec 20" });
     const text = facts.map((fact) => `${fact.title} ${fact.detail}`).join(" ");
     expect(text).not.toMatch(/\b\d+ (feeds?|diapers?|pee|poo)\b|today|percentile|average|normal|on track|behind/i);
   });

@@ -38,7 +38,7 @@ export function redactUrl(rawUrl: string): string {
   }
 }
 
-/** $current_url, $referrer, $session_entry_url and any other address PostHog adds. */
+/** Cleans every address in a set of properties. */
 function redactUrls<T extends Record<string, unknown>>(properties: T): T {
   return Object.fromEntries(
     Object.entries(properties).map(([name, value]) => [
@@ -74,7 +74,7 @@ export function buildPostHogInitOptions(apiHost: string): Partial<PostHogConfig>
       maskAllInputs: true,
     },
     before_send: sanitizePostHogEvent,
-    // PostHog also sends the first address someone arrived at, and the recording's address, outside before_send.
+    // The same cleaning for the first page and for recordings.
     get_current_url: redactUrl,
     mask_personal_data_properties: true,
     custom_personal_data_properties: [...SENSITIVE_QUERY_PARAMS],

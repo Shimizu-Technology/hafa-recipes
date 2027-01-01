@@ -90,7 +90,8 @@ export function RecipePickerRow({ item, colors, onPress, selected, alreadyAdded,
       <RecipeThumbnail
         uri={item.thumbnail_url}
         style={styles.thumbnail}
-        accessibilityLabel={`${item.title} photo`}
+        // The row reads its title itself.
+        accessible={false}
         placeholderIconSize={24}
       />
       <RNView style={styles.recipeInfo}>

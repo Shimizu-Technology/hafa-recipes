@@ -1,7 +1,7 @@
 import type { BabyRecord, Bootstrap, DeviceState, MedicineCheck } from "./models";
 import { instant, newestFirst } from "./feed-reducer";
 import { loggedByName } from "./logged-by";
-import { friendlyTime } from "./care-format";
+import { friendlyTimeWithin } from "./care-format";
 import { pendingRecords } from "./outbox";
 import { addDays, recordDay, zonedInstant } from "./tracker";
 import { trackerById } from "./trackers";
@@ -74,7 +74,7 @@ export function medicineLines(rows: readonly BabyRecord[], childId: string, chec
 export function medicineDetail(line: MedicineLine, bootstrap: Bootstrap | undefined, owner: string, now = new Date(), timeZone?: string | null) {
   if (!line.last) return "Nothing logged yet";
   const who = loggedByName(line.last, bootstrap, owner), dose = medicineDose(line.last);
-  return [`Last given ${friendlyTime(line.last.occurred_at, now, timeZone)}${who ? ` by ${who}` : ""}`, dose].filter(Boolean).join(" · ");
+  return [`Last given ${friendlyTimeWithin(line.last.occurred_at, now, timeZone)}${who ? ` by ${who}` : ""}`, dose].filter(Boolean).join(" · ");
 }
 
 /** What a daily check says today. Only what was logged: a blank day is "not logged", never "missed". */

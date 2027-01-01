@@ -30,6 +30,11 @@ describe("while you were away", () => {
     expect(awayLast(kami, new Date(until), "UTC")).toMatch(/^Last at 12:10\sPM$/);
     expect(awaySince(since, new Date(until), "UTC")).toMatch(/^Since 7:40\sAM$/);
   });
+  it("says which day the last one was when it wasn't today", () => {
+    const at = (last: string) => awayLast({ last } as never, new Date(until), "UTC");
+    expect(at("2026-12-19T15:48:00.000Z")).toMatch(/^Last one yesterday 3:48\sPM$/);
+    expect(at("2026-12-17T15:48:00.000Z")).toMatch(/^Last one Dec 17, 3:48\sPM$/);
+  });
   it("says yesterday in lower case mid-sentence", () => expect(awaySince("2026-12-19T23:40:00.000Z", new Date(until), "UTC")).toMatch(/^Since yesterday 11:40\sPM$/));
   it("leaves out this parent's own entries, and anything still queued on this phone", () => {
     expect(awaySummary([log("feeding", "2026-12-20T08:00:00.000Z", {}, { created_by: "me" })], "baby", since, until, boot(), "me")).toEqual([]);

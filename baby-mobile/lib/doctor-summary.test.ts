@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { answer, day } from "./care-stats-fixtures";
 import { emptyState, optimisticRecord, type BabyRecord, type Mutation } from "./models";
-import { visitSummaryRange, atBirthWords, isBirthEntry, isPrivateBirthEntry, isPrivateEntry, newbornReferenceShown, lastSummaryLevel, localEntries, selectableHospitalLines, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryPreview, summaryWords, withDoctor, withoutVideos, type SummaryPage } from "./doctor-summary";
+import { visitSummaryRange, atBirthWords, isBirthEntry, isPrivateBirthEntry, isPrivateEntry, newbornReferenceShown, lastSummaryLevel, summaryShortened, localEntries, selectableHospitalLines, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryPreview, summaryWords, withDoctor, withoutVideos, type SummaryPage } from "./doctor-summary";
 import { forgetAttachmentTypes, photoWords, rememberAttachmentType } from "./concerns";
 
 const row = (id: string, kind: BabyRecord["kind"], occurred_at: string, body = "", changes: Partial<BabyRecord> = {}) =>
@@ -103,6 +103,15 @@ describe("the page", () => {
     expect(last.length).toBeLessThan(first.length);
     expect(last).not.toContain("x".repeat(51));
     expect(last).toContain("x".repeat(50) + "…");
+  });
+  it("prints smaller, with every word still on it, before it shortens anything", () => {
+    const logs = Array.from({ length: 7 }, (_, n) => row(`m${n}`, "medicine", `2026-11-0${n + 1}T00:00:00Z`, "", { data: { name: "Vitamin D drops", dose: "1 drop" } as never })),
+      whole = page({ logs, questions: [row("q", "question", "2026-11-03T00:00:00Z", "Ask?")], notes: [row("n", "journal", "2026-11-03T00:00:00Z", "x".repeat(390))] }),
+      words = (html: string) => html.slice(html.indexOf("<body>")).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    expect(words(summaryHtml(whole, 1))).toBe(words(summaryHtml(whole)));
+    expect(summaryHtml(whole)).toContain("font:10pt/");
+    expect(summaryHtml(whole, 1)).toContain("font:8.5pt/");
+    expect([0, 1, 2, lastSummaryLevel].map(summaryShortened)).toEqual([false, false, true, true]);
   });
   it("keeps all 31 daily rows and checkup totals at the tightest fit level", () => {
     const month = answer(Array.from({ length: 31 }, (_, n) => day(`2026-10-${String(n + 1).padStart(2, "0")}`, false, {

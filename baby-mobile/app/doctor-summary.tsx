@@ -8,7 +8,7 @@ import { useBaby } from "@/lib/context";
 import { customProblem, waitingEntries, type CareStats } from "@/lib/care-stats";
 import { kindWord, messageFor, type BabyRecord, type CareContact, type DeviceState } from "@/lib/models";
 import { diaperTexture, duration, friendlyTime } from "@/lib/care-format";
-import { bottlesLine, ownReading, concernTitle, atBirthWords, checkupTotals, newbornReferenceShown, lastSummaryLevel, localEntries, logCounts, selectableHospitalLines, summaryEntries, SummaryReadConflict, SummaryTooLong, summaryFileName, summaryHtml, summaryMaxDays, summaryPreview, summaryWords, visitSummaryRange, withDoctor, withoutVideos, type HospitalSummaryLine, type SummaryPage, type SummaryPreview } from "@/lib/doctor-summary";
+import { bottlesLine, ownReading, concernTitle, atBirthWords, checkupTotals, newbornReferenceShown, lastSummaryLevel, summaryShortened, localEntries, logCounts, selectableHospitalLines, summaryEntries, SummaryReadConflict, SummaryTooLong, summaryFileName, summaryHtml, summaryMaxDays, summaryPreview, summaryWords, visitSummaryRange, withDoctor, withoutVideos, type HospitalSummaryLine, type SummaryPage, type SummaryPreview } from "@/lib/doctor-summary";
 import { madeBy, visitMember } from "../lib/visits";
 import { accessFence } from "@/lib/family-access";
 import { fitOnePagePdf, shareOnePagePdf } from "@/lib/files";
@@ -549,7 +549,7 @@ function SummaryReport() {
       const fit = await fitOnePagePdf((level) => withDoctor(summaryHtml(page, level), doctor), lastSummaryLevel, assertFitFresh);
       assertFitFresh();
       if (!fit.fits) {
-        setOutcome("This one runs past a page, so it wasn’t shared. Choose fewer days or untick some notes, then share again.");
+        setOutcome("This one runs past a page. Choose fewer days or untick some notes, then try again.");
         return;
       }
       setPreview({
@@ -584,7 +584,7 @@ function SummaryReport() {
       const fit = await fitOnePagePdf((level) => withDoctor(summaryHtml(page, level), doctor), lastSummaryLevel, assertFitFresh);
       assertFitFresh();
       if (!fit.fits) {
-        setOutcome("This one runs past a page, so it wasn’t shared. Choose fewer days or untick some notes, then share again.");
+        setOutcome("This one runs past a page. Choose fewer days or untick some notes, then try again.");
         return;
       }
       setPreview({
@@ -664,7 +664,7 @@ function SummaryReport() {
         return;
       }
       setHospitalPicks({});
-      if (preview.level > 0) setOutcome("Some notes were shortened or left out to fit one page. The page says how many.");
+      if (summaryShortened(preview.level)) setOutcome("Some notes were shortened or left out to fit one page. The page says how many.");
     } catch (e) {
       recordFailure(e);
       setPreview(null);
@@ -716,11 +716,13 @@ function SummaryReport() {
   if (unavailable) return <Screen title="Doctor summary" back><Notice>This summary is no longer available.</Notice></Screen>;
 
   // At large text a docked pair of buttons takes half the screen, so they go at the end of the page.
-  return <Screen title={previewOpen ? "Preview summary" : "Doctor summary"} back footerBelow footer={fontScale < 1.5 ? activeButtons : undefined}>
+  // The preview takes this page's place as a page of its own, so it opens at its top: from wherever Preview was tapped,
+  // its heading and dates were scrolled past.
+  return <Screen key={previewOpen ? "preview" : "summary"} title={previewOpen ? "Preview summary" : "Doctor summary"} back footerBelow footer={fontScale < 1.5 ? activeButtons : undefined}>
     <Stack.Screen options={headerActions(<CareActions />)} />
     {previewOpen ? <>
       <Copy kind="small" tone="muted">Check the exact text before sharing. Nothing is sent until you tap Confirm &amp; share PDF.</Copy>
-      {preview.level > 0 && <Notice>Some notes were shortened or left out to fit one page. The preview below shows the exact page.</Notice>}
+      {summaryShortened(preview.level) && <Notice>Some notes were shortened or left out to fit one page. The preview below shows the exact page.</Notice>}
       {hospitalChoices}
       <Section title="Exact preview">
         <Card>

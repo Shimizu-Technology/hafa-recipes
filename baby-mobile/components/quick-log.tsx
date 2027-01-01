@@ -488,7 +488,8 @@ export function SavedRow({ saved, compact, under, color, texture, textureNote, p
     // One line where the words fit, a little smaller if that's all it takes: "Formula · 3 oz" on two lines pressed on Undo.
     // The guess is on the wide side: a second line is better than a cut amount.
     oneLine = label.length * 8 * 0.85 * textScale <= (stacked ? width - 34 - 24 - rowGap - 44 : savedRowRoom({ width, fontScale, time, undo: !!saved.undo })),
-    said = (detail: string) => <View style={{ flex: 1, minWidth: 0 }}>
+    // Words on two lines fill the row's height, so they get their own room above and below rather than touching its edges.
+    said = (detail: string) => <View style={{ flex: 1, minWidth: 0, paddingVertical: oneLine ? 0 : 8 }}>
       <Text key={`l:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} {...(oneLine ? { numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.8 } : {})}
         style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 19, color: c.text }}>{label}</Text>
       {/* The tick sits with "Saved", so the words above have the row's whole width. */}

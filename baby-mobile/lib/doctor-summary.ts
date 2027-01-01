@@ -398,9 +398,15 @@ export interface SummaryPage {
   partial?: boolean;
 }
 
-/** How much a page gives up, in turn, to stay one page: long notes first, then how many it lists. */
-const levels = [{ notes: 14, questions: 12, letters: 400 }, { notes: 8, questions: 8, letters: 160 }, { notes: 4, questions: 6, letters: 100 }, { notes: 3, questions: 4, letters: 70 }, { notes: 2, questions: 3, letters: 50 }];
+/**
+ * How much a page gives up, in turn, to stay one page: its big print first, with every word still on it, then long notes,
+ * then how many it lists. An ordinary week with medicines and pumping takes the smaller print.
+ */
+const levels = [{ notes: 14, questions: 12, letters: 400 }, { notes: 14, questions: 12, letters: 400 }, { notes: 8, questions: 8, letters: 160 }, { notes: 4, questions: 6, letters: 100 }, { notes: 3, questions: 4, letters: 70 }, { notes: 2, questions: 3, letters: 50 }];
 export const lastSummaryLevel = levels.length - 1;
+/** The level whose page is the same words in smaller print. Past it, notes are shortened or left out. */
+const compactLevel = 1;
+export const summaryShortened = (level: number) => level > compactLevel;
 
 function clipped(text: string, letters: number) {
   const body = text.trim();
@@ -677,16 +683,16 @@ function buildSummaryDocument(page: SummaryPage, level = 0) {
 
 /** One page, in black on white so it survives a photocopier. No colour, no images, no links out, and every word escaped. */
 export function summaryHtml(page: SummaryPage, level = 0) {
-  const doc = buildSummaryDocument(page, level);
+  const doc = buildSummaryDocument(page, level), compact = level >= compactLevel, tight = doc.tight || compact;
   return `<!doctype html><html><head><meta charset="utf-8"><style>
-body{margin:0;font:10pt/1.32 Helvetica,Arial,sans-serif;color:#000;background:#fff}
-h1{font-size:15pt;margin:0}h2{font-size:10.5pt;margin:10pt 0 3pt;padding-bottom:2pt;border-bottom:1pt solid #000}
-p{margin:0 0 2.5pt}.small{font-size:8.5pt}.head{margin-bottom:6pt}
-table{width:100%;border-collapse:collapse;font-size:${doc.tight ? "7.5pt;line-height:1.15" : "8.5pt"};font-variant-numeric:tabular-nums}
-th{text-align:right;font-weight:bold;border-bottom:1pt solid #000;padding:${doc.tight ? ".5pt" : "1pt"} 3pt;vertical-align:bottom}
-td{text-align:right;border-bottom:.5pt solid #777;padding:${doc.tight ? ".5pt" : "1pt"} 3pt;white-space:nowrap}
-.day{text-align:left;padding-left:0}ul{margin:0;padding-left:12pt}li{margin:0 0 2.5pt}
-.foot{margin-top:9pt;font-size:8pt;border-top:.5pt solid #000;padding-top:3pt}
+body{margin:0;font:${compact ? "8.5pt/1.25" : "10pt/1.32"} Helvetica,Arial,sans-serif;color:#000;background:#fff}
+h1{font-size:${compact ? 12 : 15}pt;margin:0}h2{font-size:${compact ? 9 : 10.5}pt;margin:${compact ? "6pt 0 2pt" : "10pt 0 3pt"};padding-bottom:${compact ? 1 : 2}pt;border-bottom:1pt solid #000}
+p{margin:0 0 ${compact ? 1.5 : 2.5}pt}.small{font-size:${compact ? 7.5 : 8.5}pt}.head{margin-bottom:${compact ? 3 : 6}pt}
+table{width:100%;border-collapse:collapse;font-size:${tight ? "7.5pt;line-height:1.15" : "8.5pt"};font-variant-numeric:tabular-nums}
+th{text-align:right;font-weight:bold;border-bottom:1pt solid #000;padding:${tight ? ".5pt" : "1pt"} 3pt;vertical-align:bottom}
+td{text-align:right;border-bottom:.5pt solid #777;padding:${tight ? ".5pt" : "1pt"} 3pt;white-space:nowrap}
+.day{text-align:left;padding-left:0}ul{margin:0;padding-left:12pt}li{margin:0 0 ${compact ? 1.5 : 2.5}pt}
+.foot{margin-top:${compact ? 6 : 9}pt;font-size:${compact ? 7.5 : 8}pt;border-top:.5pt solid #000;padding-top:${compact ? 2 : 3}pt}
 </style></head><body>
 <div class="head"><h1>${escape(doc.heading)}</h1>
 <p>${escape(doc.bornOrDue)}</p>

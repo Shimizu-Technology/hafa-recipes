@@ -74,6 +74,8 @@ export function timeBesideDate(iso: string, now = new Date(), timeZone?: string 
   if (Number.isNaN(date.getTime())) return "";
   return recordDay(iso, timeZone).slice(0, 4) === recordDay(now.toISOString(), timeZone).slice(0, 4) ? clockIn(date, timeZone) : friendlyTime(iso, now, timeZone);
 }
+/** `friendlyTime` after other words: "Last given yesterday 8:12 AM". */
+export const friendlyTimeWithin = (...args: Parameters<typeof friendlyTime>) => friendlyTime(...args).replace(/^Yesterday/, "yesterday");
 export function friendlyTime(iso: string, now = new Date(), timeZone?: string | null) {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";

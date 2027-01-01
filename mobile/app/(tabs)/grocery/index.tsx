@@ -632,11 +632,15 @@ function GroceryScreenContent() {
     }
   };
 
-  const handleEdit = (item: GroceryItem) => {
-    // Otherwise iOS hands focus back to "Add an item" when the sheet closes
-    // and the keyboard covers the list.
+  // Otherwise iOS hands focus back to "Add an item" when the sheet or the next screen closes
+  // and the keyboard covers the list.
+  const putKeyboardAway = () => {
     addItemInputRef.current?.blur();
     Keyboard.dismiss();
+  };
+
+  const handleEdit = (item: GroceryItem) => {
+    putKeyboardAway();
     setEditingItem(item);
   };
 
@@ -908,14 +912,14 @@ function GroceryScreenContent() {
               options={[{ value: 'toBuy', label: 'To buy' }, { value: 'all', label: 'All' }]} />
           </RNView>}
           {/* Household sharing, here with an empty list too: it often comes before the first item. Only the icon where its word would squeeze the view switch. */}
-          <TouchableOpacity onPress={() => setShowSettings(true)} accessibilityRole="button" accessibilityLabel={listInfo?.is_shared ? 'Household sharing' : 'Share with household'} style={[styles.toolbarTarget, stackToolbar && styles.toolbarTargetStacked]}>
+          <TouchableOpacity onPress={() => { putKeyboardAway(); setShowSettings(true); }} accessibilityRole="button" accessibilityLabel={listInfo?.is_shared ? 'Household sharing' : 'Share with household'} style={[styles.toolbarTarget, stackToolbar && styles.toolbarTargetStacked]}>
             <RNView style={[styles.toolbarButton, stackToolbar && styles.toolbarButtonStacked, { backgroundColor: colors.surface2 }]}>
               <Ionicons name="people-outline" size={toolbarIcon} color={colors.textSecondary} />
               {shareWord && <Text numberOfLines={1} maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.toolbarLabel, { color: colors.text }]}>{listInfo?.is_shared ? 'Shared' : 'Share'}</Text>}
             </RNView>
           </TouchableOpacity>
           {/* Same height, fill and corners as the view switch beside it. */}
-          <TouchableOpacity onPress={() => router.push(appRoutes.pantry)} accessibilityRole="button" accessibilityLabel="Open my pantry" style={[styles.toolbarTarget, stackToolbar && styles.toolbarTargetStacked]}>
+          <TouchableOpacity onPress={() => { putKeyboardAway(); router.push(appRoutes.pantry); }} accessibilityRole="button" accessibilityLabel="Open my pantry" style={[styles.toolbarTarget, stackToolbar && styles.toolbarTargetStacked]}>
             <RNView style={[styles.toolbarButton, stackToolbar && styles.toolbarButtonStacked, { backgroundColor: colors.surface2 }]}>
               <Ionicons name="basket-outline" size={toolbarIcon} color={colors.textSecondary} />
               <Text numberOfLines={1} maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.toolbarLabel, { color: colors.text }]}>Pantry</Text>
