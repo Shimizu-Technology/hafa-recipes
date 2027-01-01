@@ -8,11 +8,27 @@ export default function DeleteAccount() {
           data even if you no longer have the app installed.
         </p>
 
+        <h2>What is deleted</h2>
+        <p>
+          One Håfa account works in every Håfa app. Deleting it deletes what you saved
+          in all of them with that account, not only in Håfa Recipes:
+        </p>
+        <ul>
+          <li><strong>Håfa Recipes:</strong> your recipes and collections, the grocery items you added, your own pantry and your meal plans</li>
+          <li><strong>Håfa Baby:</strong> your records, photos and files, and conversations</li>
+          <li><strong>Håfa Workouts:</strong> your workouts, plans and history</li>
+        </ul>
+        <p>
+          Some shared things stay for the people you share them with. A shared grocery
+          list and pantry stay, without the grocery items you added. If a Håfa Baby
+          family you added to still has a parent, what you added stays with them.
+          Copies that other people saved of your shared recipes, workouts or plans
+          stay too.
+        </p>
+
         <h2>In the app</h2>
         <p>
           Open Settings, choose Delete Account, and follow the confirmations.
-          This deletes your account and its associated recipes and collections,
-          your grocery-list items and membership, and your meal-plan entries.
           The app also attempts to clear chat history saved on this device. If
           that fails, uninstall Håfa Recipes to remove the local data.
         </p>
