@@ -20,7 +20,7 @@ import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
 import { usePrivateRecipeDraft } from '@/hooks/usePrivateRecipeDraft';
 import { usePublishingDisclosure } from '@/hooks/usePublishingDisclosure';
 import { useRecipeMutation as useMutation, useRecipeQuery as useQuery, useRecipeQueryClient as useQueryClient } from '@/hooks/useRecipeQuery';
-import { invalidateCreatedRecipeQueries } from '@/hooks/useRecipes';
+import { invalidateCreatedRecipeQueries, recipeKeys } from '@/hooks/useRecipes';
 import { useScaledServings } from '@/hooks/useScaledServings';
 import { api, type RecipeImageUpload } from '@/lib/api';
 import { getApiErrorMessage } from '@/lib/apiErrorMessage';
@@ -239,6 +239,9 @@ function Editor({ recipe, capture, owner, guard, newer, onReload }: {
       // Retire reads started before the save, then replace every current-owner detail variant before leaving.
       await queryClient.cancelQueries({ queryKey: ['recipe', id] });
       queryClient.setQueriesData<Recipe>({ queryKey: ['recipe', id] }, updated);
+      // The recipe's own page, which Save goes back to, so it never opens on the words and photo from before.
+      await queryClient.cancelQueries({ queryKey: [...recipeKeys.details(), id] });
+      queryClient.setQueriesData<Recipe>({ queryKey: [...recipeKeys.details(), id] }, before => before && { ...before, ...updated });
       refreshRecipe();
       if (!alive.current) return;
       await finish();

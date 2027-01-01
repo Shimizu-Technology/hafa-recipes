@@ -51,7 +51,7 @@ vi.mock('@/hooks/useRecipeQuery', () => ({
   useRecipeQueryClient: () => ({ cancelQueries: async () => undefined, setQueriesData: vi.fn(), invalidateQueries: vi.fn() }),
 }));
 vi.mock('@/hooks/useOfflineLease', () => ({ useRecipeOwnerGeneration: () => JSON.stringify(['subject', mocks.ownerId, 'fixture', 0]) }));
-vi.mock('@/hooks/useRecipes', () => ({ invalidateCreatedRecipeQueries: vi.fn() }));
+vi.mock('@/hooks/useRecipes', () => ({ recipeKeys: { details: () => ['recipes', 'detail'] }, invalidateCreatedRecipeQueries: vi.fn() }));
 vi.mock('@/hooks/useImportInbox', () => ({ useImportInbox: () => ({ ownerId: mocks.ownerId, entries: [] }) }));
 vi.mock('@/hooks/useImportPreferences', () => ({ useImportPreferences: () => ({ ready: true, isPublic: false }) }));
 vi.mock('@/hooks/useScaledServings', () => ({ useScaledServings: () => ({ isScaled: false, currentServings: 4 }) }));

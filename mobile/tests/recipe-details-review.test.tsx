@@ -6,7 +6,7 @@ vi.mock('@/hooks/useRecipeQuery', async () => {
 });
 vi.mock('@/lib/importInbox', () => ({ importInbox: { patch: vi.fn(async () => undefined) } }));
 vi.mock('expo-crypto', () => ({ randomUUID: () => 'capture-id' }));
-vi.mock('@/hooks/useRecipes', () => ({ invalidateCreatedRecipeQueries: (client: any, id: string) => { client.invalidateQueries({ queryKey: ['recipes'] }); client.invalidateQueries({ queryKey: ['discover'] }); } }));
+vi.mock('@/hooks/useRecipes', () => ({ recipeKeys: { details: () => ['recipes', 'detail'] }, invalidateCreatedRecipeQueries: (client: any, id: string) => { client.invalidateQueries({ queryKey: ['recipes'] }); client.invalidateQueries({ queryKey: ['discover'] }); } }));
 vi.mock('@/hooks/useImportInbox', () => ({ useImportInbox: () => ({ ownerId: 'stable-a', entries: [{ id: 'capture-id', ownerId: 'stable-a' }] }) }));
 vi.mock('@/lib/privateRecipeDrafts', () => ({ preserveDraftImage: vi.fn(async (_owner: string, uri: string) => uri), privateRecipeDrafts: { assert: vi.fn(), lease: (owner: string) => ({ owner }), write: vi.fn(async () => undefined), remove: vi.fn(async () => undefined) } }));
 const kept = vi.hoisted(() => ({ kind: '', value: null as any, isOffered: false, finish: vi.fn(async () => undefined) }));
@@ -210,12 +210,15 @@ describe('recipe editor draft preservation', () => {
     await act(async () => { tree = create(<EditRecipeScreen />); });
     const save = mocks.mutationOptions.at(-2)!;
     await act(async () => tree.unmount());
-    const saved = { ...recipe, content_revision: 6, is_public: isPublic };
+    const saved = { ...recipe, content_revision: 6, is_public: isPublic, thumbnail_url: null };
     // Model the query cache while its invalidation/refetch is still pending.
-    cacheMocks.setQueriesData.mockImplementation((_filter, data) => { mocks.editorRecipe = data; });
+    const page: any[] = [];
+    cacheMocks.setQueriesData.mockImplementation((filter, data) => { if (filter.queryKey[0] === 'recipe') mocks.editorRecipe = data; else page.push([filter.queryKey, data({ ...recipe, thumbnail_url: 'https://old.example/photo.jpg', is_saved: true }), data(undefined)]); });
     try {
       await act(async () => { await save.onSuccess?.(saved); });
       expect(cacheMocks.cancelQueries).toHaveBeenCalledWith({ queryKey: ['recipe', 'r1'] });
+      // The recipe's page behind it has the saved words and no photo at once, keeps what only it knows, and isn't made up if it was never opened.
+      expect(page).toEqual([[['recipes', 'detail', 'r1'], expect.objectContaining({ content_revision: 6, thumbnail_url: null, is_saved: true }), undefined]]);
       await act(async () => { tree = create(<EditRecipeScreen />); });
       const visibility = host(tree, 'TouchableOpacity', props => props.accessibilityState?.checked)[0];
       expect(visibility.props.accessibilityLabel).toBe(isPublic ? 'Public in Discover' : 'Private');
