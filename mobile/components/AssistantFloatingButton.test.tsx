@@ -66,8 +66,8 @@ describe('Ask pill placement', () => {
     expect(askPillCollapseFor(200, 10)).toBe(false);
   });
 
-  it('shows on signed-in Library, Discover and Plan only', () => {
-    expect(['recipes', 'discover', 'planner', 'grocery'].map(tab => showsAskPill(['(tabs)', tab], true))).toEqual([true, true, true, false]);
+  it('shows on signed-in Library and Discover only', () => {
+    expect(['recipes', 'discover', 'planner', 'grocery'].map(tab => showsAskPill(['(tabs)', tab], true))).toEqual([true, true, false, false]);
     expect(showsAskPill(['(tabs)', 'recipes'], false)).toBe(false);
     expect(showsAskPill(['recipe', '[id]'], true)).toBe(false);
   });
