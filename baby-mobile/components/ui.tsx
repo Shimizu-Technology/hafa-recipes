@@ -1,4 +1,4 @@
-import { Children, forwardRef, createContext, useContext, useEffect, useMemo, useRef, useState, type Context, type PropsWithChildren, type RefObject } from "react";
+import { Children, forwardRef, createContext, isValidElement, useContext, useEffect, useMemo, useRef, useState, type Context, type PropsWithChildren, type RefObject } from "react";
 import { onHeldReleased } from "../lib/held-release";
 import { wordLimit, wordsLimit, wordsScale } from "../lib/text-limit";
 import {
@@ -232,6 +232,12 @@ function dotted(children: React.ReactNode) {
   const parts = [children].flat();
   return parts.every((part) => part === null || typeof part !== "object") ? dots(parts.filter((part) => typeof part === "string" || typeof part === "number").join("")) : children;
 }
+/** The words in text that's partly drawn by other Texts too, such as a bold word in one of Ask's answers. */
+function wordsIn(children: React.ReactNode): string {
+  if (typeof children === "string" || typeof children === "number") return String(children);
+  if (Array.isArray(children)) return children.map(wordsIn).join("");
+  return isValidElement<{ children?: React.ReactNode }>(children) ? wordsIn(children.props.children) : "";
+}
 /**
  * iOS draws wrapped text in a box of its measured height and drops a last line that doesn't fit. Far down a long page,
  * rounding can leave the box a hair short, and the last line goes missing ("6 cucumbers, thinly slic"). Lines this much
@@ -248,6 +254,7 @@ export function Copy({
   numeric = false,
   limit,
   fit = false,
+  inside = 0,
 }: {
   children: React.ReactNode;
   selectable?: boolean;
@@ -260,6 +267,8 @@ export function Copy({
   limit?: number;
   /** One line that shrinks to the width rather than breaking mid-word, for a single long word. */
   fit?: boolean;
+  /** Room something beside it takes, such as a checkbox. */
+  inside?: number;
 }) {
   const c = useColors(), { fontScale, width } = useWindowDimensions(),
     style = type[kind], words = dotted(children), most = limit ?? (kind === "title" ? titleLimit : kind === "heading" ? sectionHeadingLimit : wordsLimit(style.fontSize, width));
@@ -270,9 +279,10 @@ export function Copy({
       numberOfLines={fit ? 1 : lines}
       adjustsFontSizeToFit={fit}
       minimumFontScale={fit ? 0.4 : undefined}
-      maxFontSizeMultiplier={!fit && typeof words === "string" ? wordLimit(words, { size: style.fontSize, width, limit: most,
+      // Worked out only once her text is big enough for it to matter.
+      maxFontSizeMultiplier={fit || fontScale <= 1.5 ? most : wordLimit(wordsIn(words), { size: style.fontSize, width, limit: most,
         // A title is on the page itself, which has more room than a card.
-        face: kind === "title" || kind === "heading" ? "display" : kind === "label" ? "semibold" : "regular", inside: kind === "title" ? -36 : 0 }) : most}
+        face: kind === "title" || kind === "heading" ? "display" : kind === "label" ? "semibold" : "regular", inside: kind === "title" ? -36 : inside })}
       accessibilityRole={kind === "title" || kind === "heading" ? "header" : undefined}
       style={{
         ...style,
@@ -722,7 +732,7 @@ export function Button({
       <Text
         key={fontScale}
         numberOfLines={lines}
-        maxFontSizeMultiplier={wordLimit(title, { size: 17, width, limit: maxFontSizeMultiplier ?? wordsLimit(17, width, icon ? 66 : 40), face: "semibold", inside: icon ? 72 : 44 })}
+        maxFontSizeMultiplier={fontScale <= 1.5 ? maxFontSizeMultiplier ?? wordsLimit(17, width, icon ? 66 : 40) : wordLimit(title, { size: 17, width, limit: maxFontSizeMultiplier ?? wordsLimit(17, width, icon ? 66 : 40), face: "semibold", inside: icon ? 72 : 44 })}
         style={{ fontFamily: fonts.semibold, fontVariant: numeric ? ["tabular-nums"] : [], fontSize: 17, lineHeight: 22, color: ink, textAlign: "center", flexShrink: 1 }}
       >
         {title}
@@ -978,7 +988,9 @@ export function Choice({
 }) {
   // The box sits centred on the label's first line, as tall as that line at her text size, so at the largest sizes it stays
   // beside the name rather than above its middle.
-  const c = useColors(), { fontScale, width } = useWindowDimensions();
+  const c = useColors(), { fontScale, width } = useWindowDimensions(), { fontSize, lineHeight } = typeScale.body,
+    // The icon and the gap after it, and how big the label is then drawn, so the icon stays by its first line.
+    beside = 22 + 12, scale = Math.min(fontScale, wordLimit(label, { size: fontSize, width, limit: wordsLimit(fontSize, width), inside: beside }));
   return (
     <PressTarget
       accessibilityRole={radio ? "radio" : "checkbox"}
@@ -998,13 +1010,13 @@ export function Choice({
         opacity: on ? 0.6 : disabled ? 0.5 : 1,
       })}
     >
-      <View style={{ height: Math.max(22, typeScale.body.lineHeight * wordsScale(typeScale.body.fontSize, fontScale, width)), justifyContent: "center" }}>
+      <View style={{ height: Math.max(22, lineHeight * scale), justifyContent: "center" }}>
         <Icon name={radio ? (selected ? "radio-button-on" : "radio-button-off") : selected ? "checkbox" : "square-outline"} color={selected ? c.action : c.muted} />
       </View>
       <View style={{ flex: 1, gap: 3 }}>
-        <Copy>{label}</Copy>
+        <Copy inside={beside}>{label}</Copy>
         {detail && (
-          <Copy kind="small" tone="muted">
+          <Copy kind="small" tone="muted" inside={beside}>
             {detail}
           </Copy>
         )}

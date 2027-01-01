@@ -21,7 +21,7 @@ import { babyLabel, canAddBaby, canChangeBaby, familyOpen, familySpaces, reminde
 function InitialsTile({ text }: { text: string }) {
   const c = useColors();
   return <View style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-    <View style={{ minWidth: 40, minHeight: 40, paddingHorizontal: 4, borderRadius: 20, backgroundColor: c.placeholder, alignItems: "center", justifyContent: "center" }}>
+    <View style={{ width: 40, height: 40, paddingHorizontal: 4, borderRadius: 20, backgroundColor: c.placeholder, alignItems: "center", justifyContent: "center" }}>
       <Copy fit kind="label" tone="accent" limit={1.4}>{text}</Copy>
     </View>
   </View>;

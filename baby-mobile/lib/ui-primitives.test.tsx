@@ -1174,6 +1174,27 @@ it("passes a caller's maxFontSizeMultiplier to the real Button label, and otherw
   await mount(<Button title="Start" onPress={() => {}} />);
   expect(renderer!.root.findByType("Text" as React.ElementType).props.maxFontSizeMultiplier).toBe(wordsLimit(17, 375, 40));
 });
+it("draws a word too long for its line smaller at the largest text only, in plain words, words partly bold, a button and a checkbox", async () => {
+  const limits = async () => {
+    await mount(<><Copy>Vaccine recommendations</Copy><Copy>Vaccine {React.createElement("Text", {}, "recommendations")}</Copy><Copy>Shots</Copy>
+      <Copy fit>recommendations</Copy><Button icon="add" title="Add a measurement" onPress={() => {}} /><Choice label="Recommendations" selected onPress={() => {}} /></>);
+    return renderer!.root.findAllByType("Text" as React.ElementType).map((n) => n.props.maxFontSizeMultiplier).filter((limit) => limit !== undefined);
+  };
+  const usual = wordsLimit(17, 375), button = wordsLimit(17, 375, 66);
+  mock.fontScale = 1;
+  expect(await limits()).toEqual([usual, usual, usual, usual, button, usual]);
+  await act(async () => renderer!.unmount());
+  mock.fontScale = 3.1;
+  const [plain, bold, short, fit, add, choice] = await limits();
+  expect(plain).toBeLessThan(usual);
+  expect(bold).toBe(plain);
+  expect([short, fit]).toEqual([usual, usual]);
+  expect(add).toBeLessThan(button);
+  // The checkbox takes some of the line, and its icon keeps to the middle of the smaller first line.
+  expect(choice).toBeLessThan(plain);
+  const box = renderer!.root.findAll((n) => String(n.type) === "View" && n.props.style?.justifyContent === "center" && n.props.style?.height > 22).at(-1)!;
+  expect(box.props.style.height).toBeCloseTo(24 * choice, 5);
+});
 it("wraps a long screen title in content while retaining the native navigation title", async () => {
   mock.fontScale = 3.1;
   await mount(<NativeHeaderContext.Provider value><Screen title="About the health information" wrapTitle back><Copy>Health information</Copy></Screen></NativeHeaderContext.Provider>);
