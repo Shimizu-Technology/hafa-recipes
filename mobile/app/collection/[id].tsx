@@ -58,6 +58,7 @@ export function RecipeCard({
 }) {
   const { label: sourceLabel } = getRecipeSourcePresentation(recipe.source_type);
   const width = useCardWidth();
+  const titleLines = useWindowDimensions().fontScale >= 1.6 ? 5 : 2;
   const facts = [
     recipe.total_time ? { icon: 'time-outline' as const, text: recipe.total_time } : null,
     recipe.servings ? { icon: 'people-outline' as const, text: String(recipe.servings) } : null,
@@ -88,7 +89,7 @@ export function RecipeCard({
           accessibilityLabel={`${recipe.title} photo`}
         />
         <RNView style={styles.cardBody}>
-        <Text style={[styles.cardTitle, { color: colors.text }]} numberOfLines={2}>
+        <Text style={[styles.cardTitle, { color: colors.text }]} numberOfLines={titleLines}>
           {recipe.title}
         </Text>
         {(facts.length > 0 || Boolean(sourceLabel)) && <RNView style={styles.metaRow}>

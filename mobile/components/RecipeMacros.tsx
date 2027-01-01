@@ -20,7 +20,7 @@ type Props = {
 /** Calories, protein, carbs and fat before the ingredients. A tap opens the full panel under them, in the same card. */
 export function RecipeMacros({ macros, expanded, onToggle, onEstimate, busy = false, error, children }: Props) {
   const colors = useColors();
-  const { fontScale } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const textScale = useContext(TextScaleContext);
   if (!macros) {
     if (!onEstimate) return null;
@@ -34,14 +34,17 @@ export function RecipeMacros({ macros, expanded, onToggle, onEstimate, busy = fa
     </View>;
   }
   // Two rows of two once four no longer fit side by side.
-  const wide = fontScale * textScale < 1.35;
+  const scale = fontScale * textScale;
+  const wide = scale < 1.35;
+  // "Calories" is about 54 points wide at normal size; once half the card can't hold it, each gets its own line.
+  const lines = (width - 72) / 2 < 54 * scale;
   const spoken = macros.values.map(({ key, label, value, unit }) => `${label} ${value.replace('<1', 'under 1')}${key === 'calories' ? '' : unit === 'g' ? ' grams' : ` ${unit}`}`).join(', ');
   return <View style={[styles.card, { backgroundColor: colors.backgroundElevated, borderColor: colors.border }]}>
     <Pressable onPress={onToggle} accessibilityRole="button" accessibilityLabel={`Nutrition, ${macros.caption.replace(' · ', ', ')}. ${spoken}`}
       accessibilityHint={expanded ? 'Hides the full nutrition' : 'Shows the full nutrition'} accessibilityState={{ expanded }}
       style={({ pressed }) => [styles.summary, pressed && styles.pressed]}>
       <View style={styles.values}>
-        {macros.values.map(({ key, label, value, unit }) => <View key={key} style={{ flexBasis: wide ? 0 : '45%', flexGrow: 1 }}>
+        {macros.values.map(({ key, label, value, unit }) => <View key={key} style={lines ? styles.line : { flexBasis: wide ? 0 : '45%', flexGrow: 1 }}>
           <Text style={[styles.value, { color: colors.text }]}>{value}{key === 'calories' ? '' : `\u00A0${unit}`}</Text>
           <Text style={[styles.label, { color: colors.textSecondary }]}>{label}</Text>
         </View>)}
@@ -59,6 +62,7 @@ const styles = StyleSheet.create({
   card: { borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, marginBottom: 12, overflow: 'hidden' },
   summary: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 10, gap: 6 },
   values: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 8, rowGap: 8 },
+  line: { width: '100%', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 8 },
   value: { fontSize: 20, lineHeight: 26, fontWeight: '600', fontVariant: ['tabular-nums'] },
   label: { fontSize: 13, lineHeight: 18 },
   captionRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },

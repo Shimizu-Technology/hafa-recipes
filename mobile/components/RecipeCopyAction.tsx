@@ -34,6 +34,7 @@ const styles = StyleSheet.create({
   button: {
     minHeight: 44,
     minWidth: 44,
+    maxWidth: '100%',
     paddingHorizontal: 4,
     flexDirection: 'row',
     alignItems: 'center',
@@ -41,6 +42,7 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   label: {
+    flexShrink: 1,
     fontSize: 15,
     lineHeight: 20,
     fontWeight: '600',

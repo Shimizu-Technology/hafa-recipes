@@ -59,6 +59,8 @@ export function RecipeCard({
   opensOffline?: boolean;
 }) {
   const { label: sourceLabel } = getRecipeSourcePresentation(recipe.source_type);
+  // At the largest text two lines hold two words, and "Cooked…" doesn't say which recipe it is.
+  const titleLines = useWindowDimensions().fontScale >= 1.6 ? 5 : 2;
 
   return (
     <ScalePressable
@@ -82,7 +84,7 @@ export function RecipeCard({
         placeholderIconSize={24}
       />
       <RNView style={styles.listRowBody}>
-        <Text style={[styles.listRowTitle, { color: colors.text }]} numberOfLines={2}>
+        <Text style={[styles.listRowTitle, { color: colors.text }]} numberOfLines={titleLines}>
           {recipe.title}
         </Text>
         {opensOffline ? (
