@@ -307,7 +307,7 @@ export default function AddToCollectionModal({
                                 <Ionicons name="folder-open-outline" size={20} color={colors.actionText} />
                               </RNView>
                               <RNView style={styles.collectionText}>
-                                <Text style={[styles.collectionName, { color: colors.text }]}>
+                                <Text fitWidth style={[styles.collectionName, { color: colors.text }]}>
                                   {collection.name}
                                 </Text>
                                 <Text style={[styles.collectionCount, { color: colors.textMuted }]}>
@@ -352,7 +352,8 @@ export default function AddToCollectionModal({
                           <Input
                             value={newCollectionName}
                             onChangeText={(value) => { if (current() && !working.current) { setNewCollectionName(value); setError(null); } }}
-                            placeholder="Collection name..."
+                            placeholder="Collection name"
+                            showClearButton={false}
                             autoFocus
                             style={styles.collectionInput}
                             editable={!isSaving && !justCreated && !createdCollectionId}
@@ -522,6 +523,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   createNewText: {
+    flexShrink: 1,
     fontSize: fontSize.md,
     fontWeight: fontWeight.medium,
   },
