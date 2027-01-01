@@ -122,20 +122,22 @@ describe('recipe editor draft preservation', () => {
       expect(mocks.editorSubmit).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ is_public: true }) }));
     } finally { await act(async () => tree.unmount()); }
   });
-  it('confirms the changed preview after approving a different title', async () => {
+  it('asks once before publishing, and again only when what others see changes', async () => {
     mocks.editorRecipe = { ...recipe, is_public: false };
     let tree!: ReactTestRenderer;
     await act(async () => { tree = create(<EditRecipeScreen />); });
     try {
       const title = () => host(tree, 'TextInput', p => p.placeholder === 'Recipe name')[0];
-      await act(async () => title().props.onChangeText('A'));
       await act(async () => host(tree, 'TouchableOpacity', p => p.accessibilityLabel === 'Public in Discover')[0].props.onPress());
-      expect(mocks.requestPublishing).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('“A”'));
+      expect(mocks.requestPublishing).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('They’ll see the title'));
+      // A cover that came from another phone is something others will now see too.
+      mocks.editorRecipe = { ...structuredClone(recipe), thumbnail_url: recipe.thumbnail_url ? null : 'https://example.test/new-cover.webp', is_public: false };
+      await act(async () => tree.update(<EditRecipeScreen />));
       await act(async () => title().props.onChangeText('B'));
       let approve!: (value: boolean) => void;
       mocks.requestPublishing.mockImplementationOnce(() => new Promise<boolean>(resolve => { approve = resolve; }));
       await act(async () => { void host(tree, 'TouchableOpacity')[0].props.onPress(); });
-      expect(mocks.requestPublishing).toHaveBeenLastCalledWith(expect.stringContaining('“B”'));
+      expect(mocks.requestPublishing).toHaveBeenCalledTimes(2);
       expect(mocks.editorSubmit).not.toHaveBeenCalled();
       await act(async () => approve(true));
       expect(mocks.editorSubmit).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ title: 'B', is_public: true }) }));
