@@ -26,7 +26,7 @@ vi.mock("@/lib/care-summary", () => import("./care-summary"));
 vi.mock("@/lib/care-stats", () => import("./care-stats"));
 vi.mock("@/lib/doctor-summary", () => ({ summaryMaxDays: 31 }));
 vi.mock("@/lib/care-days", () => import("./care-days"));
-vi.mock("@/lib/use-care-summary", () => ({ useCareSummary: (...args: unknown[]) => { mock.summaries.push(args); return mock.summary; }, useSettling: () => [],
+vi.mock("@/lib/use-care-summary", () => ({ useCareSummary: (...args: unknown[]) => { mock.summaries.push(args); return { days: mock.summary }; },
   useOtherDays: (...args: unknown[]) => { mock.otherAsks.push(args); return mock.others; }, useDeleted: () => mock.gone }));
 vi.mock("@/lib/events", () => import("./events"));
 vi.mock("@/lib/use-events", () => ({ useEvents: () => mock.events }));

@@ -2,46 +2,36 @@ import type { BabyRecord, DeviceState } from "./models";
 import { mutationRecordId, pendingRecords } from "./outbox";
 import { dayRange, dayTotals, mergedMs, onDay, recordDay, type CareDay } from "./tracker";
 
+/** What the API had for each entry this phone has changed, as of its answer. Nothing for one it didn't have yet. */
+export type KnownRows = ReadonlyMap<string, BabyRecord | undefined>;
+/** The API's copy of an entry, as last heard: a delete can be of one this phone no longer holds. */
+export const apiRow = (state: Pick<DeviceState, "records" | "outbox">, id: string) => state.records.find((row) => row.id === id)
+  ?? state.outbox.flatMap((change) => (change.type === "delete" && change.record.id === id ? [change.record] : []))[0];
+
 const count = (day: CareDay, kind: "feeding" | "diaper") => (kind === "feeding" ? day.feeding.count : day.diapers.count);
 
-const careKinds: ReadonlySet<string> = new Set(["feeding", "diaper", "sleep"]);
-
-/** What a change that left the queue replaced (nothing for a new entry), until the API has been asked again. */
-export interface SettlingChange { id: string; before?: BabyRecord }
-
 /**
- * The API's days with this phone's queued changes laid over them, by the same rules. Each change swaps what the API
- * has for what's queued. Sleep spans merge, so a day with a queued sleep is summed again: the API's spans for the
+ * The API's days with this phone's changes laid over them, by the same rules. Each entry changed here swaps what the
+ * API had when it answered (`known`) for what it is now, so a change that has just been sent counts until the next
+ * answer has it. Sleep spans merge, so a day with a queued sleep is summed again: the API's spans for the
  * sleeps not touched, and the queued ones. The total stays the API's if it didn't send spans, because this phone only
  * holds some of the day's sleeps and adding up those would lose the rest.
- *
- * The API may already have a queued change (its reply was lost), or not yet have one that just went (`settling`: its
- * answer is from before). Counting either by rule alone is one too many, or one too few. This phone's own count settles
- * it, on a day it holds (it has care from before that day, and keeps the newest), by landing between the API's count and
- * that count with the changes on it.
  */
-export function dayOverlay(state: DeviceState, childId: string | null, timeZone?: string | null, now = new Date(), settling: readonly SettlingChange[] = []) {
+export function dayOverlay(state: DeviceState, childId: string | null, timeZone?: string | null, now = new Date(), known?: KnownRows) {
   const rows = pendingRecords(state).filter((row) => row.child_id === childId),
-    touched = new Map<string, BabyRecord>();
+    changed = new Map(known);
   for (const change of state.outbox) {
-    if (change.type === "import" || change.type === "child_birth") continue;
-    const id = mutationRecordId(change), held = state.records.find((row) => row.id === id) ?? (change.type === "delete" ? change.record : undefined);
-    if (id && held && held.child_id === childId) touched.set(id, held);
+    const id = mutationRecordId(change);
+    if (id && !changed.has(id)) changed.set(id, apiRow(state, id));
   }
-  for (const { id, before } of settling) if (before?.child_id === childId && !touched.has(id)) touched.set(id, before);
-  const before = [...touched.values()], changed = new Set<string | undefined>([...state.outbox.map(mutationRecordId), ...settling.map(({ id }) => id)]),
+  const before = [...changed.values()].filter((row) => row?.child_id === childId) as BabyRecord[],
     after = rows.filter((row) => changed.has(row.id));
   return (base: CareDay | undefined, key: string): CareDay => {
     if (!base) return dayTotals(rows, key, timeZone, now);
     if (!before.length && !after.length) return base;
-    const was = dayTotals(before, key, timeZone, now), will = dayTotals(after, key, timeZone, now), phone = dayTotals(rows, key, timeZone, now),
-      holdsDay = state.records.some((row) => row.child_id === childId && careKinds.has(row.kind) && recordDay(row.occurred_at, timeZone) < key),
-      settle = (api: number, change: number, held: number) => {
-        const changed = Math.max(0, api + change);
-        return holdsDay && held >= Math.min(api, changed) && held <= Math.max(api, changed) ? held : changed;
-      },
-      moved = (group: "pee" | "poo" | "dry" | "count") => settle(base.diapers[group], will.diapers[group] - was.diapers[group], phone.diapers[group]),
-      feeds = settle(count(base, "feeding"), count(will, "feeding") - count(was, "feeding"), count(phone, "feeding")),
+    const was = dayTotals(before, key, timeZone, now), will = dayTotals(after, key, timeZone, now),
+      moved = (group: "pee" | "poo" | "dry" | "count") => Math.max(0, base.diapers[group] - was.diapers[group] + will.diapers[group]),
+      feeds = Math.max(0, count(base, "feeding") - count(was, "feeding") + count(will, "feeding")),
       diapers = moved("count"),
       sleeps = (list: BabyRecord[]) => list.filter((row) => row.kind === "sleep" && onDay(row, key, timeZone, now)),
       sleeping = sleeps(before).length + sleeps(after).length > 0,
