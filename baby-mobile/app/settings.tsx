@@ -86,6 +86,7 @@ export default function Settings() {
         <Chips label="Display units" value={b.units} disabled={busy} onChange={(choice) => {
           if ((choice === "metric" || choice === "us") && choice !== b.units) void run(() => b.setUnits(choice));
         }} options={[{ value: "metric", label: "Metric (g/kg, cm)" }, { value: "us", label: "US (lb oz, in)" }]} />
+        <Copy kind="small" tone="muted">Bottles, pumping and temperature start here too, then in the unit you used last.</Copy>
       </View>
       {/* Hers alone: the other parent sets their own (#989). Only where the write screen starts, so nothing saved moves. */}
       {familySpaces(b.state.bootstrap)[0]?.role === "parent" && <View accessibilityRole="radiogroup" style={{ gap: 10 }}>

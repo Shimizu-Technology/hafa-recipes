@@ -1,7 +1,7 @@
 import type { BabyRecord, Kind, RecordData } from "./models";
 import { kindName } from "./models";
 import { methodWords } from "./care-format";
-import { adultWeightUnit, asCm, asGrams, cmPerInch, metricWeightInputHint, metricWeightNumber, poundsFromGrams, splitPounds, storedCm, type DisplayUnits, type WeightUnit } from "./units";
+import { adultWeightUnit, asCm, asGrams, cmPerInch, metricWeightInputHint, metricWeightNumber, poundsFromGrams, splitPounds, storedCm, temperatureUnit, volumeUnit, type DisplayUnits, type WeightUnit } from "./units";
 import { newestFirst } from "./feed-reducer";
 import { trackerById, trackerFor, trackers } from "./trackers";
 
@@ -32,7 +32,7 @@ const newestOf = (rows: readonly BabyRecord[], id: string, childId: string | nul
 export const happened = (rows: readonly BabyRecord[], now: Date) => rows.filter((row) => new Date(row.occurred_at).getTime() <= now.getTime());
 export const lastLog = (rows: readonly BabyRecord[], id: string, childId: string | null) => newestOf(rows, id, childId)[0] as BabyRecord | undefined;
 
-/** Growth starts in the viewer’s units. Other trackers can use their last entry. */
+/** Growth starts in the viewer’s units. Other trackers use their last entry’s unit, then the viewer’s. */
 export function startForm(id: string, rows: readonly BabyRecord[], childId: string | null, units?: DisplayUnits): LogForm {
   if (id === "growth" && units) {
     const lengthUnit = units === "us" ? "in" : "cm";
@@ -43,7 +43,7 @@ export function startForm(id: string, rows: readonly BabyRecord[], childId: stri
     // Each from the newest entry that has it, so a head-only entry doesn't reset the others.
     lastUnit = (field: string) => newestOf(rows, id, childId).map((row) => (row.data as Record<string, unknown>)[field]).find(Boolean);
   return { ...blank,
-    ...(id === "temperature" && data.unit === "c" ? { unit: "c" as const } : {}),
+    ...(id === "temperature" ? { unit: data.unit === "c" || data.unit === "f" ? data.unit : units ? temperatureUnit(units) : "f" } : {}),
     ...(id === "my_weight" && data.unit === "kg" ? { myWeightUnit: "kg" as const } : {}),
     ...(id === "growth" ? { weightUnit: lastUnit("weight_unit") === "kg" ? "kg" as const : "lb" as const, lengthUnit: lastUnit("length_unit") === "cm" ? "cm" as const : "in" as const, headUnit: lastUnit("head_unit") === "cm" ? "cm" as const : "in" as const } : {}),
   };
@@ -53,7 +53,7 @@ const text = (value: unknown) => (typeof value === "number" ? String(value) : ""
 /** What a saved entry holds, for its editor. */
 export function formFrom(id: string, data: RecordData, title = "", units?: DisplayUnits): LogForm {
   const d = data as Record<string, any>;
-  if (id === "pumping") return { ...blank, side: d.side ?? "both", amount: text(d.amount), amountUnit: d.unit === "ml" ? "ml" : "oz", minutes: text(d.duration_minutes) };
+  if (id === "pumping") return { ...blank, side: d.side ?? "both", amount: text(d.amount), amountUnit: d.unit === "ml" || d.unit === "oz" ? d.unit : units ? volumeUnit(units) : "oz", minutes: text(d.duration_minutes) };
   if (id === "medicine") return { ...blank, name: d.name ?? "", dose: d.dose ?? "" };
   if (id === "temperature") return { ...blank, value: text(d.value), unit: d.unit === "c" ? "c" : "f", method: d.method ?? "" };
   if (id === "custom") return { ...blank, label: d.label ?? "" };

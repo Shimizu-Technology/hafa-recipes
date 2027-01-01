@@ -57,7 +57,7 @@ let renderer: ReactTestRenderer | undefined;
 function setup(children: Child[], selectedChild: string | null = null) {
   const b = {
     online: true,
-    get records() { return pendingRecords(b.state); },
+    units: "us" as const, get records() { return pendingRecords(b.state); },
     state: { ...emptyState(), selectedChild, bootstrap: { generation: 2, active: true, ai_available: false, children,
       profile: { display_name: "K", timezone: "Pacific/Guam", ai_consent: false } } } as DeviceState,
     commit: vi.fn(async (change: (state: DeviceState) => DeviceState) => { b.state = change(b.state); }),

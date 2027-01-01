@@ -8,6 +8,7 @@ import { rowFence } from "../lib/spaces";
 import { sameSpace } from "../lib/child-setup";
 import { pendingRecords } from "../lib/outbox";
 import { lastAmountUnit } from "../lib/quick-care";
+import { volumeUnit } from "../lib/units";
 import { amountWords, bottleFits, bottleMax, readBottleSize } from "../lib/bottle-leftover";
 import { Button, Copy, tap, useToast } from "./ui";
 import { Sheet, SheetProblem } from "./sheet";
@@ -25,7 +26,7 @@ export function UsualBottle({ child, startOpen = false }: { child: Child; startO
     // Opened from the row on the baby's page: the sheet is the field, so it opens over the page and nothing moves.
     [draft, setDraft] = useState<BottleSize | null>(() => startOpen ? start() : null), [busy, setBusy] = useState(false), [problem, setProblem] = useState(""), inFlight = useRef(false);
   function start(): BottleSize {
-    return saved ?? (lastAmountUnit(pendingRecords(b.state)) === "ml" ? { amount: 60, unit: "ml" } : { amount: 2, unit: "oz" });
+    return saved ?? ((lastAmountUnit(pendingRecords(b.state)) ?? volumeUnit(b.units)) === "ml" ? { amount: 60, unit: "ml" } : { amount: 2, unit: "oz" });
   }
   function open() {
     tap();

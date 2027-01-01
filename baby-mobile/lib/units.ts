@@ -14,6 +14,9 @@ export const gramsPerPound = 453.59237;
 export const cmPerInch = 2.54;
 export const roundTo = (value: number, places: number) => Number(value.toFixed(places));
 export const asGrams = (value: number, unit: WeightUnit) => value * (unit === "lb" ? gramsPerPound : unit === "kg" ? 1000 : 1);
+/** Where a first bottle, pump or temperature starts. After one is logged, the unit last used starts the next. */
+export const volumeUnit = (units: DisplayUnits) => units === "us" ? "oz" as const : "ml" as const;
+export const temperatureUnit = (units: DisplayUnits) => units === "us" ? "f" as const : "c" as const;
 export const adultWeightUnit = (units: DisplayUnits) => units === "us" ? "lb" : "kg";
 export function displayAdultWeight(value: number, unit: unknown, units?: DisplayUnits) {
   if (unit !== "kg" && unit !== "lb") return typeof unit === "string" && unit ? `${value} ${unit}` : String(value);

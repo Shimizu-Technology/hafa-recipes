@@ -9,7 +9,7 @@ vi.mock("@/lib/source-title", () => import("./source-title"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("../components/ui", () => ({ Copy: "Copy", Grouped: "Grouped", Icon: "Icon", PressTarget: "Pressable", fonts: {}, radii: {}, typeScale: {}, useColors: () => ({}) }));
 import { NowShelf, SavedSections } from "../components/saved-sections";
-import { nowShelfTitle, savedSections, takeaway } from "./saved-sections";
+import { beyondShelves, nowShelfTitle, savedSections, takeaway, withLoaded } from "./saved-sections";
 import type { BabyRecord } from "./models";
 
 const post = (id: string, day: number, extra: Partial<BabyRecord> = {}) => ({ id, kind: "source", title: id, body: "", child_id: null, revision: 1,
@@ -31,6 +31,17 @@ describe("savedSections", () => {
     const { sections, unsorted } = savedSections(posts, [bag], "kid");
     expect(sections[0].count).toBe(4);
     expect(unsorted.rows.map((r) => r.id)).toEqual(["e"]);
+  });
+  it("lists the posts on no shelf, and takes in older ones as they load", () => {
+    const shelves = savedSections([...posts, bag], [bag, feed], null);
+    expect(beyondShelves(shelves, posts).map((row) => row.id)).toEqual(["a"]); // "a" is the fourth in its category.
+    expect(beyondShelves(shelves, posts.filter((row) => row.id !== "a"))).toEqual([]);
+    // A category whose posts aren't on this phone gets its shelf once they arrive; this phone's own copy of one wins.
+    const old = category("old", "First weeks", ["z"]), mine = post("b", 5, { title: "Changed here" });
+    expect(savedSections(posts, [old], null).sections).toEqual([]);
+    const held = withLoaded([mine], [posts[1], post("z", 1)]);
+    expect(held.map((row) => row.title)).toEqual(["Changed here", "z"]);
+    expect(savedSections(held, [old], null).sections.map((section) => section.category.title)).toEqual(["First weeks"]);
   });
   it("stays quick with hundreds of posts", () => {
     const many = Array.from({ length: 600 }, (_, i) => post(`p${i}`, (i % 28) + 1));

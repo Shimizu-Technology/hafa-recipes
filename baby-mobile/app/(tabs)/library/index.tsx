@@ -22,7 +22,7 @@ import { HeaderIconButton, HeaderPill, TabActions, headerActions } from "@/compo
 import { Disclosure } from "@/components/disclosure";
 import { SuggestionLine } from "@/components/tips";
 import { byStart, profileToday, timingChild, timingContext } from "@/lib/timing";
-import { nowShelfTitle, savedSections } from "../../../lib/saved-sections";
+import { beyondShelves, nowShelfTitle, savedSections, withLoaded, withSynced } from "../../../lib/saved-sections";
 import { NowShelf, SavedSections } from "../../../components/saved-sections";
 import { acceptMessage, acceptSuggestions, createsCategory, decidable, decisionError, dismissMessage, dismissSuggestion, needsAnotherCategory,
   restoreSuggestion, undoAccepted, undoMessage, type AcceptOutcome } from "@/lib/suggestions";
@@ -30,8 +30,8 @@ import { acceptMessage, acceptSuggestions, createsCategory, decidable, decisionE
 export default function Library() {
   const b = useBaby();
   // At the largest text the pill becomes an icon, as on Ask, so the word Help, Select and the account fit beside the title on an SE.
-  const large = useWindowDimensions().fontScale >= 1.5;
-  const [q, setQ] = useState(""), [view, setView] = useState("all"), [collection, setCollection] = useState("");
+  const { fontScale } = useWindowDimensions(), large = fontScale >= 1.5;
+  const [q, setQ] = useState(""), [opened, setOpened] = useState<{ childId: string | null; ids: Set<string>; from: string } | null>(null), [view, setView] = useState("all"), [collection, setCollection] = useState("");
   const [selecting, setSelecting] = useState(false), [selected, setSelected] = useState<string[]>([]);
   const [organizing, setOrganizing] = useState(false), [error, setError] = useState("");
   const [lastChange, setLastChange] = useState<{ record: BabyRecord; added: string[] } | null>(null);
@@ -45,6 +45,7 @@ export default function Library() {
     [params.view, params.at]);
   // For now and Coming up need a current week or age; without one (a past due date, a removed child) show everything.
   useEffect(() => { if (timedView && !context) chooseView("all"); }, [timedView, !!context]);
+  useEffect(() => { setOpened(null); }, [b.state.selectedChild]);
   const history = useLibraryHistory({ kind: "source", childId: b.state.selectedChild, query: q,
     collectionId: collection || undefined, uncategorized: view === "inbox", timing: timed });
   const rows = timed?.mode === "upcoming" ? [...history.rows].sort(byStart(timed.context.stage)) : history.rows,
@@ -58,13 +59,24 @@ export default function Library() {
   const categories = useLibraryHistory({ kind: "collection", childId: null, query: "" }),
     knownCategories = [...categories.rows, ...b.records.filter((row) => row.kind === "collection")];
   const category = categories.rows.find((r) => r.id === collection);
-  const grouped = useMemo(() => savedSections(b.records, categories.rows, b.state.selectedChild), [b.records, categories.rows, b.state.selectedChild]),
+  // What this phone holds and the first page. Once More posts is open, an older post that loads joins the list at the
+  // bottom and no shelf, so nothing above Load more moves (UI-07). New and synced posts still go to their shelf.
+  const before = opened?.childId === b.state.selectedChild ? opened : null, everything = useMemo(() => withLoaded(b.records, history.rows), [b.records, history.rows]),
+    held = useMemo(() => before ? everything.filter((row) => row.kind !== "source" || before.ids.has(row.id) || row.occurred_at > before.from) : everything, [everything, before]),
+    grouped = useMemo(() => savedSections(held, categories.rows, b.state.selectedChild), [held, categories.rows, b.state.selectedChild]),
+    // Shelves show the newest few of each; the rest are one tap away under them, older ones included.
+    byTopic = shelves && !!grouped.sections.length, oldest = history.rows.reduce((end, row) => row.occurred_at < end ? row.occurred_at : end, history.rows[0]?.occurred_at ?? ""),
+    listed = useMemo(() => withSynced(history.rows, everything, b.state.selectedChild, before?.from ?? oldest), [history.rows, everything, b.state.selectedChild, before?.from, oldest]),
+    rest = useMemo(() => beyondShelves(grouped, listed), [grouped, listed]),
+    offersRest = byTopic && !before && (!!rest.length || (history.more && !history.loading && !history.error)),
     pendingIds = new Set(b.state.outbox.flatMap((m) => m.type === "save" ? [m.record.id] : [])), pending = (id: string) => pendingIds.has(id);
   const drafts = Object.entries(b.state.drafts).filter(([, d]) => d.kind === "source" &&
     (d.title.trim() || d.body.trim() || d.data.url || d.files.length));
   function chooseView(value: string) {
-    setView(value); setCollection(""); setSelected([]); setSelecting(false); setError(""); setChooseFor([]);
+    setView(value); setOpened(null); setCollection(""); setSelected([]); setSelecting(false); setError(""); setChooseFor([]);
   }
+  /** The shelves as they are now, with everything loaded so far. */
+  const shelvesNow = () => ({ childId: b.state.selectedChild, ids: new Set(everything.map((row) => row.id)), from: oldest });
   function openCategory(id: string) {
     chooseView("categories"); setCollection(id);
   }
@@ -75,6 +87,8 @@ export default function Library() {
     try {
       await b.commit((s) => ({ ...s, records: replaceRecord(s.records, record) }));
       setOrganizing(false); setSelecting(false); setSelected([]); setChooseFor([]); setError("");
+      // An older post she just filed shows on its shelf.
+      setOpened((current) => current && shelvesNow());
       history.refresh(); categories.refresh();
       setLastChange({ record, added });
     } catch (failure) { setError(messageFor(failure)); }
@@ -128,7 +142,7 @@ export default function Library() {
   }
   const listingCategories = view === "categories" && !collection;
   return <Screen title="Saved"
-    onRefresh={() => { history.refresh(); categories.refresh(); setScan((n) => n + 1); }}
+    onRefresh={() => { setOpened(null); history.refresh(); categories.refresh(); setScan((n) => n + 1); }}
     footer={selecting ? <Button title={`Choose category · ${selected.length} selected`} disabled={!selected.length}
       onPress={() => setOrganizing(true)} /> : lastChange ? <Swell key={`${lastChange.record.id}:${lastChange.added.join(",")}`}><Card tone="soft">
       <Copy lines={2}>Saved to {lastChange.record.title}.</Copy>
@@ -141,7 +155,7 @@ export default function Library() {
       : <HeaderPill title={selecting ? "Cancel" : "Select"}
         disabled={listingCategories || !history.rows.length} onPress={() => { setSelecting(!selecting); setSelected([]); }} />} />)} />
     {/* The sync line's room is kept, tight under search, so organizing's "syncing" never moves the card she tapped. */}
-    <HeaderSearch value={q} onChange={setQ} placeholder="Search Saved" />
+    <HeaderSearch value={q} onChange={(value) => { setQ(value); setOpened(null); }} placeholder="Search Saved" />
     <SyncStatus reserve snug="gap" />
     <ChildFilter scroll />
     <FilterChips value={collection ? `topic:${collection}` : view} label="Saved" options={[
@@ -184,13 +198,21 @@ export default function Library() {
           onSeeAll={() => chooseView("now")} />
       </View>}
       <SavedSelection.Provider value={selecting ? { selected, toggle } : null}>
-      {history.loading && !rows.length ? <Loading label="Loading Saved…" /> : shelves && grouped.sections.length ? (
-        // A section's See all and Sort do nothing while she selects, so a stray tap can't drop what she's ticked.
+      {history.loading && !rows.length ? <Loading label="Loading Saved…" /> : byTopic ? <>
+        {/* A section's See all and Sort do nothing while she selects, so a stray tap can't drop what she's ticked. */}
         <SavedSections sections={grouped.sections} unsorted={grouped.unsorted} pending={pending} onOpenCategory={selecting ? () => undefined : openCategory}
           onSeeUnsorted={selecting ? () => undefined : () => chooseView("inbox")} extra={(record) => decidable(b.state, record) && <SuggestionLine record={record} busy={!!deciding || selecting}
             isNew={createsCategory(record.data.suggested_category!, knownCategories)}
             onAccept={() => void accept([record], record.id)} onDismiss={() => void dismiss(record)} />} />
-      ) : rows.length ? (
+        {!!before && !!rest.length && <View style={{ gap: 10 }}>
+          <Copy kind="heading">More posts</Copy>
+          <Grouped separatorInset={fontScale >= 2 ? 16 : 94}>{rest.map((record) => <RecordRow key={record.id} record={record} pending={pending(record.id)} />)}</Grouped>
+        </View>}
+        {offersRest && <Button secondary title="Show more posts" onPress={() => {
+          setOpened(shelvesNow());
+          if (!rest.length) void history.loadMore();
+        }} />}
+      </> : rows.length ? (
         <Grouped separatorInset={94}>
           {rows.map((record) => <View key={record.id}>
             <RecordRow record={record} pending={b.state.outbox.some((m) => m.type === "save" && m.record.id === record.id)} />
@@ -209,7 +231,7 @@ export default function Library() {
         action={<Button secondary title={view === "inbox" ? "See all Saved" : "Save a post"}
           onPress={() => view === "inbox" ? chooseView("all") : router.push({ pathname: "/edit", params: { kind: "source" } })} />} />}
       </SavedSelection.Provider>
-      {history.more && !history.error && !(shelves && grouped.sections.length) && <Button secondary title="Load more posts" busy={history.loading} onPress={() => void history.loadMore()} />}
+      {history.more && !history.error && (!byTopic || !!before) && <Button secondary title="Load more posts" busy={history.loading} onPress={() => void history.loadMore()} />}
       {selecting && <Copy kind="small" tone="muted">Select up to 100 posts. Your selection stays while you choose a category.</Copy>}
     </>}
     <ImportUpdates />

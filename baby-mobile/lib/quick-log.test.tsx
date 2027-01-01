@@ -61,7 +61,7 @@ const start = new Date("2026-11-04T17:00:00.000Z");
 const child = { id: "baby", name: "Mia", revision: 1, birth_date: "2026-11-01" };
 let renderer: ReactTestRenderer | undefined;
 function setup() {
-  const b = {
+  const b = { units: "us" as "us" | "metric",
     get records() { return pendingRecords(b.state); },
     state: { ...emptyState(), bootstrap: { generation: 2, active: true, ai_available: false, children: [child],
       profile: { display_name: "K", timezone: "Pacific/Guam", ai_consent: false } } } as DeviceState,
@@ -1718,6 +1718,12 @@ describe("ounces or milliliters", () => {
     expect(target("Milliliters")!.props.accessibilityState.selected).toBe(true);
     await press("Ounces");
     expect(bottleField().props.value).toBe("3");
+  });
+  it("starts a first bottle in the units chosen in Settings, and later ones in the unit used last", async () => {
+    setup().units = "metric"; await mount(); await press("Bottle");
+    expect(bottleField().props.value).toBe("90");
+    setup().units = "metric"; const rows = [bottle("last", { amount: 2.5, unit: "oz", contents: "formula" })]; await mount(rows); await press("Bottle", rows);
+    expect(bottleField().props.value).toBe("2.5");
   });
   it("still has the switch when the note says it's the same as last time", async () => {
     await openBottle([bottle("last", { amount: 2.5, unit: "oz", contents: "formula" })]);
