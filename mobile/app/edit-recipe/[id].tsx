@@ -149,7 +149,8 @@ function EditRecipeScreenContent() {
 
 export function EditRecipeForm({ owner, capture }: { owner: string | null | undefined; capture?: { id: string; ownerId: string; recipe: Recipe; originalPages?: import('@/lib/api').RecipeImageUpload[]; resume?: boolean; guard: () => void } }) {
   const router = useRouter();
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, focus } = useLocalSearchParams<{ id: string; focus?: string }>();
+  const scrollRef = useRef<ScrollView>(null), goToEquipment = useRef(focus === 'equipment');
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const pillRoom = useTimerPillRoom();
@@ -983,6 +984,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
           pointerEvents={isCheckingDisclosure ? 'none' : 'auto'}
         >
           <ScrollView
+            ref={scrollRef}
             showsVerticalScrollIndicator={false}
             contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + spacing.xl + pillRoom }]}
             keyboardShouldPersistTaps="handled"
@@ -1439,7 +1441,11 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
               ) : <Text style={[styles.nutritionPlaceholderText, { color: colors.textMuted }]}>Estimate nutrition from your ingredients. Without a serving count, estimates cover the whole recipe.</Text>}
             </RNView>
 
-            <EquipmentField value={equipment} onChangeText={setEquipment} styles={{ section: styles.section, label: styles.label,
+            <EquipmentField autoFocus={focus === 'equipment'} onLayout={(event) => {
+              if (!goToEquipment.current) return;
+              goToEquipment.current = false;
+              scrollRef.current?.scrollTo({ y: Math.max(0, event.nativeEvent.layout.y - spacing.md), animated: false });
+            }} value={equipment} onChangeText={setEquipment} styles={{ section: styles.section, label: styles.label,
               input: [styles.input, styles.notesInput, { backgroundColor: colors.backgroundSecondary, color: colors.text, borderColor: colors.border }] }} />
 
             {/* Notes */}

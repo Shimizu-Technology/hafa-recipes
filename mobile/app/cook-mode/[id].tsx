@@ -38,7 +38,12 @@ import { useTimerSoundPreference, getTimerSoundFile } from '@/hooks/useTimerSoun
 import { cancelTimerAlert, cookTimerScope, hasScheduledAlert, useBackgroundTimer } from '@/hooks/useBackgroundTimer';
 import { useTimerContext } from '@/contexts/TimerContext';
 import { CookTimerStrip } from '@/components/CookTimerStrip';
-import { RecipeEquipmentList, usableEquipment } from '@/components/RecipeEquipment';
+import { RecipeEquipmentList } from '@/components/RecipeEquipment';
+import { HeaderAskButton, headerRightOptions } from '@/components/chrome/HeaderButton';
+import { formatTime } from '@/components/CookTimerAccessory';
+import { useScaledServings } from '@/hooks/useScaledServings';
+import { usableEquipment } from '@/lib/recipeEquipment';
+import { servingsLabel, unscaledSteps } from '@/lib/servingsNote';
 import RecipeChatModal from '@/components/RecipeChatModal';
 import { CookIngredientsList } from '@/components/CookIngredientsList';
 import { RecipeIngredientGroup } from '@/components/RecipeIngredientGroup';
@@ -133,6 +138,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
   const currentServings = servingsParam ? parseInt(servingsParam, 10) : null;
   const displayedServings = currentServings ?? recipe?.extracted?.servings;
   const isScaled = scaleFactor !== 1 && currentServings !== null;
+  const { resetServings } = useScaledServings(id, recipe?.extracted?.servings ?? 1);
   
   const [stepIndex, setCurrentStepIndex] = useState(0);
   const [showComplete, setShowComplete] = useState(false);
@@ -547,25 +553,29 @@ function CookModeScreenContent({ generation }: { generation: string }) {
     } });
   };
 
-  const formatTime = (seconds: number): string => {
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${mins}:${secs.toString().padStart(2, '0')}`;
-  };
-
   const handleClose = () => {
     lightHaptic();
     router.back();
   };
 
-  const handleFinish = () => {
+  const handleFinish = (addNote = false) => {
     successHaptic();
     clearSavedStep(); // Clear progress when recipe is completed
     // A timer still counting keeps going, with its alert, in the floating pill. Finished and paused ones go.
     activeTimers.forEach(timer => {
       if (timer.isPaused || timer.remaining === 0) putAway(timer);
     });
-    router.back();
+    setShowComplete(false);
+    // The recipe page under this one has the note, so it opens there.
+    if (addNote) router.dismissTo({ pathname: '/recipe/[id]', params: { id, note: 'add' } });
+    else router.back();
+  };
+
+  /** The recipe's own amounts again, here and on its page. */
+  const backToRecipeServings = () => {
+    lightHaptic();
+    void resetServings();
+    router.setParams({ scaleFactor: undefined, servings: undefined });
   };
 
   if (isLoading) {
@@ -628,11 +638,8 @@ function CookModeScreenContent({ generation }: { generation: string }) {
       <Stack.Screen options={{ headerShown: true, title: recipe?.extracted.title || 'Cook', headerShadowVisible: false,
         headerTitleStyle: { fontFamily: fontFamily.recipeTitle, fontSize: Math.round(17 * appTextScale), color: cook.text },
         headerLeft: () => <TouchableOpacity onPress={handleClose} style={styles.headerButton} accessibilityRole="button" accessibilityLabel="Exit cook mode"><Ionicons name="close" size={24} color={cook.text} /></TouchableOpacity>,
-        headerRight: () => isSignedIn ? <TouchableOpacity onPress={() => { lightHaptic(); setShowChat(true); }} style={styles.askButton} accessibilityRole="button"
-          accessibilityLabel={`Ask Håfa about step ${currentStepIndex + 1}`} accessibilityHint="Opens chat. Your step and timers stay where they are.">
-          <Ionicons name="sparkles" size={20} color={cook.actionText} />
-          <Text maxFontSizeMultiplier={1.3} style={styles.askText}>Ask</Text>
-        </TouchableOpacity> : null }} />
+        ...headerRightOptions(() => isSignedIn ? <HeaderAskButton onPress={() => { lightHaptic(); setShowChat(true); }}
+          accessibilityLabel={`Ask Håfa about step ${currentStepIndex + 1}`} accessibilityHint="Opens chat. Your step and timers stay where they are." /> : <></>) }} />
       <StatusBar barStyle={appearance === 'dark' ? 'light-content' : 'dark-content'} />
 
       {(usingOffline || error) && <Text accessibilityRole="alert" style={{ color: cook.text, padding: 12 }}>
@@ -645,9 +652,13 @@ function CookModeScreenContent({ generation }: { generation: string }) {
       </RNView>
       {view !== 'steps' ? <>
         {view === 'ingredients' ? <>
-        {displayedServings != null && <Text style={{ color: colors.textSecondary, fontSize: scaleFontSize(15), lineHeight: scaleFontSize(20), paddingHorizontal: layout.margin, paddingTop: 12 }}>
-          {`${displayedServings} ${displayedServings === 1 ? 'serving' : 'servings'}${isScaled ? ' (scaled)' : ''}`}
-        </Text>}
+        {displayedServings != null && <RNView style={styles.servingsRow}>
+          <Text style={styles.servingsText}>{servingsLabel(displayedServings, isScaled ? recipe.extracted.servings : null)}</Text>
+          {isScaled && <TouchableOpacity onPress={backToRecipeServings} style={styles.servingsReset} accessibilityRole="button"
+            accessibilityLabel={`Go back to ${recipe.extracted.servings} servings`}>
+            <Text style={styles.servingsResetText}>{`Back to ${recipe.extracted.servings}`}</Text>
+          </TouchableOpacity>}
+        </RNView>}
         <CookIngredientsList ingredients={allIngredients} components={recipe.extracted.components} scaleFactor={scaleFactor} isScaled={isScaled}
         warningColor={colors.warning} scaleFontSize={scaleFontSize} /></> : <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: layout.margin, paddingVertical: 16 }}>
           <RecipeEquipmentList equipment={equipment} />
@@ -701,6 +712,8 @@ function CookModeScreenContent({ generation }: { generation: string }) {
           <Text style={[styles.stepText, stepTextSize(currentStep.step, largeText)]}>
             {currentStep.step}
           </Text>
+          {/* The list under the step is scaled and the sentence isn't, so both numbers are on screen together. */}
+          {isScaled && recipe.extracted.servings && <Text style={styles.stepServings}>{unscaledSteps(recipe.extracted.servings, 'this step', currentServings)}</Text>}
 
           {/* The timer belongs to the step, so it sits right under it. */}
           <RNView style={[styles.timerSection, (currentTimer || detectedTime) && { minHeight: timerHeight }]}>
@@ -856,7 +869,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
       {/* Over Cook Mode, so closing it is back at the same step with the same timers. */}
       {isSignedIn && <RecipeChatModal isVisible={showChat} onClose={() => setShowChat(false)} recipe={recipe}
         cooking={{ step: currentStepIndex + 1, total: steps.length, text: currentStep.step,
-          scaled: isScaled ? `${currentServings} servings, scaled from ${recipe.extracted.servings}` : undefined }}
+        }} servings={isScaled && recipe.extracted.servings ? { making: currentServings!, written: recipe.extracted.servings } : undefined}
         timers={<CookTimerStrip recipeId={id} timers={[...timers.values()]} onOpen={timer => { setShowChat(false); openTimer(timer); }}
           onDismiss={timer => { lightHaptic(); putAway(timer); }} />} />}
 
@@ -865,6 +878,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
         visible={showComplete}
         animationType="fade"
         transparent={true}
+        onRequestClose={() => setShowComplete(false)}
       >
         <RNView style={styles.modalOverlay}>
           <RNView style={styles.completeCard}>
@@ -879,8 +893,16 @@ function CookModeScreenContent({ generation }: { generation: string }) {
             <Text style={styles.completeMessage}>
               Great job! You've finished all {steps.length} steps.{countingTimers > 0 ? ` ${countingTimers === 1 ? '1 timer is' : `${countingTimers} timers are`} still running.` : ''}
             </Text>
-            <TouchableOpacity onPress={handleFinish} style={styles.completeButton} accessibilityRole="button">
-              <Text style={styles.completeButtonText}>Done Cooking</Text>
+            <TouchableOpacity onPress={() => handleFinish()} style={styles.completeButton} accessibilityRole="button">
+              <Text style={styles.completeButtonText}>Done cooking</Text>
+            </TouchableOpacity>
+            {isSignedIn && <TouchableOpacity onPress={() => handleFinish(true)} style={styles.completeSecond} accessibilityRole="button"
+              accessibilityHint="Ends cooking and opens your private note on this recipe">
+              <Ionicons name="pencil-outline" size={20} color={cook.actionText} />
+              <Text style={styles.completeSecondText}>Add a note</Text>
+            </TouchableOpacity>}
+            <TouchableOpacity onPress={() => setShowComplete(false)} style={styles.completeSecond} accessibilityRole="button">
+              <Text style={[styles.completeSecondText, { color: cook.textSecondary }]}>Back to the last step</Text>
             </TouchableOpacity>
           </RNView>
         </RNView>
@@ -1159,8 +1181,6 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
     alignItems: 'center',
     borderRadius: 22,
   },
-  askButton: { minWidth: 44, minHeight: 44, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
-  askText: { color: cook.text, fontSize: 15, lineHeight: 20, fontWeight: fontWeight.semibold },
   headerCenter: {
     flex: 1,
     alignItems: 'center',
@@ -1241,6 +1261,13 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
     paddingHorizontal: layout.margin,
     paddingTop: spacing.sm,
   },
+  servingsRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 12, minHeight: 44, paddingHorizontal: layout.margin },
+  servingsText: { color: cook.textSecondary, fontSize: 15, lineHeight: 20 },
+  servingsReset: { minHeight: 44, justifyContent: 'center' },
+  servingsResetText: { color: cook.actionText, fontSize: 15, lineHeight: 20, fontWeight: fontWeight.semibold },
+  stepServings: { color: cook.textSecondary, fontSize: 15, lineHeight: 20, marginTop: 8 },
+  completeSecond: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 8, paddingHorizontal: 12 },
+  completeSecondText: { color: cook.actionText, fontSize: 17, lineHeight: 22, fontWeight: fontWeight.semibold, flexShrink: 1, textAlign: 'center' },
   getOut: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, marginBottom: 12 },
   getOutText: { flex: 1, color: cook.textSecondary, fontSize: 15, lineHeight: 20 },
   nextStepLabel: {

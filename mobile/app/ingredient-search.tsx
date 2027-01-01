@@ -1,4 +1,6 @@
 import { TextInput } from '@/components/Themed';
+import RecipeChatModal from '@/components/RecipeChatModal';
+import { HeaderAskButton, headerRightOptions } from '@/components/chrome/HeaderButton';
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
@@ -55,6 +57,7 @@ export default function IngredientSearchScreen() {
 
 function IngredientSearchScreenContent() {
   const router = useRouter();
+  const [showChat, setShowChat] = useState(false), [hasOpenedChat, setHasOpenedChat] = useState(false);
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const pillRoom = useTimerPillRoom();
@@ -232,8 +235,10 @@ function IngredientSearchScreenContent() {
           title: 'What can I make?',
           headerStyle: { backgroundColor: colors.background },
           headerTintColor: colors.text,
+          ...headerRightOptions(() => isSignedIn ? <HeaderAskButton onPress={() => { setHasOpenedChat(true); setShowChat(true); }} /> : <></>),
         }}
       />
+      {isSignedIn && hasOpenedChat && <RecipeChatModal isVisible={showChat} onClose={() => setShowChat(false)} />}
       
       <KeyboardAvoidingView
         style={[styles.container, { backgroundColor: colors.background }]}

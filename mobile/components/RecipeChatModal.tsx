@@ -1,6 +1,7 @@
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
 import { askForAccess } from '@/lib/photoAccess';
-import { withCookingPlace, type CookingPlace } from '@/lib/cookingContext';
+import { servingsLabel } from '@/lib/servingsNote';
+import { withCookingPlace, type CookingPlace, type PickedServings } from '@/lib/cookingContext';
 import { assertRecipeScope, recipeScope } from '@/lib/recipeQueryScope';
 /**
  * Recipe Chat Modal - AI-powered recipe assistant.
@@ -101,6 +102,8 @@ interface RecipeChatModalProps {
   recipe?: Recipe;  // Optional - if not provided, it's general cooking mode
   /** From Cook Mode: the step on screen, which goes along with each question about this recipe. */
   cooking?: CookingPlace;
+  /** The servings picked on the recipe page, when they aren't the recipe's own. */
+  servings?: PickedServings;
   /** From Cook Mode: its timers, so none counts down or finishes out of sight. */
   timers?: React.ReactNode;
 }
@@ -145,7 +148,7 @@ export default function RecipeChatModal(props: RecipeChatModalProps) {
     context={<ChatScopeChips scope={focused ? 'recipe' : 'all'} canFocusRecipe={Boolean(props.recipe)} onChange={setScope} />} />;
 }
 
-function RecipeChatModalContent({ isVisible, onClose, recipe, context, cooking, timers }: RecipeChatModalProps & { context?: React.ReactNode }) {
+function RecipeChatModalContent({ isVisible, onClose, recipe, context, cooking, servings, timers }: RecipeChatModalProps & { context?: React.ReactNode }) {
   const authority = useRef(recipeScope()).current;
   const writeChatDraft = useCallback((key: string, text: string) => {
     try { assertRecipeScope(authority); } catch (error) { return Promise.reject(error); }
@@ -947,7 +950,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context, cooking, 
       content: imageToSend
         ? (messageText ? `Photo: ${messageText}` : '[Photo attached]')
         : messageText,
-      request_content: withCookingPlace(messageText, place),
+      request_content: withCookingPlace(messageText, place, isGeneralMode ? undefined : servings),
       image_url: attachedImageUri || undefined,
       has_image: !!imageToSend,
       status: 'sending',
@@ -1159,6 +1162,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context, cooking, 
                 {isGeneralMode
                   ? "Get ideas from what you have, troubleshoot a technique, or ask a food-safety question."
                   : place ? "Håfa knows the recipe and the step you’re on." : "Ask about substitutions, scaling, timing, technique, or dietary changes."}
+                {!isGeneralMode && servings ? ` It knows you’re making ${servingsLabel(servings.making, servings.written)}.` : ''}
               </Text>
               <Text style={[styles.photoPrivacyNotice, { color: colors.textMuted }]}>
                 Photos are sent to our AI provider and stored with this chat. Don&apos;t upload sensitive personal information.
