@@ -325,7 +325,7 @@ export function TopBar({ back, close, trailing, help, onClose }: { back: boolean
         })}
       >
         {close ? (
-          <Text key={fontScale} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 17, lineHeight: 22, color: c.action }}>
+          <Text key={fontScale} maxFontSizeMultiplier={help ? 1.6 : 0} style={{ fontFamily: fonts.semibold, fontSize: 17, lineHeight: 22, color: c.action }}>
             Close
           </Text>
         ) : (
