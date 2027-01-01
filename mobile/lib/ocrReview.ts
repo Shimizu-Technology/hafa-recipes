@@ -5,8 +5,6 @@ type OcrNutrition = {
 };
 
 type OcrRecipePreview = {
-  title?: string | null;
-  components?: Array<{ ingredients?: unknown[]; steps?: unknown[] }>;
   nutrition?: OcrNutrition;
 };
 
@@ -19,22 +17,5 @@ export function hasOcrNutrition(recipe: OcrRecipePreview | null | undefined): bo
   });
 }
 
-/** Describe exactly what an OCR recipe would expose when made public. */
-export function getOcrPublishDisclosure(recipe: OcrRecipePreview): PublishDisclosure {
-  const components = recipe.components || [];
-  return {
-    title: recipe.title || 'Untitled recipe',
-    ingredientCount: components.reduce(
-      (count, component) => count + (component.ingredients?.length || 0),
-      0,
-    ),
-    instructionCount: components.reduce(
-      (count, component) => count + (component.steps?.length || 0),
-      0,
-    ),
-    // Capture images are transient extraction inputs, not saved recipe photos.
-    hasPhoto: false,
-    hasSourceLink: false,
-    contributorName: 'your contributor name',
-  };
-}
+/** Capture images are only read, never saved as the recipe's photo. */
+export const OCR_PUBLISH_DISCLOSURE: PublishDisclosure = { hasPhoto: false, hasSourceLink: false, contributorName: null };

@@ -34,7 +34,7 @@ vi.mock('react-native', async () => {
     Modal: host('Modal'), Platform: { OS: 'ios' }, ScrollView: host('ScrollView'),
     StyleSheet: { create: <T,>(styles: T) => styles }, TextInput: host('TextInput'),
     TouchableOpacity: host('TouchableOpacity'), View: host('View'),
-    ActivityIndicator: host('ActivityIndicator'), Image: host('Image'), Keyboard: { dismiss: vi.fn() },
+    ActivityIndicator: host('ActivityIndicator'), Image: host('Image'), Keyboard: { dismiss: vi.fn() }, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
   };
 });
 const leaving = vi.hoisted(() => ({ prevent: false, ask: null as null | ((event: { data: { action: unknown } }) => void), dispatch: vi.fn() }));
@@ -61,6 +61,7 @@ vi.mock('expo-image-picker', () => ({}));
 vi.mock('@/components/NutritionPanel', () => ({ NutritionPanel: () => null }));
 vi.mock('@/hooks/usePublishingDisclosure', () => ({ usePublishingDisclosure: () => ({ requestPublishing: mocks.requestPublishing, didChoosePrivate: () => true, isCheckingDisclosure: false }) }));
 vi.mock('@/lib/api', () => ({ api: { editRecipe: mocks.editRecipe, saveCapturedRecipe: mocks.captureSave } }));
+vi.mock('@/components/UnitPicker', () => ({ UnitPicker: 'UnitPicker' }));
 vi.mock('@/components/Themed', async () => {
   const ReactModule = await import('react');
   return { TextInput: 'TextInput', TextScaleContext: (await import('react')).createContext(1),
@@ -115,28 +116,23 @@ describe('recipe editor draft preservation', () => {
     let tree!: ReactTestRenderer;
     await act(async () => { tree = create(<EditRecipeScreen />); });
     try {
-      await act(async () => host(tree, 'TouchableOpacity', p => p.accessibilityLabel === 'Private recipe. Tap to publish.')[0].props.onPress());
+      await act(async () => host(tree, 'TouchableOpacity', p => p.accessibilityLabel === 'Public in Discover')[0].props.onPress());
       await act(async () => host(tree, 'TouchableOpacity')[0].props.onPress());
       expect(mocks.requestPublishing).toHaveBeenCalledTimes(1);
       expect(mocks.editorSubmit).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ is_public: true }) }));
     } finally { await act(async () => tree.unmount()); }
   });
-  it('confirms the changed preview after approving a different title', async () => {
+  it('asks once before publishing, and not again at Save while others would see the same things', async () => {
     mocks.editorRecipe = { ...recipe, is_public: false };
     let tree!: ReactTestRenderer;
     await act(async () => { tree = create(<EditRecipeScreen />); });
     try {
       const title = () => host(tree, 'TextInput', p => p.placeholder === 'Recipe name')[0];
-      await act(async () => title().props.onChangeText('A'));
-      await act(async () => host(tree, 'TouchableOpacity', p => p.accessibilityLabel === 'Private recipe. Tap to publish.')[0].props.onPress());
-      expect(mocks.requestPublishing).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('“A”'));
+      await act(async () => host(tree, 'TouchableOpacity', p => p.accessibilityLabel === 'Public in Discover')[0].props.onPress());
+      expect(mocks.requestPublishing).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('They’ll see the title'));
       await act(async () => title().props.onChangeText('B'));
-      let approve!: (value: boolean) => void;
-      mocks.requestPublishing.mockImplementationOnce(() => new Promise<boolean>(resolve => { approve = resolve; }));
       await act(async () => { void host(tree, 'TouchableOpacity')[0].props.onPress(); });
-      expect(mocks.requestPublishing).toHaveBeenLastCalledWith(expect.stringContaining('“B”'));
-      expect(mocks.editorSubmit).not.toHaveBeenCalled();
-      await act(async () => approve(true));
+      expect(mocks.requestPublishing).toHaveBeenCalledOnce();
       expect(mocks.editorSubmit).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ title: 'B', is_public: true }) }));
     } finally { await act(async () => tree.unmount()); }
   });
@@ -216,9 +212,8 @@ describe('recipe editor draft preservation', () => {
       await act(async () => { await save.onSuccess?.(saved); });
       expect(cacheMocks.cancelQueries).toHaveBeenCalledWith({ queryKey: ['recipe', 'r1'] });
       await act(async () => { tree = create(<EditRecipeScreen />); });
-      const visibility = host(tree, 'TouchableOpacity', props => props.accessibilityLabel?.includes('Tap to'))[0];
-      expect(visibility.props.accessibilityLabel).toBe(isPublic
-        ? 'Public in Discover. Tap to make private.' : 'Private recipe. Tap to publish.');
+      const visibility = host(tree, 'TouchableOpacity', props => props.accessibilityState?.checked)[0];
+      expect(visibility.props.accessibilityLabel).toBe(isPublic ? 'Public in Discover' : 'Private');
       mocks.editorRecipe = structuredClone(saved); // Delayed GET now completes.
       await act(async () => tree.update(<EditRecipeScreen />));
       await act(async () => host(tree, 'TouchableOpacity')[0].props.onPress());
@@ -429,8 +424,8 @@ it('keeps the exact Private capture request through a failed save and relaunched
   let tree!: ReactTestRenderer;
   await act(async () => { tree = create(<EditRecipeForm owner="subject-a" capture={{ id: 'capture-id', ownerId: 'stable-a', recipe: captured, guard: vi.fn() }} />); });
   try {
-    await act(async () => host(tree, 'TouchableOpacity', props => props.accessibilityLabel === 'Public in Discover. Tap to make private.')[0].props.onPress());
-    await act(async () => mocks.alert.mock.calls.at(-1)![2].find((button: any) => button.text === 'Make private').onPress());
+    await act(async () => host(tree, 'TouchableOpacity', props => props.accessibilityLabel === 'Private')[0].props.onPress());
+    expect(mocks.alert).not.toHaveBeenCalled();
     const save = tree.root.findAllByType('TouchableOpacity' as any).find(node => node.findAllByType('Text' as any).some(text => text.props.children === 'Save'));
     await act(async () => save!.props.onPress());
     const snapshot = mocks.editorSubmit.mock.calls.at(-1)![0];
@@ -493,8 +488,11 @@ it.each([true, false])('confirms an unsaved public capture and saves the chosen 
   await act(async () => { tree = create(<EditRecipeForm owner="subject-a" capture={{ id: 'capture-id', ownerId: 'stable-a', recipe: captured, guard: vi.fn() }} />); });
   try {
     const save = tree.root.findAllByType('TouchableOpacity' as any).find(node => node.findAllByType('Text' as any).some(text => text.props.children === 'Save'))!;
-    await act(async () => save.props.onPress());
+    await act(async () => { save.props.onPress(); save.props.onPress(); });
     expect(mocks.requestPublishing).toHaveBeenCalledTimes(1);
+    // Nothing about a photo or a link: a capture's pages are never published.
+    expect(mocks.requestPublishing).toHaveBeenCalledWith('They’ll see the title, ingredients, steps, recipe notes and your contributor name. Your personal notes stay private. You can make it private again later.');
+    expect(mocks.editorSubmit).toHaveBeenCalledTimes(1);
     const snapshot = mocks.editorSubmit.mock.calls.at(-1)![0];
     expect(snapshot.data.is_public).toBe(approved);
     expect(snapshot.captureRequest.is_public).toBe(approved);

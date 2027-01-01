@@ -19,17 +19,20 @@ import type { NutritionEstimateValues } from '@/lib/api';
  */
 
 import type { QuantityEstimate, Nutrition } from '@/types/recipe';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useContext } from 'react';
 import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
   Alert,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   View as RNView,
   ActivityIndicator,
+  useWindowDimensions,
+  type TextInput as NativeTextInput,
 } from 'react-native';
 import { useRouter, Stack, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -37,7 +40,8 @@ import * as ImagePicker from 'expo-image-picker';
 import Ionicons from '@/components/Icon';
 
 
-import { View, Text, useColors } from '@/components/Themed';
+import { View, Text, TextScaleContext, useColors } from '@/components/Themed';
+import { UnitPicker } from '@/components/UnitPicker';
 import {
   RecipeVisibilitySelector,
 } from '@/components/RecipeVisibilitySelector';
@@ -45,10 +49,9 @@ import { api } from '@/lib/api';
 import { formatPublishDisclosure } from '@/lib/recipePublishing';
 import { usePublishingDisclosure } from '@/hooks/usePublishingDisclosure';
 import { invalidateCreatedRecipeQueries } from '@/hooks/useRecipes';
-import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
+import { layout, spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 import { EquipmentField } from '@/components/EquipmentField';
 import { equipmentFromText, equipmentText } from '@/lib/recipeEquipment';
-import { useScreenBar } from '@/hooks/useScreenBar';
 import { useTimerPillRoom } from '@/lib/bottomOverlay';
 
 interface IngredientInput {
@@ -64,28 +67,6 @@ interface StepInput {
   id: string;
   text: string;
 }
-
-// Common unit options including "to taste" style options
-const UNIT_OPTIONS = [
-  '', // Empty for custom input
-  'to taste',
-  'pinch',
-  'dash',
-  'tsp',
-  'tbsp',
-  'cup',
-  'oz',
-  'lb',
-  'g',
-  'kg',
-  'ml',
-  'L',
-  'piece',
-  'slice',
-  'clove',
-  'can',
-  'package',
-];
 
 function nutritionFingerprintFor(ingredients: Array<{ name: string; quantity: string; unit: string; notes: string }>, servings: string) {
   return JSON.stringify({ ingredients: ingredients.map(({ name, quantity, unit, notes }) => ({ name: name.trim(), quantity: quantity.trim(), unit: unit.trim(), notes: notes.trim() })), servings });
@@ -107,8 +88,9 @@ function ManualRecipeForm() {
   const router = useRouter();
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  // The cook timer pill and toasts sit above the save bar.
-  const bar = useScreenBar();
+  // At large text, fields that share a row stack.
+  const { fontScale, width } = useWindowDimensions();
+  const large = fontScale * useContext(TextScaleContext) >= 1.3;
   const pillRoom = useTimerPillRoom();
   const queryClient = useQueryClient();
   const { requestPublishing, isCheckingDisclosure, didChoosePrivate } = usePublishingDisclosure();
@@ -138,6 +120,8 @@ function ManualRecipeForm() {
     return () => { captureOwner.current.mounted = false; };
   }, []);
   const savingOwner = useRef<string | null>(null);
+  /** From the tap on Save until it fails or the page leaves: a second tap would make the recipe twice. */
+  const submitting = useRef(false);
   // `fromOcr` preserves navigation compatibility with released photo flows.
   const importedSource = captureSource === 'text'
     ? 'text'
@@ -286,13 +270,13 @@ function ManualRecipeForm() {
   const draft = usePrivateRecipeDraft(inbox.ownerId, 'manual', {
     title, servings, prepTime, cookTime, totalTime, notes, equipment, tags, isPublic, imageUri, ingredients, steps,
     sourceNutrition, estimatedNutrition, estimatedNutritionTotal, nutritionBasis, nutritionAssumptions, nutritionFingerprint,
-  }, !!(title.trim() || equipment.trim() || imageUri || ingredients.some(i => i.name.trim()) || steps.some(s => s.text.trim())), saved => {
+  }, !!([title, servings, prepTime, cookTime, totalTime, notes, equipment, tags].some(text => text.trim()) || imageUri || ingredients.some(i => [i.name, i.quantity, i.unit, i.notes].some(text => text.trim())) || steps.some(s => s.text.trim())), saved => {
     setTitle(saved.title); setServings(saved.servings); setPrepTime(saved.prepTime); setCookTime(saved.cookTime);
     setTotalTime(saved.totalTime); setNotes(saved.notes); setEquipment(saved.equipment ?? ''); setTags(saved.tags); setVisibilityTouched(true); setIsPublic(saved.isPublic);
     setImageUri(saved.imageUri); setIngredients(saved.ingredients); setSteps(saved.steps);
     setSourceNutrition(saved.sourceNutrition); setEstimatedNutrition(saved.estimatedNutrition); setEstimatedNutritionTotal(saved.estimatedNutritionTotal);
     setNutritionBasis(saved.nutritionBasis); setNutritionAssumptions(saved.nutritionAssumptions); setNutritionFingerprint(saved.nutritionFingerprint);
-  });
+  }, saved => saved.title);
 
   // Create recipe mutation
   const createMutation = useMutation({
@@ -367,6 +351,7 @@ function ManualRecipeForm() {
       router.replace(`/recipe/${recipe.id}`);
     },
     onError: (error: Error) => {
+      submitting.current = false;
       if (error instanceof CaptureAccountChangedError) return;
       Alert.alert('Couldn’t save your recipe', error.message || 'Please try again.');
     },
@@ -441,12 +426,26 @@ function ManualRecipeForm() {
     ]);
   };
 
+  // Every field by name, so Return can go to the next one and Save can go to the one that's missing.
+  const fields = useRef(new Map<string, NativeTextInput>());
+  const field = (key: string) => (input: NativeTextInput | null) => { if (input) fields.current.set(key, input); else fields.current.delete(key); };
+  const goTo = (key: string) => fields.current.get(key)?.focus();
+  /** The card or step just added opens with the cursor in it. */
+  const [justAdded, setJustAdded] = useState<string | null>(null);
+  const [unitFor, setUnitFor] = useState<string | null>(null);
+
   const addIngredient = () => {
+    const id = Date.now().toString();
     setEstimateContextChanged(true);
-    setIngredients([
-      ...ingredients,
-      { id: Date.now().toString(), name: '', quantity: '', unit: '', notes: '' },
-    ]);
+    setJustAdded(id);
+    setIngredients([...ingredients, { id, name: '', quantity: '', unit: '', notes: '' }]);
+  };
+  /** From an ingredient's unit: on to the next ingredient, or a new one after the last. */
+  const nextIngredient = (index: number) => {
+    const next = ingredients[index + 1];
+    if (next) goTo(`name:${next.id}`);
+    else if (ingredients[index].name.trim()) addIngredient();
+    else fields.current.get(`unit:${ingredients[index].id}`)?.blur();
   };
 
   const removeIngredient = (id: string) => {
@@ -465,7 +464,9 @@ function ManualRecipeForm() {
 
   const addStep = () => {
     setEstimateContextChanged(true);
-    setSteps([...steps, { id: Date.now().toString(), text: '' }]);
+    const id = Date.now().toString();
+    setJustAdded(id);
+    setSteps([...steps, { id, text: '' }]);
   };
 
   const removeStep = (id: string) => {
@@ -482,14 +483,8 @@ function ManualRecipeForm() {
     ));
   };
 
-  const publishPreview = () => formatPublishDisclosure({
-    title: title.trim() || 'Untitled recipe',
-    ingredientCount: ingredients.filter(ingredient => ingredient.name.trim()).length,
-    instructionCount: steps.filter(step => step.text.trim()).length,
-    hasPhoto: Boolean(imageUri),
-    hasSourceLink: false,
-    contributorName: 'your contributor name',
-  });
+  const saving = createMutation.isPending || isCheckingDisclosure;
+  const publishPreview = () => formatPublishDisclosure({ hasPhoto: Boolean(imageUri), hasSourceLink: false, contributorName: null });
 
   const isRecoveredIncompleteDraft = importedSource === 'photo'
     && Boolean(recoveredImageUri)
@@ -501,23 +496,25 @@ function ManualRecipeForm() {
     const originalOwner = importedSource === 'manual' ? inbox.ownerId : importedOwner.current;
     let requestedPublic = isPublic;
     if (requestedPublic && !isRecoveredIncompleteDraft && !(await requestPublishing(publishPreview(), { agreementOnly: true }))) {
-      if (!didChoosePrivate()) return;
+      if (!didChoosePrivate()) { submitting.current = false; return; }
       requestedPublic = false;
       setIsPublic(false);
     }
-    if (!originalOwner || !captureOwner.current.mounted || captureOwner.current.ownerId !== originalOwner) return;
+    if (!originalOwner || !captureOwner.current.mounted || captureOwner.current.ownerId !== originalOwner) { submitting.current = false; return; }
     createMutation.mutate({ requestedPublic, originalOwner });
   };
 
   const handleSubmit = () => {
-    if (defaultPending) return;
-    if (!draft.ready || draft.available) { Alert.alert('Private draft', 'Resume or discard the saved draft before saving a new recipe.'); return; }
-    if (!title.trim()) {
-      Alert.alert('Missing Title', 'Please enter a recipe title.');
-      return;
-    }
-    
-
+    if (defaultPending || submitting.current) return;
+    if (!draft.ready) { Alert.alert('One moment', 'Your drafts are still loading. Try again.'); return; }
+    // Checked before the publishing question, and OK leads to the field.
+    const missing = !title.trim() ? { what: 'Add a title', why: 'Your recipe needs one before it’s saved.', key: 'title' }
+      : isRecoveredIncompleteDraft ? null
+      : !ingredients.some(item => item.name.trim()) ? { what: 'Add an ingredient', why: 'Your recipe needs at least one before it’s saved.', key: `name:${ingredients[0].id}` }
+      : !steps.some(step => step.text.trim()) ? { what: 'Add a step', why: 'Your recipe needs at least one before it’s saved.', key: `step:${steps[0].id}` }
+      : null;
+    if (missing) { Alert.alert(missing.what, missing.why, [{ text: 'OK', onPress: () => goTo(missing.key) }]); return; }
+    submitting.current = true;
     void submitRecipe();
   };
 
@@ -584,11 +581,11 @@ function ManualRecipeForm() {
     <>
       <Stack.Screen
         options={{
-          headerTitle: initialData ? 'Edit Recipe' : 'Add Recipe',
+          headerTitle: initialData ? 'Edit Recipe' : 'Write your own',
           headerLeft: () => <TouchableOpacity onPress={() => router.back()}
             accessibilityRole="button" accessibilityLabel={initialData ? 'Cancel editing recipe' : 'Cancel adding recipe'}
-            style={{ minHeight: 44, minWidth: 44, justifyContent: 'center' }}>
-            <Text style={{ color: colors.actionText }}>Cancel</Text>
+            style={{ minHeight: 44, minWidth: 44, justifyContent: 'center', paddingHorizontal: 10 }}>
+            <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ color: colors.actionText }}>Cancel</Text>
           </TouchableOpacity>,
 
         }}
@@ -596,15 +593,17 @@ function ManualRecipeForm() {
       
       <KeyboardAvoidingView
         style={styles.container}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior={Platform.OS === 'ios' ? undefined : 'height'}
       >
         <View style={styles.container}>
           <ScrollView
             showsVerticalScrollIndicator={false}
             contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + spacing.xl + pillRoom }]}
             keyboardShouldPersistTaps="handled"
+            // iOS keeps the field being typed in above the keyboard.
+            automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
           >
-            <RecipeDraftNotice draft={draft} />
+            <RecipeDraftNotice form draft={draft} />
             {/* Image Section */}
             <TouchableOpacity
               style={[styles.imageSection, { backgroundColor: colors.backgroundSecondary }]}
@@ -634,15 +633,17 @@ function ManualRecipeForm() {
                 placeholderTextColor={colors.textMuted}
                 value={title}
                 onChangeText={setTitle}
+                ref={field('title')}
+                accessibilityLabel="Title"
               />
             </RNView>
 
             {/* Meta Row */}
-            <RNView style={styles.metaRow}>
-              <RNView style={styles.metaItem}>
+            <RNView style={[styles.metaRow, large && styles.stacked]}>
+              <RNView style={!large && styles.metaItem}>
                 <Text style={[styles.label, { color: colors.text }]}>Servings</Text>
                 <TextInput
-                  style={[styles.input, styles.smallInput, { color: colors.text, borderColor: colors.border }]}
+                  style={[styles.input, { color: colors.text, borderColor: colors.border }]}
                   placeholder="4"
                   placeholderTextColor={colors.textMuted}
                   value={servings}
@@ -650,10 +651,10 @@ function ManualRecipeForm() {
                   keyboardType="number-pad"
                 />
               </RNView>
-              <RNView style={styles.metaItem}>
+              <RNView style={!large && styles.metaItem}>
                 <Text style={[styles.label, { color: colors.text }]}>Prep Time</Text>
                 <TextInput
-                  style={[styles.input, styles.smallInput, { color: colors.text, borderColor: colors.border }]}
+                  style={[styles.input, { color: colors.text, borderColor: colors.border }]}
                   placeholder="15 min"
                   placeholderTextColor={colors.textMuted}
                   value={prepTime}
@@ -662,21 +663,21 @@ function ManualRecipeForm() {
               </RNView>
             </RNView>
 
-            <RNView style={styles.metaRow}>
-              <RNView style={styles.metaItem}>
+            <RNView style={[styles.metaRow, large && styles.stacked]}>
+              <RNView style={!large && styles.metaItem}>
                 <Text style={[styles.label, { color: colors.text }]}>Cook Time</Text>
                 <TextInput
-                  style={[styles.input, styles.smallInput, { color: colors.text, borderColor: colors.border }]}
+                  style={[styles.input, { color: colors.text, borderColor: colors.border }]}
                   placeholder="30 min"
                   placeholderTextColor={colors.textMuted}
                   value={cookTime}
                   onChangeText={setCookTime}
                 />
               </RNView>
-              <RNView style={styles.metaItem}>
+              <RNView style={!large && styles.metaItem}>
                 <Text style={[styles.label, { color: colors.text }]}>Total Time</Text>
                 <TextInput
-                  style={[styles.input, styles.smallInput, { color: colors.text, borderColor: colors.border }]}
+                  style={[styles.input, { color: colors.text, borderColor: colors.border }]}
                   placeholder="45 min"
                   placeholderTextColor={colors.textMuted}
                   value={totalTime}
@@ -687,7 +688,7 @@ function ManualRecipeForm() {
 
             {/* Ingredients */}
             <RNView style={styles.section}>
-              <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: spacing.sm }]}>Ingredients *</Text>
+              <Text fitWidth={width - 2 * layout.margin} style={[styles.sectionTitle, { color: colors.text, marginBottom: spacing.sm }]}>{'Ingredients\u00a0*'}</Text>
               
               {ingredients.map((ing, index) => (
                 <RNView 
@@ -702,7 +703,7 @@ function ManualRecipeForm() {
                     {ingredients.length > 1 && (
                       <TouchableOpacity
                         onPress={() => removeIngredient(ing.id)}
-                        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                        style={styles.removeButton}
                         accessibilityRole="button"
                         accessibilityLabel={`Remove ingredient ${index + 1}`}
                       >
@@ -718,22 +719,41 @@ function ManualRecipeForm() {
                     placeholderTextColor={colors.textMuted}
                     value={ing.name}
                     onChangeText={(v) => updateIngredient(ing.id, 'name', v)}
+                    ref={field(`name:${ing.id}`)}
+                    autoFocus={ing.id === justAdded}
+                    returnKeyType="next"
+                    submitBehavior="submit"
+                    onSubmitEditing={() => goTo(`amount:${ing.id}`)}
+                    accessibilityLabel={`Ingredient ${index + 1} name`}
                   />
                   
                   {/* Qty + Unit row */}
-                  <RNView style={styles.qtyUnitRow}>
+                  <RNView style={[styles.qtyUnitRow, large && styles.stacked]}>
                     <TextInput
-                      style={[styles.input, styles.qtyInput, { backgroundColor: colors.background, color: colors.text, borderColor: colors.border }]}
-                      placeholder="½"
+                      style={[styles.input, !large && styles.qtyInput, { backgroundColor: colors.background, color: colors.text, borderColor: colors.border }]}
+                      placeholder="Amount"
                       placeholderTextColor={colors.textMuted}
                       value={ing.quantity}
                       onChangeText={(v) => updateIngredient(ing.id, 'quantity', v)}
+                      ref={field(`amount:${ing.id}`)}
+                      // Digits first, with the slash for 1/2 on the same keyboard.
+                      keyboardType="numbers-and-punctuation"
+                      returnKeyType="next"
+                      submitBehavior="submit"
+                      onSubmitEditing={() => goTo(`unit:${ing.id}`)}
+                      accessibilityLabel={`Ingredient ${index + 1} amount`}
                     />
-                    <RNView style={[styles.unitPickerContainer, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                    <RNView style={[styles.unitPickerContainer, !large && styles.unitPickerBeside, { backgroundColor: colors.background, borderColor: colors.border }]}>
                       <TextInput
                         style={[styles.unitInput, { color: colors.text }]}
                         value={ing.unit}
                         onChangeText={(v) => updateIngredient(ing.id, 'unit', v)}
+                        ref={field(`unit:${ing.id}`)}
+                        autoCapitalize="none"
+                        returnKeyType="next"
+                        submitBehavior="submit"
+                        onSubmitEditing={() => nextIngredient(index)}
+                        accessibilityLabel={`Ingredient ${index + 1} unit`}
                         placeholder="Unit"
                         placeholderTextColor={colors.textMuted}
                       />
@@ -741,20 +761,7 @@ function ManualRecipeForm() {
                         style={styles.unitDropdownButton}
                         accessibilityRole="button"
                         accessibilityLabel={`Choose unit for ingredient ${index + 1}`}
-                        onPress={() => {
-                          Alert.alert(
-                            'Select Unit',
-                            '',
-                            [
-                              ...UNIT_OPTIONS.filter(u => u).map(unit => ({
-                                text: unit,
-                                onPress: () => updateIngredient(ing.id, 'unit', unit),
-                              })),
-                              { text: 'Clear', onPress: () => updateIngredient(ing.id, 'unit', ''), style: 'destructive' },
-                              { text: 'Cancel', style: 'cancel' },
-                            ]
-                          );
-                        }}
+                        onPress={() => { Keyboard.dismiss(); setUnitFor(ing.id); }}
                       >
                         <Ionicons name="chevron-down" size={16} color={colors.textMuted} />
                       </TouchableOpacity>
@@ -785,7 +792,7 @@ function ManualRecipeForm() {
 
             {/* Steps */}
             <RNView style={styles.section}>
-              <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: spacing.sm }]}>Instructions *</Text>
+              <Text fitWidth={width - 2 * layout.margin} style={[styles.sectionTitle, { color: colors.text, marginBottom: spacing.sm }]}>{'Instructions\u00a0*'}</Text>
               
               {steps.map((step, index) => (
                 <RNView key={step.id} style={styles.stepRow}>
@@ -798,6 +805,9 @@ function ManualRecipeForm() {
                     placeholderTextColor={colors.textMuted}
                     value={step.text}
                     onChangeText={(v) => updateStep(step.id, v)}
+                    ref={field(`step:${step.id}`)}
+                    autoFocus={step.id === justAdded}
+                    accessibilityLabel={`Step ${index + 1}`}
                     multiline
                   />
                   <TouchableOpacity
@@ -820,7 +830,7 @@ function ManualRecipeForm() {
               {/* Add button at bottom */}
               <TouchableOpacity 
                 onPress={addStep} 
-                style={[styles.addButtonBottom, { borderColor: colors.border }]}
+                style={[styles.addButtonBottom, { borderColor: colors.tint }]}
                 accessibilityRole="button"
               >
                 <Ionicons name="add-circle-outline" size={20} color={colors.actionText} />
@@ -831,7 +841,7 @@ function ManualRecipeForm() {
             {/* Tags */}
             <RNView style={styles.section}>
               <RNView style={styles.labelRow}>
-                <Text style={[styles.label, { color: colors.text }]}>Tags</Text>
+                <Text style={[styles.sectionTitle, { color: colors.text }]}>Tags</Text>
                 <AiPill label="Suggest" busy={isGeneratingTags} onPress={handleSuggestTags}
                   disabled={isGeneratingTags || ingredients.filter(i => i.name.trim()).length === 0} />
               </RNView>
@@ -844,12 +854,12 @@ function ManualRecipeForm() {
               />
             </RNView>
 
-            <EquipmentField value={equipment} onChangeText={setEquipment} styles={{ section: styles.section, label: styles.label,
+            <EquipmentField value={equipment} onChangeText={setEquipment} styles={{ section: styles.section, label: [styles.sectionTitle, styles.sectionTitleAlone],
               input: [styles.input, styles.textArea, { color: colors.text, borderColor: colors.border }] }} />
 
             {/* Notes */}
             <RNView style={styles.section}>
-              <Text style={[styles.label, { color: colors.text }]}>Notes</Text>
+              <Text style={[styles.sectionTitle, styles.sectionTitleAlone, { color: colors.text }]}>Notes</Text>
               <TextInput
                 style={[styles.input, styles.textArea, { color: colors.text, borderColor: colors.border }]}
                 placeholder="Any additional notes or tips..."
@@ -863,7 +873,7 @@ function ManualRecipeForm() {
             {/* Nutrition Estimate */}
             <RNView style={styles.section}>
               <RNView style={styles.labelRow}>
-                <Text style={[styles.label, { color: colors.text }]}>Nutrition</Text>
+                <Text style={[styles.sectionTitle, { color: colors.text }]}>Nutrition</Text>
                 <AiPill label="Estimate" busy={isEstimatingNutrition} onPress={handleEstimateNutrition}
                   disabled={isEstimatingNutrition || ingredients.filter(i => i.name.trim()).length === 0} />
               </RNView>
@@ -885,27 +895,28 @@ function ManualRecipeForm() {
               </Text>
             )}
 
-          </ScrollView>
-          <RNView onLayout={bar.onLayout} style={{ padding: spacing.md, paddingBottom: insets.bottom + spacing.sm }}>
+            {/* Part of the form, not a bar over it: pinned, it left no room to see what's being typed. */}
             <RecipeVisibilitySelector compact value={isPublic ? 'public' : 'private'}
               onChange={chooseVisibility}
               disabled={createMutation.isPending || isCheckingDisclosure || isRecoveredIncompleteDraft || defaultPending} />
             <TouchableOpacity
               onPress={handleSubmit}
-              disabled={createMutation.isPending || defaultPending}
+              disabled={saving || defaultPending}
               style={[styles.saveButton, { backgroundColor: colors.tint }]}
               accessibilityRole="button"
-              accessibilityLabel={createMutation.isPending ? 'Saving recipe' : undefined}
-              accessibilityState={{ disabled: createMutation.isPending || defaultPending, busy: createMutation.isPending }}
+              accessibilityLabel={saving ? 'Saving recipe' : undefined}
+              accessibilityState={{ disabled: saving || defaultPending, busy: saving }}
             >
-              <Text style={[styles.saveButtonText, { color: colors.onTint }, createMutation.isPending && styles.aiButtonHidden]}>
+              <Text style={[styles.saveButtonText, { color: colors.onTint }, saving && styles.aiButtonHidden]}>
                 {isRecoveredIncompleteDraft ? 'Save draft' : (isPublic ? 'Publish' : 'Save private')}
               </Text>
-              {createMutation.isPending && <ActivityIndicator style={styles.aiButtonSpinner} size="small" color={colors.onTint} />}
+              {saving && <ActivityIndicator style={styles.aiButtonSpinner} size="small" color={colors.onTint} />}
             </TouchableOpacity>
-          </RNView>
+          </ScrollView>
         </View>
       </KeyboardAvoidingView>
+      <UnitPicker visible={unitFor !== null} value={ingredients.find(item => item.id === unitFor)?.unit ?? ''} onClose={() => setUnitFor(null)}
+        onChoose={unit => { if (unitFor) updateIngredient(unitFor, 'unit', unit); }} />
     </>
   );
 }
@@ -930,7 +941,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    padding: spacing.lg,
+    padding: layout.margin,
   },
   // The label stays laid out under the spinner, so the bar keeps its size while saving at any text size (UI-07).
   saveButton: {
@@ -971,6 +982,7 @@ const styles = StyleSheet.create({
     fontSize: fontSize.lg,
     fontWeight: fontWeight.semibold,
   },
+  sectionTitleAlone: { marginBottom: spacing.sm },
   label: {
     fontSize: fontSize.sm,
     fontWeight: fontWeight.medium,
@@ -978,18 +990,17 @@ const styles = StyleSheet.create({
   },
   labelRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: spacing.xs,
+    marginBottom: spacing.sm,
   },
   input: {
     borderWidth: 1,
     borderRadius: radius.md,
     padding: spacing.md,
     fontSize: fontSize.md,
-  },
-  smallInput: {
-    flex: 1,
   },
   textArea: {
     minHeight: 100,
@@ -1003,6 +1014,7 @@ const styles = StyleSheet.create({
   metaItem: {
     flex: 1,
   },
+  stacked: { flexDirection: 'column' },
   addButtonBottom: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1014,6 +1026,7 @@ const styles = StyleSheet.create({
     borderStyle: 'dashed',
   },
   addButtonText: {
+    flexShrink: 1,
     fontSize: fontSize.md,
     fontWeight: fontWeight.medium,
   },
@@ -1031,9 +1044,10 @@ const styles = StyleSheet.create({
     marginBottom: spacing.xs,
   },
   ingredientBadge: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    minWidth: 28,
+    minHeight: 28,
+    paddingHorizontal: 6,
+    borderRadius: radius.full,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -1042,17 +1056,20 @@ const styles = StyleSheet.create({
     fontWeight: fontWeight.bold,
   },
   removeButton: {
-    padding: spacing.xs,
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   qtyUnitRow: {
     flexDirection: 'row',
     gap: spacing.sm,
   },
   qtyInput: {
-    width: 80,
+    width: 104,
   },
+  unitPickerBeside: { flex: 1 },
   unitPickerContainer: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     borderWidth: 1,
@@ -1061,11 +1078,17 @@ const styles = StyleSheet.create({
   },
   unitInput: {
     flex: 1,
-    padding: spacing.sm,
+    // The same inset as the amount beside it.
+    paddingVertical: spacing.sm,
+    paddingLeft: spacing.md,
+    paddingRight: spacing.xs,
     fontSize: fontSize.md,
   },
   unitDropdownButton: {
-    padding: spacing.xs,
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   stepRow: {
     flexDirection: 'row',
@@ -1074,9 +1097,10 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   stepNumber: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    minWidth: 28,
+    minHeight: 28,
+    paddingHorizontal: 6,
+    borderRadius: radius.full,
     justifyContent: 'center',
     alignItems: 'center',
     marginTop: spacing.sm,
@@ -1092,9 +1116,9 @@ const styles = StyleSheet.create({
   },
   aiButton: {
     minWidth: 44,
-    minHeight: 32,
+    minHeight: 44,
     justifyContent: 'center',
-    paddingHorizontal: spacing.sm,
+    paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs,
     borderRadius: radius.full,
   },
@@ -1102,6 +1126,7 @@ const styles = StyleSheet.create({
   aiButtonHidden: { opacity: 0 },
   aiButtonSpinner: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
   aiButtonText: {
+    flexShrink: 1,
     fontSize: fontSize.sm,
     fontWeight: fontWeight.medium,
   },
