@@ -91,7 +91,13 @@ from app.services.nutrition import (
     nutrition_fingerprint,
     sanitized_nutrition,
 )
-from app.services.recipe_changes import changed_times, ingredient_name_changes, nutrition_facts
+from app.services.recipe_changes import (
+    as_list,
+    changed_times,
+    ingredient_name_changes,
+    nutrition_facts,
+    plain,
+)
 from app.services.recipe_costs import (
     PENDING_FIELD,
     cost_estimate_pending_until,
@@ -177,8 +183,8 @@ def generate_change_summary(old_extracted: dict, new_extracted: dict) -> str:
     changes = []
 
     # Compare title
-    old_title = old_extracted.get("title", "")
-    new_title = new_extracted.get("title", "")
+    old_title = plain(old_extracted.get("title"))
+    new_title = plain(new_extracted.get("title"))
     if old_title != new_title:
         # Truncate long titles
         old_short = old_title[:30] + "..." if len(old_title) > 30 else old_title
@@ -197,15 +203,15 @@ def generate_change_summary(old_extracted: dict, new_extracted: dict) -> str:
         changes.append(f"Times: {', '.join(time_changes)}")
 
     # Compare ingredients in detail
-    old_ingredients = old_extracted.get("ingredients", [])
-    new_ingredients = new_extracted.get("ingredients", [])
+    old_ingredients = old_extracted.get("ingredients")
+    new_ingredients = new_extracted.get("ingredients")
     if old_ingredients != new_ingredients:
         ingredient_changes = _compare_ingredients(old_ingredients, new_ingredients)
         changes.extend(ingredient_changes)
 
     # Compare steps in detail
-    old_steps = old_extracted.get("steps", [])
-    new_steps = new_extracted.get("steps", [])
+    old_steps = as_list(old_extracted.get("steps"))
+    new_steps = as_list(new_extracted.get("steps"))
     if old_steps != new_steps:
         step_changes = _compare_steps(old_steps, new_steps)
         changes.extend(step_changes)

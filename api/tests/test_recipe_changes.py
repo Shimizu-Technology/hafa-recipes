@@ -1,3 +1,5 @@
+import pytest
+
 from app.routers.extract import _generate_reextract_change_summary
 from app.routers.recipes import generate_change_summary
 from app.services.recipe_changes import ingredient_name_changes
@@ -65,5 +67,24 @@ def test_names_what_was_added_and_removed():
     assert summary == "Added ingredient: Onion\nRemoved ingredient: Salt"
 
 
-def test_old_recipes_with_missing_parts_still_compare():
-    assert generate_change_summary({"title": "Red rice", "nutrition": None, "ingredients": None}, recipe())
+@pytest.mark.parametrize("old", [
+    {"title": None, "nutrition": None, "ingredients": None, "steps": None, "times": None},
+    {"title": 123, "nutrition": "300 cal", "ingredients": "2 cups rice", "steps": "Cook the rice.", "times": "30 min"},
+    {"title": "Red rice", "nutrition": {"perServing": "300 cal"}, "ingredients": ["2 cups rice", None, 7, {"quantity": "1"}]},
+])
+def test_an_old_or_odd_copy_never_stops_a_save(old):
+    for before, after in ((old, recipe()), (recipe(), old)):
+        assert generate_change_summary(before, after)
+        assert _generate_reextract_change_summary(before, after)
+
+
+def test_numbers_saved_as_numbers_read_the_same_as_text():
+    old = recipe(ingredients=[{"name": "Rice", "quantity": 2.0, "unit": "cups"}], nutrition={"perServing": {"calories": "300", "fiber": ""}})
+    new = recipe(ingredients=[{"name": "Rice", "quantity": "2.0", "unit": "cups"}], nutrition={"perServing": {"calories": 300, "fiber": None}})
+    assert generate_change_summary(old, new) == "Minor updates"
+    assert generate_change_summary(old, recipe(ingredients=[{"name": "Rice", "quantity": "2.5", "unit": "cups"}])) == "Modified ingredient: Rice"
+
+
+def test_a_line_without_a_name_is_still_said_in_words():
+    old = recipe(ingredients=[{"name": "Rice"}, {"quantity": "1"}])
+    assert generate_change_summary(old, recipe(ingredients=[{"name": "Rice"}])) == "Removed ingredient: one with no name"

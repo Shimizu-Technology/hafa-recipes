@@ -45,7 +45,13 @@ from app.services import recipe_extractor, storage_service, video_service
 from app.services.extractor import ExtractionProgress
 from app.services.llm_client import ImageClassificationResult, llm_service
 from app.services.nutrition import enrich_nutrition
-from app.services.recipe_changes import changed_times, ingredient_name_changes, nutrition_facts
+from app.services.recipe_changes import (
+    as_list,
+    changed_times,
+    ingredient_name_changes,
+    nutrition_facts,
+    plain,
+)
 from app.source_urls import canonicalize_source
 
 MAX_OCR_IMAGE_BYTES = 10 * 1024 * 1024
@@ -315,8 +321,8 @@ def _generate_reextract_change_summary(old_extracted: dict, new_extracted: dict)
     changes = []
     
     # Compare title
-    old_title = old_extracted.get("title", "")
-    new_title = new_extracted.get("title", "")
+    old_title = plain(old_extracted.get("title"))
+    new_title = plain(new_extracted.get("title"))
     if old_title != new_title:
         old_short = old_title[:30] + "..." if len(old_title) > 30 else old_title
         new_short = new_title[:30] + "..." if len(new_title) > 30 else new_title
@@ -329,15 +335,15 @@ def _generate_reextract_change_summary(old_extracted: dict, new_extracted: dict)
         changes.append(f"Servings: {old_servings or 'none'} → {new_servings or 'none'}")
     
     # Compare ingredients in detail
-    old_ingredients = old_extracted.get("ingredients", [])
-    new_ingredients = new_extracted.get("ingredients", [])
+    old_ingredients = old_extracted.get("ingredients")
+    new_ingredients = new_extracted.get("ingredients")
     if old_ingredients != new_ingredients:
         ing_changes = _compare_ingredients_detail(old_ingredients, new_ingredients)
         changes.extend(ing_changes)
     
     # Compare steps in detail
-    old_steps = old_extracted.get("steps", [])
-    new_steps = new_extracted.get("steps", [])
+    old_steps = as_list(old_extracted.get("steps"))
+    new_steps = as_list(new_extracted.get("steps"))
     if old_steps != new_steps:
         step_changes = _compare_steps_detail(old_steps, new_steps)
         changes.extend(step_changes)
