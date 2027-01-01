@@ -45,13 +45,13 @@ export function sanitizePostHogEvent(
     return event;
   }
 
-  const nextProperties = { ...event.properties };
-  if (typeof nextProperties.$current_url === 'string') {
-    nextProperties.$current_url = redactUrl(nextProperties.$current_url);
-  }
-  if (typeof nextProperties.$referrer === 'string' && nextProperties.$referrer !== '$direct') {
-    nextProperties.$referrer = redactUrl(nextProperties.$referrer);
-  }
+  // $current_url, $referrer, $session_entry_url and any other address PostHog adds.
+  const nextProperties = Object.fromEntries(
+    Object.entries(event.properties).map(([name, value]) => [
+      name,
+      typeof value === 'string' && /^https?:/i.test(value) ? redactUrl(value) : value,
+    ]),
+  );
 
   return {
     ...event,
@@ -70,6 +70,9 @@ export function buildPostHogInitOptions(apiHost: string): Partial<PostHogConfig>
       maskAllInputs: true,
     },
     before_send: sanitizePostHogEvent,
+    // PostHog also keeps the first address someone arrived at, outside before_send.
+    mask_personal_data_properties: true,
+    custom_personal_data_properties: [...SENSITIVE_QUERY_PARAMS],
   };
 }
 

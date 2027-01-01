@@ -93,6 +93,8 @@ describe('posthog config and privacy helpers', () => {
         autocapture: true,
         disable_session_recording: false,
         session_recording: { maskAllInputs: true },
+        mask_personal_data_properties: true,
+        custom_personal_data_properties: ['token', 'code', 'state', 'auth', 'email'],
       }),
     );
 
@@ -130,6 +132,9 @@ describe('posthog config and privacy helpers', () => {
       properties: {
         $current_url: 'https://hafa-recipes.com/privacy?token=secret&ref=app',
         $referrer: 'https://hafa-recipes.com/?email=test@example.com',
+        $session_entry_url: 'https://hafa-recipes.com/?Token=secret',
+        $session_entry_referrer: '$direct',
+        $screen_width: 390,
       },
     });
 
@@ -139,6 +144,11 @@ describe('posthog config and privacy helpers', () => {
     expect(sanitized?.properties?.$referrer).toBe(
       'https://hafa-recipes.com/?email=REDACTED',
     );
+    expect(sanitized?.properties).toMatchObject({
+      $session_entry_url: 'https://hafa-recipes.com/?Token=REDACTED',
+      $session_entry_referrer: '$direct',
+      $screen_width: 390,
+    });
   });
 
   it('captures pageviews only after initialization with redacted URLs', () => {
