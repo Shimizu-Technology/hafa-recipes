@@ -37,12 +37,16 @@ it('says what a collection is for until there is one', async () => {
   } finally { await act(async () => root.unmount()); }
 });
 
-it.each([[1, 1.3, 132], [1.2, 1, 132], [1.2, 1.3, 280], [1.3, 1, 280]])('uses one column when phone size %s and app size %s are too big for two', async (phone, app, width) => {
+it.each([[1, 1.3, 136, false], [1.2, 1, 136, false], [1.2, 1.3, 288, true], [1.3, 1, 288, true]])('uses one column and a New collection row when phone size %s and app size %s are too big for two', async (phone, app, width, row) => {
   Object.assign(metrics, { width: 320, fontScale: phone });
   const root = createRoot();
   try {
     await act(async () => root.render(<TextScaleContext.Provider value={app}><CollectionGrid collections={[{ id: 'a', name: 'Fiesta', recipe_count: 0 } as any]} onOpen={vi.fn()} onCreate={vi.fn()} /></TextScaleContext.Provider>));
-    const tile = root.container.queryAll(n => n.type === 'Pressable')[0];
-    expect(tile.props.style({ pressed: false })[0].width).toBe(width);
+    const [newTile, collectionTile] = root.container.queryAll(n => n.type === 'Pressable');
+    const newStyle = Object.assign({}, ...newTile.props.style({ pressed: false }));
+    const collectionStyle = Object.assign({}, ...collectionTile.props.style({ pressed: false }));
+    expect(newStyle.width).toBe(width);
+    expect(collectionStyle.width).toBe(width);
+    expect(newStyle.flexDirection).toBe(row ? 'row' : undefined);
   } finally { await act(async () => root.unmount()); Object.assign(metrics, { width: 393, fontScale: 1 }); }
 });
