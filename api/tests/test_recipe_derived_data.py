@@ -263,3 +263,12 @@ def test_legacy_flat_edit_is_normalized_to_main_component():
             "notes": None,
         }
     ]
+
+
+def test_edit_keeps_equipment_for_older_apps_and_replaces_it_when_sent():
+    old = {**recipe(), "equipment": ["Large pot"]}
+    edit = {"title": "Rice", "components": [{"name": "Main", "ingredients": [], "steps": []}]}
+    assert _build_edited_extracted(old, RecipeEdit(**edit))["equipment"] == ["Large pot"]
+    sent = RecipeEdit(**edit, equipment=[" Rice cooker ", "", "Spoon"])
+    assert _build_edited_extracted(old, sent)["equipment"] == ["Rice cooker", "Spoon"]
+    assert _build_edited_extracted(old, RecipeEdit(**edit, equipment=[]))["equipment"] == []

@@ -791,7 +791,7 @@ function GroceryScreenContent() {
     
     options.push({ text: 'Cancel', style: 'cancel' });
     
-    options.unshift({ text: 'Household sharing & list settings', onPress: () => setShowSettings(true) },
+    options.unshift({ text: 'Household sharing', onPress: () => setShowSettings(true) },
       { text: 'Account & Settings', onPress: () => router.push('/settings') },
       { text: 'Refresh list', onPress: () => { void refetch(); } });
     if (Platform.OS === 'ios') ActionSheetIOS.showActionSheetWithOptions({
@@ -860,8 +860,13 @@ function GroceryScreenContent() {
           </TouchableOpacity>
         </RNView>
 
-        {(groceryItems?.length ?? 0) > 0 && <RNView style={styles.summaryRow}>
-          <Text maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.summaryText, { color: colors.textSecondary }]}>{isSearching ? `${visibleItems.length} match${visibleItems.length === 1 ? '' : 'es'}` : getSubtitleText()}</Text>
+        {/* Here with an empty list too: sharing often comes before the first item. */}
+        {groceryItems && <RNView style={styles.summaryRow}>
+          {groceryItems.length > 0 && <Text maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.summaryText, { color: colors.textSecondary }]}>{isSearching ? `${visibleItems.length} match${visibleItems.length === 1 ? '' : 'es'}` : getSubtitleText()}</Text>}
+          <TouchableOpacity onPress={() => setShowSettings(true)} accessibilityRole="button" accessibilityLabel={listInfo?.is_shared ? 'Household sharing' : 'Share with household'} style={[styles.summaryAction, styles.shareAction]}>
+            <Ionicons name="people-outline" size={18} color={colors.actionText} />
+            <Text maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.summaryActionText, { color: colors.actionText }]}>{listInfo?.is_shared ? 'Household' : groceryItems.length > 0 ? 'Share list' : 'Share with household'}</Text>
+          </TouchableOpacity>
           {canCollapse && sections.length > 1 && <TouchableOpacity onPress={() => setAllSectionsCollapsed(anyExpanded)} accessibilityRole="button"
             accessibilityLabel={anyExpanded ? 'Collapse all recipes' : 'Expand all recipes'} style={styles.summaryAction}>
             <Text maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.summaryActionText, { color: colors.actionText }]}>{anyExpanded ? 'Collapse all' : 'Expand all'}</Text>
@@ -876,7 +881,7 @@ function GroceryScreenContent() {
             lower touches on Android, where Text ignores pointerEvents, and cover the summary at large text. */}
         <Text testID="grocery-sync-status" accessibilityLiveRegion="polite" accessibilityElementsHidden={!syncStatus} importantForAccessibility={syncStatus ? 'auto' : 'no-hide-descendants'}
           numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}
-          style={[styles.syncText, { color: colors.textSecondary, marginTop: (groceryItems?.length ?? 0) > 0 ? 0 : spacing.md }]}>
+          style={[styles.syncText, { color: colors.textSecondary, marginTop: groceryItems ? 0 : spacing.md }]}>
           {syncStatus || '\u00a0'}
         </Text>
           </>
@@ -1006,6 +1011,7 @@ const styles = StyleSheet.create({
   syncText: { fontSize: 13, lineHeight: 18, paddingLeft: 4 },
   // flexShrink lets the label wrap inside the row when even its own line is narrower than it (largest text, 320pt).
   summaryAction: { flexShrink: 1, minHeight: MIN_TOUCH, paddingVertical: SUMMARY_TAP_PADDING, paddingHorizontal: 4 },
+  shareAction: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   summaryActionText: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
   titleRow: {
     flexDirection: 'row',

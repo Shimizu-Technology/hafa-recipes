@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 from copy import deepcopy
-from typing import List, Literal, Optional
+from typing import Annotated, List, Literal, Optional
 from uuid import UUID
 
 from fastapi import (
@@ -461,6 +461,14 @@ class ManualNutrition(BaseModel):
     sodium: Optional[float] = Field(default=None, ge=0, le=1_000_000, allow_inf_nan=False)
 
 
+# One piece per item. Left out by app versions without the field, which must not clear what a recipe has.
+EquipmentInput = Annotated[Optional[List[str]], Field(default=None, max_length=200)]
+
+
+def _clean_equipment(items: list[str]) -> list[str]:
+    return [item for item in (value.strip() for value in items) if item]
+
+
 class RecipeEdit(BaseModel):
     """Full recipe edit request with component-aware and legacy inputs."""
     title: str
@@ -471,6 +479,7 @@ class RecipeEdit(BaseModel):
     components: Optional[List[ManualComponent]] = None
     ingredients: Optional[List[ManualIngredient]] = None
     steps: Optional[List[str]] = None
+    equipment: EquipmentInput
     notes: Optional[str] = None
     tags: Optional[List[str]] = None
     is_public: Optional[bool] = None
@@ -555,6 +564,7 @@ class ManualRecipeCreate(BaseModel):
     total_time: Optional[str] = None
     ingredients: List[ManualIngredient]
     steps: List[str]
+    equipment: EquipmentInput
     notes: Optional[str] = None
     tags: Optional[List[str]] = None
     # Omitted: the account's default for new recipes applies.
@@ -624,7 +634,7 @@ def _build_edited_extracted(
         # Keep flattened fields synchronized for older app versions and search.
         "ingredients": ingredients,
         "steps": steps,
-        "equipment": old_extracted.get("equipment", []),
+        "equipment": old_extracted.get("equipment", []) if edit.equipment is None else _clean_equipment(edit.equipment),
         "notes": edit.notes,
         "tags": edit.tags or [],
         "mealTypes": old_extracted.get("mealTypes", []),
@@ -933,7 +943,7 @@ async def create_manual_recipe(
         ],
         "ingredients": ingredients_list,  # Legacy field
         "steps": recipe_input.steps,  # Legacy field
-        "equipment": [],
+        "equipment": _clean_equipment(recipe_input.equipment or []),
         "notes": recipe_input.notes,
         "tags": recipe_input.tags or [],
         "media": {"thumbnail": None},

@@ -1,6 +1,6 @@
 import { TextInput } from '@/components/Themed';
 /**
- * Grocery Share household Modal
+ * Household sharing for the grocery list and pantry
  * 
  * Allows users to share their grocery list with others.
  */
@@ -186,7 +186,7 @@ export default function GroceryListSettingsModal({
               {/* Header */}
               <RNView style={[styles.header, { borderBottomColor: colors.border }]}>
                 <Text style={[styles.headerTitle, { color: colors.text }]}>
-                  Share household
+                  Household sharing
                 </Text>
                 <TouchableOpacity onPress={handleClose} style={styles.closeButton} accessibilityRole="button" accessibilityLabel="Close household settings">
                   <Ionicons name="close" size={24} color={colors.textMuted} />
@@ -225,7 +225,7 @@ export default function GroceryListSettingsModal({
                       ) : (
                         <>
                           <Ionicons name="share-outline" size={20} color={colors.onTint} />
-                          <Text style={[styles.shareButtonText, { color: colors.onTint }]}>Share Invite</Text>
+                          <Text style={[styles.shareButtonText, { color: colors.onTint }]}>Share invite</Text>
                         </>
                       )}
                     </TouchableOpacity>
@@ -242,7 +242,7 @@ export default function GroceryListSettingsModal({
                         color={copiedCode ? colors.success : colors.actionText} 
                       />
                       <Text style={[styles.copyButtonText, { color: copiedCode ? colors.success : colors.actionText }]}>
-                        {copiedCode ? 'Copied!' : 'Copy Code'}
+                        {copiedCode ? 'Copied!' : 'Copy code'}
                       </Text>
                     </TouchableOpacity>
                   </RNView> : <Text style={{ color: colors.textMuted }}>A household manager can invite new members.</Text>}
@@ -251,7 +251,7 @@ export default function GroceryListSettingsModal({
                 {/* Join a List Section */}
                 <RNView style={styles.section}>
                   <Text style={[styles.sectionTitle, { color: colors.text }]}>
-                    Join a List
+                    Join a list
                   </Text>
                   <Text style={[styles.sectionDescription, { color: colors.textMuted }]}>
                     Have an invite code? Join that household’s groceries and pantry. Your private pantry remains yours.
@@ -298,7 +298,7 @@ export default function GroceryListSettingsModal({
                 {/* Members Section */}
                 <RNView style={styles.section}>
                   <Text style={[styles.sectionTitle, { color: colors.text }]}>
-                    {isShared ? 'Members' : 'Just You'}
+                    {isShared ? 'Members' : 'Just you'}
                   </Text>
                   
                   {members.map((member) => (

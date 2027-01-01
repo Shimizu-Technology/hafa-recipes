@@ -45,6 +45,8 @@ import { formatPublishDisclosure } from '@/lib/recipePublishing';
 import { usePublishingDisclosure } from '@/hooks/usePublishingDisclosure';
 import { invalidateCreatedRecipeQueries } from '@/hooks/useRecipes';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
+import { EquipmentField } from '@/components/EquipmentField';
+import { equipmentFromText, equipmentText } from '@/lib/recipeEquipment';
 import { useScreenBar } from '@/hooks/useScreenBar';
 import { useTimerPillRoom } from '@/lib/bottomOverlay';
 
@@ -150,6 +152,7 @@ function ManualRecipeForm() {
   const [cookTime, setCookTime] = useState('');
   const [totalTime, setTotalTime] = useState('');
   const [notes, setNotes] = useState('');
+  const [equipment, setEquipment] = useState('');
   const [tags, setTags] = useState('');
   // Opened without a visibility (Discover's empty-library prompt): start Private, then take this owner's account
   // default once it's known. Anything the person chose (or a resumed draft) is final.
@@ -190,6 +193,7 @@ function ManualRecipeForm() {
         if (data.times?.cook) setCookTime(data.times.cook);
         if (data.times?.total) setTotalTime(data.times.total);
         if (data.notes) setNotes(data.notes);
+        if (data.equipment?.length) setEquipment(equipmentText(data.equipment));
         if (data.tags?.length) setTags(data.tags.join(', '));
         if (data.nutrition) {
           setSourceNutrition(data.nutrition);
@@ -279,11 +283,11 @@ function ManualRecipeForm() {
   const nutritionMatchesInputs = nutritionFingerprint === currentNutritionFingerprint;
 
   const draft = usePrivateRecipeDraft(inbox.ownerId, 'manual', {
-    title, servings, prepTime, cookTime, totalTime, notes, tags, isPublic, imageUri, ingredients, steps,
+    title, servings, prepTime, cookTime, totalTime, notes, equipment, tags, isPublic, imageUri, ingredients, steps,
     sourceNutrition, estimatedNutrition, estimatedNutritionTotal, nutritionBasis, nutritionAssumptions, nutritionFingerprint,
-  }, !!(title.trim() || imageUri || ingredients.some(i => i.name.trim()) || steps.some(s => s.text.trim())), saved => {
+  }, !!(title.trim() || equipment.trim() || imageUri || ingredients.some(i => i.name.trim()) || steps.some(s => s.text.trim())), saved => {
     setTitle(saved.title); setServings(saved.servings); setPrepTime(saved.prepTime); setCookTime(saved.cookTime);
-    setTotalTime(saved.totalTime); setNotes(saved.notes); setTags(saved.tags); setVisibilityTouched(true); setIsPublic(saved.isPublic);
+    setTotalTime(saved.totalTime); setNotes(saved.notes); setEquipment(saved.equipment ?? ''); setTags(saved.tags); setVisibilityTouched(true); setIsPublic(saved.isPublic);
     setImageUri(saved.imageUri); setIngredients(saved.ingredients); setSteps(saved.steps);
     setSourceNutrition(saved.sourceNutrition); setEstimatedNutrition(saved.estimatedNutrition); setEstimatedNutritionTotal(saved.estimatedNutritionTotal);
     setNutritionBasis(saved.nutritionBasis); setNutritionAssumptions(saved.nutritionAssumptions); setNutritionFingerprint(saved.nutritionFingerprint);
@@ -337,6 +341,7 @@ function ManualRecipeForm() {
           total_time: totalTime.trim() || null,
           ingredients: validIngredients,
           steps: validSteps,
+          equipment: equipmentFromText(equipment),
           notes: notes.trim() || null,
           tags: tagList.length > 0 ? tagList : null,
           // A source-only recovery remains private until the user completes it.
@@ -755,7 +760,10 @@ function ManualRecipeForm() {
                     </RNView>
                   </RNView>
                   
-                  {/* Notes */}
+                  <EquipmentField value={equipment} onChangeText={setEquipment} styles={{ section: styles.section, label: styles.label,
+              input: [styles.input, styles.textArea, { color: colors.text, borderColor: colors.border }] }} />
+
+            {/* Notes */}
                   <TextInput
                     style={[styles.input, { backgroundColor: colors.background, color: colors.text, borderColor: colors.border }]}
                     placeholder="Notes (e.g., diced, room temp)"

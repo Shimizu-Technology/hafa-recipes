@@ -508,7 +508,7 @@ export default function SignInScreen() {
             <Text style={[styles.footerText, { color: colors.textSecondary }]}>
               Don't have an account?{' '}
             </Text>
-            <Link href={'/(auth)/sign-up' as any} asChild>
+            <Link href={{ pathname: '/(auth)/sign-up', params: entry ? { entry } : {} } as any} asChild>
               <TouchableOpacity disabled={isLoading}>
                 <Text style={[styles.footerLink, { color: colors.actionText }]}>Sign Up</Text>
               </TouchableOpacity>

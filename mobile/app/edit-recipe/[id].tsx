@@ -57,6 +57,9 @@ import {
   type IngredientFieldReview,
 } from '@/lib/recipeFieldReview';
 import { formatPublishDisclosure, getPublishDisclosure } from '@/lib/recipePublishing';
+import { useKeepEdits } from '@/hooks/useKeepEdits';
+import { EquipmentField } from '@/components/EquipmentField';
+import { equipmentFromText, equipmentText } from '@/lib/recipeEquipment';
 import { usePublishingDisclosure } from '@/hooks/usePublishingDisclosure';
 import { showToast } from '@/lib/toast';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
@@ -162,6 +165,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
   const [cookTime, setCookTime] = useState('');
   const [totalTime, setTotalTime] = useState('');
   const [notes, setNotes] = useState('');
+  const [equipment, setEquipment] = useState('');
   const [tags, setTags] = useState('');
   const [isPublic, setIsPublic] = useState(false);
   const [thumbnailUrl, setThumbnailUrl] = useState<string | null>(null);
@@ -220,9 +224,19 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
     enabled: !!id && !!owner && !capture,
   });
 
+  // What the form held once the recipe was in it. Anything different is hers, and leaving asks first.
+  const form = JSON.stringify([title, servings, prepTime, cookTime, totalTime, notes, equipment, tags, isPublic, newImageUri, recipeComponents, ingredients, steps,
+    estimatedNutrition, estimatedNutritionTotal, [...reviewedScalarPaths]]);
+  const [loadedForm, setLoadedForm] = useState<string | null>(null);
+  const filling = useRef(false);
+  // Before the effect that fills the form, so this reads the values that one set, a render later.
+  useEffect(() => { if (filling.current) { filling.current = false; setLoadedForm(form); } });
+  const edits = useKeepEdits(!capture && loadedForm !== null && loadedForm !== form);
+
   // Pre-populate form when recipe loads
   useEffect(() => {
     if (recipe?.extracted) {
+      filling.current = true;
       const extracted = recipe.extracted;
       const times = extracted.times || {};
       const nutrition = extracted.nutrition?.perServing || {};
@@ -234,6 +248,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
       setCookTime(times.cook || '');
       setTotalTime(times.total || '');
       setNotes(extracted.notes || '');
+      setEquipment(equipmentText(extracted.equipment));
       setTags((extracted.tags || []).join(', '));
       setIsPublic(recipe.is_public);
       setThumbnailUrl(recipe.thumbnail_url || null);
@@ -323,12 +338,12 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
 
   const inbox = useImportInbox();
   const localDraft = usePrivateRecipeDraft(capture?.ownerId ?? null, 'recovery', {
-    originalPages: capture?.originalPages, recipe: capture?.recipe, captureId: capture?.id, title, servings, prepTime, cookTime, totalTime, notes, tags, isPublic,
+    originalPages: capture?.originalPages, recipe: capture?.recipe, captureId: capture?.id, title, servings, prepTime, cookTime, totalTime, notes, equipment, tags, isPublic,
     recipeComponents, ingredients, steps,
   }, !!capture && !!title, saved => {
     if (!saved.ingredients) return;
     setTitle(saved.title); setServings(saved.servings); setPrepTime(saved.prepTime); setCookTime(saved.cookTime);
-    setTotalTime(saved.totalTime); setNotes(saved.notes); setTags(saved.tags); setIsPublic(saved.isPublic);
+    setTotalTime(saved.totalTime); setNotes(saved.notes); setTags(saved.tags); if (saved.equipment !== undefined) setEquipment(saved.equipment); setIsPublic(saved.isPublic);
     setRecipeComponents(saved.recipeComponents); setIngredients(saved.ingredients); setSteps(saved.steps);
   });
 
@@ -402,6 +417,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
       components: validComponents,
       ingredients: validIngredients,
       steps: validSteps,
+      equipment: equipmentFromText(equipment),
       notes: notes.trim() || null,
       tags: tagList.length > 0 ? tagList : null,
       is_public: isPublic,
@@ -427,6 +443,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
         ...recipe.extracted,
         title: data.title || recipe.extracted.title,
         components: validComponents,
+        equipment: data.equipment ?? recipe.extracted.equipment,
       },
       thumbnail_url: newImageUri || thumbnailUrl,
     } : null;
@@ -477,10 +494,11 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
       if (updatedRecipe.review_state === 'source_incomplete') {
         // Kept private as a draft: an outcome to read, not a passing confirmation.
         Alert.alert('Saved', 'Saved as a private draft. Add the missing ingredients or instructions whenever you’re ready.', [
-          { text: 'OK', onPress: () => { if (alive.current) router.back(); } },
+          { text: 'OK', onPress: () => { void edits.allowLeave().then(() => { if (alive.current) router.back(); }); } },
         ]);
         return;
       }
+      await edits.allowLeave();
       router.back();
       showToast({ message: 'Recipe updated', tone: 'success' });
     },
@@ -497,7 +515,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
   // Restore original mutation
   const restoreMutation = useMutation({
     mutationFn: () => api.restoreOriginalRecipe(id!, guard),
-    onSuccess: () => {
+    onSuccess: async () => {
       queryClient.invalidateQueries({ queryKey: ['recipes'] });
       queryClient.invalidateQueries({ queryKey: ['recipe', id] });
       queryClient.invalidateQueries({ queryKey: ['recipe-original', id] });
@@ -506,6 +524,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
       queryClient.invalidateQueries({ queryKey: ['recipeVersions', 'count', id] });
       if (!alive.current) return;
       
+      await edits.allowLeave();
       router.back();
       showToast({ message: 'Restored the original version', tone: 'success' });
     },
@@ -1273,7 +1292,10 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
                       Confirmed: this recipe doesn’t give an amount.
                     </Text>
                   )}
-                  {/* Notes */}
+                  <EquipmentField value={equipment} onChangeText={setEquipment} styles={{ section: styles.section, label: styles.label,
+              input: [styles.input, styles.notesInput, { backgroundColor: colors.backgroundSecondary, color: colors.text, borderColor: colors.border }] }} />
+
+            {/* Notes */}
                   <TextInput
                     style={[styles.input, { backgroundColor: colors.background, color: colors.text, borderColor: colors.border }]}
                     value={ingredient.notes}

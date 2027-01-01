@@ -644,11 +644,25 @@ describe('GroceryScreen shopping views', () => {
     try {
       await act(async () => root.render(<GroceryScreen />));
       await act(async () => root.container.queryAll(node => node.props.accessibilityLabel === 'More grocery list actions')[0].props.onPress());
-      const household = root.container.queryAll(node => node.type === 'TouchableOpacity' && node.props.accessibilityLabel === 'Household sharing & list settings')[0];
+      const household = root.container.queryAll(node => node.type === 'TouchableOpacity' && node.props.accessibilityLabel === 'Household sharing').at(-1)!;
       expect(household).toBeDefined();
       await act(async () => household.props.onPress());
       expect(root.container.queryAll(node => node.type === 'GroceryListSettingsModal')[0].props.isVisible).toBe(true);
     } finally { Object.assign(Platform, { OS: 'ios' }); await act(async () => root.unmount()); }
+  });
+
+  it('shares from the list itself, with items or none', async () => {
+    for (const [items, words] of [[[item({ id: 'rice', name: 'Rice' })], 'Share list'], [[], 'Share with household']] as const) {
+      mocks.groceryState.items = [...items];
+      const root = createRoot({ textComponentTypes: ['Text'] });
+      try {
+        await act(async () => root.render(<GroceryScreen />));
+        const share = root.container.queryAll(node => node.type === 'TouchableOpacity' && node.props.accessibilityLabel === 'Share with household')[0];
+        expect(share.queryAll(node => node.type === 'Text').some(node => node.props.children === words)).toBe(true);
+        await act(async () => share.props.onPress());
+        expect(root.container.queryAll(node => node.type === 'GroceryListSettingsModal')[0].props.isVisible).toBe(true);
+      } finally { await act(async () => root.unmount()); }
+    }
   });
 
   it('separates native search from quick entry and names the exported view', async () => {
@@ -666,7 +680,7 @@ describe('GroceryScreen shopping views', () => {
       await act(async () => actions.find((action: { text: string }) => action.text === 'Export text — Search matches').onPress());
       expect(mocks.share.mock.calls.at(-1)![0].message).toContain('Grocery List — Search matches');
       expect(mocks.share.mock.calls.at(-1)![0].message).not.toContain('Salt');
-      expect(actions.some((action: { text: string }) => action.text === 'Household sharing & list settings')).toBe(true);
+      expect(actions.some((action: { text: string }) => action.text === 'Household sharing')).toBe(true);
     } finally { await act(async () => renderer.unmount()); }
   });
 
@@ -755,7 +769,8 @@ describe('GroceryScreen shopping views', () => {
     try {
       await act(async () => renderer.render(React.createElement(GroceryScreen)));
       const before = shape();
-      expect(before.children).toHaveLength(2);
+      // How many are left, sharing, and Collapse all.
+      expect(before.children).toHaveLength(3);
       // The long message can't sit beside Collapse all and push it to a second line: it's a full-width
       // sibling under the row that never wraps.
       expect(summaryRow(renderer).queryAll((node) => node.props.testID === 'grocery-sync-status')).toHaveLength(0);

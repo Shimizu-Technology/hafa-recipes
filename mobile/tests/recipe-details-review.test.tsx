@@ -37,6 +37,8 @@ vi.mock('react-native', async () => {
     ActivityIndicator: host('ActivityIndicator'), Image: host('Image'), Keyboard: { dismiss: vi.fn() },
   };
 });
+const leaving = vi.hoisted(() => ({ prevent: false, ask: null as null | ((event: { data: { action: unknown } }) => void), dispatch: vi.fn() }));
+vi.mock('expo-router/react-navigation', () => ({ usePreventRemove: (prevent: boolean, ask: typeof leaving.ask) => { leaving.prevent = prevent; leaving.ask = ask; } }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: () => null }));
 vi.mock('@tanstack/react-query', () => ({
@@ -50,6 +52,7 @@ vi.mock('@clerk/expo', () => ({ useAuth: () => ({ userId: mocks.owner, isLoaded:
 vi.mock('expo-router', async () => {
   const ReactModule = await import('react');
   return {
+    useNavigation: () => ({ dispatch: leaving.dispatch }),
     useRouter: () => ({ back: mocks.close, replace: mocks.replace }), useLocalSearchParams: () => ({ id: mocks.routeId }),
     Stack: { Screen: ({ options }: any) => ReactModule.createElement('StackScreen', {}, options.headerRight?.()) },
   };
@@ -81,6 +84,28 @@ describe('recipe editor draft preservation', () => {
       await act(async () => host(tree, 'TouchableOpacity')[0].props.onPress());
       expect(mocks.requestPublishing).not.toHaveBeenCalled();
       expect(mocks.editorSubmit).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ is_public: true }) }));
+    } finally { await act(async () => tree.unmount()); }
+  });
+  it('asks before Back drops typed edits, and not when nothing changed or once saved', async () => {
+    mocks.editorRecipe = { ...recipe, is_public: false };
+    mocks.alert.mockClear(); leaving.dispatch.mockClear(); mocks.mutationOptions = [];
+    let tree!: ReactTestRenderer;
+    await act(async () => { tree = create(<EditRecipeScreen />); });
+    try {
+      expect(leaving.prevent).toBe(false);
+      await act(async () => host(tree, 'TextInput', p => p.accessibilityLabel === 'Equipment, one item per line')[0].props.onChangeText('- Large pot\n\nWooden spoon '));
+      expect(leaving.prevent).toBe(true);
+      const action = { type: 'GO_BACK' };
+      leaving.ask!({ data: { action } });
+      const [asked, , choices] = mocks.alert.mock.calls.at(-1)!;
+      expect([asked, choices.map((one: { text: string }) => one.text)]).toEqual(['Discard your changes?', ['Keep editing', 'Discard changes']]);
+      expect(leaving.dispatch).not.toHaveBeenCalled();
+      // Saving sends one piece a line, and then leaves without asking.
+      await act(async () => host(tree, 'TouchableOpacity')[0].props.onPress());
+      expect(mocks.editorSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ equipment: ['Large pot', 'Wooden spoon'] }) }));
+      await act(async () => choices[1].onPress());
+      expect(leaving.prevent).toBe(false);
+      expect(leaving.dispatch).toHaveBeenCalledExactlyOnceWith(action);
     } finally { await act(async () => tree.unmount()); }
   });
   it('carries toggle confirmation through Save', async () => {
