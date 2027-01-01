@@ -1208,6 +1208,13 @@ it("keeps a one-line button's height when its label turns into a longer word, wh
   expect(long.limit).toBeLessThan(short.limit);
   expect(long.height).toBeCloseTo(short.height, 5);
   expect(short.height).toBeCloseTo(22 * wordsLimit(17, 375, 66), 5);
+  // 0 is React Native's for no limit, at any text size.
+  for (const fontScale of [1, 3.1]) {
+    mock.fontScale = fontScale;
+    await act(async () => renderer!.unmount()); renderer = undefined;
+    await mount(<Button lines={1} maxFontSizeMultiplier={0} title="Resume" onPress={() => {}} />);
+    expect(renderer!.root.findByType("Text" as React.ElementType).props.style.lineHeight).toBeCloseTo(22, 5);
+  }
 });
 it("wraps a long screen title in content while retaining the native navigation title", async () => {
   mock.fontScale = 3.1;

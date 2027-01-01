@@ -700,7 +700,7 @@ export function Button({
     limit = maxFontSizeMultiplier ?? wordsLimit(17, width, icon ? 66 : 40),
     grown = fontScale <= 1.5 ? limit : wordLimit(title, { size: 17, width, limit, face: "semibold", inside: icon ? 72 : 44 }),
     // One line stays as tall as any label would make it, so "Resume" turning into a longer "Resuming…" doesn't change the button's height (UI-07).
-    lineHeight = lines === 1 ? 22 * Math.min(fontScale, limit) / Math.min(fontScale, grown) : 22,
+    lineHeight = lines === 1 && grown !== limit ? 22 * Math.min(fontScale, limit || Infinity) / Math.min(fontScale, grown) : 22,
     plain = variant === "ghost" || variant === "destructive",
     outlined = variant === "discard" || variant === "delete",
     quiet = secondary || plain || outlined,
