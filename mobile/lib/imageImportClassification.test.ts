@@ -23,7 +23,7 @@ describe('image import classification failures', () => {
       success: false,
       error: 'Provider unavailable',
     })).toEqual({
-      title: 'Extraction Failed',
+      title: 'Couldn’t import this recipe',
       message: 'Provider unavailable',
       offersManualEntry: false,
     });

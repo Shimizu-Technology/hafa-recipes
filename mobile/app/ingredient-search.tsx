@@ -229,7 +229,7 @@ function IngredientSearchScreenContent() {
     <>
       <Stack.Screen
         options={{
-          title: 'What Can I Make?',
+          title: 'What can I make?',
           headerStyle: { backgroundColor: colors.background },
           headerTintColor: colors.text,
         }}

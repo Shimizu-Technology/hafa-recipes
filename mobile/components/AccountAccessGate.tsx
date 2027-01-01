@@ -164,7 +164,7 @@ export function AccountAccessGate({ children }: { children: React.ReactNode }) {
           style: 'destructive',
           onPress: () => {
             void securelySignOut().catch((error: unknown) => {
-              Alert.alert('Could Not Sign Out', clerkErrorMessage(error, 'Please try again.'));
+              Alert.alert('Couldn’t sign out', clerkErrorMessage(error, 'Please try again.'));
             });
           },
         },

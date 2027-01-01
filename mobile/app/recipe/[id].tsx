@@ -296,12 +296,12 @@ function RecipeDetailScreenContent() {
     if (!recipe || !canReExtract) return;
     
     Alert.alert(
-      'Re-extract Recipe',
-      'This will re-run the AI extraction with the latest model. Your current recipe will be updated, but the original will be preserved.\n\nYou can leave this screen - the extraction will continue in the background.',
+      'Import again?',
+      'Håfa reads the source again and updates this recipe. The version you have now stays in Version history.\n\nYou can leave this screen. The import keeps going.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Re-extract',
+          text: 'Import again',
           onPress: async () => {
             try {
               // Get the location from the recipe's cost data or default to Guam
@@ -311,7 +311,7 @@ function RecipeDetailScreenContent() {
               router.replace('/(tabs)/recipes');
             } catch (error: any) {
               const message = error?.message || 'Please try again in a moment.';
-              Alert.alert('Couldn’t start re-extraction', message);
+              Alert.alert('Couldn’t start the import', message);
             }
           },
         },
@@ -446,7 +446,7 @@ function RecipeDetailScreenContent() {
           { label: 'Add to Collection', onPress: () => requireRecipeAccount('collection', () => setShowCollectionModal(true)) },
           { label: 'Edit Recipe', onPress: () => router.push(`/edit-recipe/${id}`) },
           { label: 'Version History', onPress: () => setShowVersionHistory(true) },
-          ...(canReExtract ? [{ label: 'Re-extract with AI', onPress: handleReExtract }] : []),
+          ...(canReExtract ? [{ label: 'Import again with AI', onPress: handleReExtract }] : []),
           ...(recipe.moderation_status === 'hidden'
             ? [{ label: 'Appeal Moderation Hold', onPress: () => setShowRecipeAppeal(true) }]
             : []),
@@ -455,7 +455,7 @@ function RecipeDetailScreenContent() {
       : [
           { label: isSaved ? 'Remove from Library' : 'Save to Library', onPress: handleSaveToggle },
           { label: 'Add to Collection', onPress: () => requireRecipeAccount('collection', () => setShowCollectionModal(true)) },
-          ...(canShowReExtract ? [{ label: 'Re-extract with AI', onPress: handleReExtract }] : []),
+          ...(canShowReExtract ? [{ label: 'Import again with AI', onPress: handleReExtract }] : []),
           ...(recipe.is_public
             ? [{
                 label: 'Report Recipe',
@@ -1058,7 +1058,7 @@ function RecipeDetailScreenContent() {
             </>}
 
 
-            {isOwner && recipe.source_type === 'photo' && <RecipeDetailRow icon="images-outline" title="Source pages" accessibilityLabel="Original pages"
+            {isOwner && recipe.source_type === 'photo' && <RecipeDetailRow icon="images-outline" title="Original pages"
               onPress={() => router.push({ pathname: '/recipe-source-pages', params: { id } })} />}
             </RNView>
             </RNView>

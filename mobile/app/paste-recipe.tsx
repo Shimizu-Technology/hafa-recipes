@@ -152,7 +152,7 @@ function PasteRecipeForm() {
       guardOwner();
       if (!result.success || !result.recipe) {
         Alert.alert(
-          'Could Not Build a Recipe',
+          'Couldn’t build a recipe',
           result.error || 'Make sure the pasted text includes ingredients and cooking steps.',
         );
         return;
@@ -178,7 +178,7 @@ function PasteRecipeForm() {
       const message = error?.response?.status === 413
         ? 'That text is too large. Shorten it to the recipe itself and try again.'
         : error?.response?.data?.detail || error?.message || 'Please try again.';
-      Alert.alert('Import Failed', message);
+      Alert.alert('Couldn’t import this recipe', message);
     } finally {
       if (captureOwner.current.ownerId === originalOwner) importInFlight.current = false;
       if (captureOwner.current.mounted && captureOwner.current.ownerId === originalOwner) setIsExtracting(false);

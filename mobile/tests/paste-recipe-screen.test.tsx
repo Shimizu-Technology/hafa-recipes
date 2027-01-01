@@ -226,7 +226,7 @@ describe('PasteRecipeScreen', () => {
     await act(async () => submit.props.onPress());
 
     expect(mocks.alert).toHaveBeenCalledWith(
-      'Could Not Build a Recipe',
+      'Couldn’t build a recipe',
       'No cooking steps were found.',
     );
     expect(mocks.replace).not.toHaveBeenCalled();
@@ -245,7 +245,7 @@ describe('PasteRecipeScreen', () => {
     await act(async () => submit.props.onPress());
 
     expect(mocks.alert).toHaveBeenCalledWith(
-      'Import Failed',
+      'Couldn’t import this recipe',
       'That text is too large. Shorten it to the recipe itself and try again.',
     );
     expect(mocks.replace).not.toHaveBeenCalled();

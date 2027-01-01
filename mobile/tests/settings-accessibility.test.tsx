@@ -247,7 +247,7 @@ describe('SettingsScreen accessibility', () => {
     const renderer = await renderSettings();
     await act(async () => touchables(renderer).find(node => textOf(node).includes('Sign Out'))!.props.onPress());
     await act(async () => pressAlertButton('Sign Out'));
-    expect(mocks.alert).toHaveBeenLastCalledWith('Could Not Sign Out', expect.any(String));
+    expect(mocks.alert).toHaveBeenLastCalledWith('Couldn’t sign out', expect.any(String));
     expect(mocks.clearAllOfflineGroceryData).not.toHaveBeenCalled();
     expect(mocks.signOut).not.toHaveBeenCalled();
   });
@@ -308,7 +308,7 @@ describe('SettingsScreen accessibility', () => {
     expect(mocks.forgetSignedIn).not.toHaveBeenCalled();
     expect(mocks.clearAllOfflineGroceryData).not.toHaveBeenCalled();
     expect(mocks.signOut).not.toHaveBeenCalled();
-    expect(alerted()).toEqual([['Error', 'Failed to delete account. Please try again.']]);
+    expect(alerted()).toEqual([['Couldn’t delete your account', 'Please try again.']]);
   });
 
   it.each([undefined, { id: 'previous-owner' }])('does not delete an account before its stable owner is known for local cleanup (cached %s)', async cached => {
@@ -321,7 +321,7 @@ describe('SettingsScreen accessibility', () => {
     await act(async () => mocks.alert.mock.calls.at(-1)![2].find((button: { text: string }) => button.text === 'Delete Forever').onPress());
     expect(mocks.getIdentity).toHaveBeenCalled();
     expect(mocks.deleteAccount).not.toHaveBeenCalled();
-    expect(mocks.alert).toHaveBeenLastCalledWith('Error', 'Failed to delete account. Please try again.');
+    expect(mocks.alert).toHaveBeenLastCalledWith('Couldn’t delete your account', 'Please try again.');
   });
 
   it('starts the settings one under-header gap below the large title (UI-08)', async () => {

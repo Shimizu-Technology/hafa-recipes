@@ -39,7 +39,7 @@ const SORT_OPTIONS = [
 const OWNERSHIP_FILTERS = [
   { key: 'all', label: 'All', icon: 'albums-outline' },
   { key: 'own', label: 'My Recipes', icon: 'person-outline' },
-  { key: 'saved', label: 'Saved', icon: 'heart' },
+  { key: 'saved', label: 'Saved', icon: 'bookmark' },
 ] as const;
 
 const MEAL_TYPE_FILTERS = [

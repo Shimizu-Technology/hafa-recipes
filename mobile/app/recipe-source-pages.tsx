@@ -43,7 +43,7 @@ export default function RecipeSourcePagesScreen() {
     if (retriedPage.current === index) return;
     retriedPage.current = index; void pages.refetch();
   };
-  const remove = () => Alert.alert('Remove original pages?', 'Your extracted recipe will stay saved. The original pages will be removed privately.', [
+  const remove = () => Alert.alert('Remove original pages?', 'Your recipe will stay saved. The original pages will be removed privately.', [
     { text: 'Cancel', style: 'cancel' },
     { text: 'Remove pages', style: 'destructive', onPress: () => {
       setRemoving(true);
@@ -51,7 +51,7 @@ export default function RecipeSourcePagesScreen() {
         assertRecipeScope(creationScope);
         setRemoved(true);
         queryClient.removeQueries({ queryKey: ['recipe-source-pages', owner, id] });
-      }).catch(() => Alert.alert('Could not remove pages', 'Try again when you are connected.'))
+      }).catch(() => Alert.alert('Couldn’t remove the pages', 'Try again when you are connected.'))
         .finally(() => setRemoving(false));
     } },
   ]);
@@ -60,7 +60,7 @@ export default function RecipeSourcePagesScreen() {
     <Stack.Screen options={{ title: 'Original pages' }} />
     <ScrollView contentContainerStyle={{ padding: 16, gap: 8, paddingBottom: 16 + insets.bottom + pillRoom }}>
       <Text>Private · Only you can open these pages. They are never published.</Text>
-      {pages.isError && <><Text>Could not load original pages. Reconnect to view them.</Text><Button title="Retry" onPress={() => { void pages.refetch(); }} /></>}
+      {pages.isError && <><Text>Couldn’t load the original pages. Check your connection and try again.</Text><Button title="Try again" onPress={() => { void pages.refetch(); }} /></>}
       {pages.isLoading && <Text>Loading original pages…</Text>}
       {(removed || pages.isSuccess && !values.length) && <Text>No original pages are saved with this recipe.</Text>}
       {values.length > 0 && !removed && !pages.isError && <>
@@ -84,7 +84,7 @@ export default function RecipeSourcePagesScreen() {
             </ScrollView>
           </View>
           <View style={{ width: panelWidth, gap: 8 }}>
-            <Text accessibilityRole="header">{recipe?.extracted.title || 'Extracted recipe'}</Text>
+            <Text accessibilityRole="header">{recipe?.extracted.title || 'Your recipe'}</Text>
             {(components.length ? components : [{ name: '', ingredients: recipe?.extracted.ingredients || [], steps: recipe?.extracted.steps || [] }]).map((part, partIndex) => <View key={partIndex} style={{ gap: 8 }}>
               {!!part.name && <Text accessibilityRole="header">{part.name}</Text>}
               {part.ingredients?.map((item, i) => <Text key={`ingredient-${i}`} accessibilityLabel={spokenQuantity(`${formatIngredientAmount(item.quantity, item.unit)} ${item.name}`)}>{formatIngredientAmount(item.quantity, item.unit)} {item.name}</Text>)}

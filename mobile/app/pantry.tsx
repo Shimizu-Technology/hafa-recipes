@@ -155,7 +155,7 @@ function PantryScreenContent() {
   return <RNView style={[styles.root, { backgroundColor: colors.groupedBackground }]}>
     <Stack.Screen options={{ headerLargeTitleEnabled: true, headerLargeTitleStyle: { fontFamily: fontFamily.display, color: colors.text, fontSize: 34 }, title: 'My Pantry', headerStyle: { backgroundColor: colors.groupedBackground }, headerTintColor: colors.text }} />
     {!isSignedIn ? (
-      <RNView style={styles.center}><Text style={styles.heading}>Save what you have</Text><Text style={{ color: colors.textSecondary }}>Sign in to keep a pantry and share it with your household.</Text></RNView>
+      <RNView style={styles.center}><Text style={styles.heading}>Save what you have</Text><Text style={{ color: colors.textSecondary }}>Sign in to keep a pantry and share it with your household.</Text><TouchableOpacity accessibilityRole="button" onPress={() => router.push('/(auth)/sign-in')} style={[styles.primary, { backgroundColor: colors.tint }]}><Text style={[styles.primaryText, { color: colors.onTint }]}>Sign in</Text></TouchableOpacity></RNView>
     ) : active.isLoading ? (
       <RNView style={styles.center}><ActivityIndicator color={colors.actionText} /><Text style={{ color: colors.textSecondary }}>Loading pantry…</Text></RNView>
     ) : active.isError ? (

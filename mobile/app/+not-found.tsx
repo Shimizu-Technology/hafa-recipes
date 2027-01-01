@@ -28,12 +28,12 @@ export default function NotFoundScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: 'Oops!' }} />
+      <Stack.Screen options={{ title: 'Page not found' }} />
       <View style={styles.container}>
-        <Text style={styles.title}>This screen doesn't exist.</Text>
+        <Text style={styles.title}>We couldn’t find that page.</Text>
 
         <Link href="/(tabs)/recipes" style={styles.link}>
-          <Text style={[styles.linkText, { color: colors.actionText }]}>Go to home screen!</Text>
+          <Text style={[styles.linkText, { color: colors.actionText }]}>Go to your Library</Text>
         </Link>
       </View>
     </>

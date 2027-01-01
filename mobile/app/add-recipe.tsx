@@ -4,6 +4,7 @@ import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
 import { useRecipeQueryClient as useQueryClient, useRecipeMutation as useMutation } from '@/hooks/useRecipeQuery';
 import { usePrivateRecipeDraft } from '@/hooks/usePrivateRecipeDraft';
 import { RecipeDraftNotice } from '@/components/RecipeDraftNotice';
+import { askForAccess } from '@/lib/photoAccess';
 import { privateRecipeDrafts, preserveDraftImage } from '@/lib/privateRecipeDrafts';
 import { useImportInbox } from '@/hooks/useImportInbox';
 import { useImportPreferences } from '@/hooks/useImportPreferences';
@@ -367,7 +368,7 @@ function ManualRecipeForm() {
     },
     onError: (error: Error) => {
       if (error instanceof CaptureAccountChangedError) return;
-      Alert.alert('Error', error.message || 'Failed to create recipe');
+      Alert.alert('Couldn’t save your recipe', error.message || 'Please try again.');
     },
   });
 
@@ -387,7 +388,7 @@ function ManualRecipeForm() {
     // Request permissions
     const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (status !== 'granted') {
-      Alert.alert('Permission needed', 'Please grant camera roll access to add photos.');
+      askForAccess('photos');
       return;
     }
 
@@ -412,7 +413,7 @@ function ManualRecipeForm() {
     try {
     const { status } = await ImagePicker.requestCameraPermissionsAsync();
     if (status !== 'granted') {
-      Alert.alert('Permission needed', 'Please grant camera access to take photos.');
+      askForAccess('camera');
       return;
     }
 
@@ -537,7 +538,7 @@ function ManualRecipeForm() {
       // Set the suggested tags
       setTags(response.tags.join(', '));
     } catch (error) {
-      Alert.alert('Error', 'Failed to suggest tags. Please try again.');
+      Alert.alert('Couldn’t suggest tags', 'Please try again in a moment.');
     } finally {
       setIsGeneratingTags(false);
     }
@@ -573,7 +574,7 @@ function ManualRecipeForm() {
       setNutritionBasis(response.servingBasis ?? (servingsNum ? 'recipe_servings' : 'whole_recipe'));
       setNutritionAssumptions(response.assumptions ?? []);
     } catch (error) {
-      Alert.alert('Error', 'Failed to estimate nutrition. Please try again.');
+      Alert.alert('Couldn’t estimate nutrition', 'Please try again in a moment.');
     } finally {
       setIsEstimatingNutrition(false);
     }

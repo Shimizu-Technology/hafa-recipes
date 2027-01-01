@@ -527,7 +527,7 @@ describe('classified image recovery', () => {
     const confirm = mocks.alert.mock.calls.at(-1)![2].find((action: { text: string }) => action.text === 'Remove unfinished import');
     await act(async () => confirm.onPress());
     expect(mocks.extraction.reset).not.toHaveBeenCalled();
-    expect(mocks.alert).toHaveBeenLastCalledWith('Could Not Remove Import', 'Offline');
+    expect(mocks.alert).toHaveBeenLastCalledWith('Couldn’t remove import', 'Offline');
     expect(touchableWithText(renderer, 'Remove unfinished import')).toBeTruthy();
     await act(async () => renderer.unmount());
   });
@@ -665,7 +665,7 @@ describe('classified image recovery', () => {
     let renderer!: ReactTestRenderer;
     await act(async () => { renderer = create(<ExtractScreen />); });
     const original = mocks.addInbox.mock.calls[0][0];
-    const retry = mocks.alert.mock.calls.find(([title]) => title === 'Could Not Save Import')?.[2].find((action: { text: string }) => action.text === 'Retry');
+    const retry = mocks.alert.mock.calls.find(([title]) => title === 'Couldn’t save import')?.[2].find((action: { text: string }) => action.text === 'Retry');
     await act(async () => retry.onPress());
     expect(mocks.addInbox.mock.calls[1][0]).toEqual(original);
     mocks.ownerId = 'owner-b';
@@ -1042,7 +1042,7 @@ it('clears a Keep private link after asynchronous inbox persistence', async () =
       await act(async () => { renderer = create(<ExtractScreen />); });
       const banner = renderer.root.findAllByType('SignInBanner' as any);
       expect(banner).toHaveLength(1);
-      expect(banner[0].props.message).toBe('Sign in to extract recipes');
+      expect(banner[0].props.message).toBe('Sign in to import recipes');
       const scroll = renderer.root.findAllByType('ScrollView' as any).find(node => node.findAllByType('SignInBanner' as any).length > 0);
       // Inside the scroll content, ahead of the link composer, rather than docked at the bottom of the screen.
       expect(scroll).toBeDefined();
@@ -1062,7 +1062,7 @@ it('clears a Keep private link after asynchronous inbox persistence', async () =
       expect(mocks.launchLibrary).toHaveBeenCalledOnce();
       expect(mocks.setParams).toHaveBeenCalledWith({ entry: undefined });
       expect(preserveDraftImage).not.toHaveBeenCalled();
-      expect(mocks.alert.mock.calls.some(([title]) => title === 'Permission Required')).toBe(false);
+      expect(mocks.alert.mock.calls.some(([title]) => title === 'Photo access is off')).toBe(false);
     } finally { await act(async () => renderer.unmount()); mocks.params.entry = undefined; }
   });
 

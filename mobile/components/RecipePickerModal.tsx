@@ -49,9 +49,9 @@ type RecipePickerRowProps = {
 // Time filter options
 const TIME_FILTERS = [
   { label: 'All', value: null },
-  { label: '< 30 min', value: 'quick' },
-  { label: '30-60 min', value: 'medium' },
-  { label: '> 60 min', value: 'long' },
+  { label: 'Under 30 min', value: 'quick' },
+  { label: '30–60 min', value: 'medium' },
+  { label: 'Over 60 min', value: 'long' },
 ];
 
 /** Render one recipe choice with its current readiness state. */

@@ -28,7 +28,7 @@ export function useRecipeDeletion(id: string, onDeleted: () => void) {
           mutation.mutate(scope.id, {
             onSuccess: () => { if (current()) onDeleted(); },
             onError: () => {
-              if (current()) Alert.alert('Error', 'Failed to delete recipe. Please try again.');
+              if (current()) Alert.alert('Couldn’t delete this recipe', 'Please try again.');
             },
             onSettled: () => { scope.busy = false; },
           });

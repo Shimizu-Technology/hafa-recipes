@@ -172,7 +172,7 @@ export default function RecoverAccountScreen() {
       await Linking.openURL(SUPPORT_URL);
     } catch {
       Alert.alert(
-        'Could Not Open Email',
+        'Couldn’t open email',
         'Email support@shimizu-technology.com and mention Håfa Recipes account recovery.',
       );
     }

@@ -384,7 +384,7 @@ describe('signing out from the refusal screen', () => {
   it('never remounts private screens when sign-out fails, and opens only after a new check succeeds', async () => {
     mocks.signOut.mockRejectedValue(new Error('offline'));
     const mounted = await signOutFromRefusal();
-    expect(mocks.alert).toHaveBeenLastCalledWith('Could Not Sign Out', 'offline');
+    expect(mocks.alert).toHaveBeenLastCalledWith('Couldn’t sign out', 'offline');
     expect(library()).toHaveLength(0);
     expect(mocks.mounts.count).toBe(mounted);
 

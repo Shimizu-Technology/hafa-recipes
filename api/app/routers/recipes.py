@@ -2712,6 +2712,14 @@ async def restore_original_recipe(
     )
     original_field_review = evidence_uses_field_review(original_evidence)
     original_reviewed = evidence_was_user_reviewed(original_evidence)
+    # Kept in Version history, as restoring any other version does, so nothing someone typed is lost.
+    await create_recipe_version(
+        db=db,
+        recipe=recipe,
+        change_type="edit",
+        user_id=user.id,
+        change_summary="Before restoring the original",
+    )
     original_method = evidence_source_method(original_evidence)
     if original_method:
         recipe.extraction_method = original_method

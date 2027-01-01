@@ -1,3 +1,4 @@
+import { askForAccess } from '@/lib/photoAccess';
 import { captureUsageAction } from '@/lib/usageAnalytics';
 import { PublishingConfirmationProvider } from '@/contexts/PublishingConfirmation';
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
@@ -238,13 +239,13 @@ function ExtractScreenContent() {
         }
       }).catch((error: Error) => {
         if (!cancelled && captureOwner.current.mounted && legacyShareReceipts.isCurrent(receipt)) {
-          Alert.alert('Could Not Save Import', error.message, [{ text: 'Retry', onPress: () => {
+          Alert.alert('Couldn’t save import', error.message, [{ text: 'Retry', onPress: () => {
             if (captureOwner.current.mounted && legacyShareReceipts.isCurrent(receipt)) setLegacyShareRetryVersion((version) => version + 1);
           } }, { text: 'Later', style: 'cancel' }]);
         }
       });
     } catch (error) {
-      Alert.alert('Could Not Save Import', error instanceof Error ? error.message : 'Please share this link again.');
+      Alert.alert('Couldn’t save import', error instanceof Error ? error.message : 'Please share this link again.');
     }
     return () => { cancelled = true; };
   }, [router, sharedUrl, sharedReceiptId, inbox.ownerId, isAuthLoaded, isSignedIn, legacyShareRetryVersion]);
@@ -314,7 +315,7 @@ function ExtractScreenContent() {
     router.setParams({ inboxCaptureId: undefined });
     if (busy || !captured || !awaitsPublicReview(captured) || openedInboxCapture.current === captured.id) return;
     openedInboxCapture.current = captured.id;
-    void openCapturedEntry(captured).catch((error: Error) => Alert.alert('Could Not Open Import', error.message));
+    void openCapturedEntry(captured).catch((error: Error) => Alert.alert('Couldn’t open import', error.message));
   }, [inboxCaptureId, inbox.entries, inbox.ownerId, inbox.hydrated, isAuthLoaded, isSignedIn, isFocused,
     extraction.isExtracting, extraction.canRetryStart, router]);
 
@@ -376,7 +377,7 @@ function ExtractScreenContent() {
       if (source === 'camera') {
         const { status } = await ImagePicker.requestCameraPermissionsAsync();
         if (status !== 'granted') {
-          Alert.alert('Permission Required', 'Camera permission is needed to take photos.');
+          askForAccess('camera');
           return;
         }
       }
@@ -409,7 +410,7 @@ function ExtractScreenContent() {
       }
     } catch {
       // User-facing alert is sufficient
-      Alert.alert('Error', 'Failed to pick image. Please try again.');
+      Alert.alert('Couldn’t add that photo', 'Please try again.');
     }
   };
 
@@ -470,7 +471,7 @@ function ExtractScreenContent() {
     setOcrProgress(`Analyzing ${imageCount} image${imageCount > 1 ? 's' : ''}...`);
 
     try {
-      setOcrProgress(`Extracting recipe with AI vision...`);
+      setOcrProgress(`Reading your recipe…`);
 
       guardOwner();
       await scanDraft.flush();
@@ -527,7 +528,7 @@ function ExtractScreenContent() {
       if (error instanceof CaptureAccountChangedError || !captureOwner.current.mounted || captureOwner.current.ownerId !== originalOwner) return;
       // User-facing alert is sufficient
       Alert.alert(
-        'Extraction Failed',
+        'Couldn’t import this recipe',
         error.message || 'Something went wrong. Please try again.'
       );
       setShowImageGallery(true); // Show gallery again to retry
@@ -593,7 +594,7 @@ function ExtractScreenContent() {
 
     } catch (error: any) {
       Alert.alert(
-        'Extraction Failed',
+        'Couldn’t import this recipe',
         error.message || 'Something went wrong. Please try again.'
       );
     }
@@ -628,8 +629,8 @@ function ExtractScreenContent() {
         } else {
           // Someone else has already extracted this (public recipe)
           Alert.alert(
-            'Recipe Already Extracted!',
-            `"${duplicate.title}" is already in our library. View it instantly instead of waiting for extraction!`,
+            'Already in Håfa',
+            `"${duplicate.title}" is already in Discover. You can open it now instead of importing it again.`,
             [
               {
                 text: 'View Recipe',
@@ -637,7 +638,7 @@ function ExtractScreenContent() {
                 style: 'default',
               },
               {
-                text: 'Extract Anyway',
+                text: 'Import anyway',
                 onPress: () => proceedWithExtraction(link),
                 style: 'destructive',
               },
@@ -654,7 +655,7 @@ function ExtractScreenContent() {
     } catch (error: any) {
       setIsChecking(false);
       Alert.alert(
-        'Extraction Failed',
+        'Couldn’t import this recipe',
         error.message || 'Something went wrong. Please try again.'
       );
     }
@@ -679,7 +680,7 @@ function ExtractScreenContent() {
             if (captureOwner.current.ownerId === originalOwner && targetId === extraction.jobId) setExtractingAsWebsite(false);
           } catch (error: any) {
             if (captureOwner.current.ownerId !== originalOwner) return;
-            Alert.alert('Could Not Remove Import', error?.message || 'We could not reach the server. This import is still here so you can try again.');
+            Alert.alert('Couldn’t remove import', error?.message || 'We could not reach the server. This import is still here so you can try again.');
           }
         } },
       ],
@@ -706,7 +707,7 @@ function ExtractScreenContent() {
       setExtractingAsWebsite(false);
       router.push(`/recipe/${recipeId}`);
     } catch (error: any) {
-      Alert.alert('Could Not Save Draft', error?.message || 'Please try again.');
+      Alert.alert('Couldn’t save draft', error?.message || 'Please try again.');
     } finally {
       setIsSavingSourceDraft(false);
     }
@@ -731,8 +732,8 @@ function ExtractScreenContent() {
             <ActivityIndicator size="large" color={colors.actionText} style={styles.ocrSpinner} />
             <Text style={[styles.ocrProgressHint, { color: colors.textMuted }]}>
               {selectedImages.length > 1
-                ? `Processing ${selectedImages.length} images may take longer...`
-                : 'This may take 10-30 seconds depending on the image'}
+                ? `Processing ${selectedImages.length} photos may take longer…`
+                : 'This usually takes 10 to 30 seconds.'}
             </Text>
           </RNView>
         </RNView>
@@ -829,7 +830,7 @@ function ExtractScreenContent() {
         keyboardVerticalOffset={insets.top + 64}>
         <ScrollView ref={importScroll} contentContainerStyle={[styles.scrollContent, { paddingBottom: spacing.md + (pillRoom && pillRoom + insets.bottom) }]}
           keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          {!isSignedIn && <SignInBanner message="Sign in to extract recipes" onSignIn={signInToImport} />}
+          {!isSignedIn && <SignInBanner message="Sign in to import recipes" onSignIn={signInToImport} />}
           <RNView onLayout={(event) => { composerTop.current = event.nativeEvent.layout.y; }}
             style={styles.linkComposer}>
             <RNView style={[styles.composerLabelRow, fontScale >= 1.3 && { flexDirection: 'column', alignItems: 'flex-start' }] }>
@@ -843,7 +844,7 @@ function ExtractScreenContent() {
                     else Alert.alert('Nothing to Paste', 'Copy a recipe link first, then paste it here.');
                   }).catch(() => {
                     if (captureOwner.current.mounted && currentDraft.current.ownerId === draft.ownerId)
-                      Alert.alert('Could Not Paste', 'Try pasting directly into the recipe link field.');
+                      Alert.alert('Couldn’t paste', 'Try pasting directly into the recipe link field.');
                   });
                 }}>
                 <Ionicons name="clipboard-outline" size={16} color={colors.actionText} />
@@ -922,9 +923,9 @@ function ExtractScreenContent() {
                 </Text>
               </RNView>
               {(entry.state === 'waiting' || entry.state === 'error' || entry.state === 'submitting' || entry.submissionClaimed || entry.ownerId === null) && <TouchableOpacity disabled={extraction.isExtracting || Boolean(isSignedIn && !inbox.ownerId)} onPress={() => {
-                void (extraction.canRetryStart && extraction.requestKey === `share:${entry.id}` ? extraction.retryPendingStart() : openCapturedEntry(entry)).catch((error: Error) => Alert.alert('Could Not Open Import', error.message));
+                void (extraction.canRetryStart && extraction.requestKey === `share:${entry.id}` ? extraction.retryPendingStart() : openCapturedEntry(entry)).catch((error: Error) => Alert.alert('Couldn’t open import', error.message));
               }} accessibilityRole="button" accessibilityLabel="Finish shared import"><Text style={{ color: colors.actionText }}>{entry.submissionClaimed || entry.state === 'submitting' || extraction.canRetryStart && extraction.requestKey === `share:${entry.id}` ? 'Reconnect' : entry.state === 'error' ? 'Retry' : 'Finish'}</Text></TouchableOpacity>}
-              {entry.state !== 'submitting' && !entry.submissionClaimed && !(extraction.canRetryStart && extraction.requestKey === `share:${entry.id}`) && <TouchableOpacity onPress={() => { if (captureOwner.current.ownerId !== inbox.ownerId) return; void importInbox.removeWaiting(entry.id, entry.ownerId === null ? null : inbox.ownerId).catch((error: Error) => Alert.alert('Could Not Remove Import', error.message)); }} accessibilityRole="button" accessibilityLabel="Remove waiting import"><Ionicons name="close" size={18} color={colors.textMuted} /></TouchableOpacity>}
+              {entry.state !== 'submitting' && !entry.submissionClaimed && !(extraction.canRetryStart && extraction.requestKey === `share:${entry.id}`) && <TouchableOpacity onPress={() => { if (captureOwner.current.ownerId !== inbox.ownerId) return; void importInbox.removeWaiting(entry.id, entry.ownerId === null ? null : inbox.ownerId).catch((error: Error) => Alert.alert('Couldn’t remove import', error.message)); }} accessibilityRole="button" accessibilityLabel="Remove waiting import"><Ionicons name="close" size={18} color={colors.textMuted} /></TouchableOpacity>}
             </RNView>,
             }))]}
             active={(extraction.isExtracting || extraction.isComplete || extraction.isFailed) ? {

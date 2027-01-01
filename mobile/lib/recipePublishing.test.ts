@@ -33,7 +33,7 @@ describe('recipe publishing disclosure', () => {
     expect(disclosure).toMatchObject({ ingredientCount: 2, instructionCount: 3, hasPhoto: true });
     const message = formatPublishDisclosure(disclosure);
     expect(message).toContain('attribution to Leon');
-    expect(message).toContain('personal notes and extraction details stay private');
+    expect(message).toContain('personal notes and import details stay private');
   });
 
   it.each([null, '', '  ', ' A chef ', 'Anonymous Chef', 'A Håfa cook', 'private@example.com'])('uses the public-page placeholder for an unnamed cook (%s)', name => {

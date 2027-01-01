@@ -192,7 +192,7 @@ it.each(['light', 'dark'] as const)('pairs selected picker foregrounds and fills
   try {
     await act(async () => renderer.render(<RecipePickerModal visible onClose={vi.fn()} onSelect={vi.fn()} />));
     await act(async () => filter().props.onPress());
-    for (const label of ['< 30 min', 'baking']) {
+    for (const label of ['Under 30 min', 'baking']) {
       await act(async () => control(label).props.onPress());
       expect(flatten(control(label).props.style).backgroundColor).toBe(tint);
       expect(flatten((control(label).props.children as React.ReactElement<any>).props.style).color).toBe(onTint);
