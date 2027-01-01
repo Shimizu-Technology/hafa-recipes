@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
-import { Modal, ScrollView, StyleSheet, TouchableOpacity, View as RNView } from 'react-native';
+import { useContext, useEffect, useState } from 'react';
+import { Modal, ScrollView, StyleSheet, TouchableOpacity, useWindowDimensions, View as RNView } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Button, IconButton, Text, TextInput, View, useColors } from '@/components/Themed';
+import { Button, IconButton, Text, TextInput, TextScaleContext, View, useColors } from '@/components/Themed';
 import { useSheetTop } from '@/hooks/useSheetTop';
 import { formatDateForApi, formatFullDayLabel, getWeekStart, parseDateFromApi } from '@/hooks/useMealPlan';
 import { spokenDays } from '@/lib/planGroceries';
@@ -13,6 +13,8 @@ export type PlannedMealUpdate = { date?: string; meal_type?: MealType; planned_s
 const addDays = (date: Date, count: number) => new Date(date.getFullYear(), date.getMonth(), date.getDate() + count);
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+const MARGIN = 20, DAY_GAP = 4;
 
 /** Move a planned meal to another day or meal, change its servings, or take it off the plan. */
 export function PlannedMealSheet({ entry, meals, saving, onSave, onRemove, onClose }: {
@@ -40,6 +42,10 @@ export function PlannedMealSheet({ entry, meals, saving, onSave, onRemove, onClo
   const step = (by: number) => setServings(String(Math.min(999, Math.max(1, (parseInt(servings, 10) || 0) + by))));
   const choice = (on: boolean) => [styles.choice, { backgroundColor: on ? colors.tint : colors.surface2 }];
   const ink = (on: boolean) => ({ color: on ? colors.onTint : colors.text });
+  // Seven across when "Wed" fits, and equal boxes in fewer columns when the text is larger.
+  const window = useWindowDimensions(), textScale = window.fontScale * useContext(TextScaleContext);
+  const across = (count: number) => Math.floor((window.width - 2 * MARGIN - (count - 1) * DAY_GAP) / count);
+  const dayWidth = across([7, 4, 3].find(count => across(count) >= 30 * textScale + 8) ?? 2);
   const week = weekOf ? Array.from({ length: 7 }, (_, index) => addDays(weekOf, index)) : [];
   // VoiceOver hears the month as a word, and the year once the weeks leave this one.
   const spoken = (day: Date) => spokenDays(formatFullDayLabel(day)) + (day.getFullYear() === new Date().getFullYear() ? '' : `, ${day.getFullYear()}`);
@@ -58,11 +64,11 @@ export function PlannedMealSheet({ entry, meals, saving, onSave, onRemove, onClo
             <IconButton icon="chevron-back" accessibilityLabel="Earlier week" onPress={() => setWeekOf(current => current && addDays(current, -7))} />
             <IconButton icon="chevron-forward" accessibilityLabel="Later week" onPress={() => setWeekOf(current => current && addDays(current, 7))} />
           </RNView>
-          <RNView style={styles.choices}>
+          <RNView style={[styles.choices, styles.days]}>
             {week.map(day => {
               const value = formatDateForApi(day), on = value === date;
               return <TouchableOpacity key={value} accessibilityRole="radio" accessibilityLabel={spoken(day)} accessibilityState={{ checked: on }}
-                onPress={() => setDate(value)} style={[...choice(on), styles.day]}>
+                onPress={() => setDate(value)} style={[...choice(on), styles.day, { width: dayWidth }]}>
                 <Text style={[styles.dayName, ink(on)]}>{WEEKDAYS[day.getDay()]}</Text>
                 <Text style={[styles.dayNumber, ink(on)]}>{day.getDate()}</Text>
               </TouchableOpacity>;
@@ -101,7 +107,7 @@ export function PlannedMealSheet({ entry, meals, saving, onSave, onRemove, onClo
 
 const styles = StyleSheet.create({
   sheet: { flex: 1 },
-  content: { paddingHorizontal: 20, paddingTop: 16, gap: 24 },
+  content: { paddingHorizontal: MARGIN, paddingTop: 16, gap: 24 },
   title: { fontSize: 22, lineHeight: 28, fontWeight: '600' },
   detail: { fontSize: 15, lineHeight: 20, marginTop: 4 },
   section: { gap: 8 },
@@ -113,7 +119,8 @@ const styles = StyleSheet.create({
   choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   choice: { minHeight: 44, maxWidth: '100%', paddingHorizontal: 14, paddingVertical: 10, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   choiceText: { fontSize: 16, lineHeight: 21, fontWeight: '600', flexShrink: 1, textAlign: 'center' },
-  day: { minWidth: 64, flexGrow: 1, paddingHorizontal: 8, paddingVertical: 8 },
+  days: { gap: DAY_GAP },
+  day: { minHeight: 56, paddingHorizontal: 2, paddingVertical: 8 },
   dayName: { fontSize: 13, lineHeight: 18 },
   dayNumber: { fontSize: 17, lineHeight: 22, fontWeight: '600' },
   // A fixed share of the row: “4 people” and “5” leave the + where it is.

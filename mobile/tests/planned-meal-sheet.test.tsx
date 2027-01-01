@@ -5,13 +5,13 @@ import { expect, it, vi } from 'vitest';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-vi.mock('react-native', () => ({ Modal: 'Modal', ScrollView: 'ScrollView', StyleSheet: { create: (styles: unknown) => styles }, TouchableOpacity: 'TouchableOpacity', View: 'View' }));
+vi.mock('react-native', () => ({ Modal: 'Modal', ScrollView: 'ScrollView', StyleSheet: { create: (styles: unknown) => styles }, TouchableOpacity: 'TouchableOpacity', View: 'View', useWindowDimensions: () => ({ width: 402, fontScale: 1 }) }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 vi.mock('@/hooks/useSheetTop', () => ({ useSheetTop: () => 16 }));
 vi.mock('@/lib/api', () => ({ api: {} }));
 vi.mock('@/hooks/useGrocery', () => ({ groceryKeys: {} }));
 vi.mock('@clerk/expo', () => ({ useAuth: () => ({}) }));
-vi.mock('@/components/Themed', () => ({ Button: 'Button', IconButton: 'IconButton', Text: 'Text', TextInput: 'TextInput', View: 'View', useColors: () => ({}) }));
+vi.mock('@/components/Themed', async () => ({ Button: 'Button', IconButton: 'IconButton', Text: 'Text', TextInput: 'TextInput', TextScaleContext: (await import('react')).createContext(1), View: 'View', useColors: () => ({}) }));
 vi.mock('@/constants/Colors', () => ({ radius: { md: 12 }, spacing: { lg: 24 } }));
 
 import { PlannedMealSheet } from '@/components/PlannedMealSheet';
