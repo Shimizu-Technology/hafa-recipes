@@ -31,7 +31,7 @@ export default function Unassigned() {
     photos = filter !== "care" ? entries.photos : [], care = filter !== "photos" ? entries.care : [];
   return <Screen title="No child assigned" back onRefresh={refresh}>
     <Copy tone="muted">Older photos and care entries saved before a baby was chosen. Open one, choose who it’s for, and save. It keeps who can see it.</Copy>
-    <SyncStatus reserve />
+    <SyncStatus reserve snug="gap" />
     <FilterChips label="Show" value={filter} options={[...unassignedFilters]} onChange={(value) => router.setParams({ filter: value === "all" ? undefined : value })} />
     {!!historyError && <>
       <Notice error>{`${historyError} Only entries already on this phone are shown, so older ones may be missing.`}</Notice>
