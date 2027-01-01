@@ -481,7 +481,6 @@ function IngredientSearchScreenContent() {
       <Stack.Screen
         options={{
           title: 'What can I make?',
-          headerStyle: { backgroundColor: colors.background },
           headerTintColor: colors.text,
           ...headerRightOptions(() => isSignedIn ? <HeaderAskButton onPress={() => { setHasOpenedChat(true); setShowChat(true); }} /> : <></>),
         }}

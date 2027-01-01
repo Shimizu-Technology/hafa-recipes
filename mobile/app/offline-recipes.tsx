@@ -66,7 +66,7 @@ export default function OfflineRecipesScreen() {
 
   return <View style={{ flex: 1, backgroundColor: colors.groupedBackground }}>
     <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ paddingHorizontal: layout.margin, paddingTop: layout.underHeader, paddingBottom: 16 + pillRoom, gap: 16 }}>
-      <Stack.Screen options={{ headerLargeTitleEnabled: true, headerLargeTitleStyle: { fontFamily: fontFamily.display, color: colors.text, fontSize: 34 }, title: 'Available offline', headerTitle: 'Available offline', headerStyle: { backgroundColor: colors.groupedBackground } }} />
+      <Stack.Screen options={{ headerLargeTitleEnabled: true, headerLargeTitleStyle: { fontFamily: fontFamily.display, color: colors.text, fontSize: 34 }, title: 'Available offline', headerTitle: 'Available offline' }} />
       <Text style={{ color: colors.textSecondary, fontSize: 15, lineHeight: 20 }}>Recently opened saved and own recipes stay on this device. Turn on Keep offline on a recipe to keep it; up to 100 kept recipes and 20 MB total. Remove copies below to free space; the latest 30 others are kept automatically. Offline copies may be out of date. Sign-out clears them.</Text>
       {error && <View style={{ gap: 12 }}><Text>Couldn’t read the offline recipes on this device.</Text><Button title={reading ? 'Trying again…' : 'Try again'} disabled={reading} onPress={() => setAttempt(value => value + 1)} /></View>}
       {!error && !rows.length && <Text>Open a saved or own recipe while connected to keep an offline copy.</Text>}

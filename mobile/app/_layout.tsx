@@ -15,6 +15,7 @@ import { Figtree_700Bold } from '@expo-google-fonts/figtree/700Bold';
 import { Figtree_400Regular_Italic } from '@expo-google-fonts/figtree/400Regular_Italic';
 import { Fraunces_500Medium } from '@expo-google-fonts/fraunces/500Medium';
 import { Stack } from 'expo-router';
+import { liquidGlassHeader } from '@/components/RecipeTabStack';
 import { UsageAnalyticsScreenTracker } from '@/components/UsageAnalyticsScreenTracker';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -369,7 +370,12 @@ function RootLayoutNav() {
                   <CookTimerDoneNotice />
                   <Stack
                     screenOptions={{
+                      // Until a screen names itself, the bar would show its file name ("edit-recipe/[id]") as it slides in.
+                      title: '',
                       headerStyle: { backgroundColor: colors.headerBand },
+                      // The same as the tabs: a large title sits on the page, and the bar colours once it scrolls.
+                      headerLargeStyle: { backgroundColor: liquidGlassHeader ? 'transparent' : colors.headerBand },
+                      headerLargeTitleShadowVisible: false,
                       headerTintColor: colors.actionText,
                       headerTitleStyle: { fontSize: Math.round(17 * scale), color: colors.text, fontFamily: fontFamily.semibold },
                       headerShadowVisible: false,
