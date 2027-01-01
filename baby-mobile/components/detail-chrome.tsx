@@ -32,8 +32,9 @@ export function peekRoom({ width, height, top, bottom, fontScale }: { width: num
  * going); one that opens nothing (`now`) runs at once. With a `preview`, it's a long-press peek:
  * the picture large above the choices, and a tap on it opens it.
  */
-export function ActionSheet({ visible, title, message, actions, onClose, cancelTitle = "Cancel", preview }: {
+export function ActionSheet({ visible, title, message, actions, onClose, cancelTitle = "Cancel", preview, maxFontSizeMultiplier = 2 }: {
   visible: boolean; title?: string; message?: string; actions: MenuAction[]; onClose: () => void; cancelTitle?: string;
+  maxFontSizeMultiplier?: number;
   preview?: { content: ReactNode; label: string; onPress: () => void };
 }) {
   const c = useColors(), { bottom, top } = useSafeAreaInsets(), { fontScale, height, width } = useWindowDimensions(),
@@ -61,9 +62,9 @@ export function ActionSheet({ visible, title, message, actions, onClose, cancelT
         <View style={{ borderRadius: radii.grouped, backgroundColor: c.surface, overflow: "hidden", maxHeight: peek?.choices ?? height * 0.75 }}>
           <ScrollView bounces={false} keyboardShouldPersistTaps="handled">
             {(!!title || !!message) && <View style={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8, gap: 4 }}>
-              {!!title && <Text key={fontScale} accessibilityRole="header" maxFontSizeMultiplier={2}
+              {!!title && <Text key={fontScale} accessibilityRole="header" maxFontSizeMultiplier={maxFontSizeMultiplier}
                 style={{ ...typeScale.subhead, fontFamily: fonts.semibold, color: c.muted }}>{title}</Text>}
-              {!!message && <Text key={`m${fontScale}`} maxFontSizeMultiplier={2} style={{ ...typeScale.footnote, color: c.muted }}>{message}</Text>}
+              {!!message && <Text key={`m${fontScale}`} maxFontSizeMultiplier={maxFontSizeMultiplier} style={{ ...typeScale.footnote, color: c.muted }}>{message}</Text>}
             </View>}
             {actions.map((action, index) => <View key={action.title}>
               {(index > 0 || !!title || !!message) && <View style={{ marginLeft: 56, height: 0.5, backgroundColor: c.border }} />}
@@ -72,9 +73,9 @@ export function ActionSheet({ visible, title, message, actions, onClose, cancelT
                 style={{ minHeight: 56, paddingHorizontal: 20, paddingVertical: 14, flexDirection: "row", alignItems: "center", gap: 16 }}>
                 <Icon name={action.icon} size={22} color={action.destructive ? c.error : c.accentText} />
                 <View style={{ flex: 1, gap: 2 }}>
-                  <Text key={fontScale} maxFontSizeMultiplier={2}
+                  <Text key={fontScale} maxFontSizeMultiplier={maxFontSizeMultiplier}
                     style={{ ...typeScale.headline, fontFamily: fonts.medium, color: action.destructive ? c.error : c.text }}>{action.title}</Text>
-                  {!!action.detail && <Text key={`d${fontScale}`} maxFontSizeMultiplier={2} style={{ ...typeScale.footnote, color: c.muted }}>{action.detail}</Text>}
+                  {!!action.detail && <Text key={`d${fontScale}`} maxFontSizeMultiplier={maxFontSizeMultiplier} style={{ ...typeScale.footnote, color: c.muted }}>{action.detail}</Text>}
                 </View>
               </PressTarget>
             </View>)}
@@ -82,7 +83,7 @@ export function ActionSheet({ visible, title, message, actions, onClose, cancelT
         </View>
         <PressTarget accessibilityRole="button" accessibilityLabel={cancelTitle} onPress={onClose}
           style={{ minHeight: 56, borderRadius: radii.grouped, backgroundColor: c.surface, alignItems: "center", justifyContent: "center", paddingVertical: 14 }}>
-          <Text key={fontScale} maxFontSizeMultiplier={2} style={{ ...typeScale.headline, color: c.text }}>{cancelTitle}</Text>
+          <Text key={fontScale} maxFontSizeMultiplier={maxFontSizeMultiplier} style={{ ...typeScale.headline, color: c.text }}>{cancelTitle}</Text>
         </PressTarget>
       </View>
     </View>

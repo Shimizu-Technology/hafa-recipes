@@ -19,7 +19,7 @@ import { shotTimeZone, useVisitInfo } from "@/lib/visit-titles";
 import { visitDayOf } from "@/lib/visits";
 import { appointmentDay, babyVisits, bookedVisit, bookedWords, calendarVisit, recordedShots, shotLabel, visitOnCalendar, pregnancyVisits, unlinkedVisits, visitsFrom, visitsVisible, wellVisits, type WellVisit } from "@/lib/well-visits";
 import { canChangeBaby, familySpaces } from "../lib/spaces";
-import { Button, Copy, Empty, Field, Grouped, Loading, Notice, PressTarget, QuietRow, Row, Screen, Section, tap, useColors, useToast } from "@/components/ui";
+import { Button, Copy, Empty, Field, Grouped, Notice, PressTarget, QuietRow, Row, Screen, Section, tap, useColors, useToast } from "@/components/ui";
 import { ChildFilter } from "@/components/child-filter";
 import { DateField } from "@/components/date-field";
 import { Disclosure } from "@/components/disclosure";
@@ -61,8 +61,7 @@ function VisitHistory() {
     // The first-week checkup's date is the one her doctor gives, so she picks it. Until she does, the last day it's due.
     [picked, setPicked] = useState<{ child: string; day: string } | null>(null),
     firstWeek = picked && picked.child === childId ? picked.day : null,
-    // Every event is read once on opening, so a visit the other parent booked shows too. Until that's answered, or fails
-    // with no signal, the booked and past lists wait, so they come in at once at the end of the page.
+    // Read once so bookings made on the other phone can join the cached rows.
     [looked, setLooked] = useState(false),
     [visitError, setVisitError] = useState(false),
     [attempt, setAttempt] = useState(0);
@@ -109,6 +108,8 @@ function VisitHistory() {
     // Her pregnancy's visits, kept after the birth. A parent's only: they're her own medical history.
     history = child && canChangeBaby(b.state.bootstrap, child) ? pendingRecords(b.state) : [],
     // The birth day can already have started at the hospital while the viewer is a day behind.
+    booked = calendar?.booked ?? (child?.due_date && !child.birth_date && history.length
+      ? babyVisits(history, childId, todayKey, todayKey, timeZone).booked : []),
     earlyTests = notBorn && child?.birth_date
       ? babyVisits(history.filter(row => row.data.completed_test), childId, child.birth_date, todayKey, timeZone).done : [],
     pregnancy = child ? pregnancyVisits(history, child, todayKey, timeZone) : [],
@@ -156,7 +157,14 @@ function VisitHistory() {
     <ChildFilter only={childId ?? undefined} onChoose={params.child ? (id) => router.setParams({ child: id || undefined }) : undefined} />
     {/* As Tracker has it, so the page for a visit is a tap from its history. */}
     {!!child && <QuietRow title="Doctor summary" detail="One page to bring to an appointment" onPress={() => router.push({ pathname: "/doctor-summary", params: { child: child.id } })} />}
-    {notBorn ? <Empty icon="medkit-outline" title="These start after birth" body="Add the birth date in Settings when your baby arrives." /> : <>
+    {(calendar || (child?.due_date && !child.birth_date && canChangeBaby(b.state.bootstrap, child))) && <Section title="Booked visits">
+      <Grouped>
+        {booked.length ? booked.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrap wrapDetail title={item.title}
+          detail={eventWhen(item, todayKey, timeZone)} icon="calendar-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)
+          : <Row icon="calendar-outline" wrap title={looked ? (calendar ? `Visits you book for ${child?.name ?? "your baby"} show up here.` : "No visits booked") : "Looking for booked visits…"} />}
+      </Grouped>
+    </Section>}
+    {!notBorn && <>
       <Section title="Well visits">
         {canPreview() && !wellVisits.approved && <PressTarget accessibilityRole="button" onPress={() => setPreview(!preview)}
           accessibilityLabel={`Development only: ${preview ? "hide" : "preview"} unreviewed visits`}
@@ -196,22 +204,14 @@ function VisitHistory() {
         <MedicalSource source={wellVisits.vaccine_links.cdc.name} url={wellVisits.vaccine_links.cdc.url} />
         <Copy kind="small">{milestones.non_endorsement}</Copy>
       </Section>
-      {/* Last on the page, under everything she might tap: they come in once events are read, and a past visit's
-          measurements once its logs are, so neither moves anything above them (UI-07). */}
-      {calendar && !looked && <Loading label="Looking for booked visits…" />}
-      {calendar && looked && <Section title="Booked visits">
-        {calendar.booked.length ? <Grouped>{calendar.booked.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
-          detail={eventWhen(item, todayKey, timeZone)} icon="calendar-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
-          : <Copy kind="small" tone="muted">{`Visits you book for ${child?.name ?? "your baby"} show up here.`}</Copy>}
-      </Section>}
-      {calendar && looked && <Section title="Past visits">
+      {calendar && (looked || calendar.done.length > 0) && <Section title="Past visits">
         {calendar.done.length ? <Grouped>{calendar.done.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
           detail={[item.completed_test ? bookedWords(item, todayKey, timeZone) : eventDay(occurrenceDays(item, timeZone)[0], todayKey), measured(item) ?? (measuredAll ? "No measurements yet" : "")].filter(Boolean).join(" · ")} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
           : <Copy kind="small" tone="muted">Visits from before today show up here, with their measurements.</Copy>}
       </Section>}
     </>}
-    {/* Last, once events are read, as the lists above are (UI-07). Before the birth too, under its note. */}
-    {looked && ([["Unlinked personal visits", personalHistory], ["Unlinked family visits", familyHistory],
+    {/* Unlinked visits stay separate from the selected baby’s history. */}
+    {([["Unlinked personal visits", personalHistory], ["Unlinked family visits", familyHistory],
       ["Unlinked visits", unlinked]] as const).map(([label, items]) => {
       return items.length ? <Section key={label} title={label}>
         <Copy kind="small">These calendar appointments aren’t linked to a child.</Copy>
@@ -219,11 +219,11 @@ function VisitHistory() {
           detail={item.completed_test ? bookedWords(item, todayKey, timeZone) : eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="calendar-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
       </Section> : null;
     })}
-    {looked && !!earlyTests.length && <Section title="Past visits">
+    {!!earlyTests.length && <Section title="Past visits">
       <Grouped>{earlyTests.map(item => <Row key={item.event_id} numericDetail wrapDetail title={item.title}
         detail={bookedWords(item, todayKey, timeZone)} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
     </Section>}
-    {looked && !!pregnancy.length && <Section title={child?.birth_date ? "Pregnancy visits" : "Past appointments"}>
+    {!!pregnancy.length && <Section title={child?.birth_date ? "Pregnancy visits" : "Past appointments"}>
       <Grouped>{pregnancy.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
         detail={item.completed_test ? bookedWords(item, todayKey, timeZone) : eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
     </Section>}
@@ -231,6 +231,7 @@ function VisitHistory() {
       <Notice error>Couldn’t refresh visits. Only appointments saved on this device are shown.</Notice>
       <Button secondary title="Retry" onPress={() => { setVisitError(false); setAttempt(n => n + 1); }} />
     </>}
+    {notBorn && <Empty icon="medkit-outline" title="These start after birth" body="Add the birth date in Settings when your baby arrives." />}
     <HealthNote />
   </Screen>;
 }
