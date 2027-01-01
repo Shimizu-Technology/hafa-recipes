@@ -652,7 +652,7 @@ function PlannerScreenContent() {
     const owner = reviewAccount;
     try {
       pendingReview.current ??= { startDate: reviewDays.start, endDate: reviewDays.end, review: {
-        preview_token: reviewData.preview_token, mutation_id: reviewMutationId, list_id: reviewData.list_id, review: reviewData, skip,
+        preview_token: reviewData.preview_token, mutation_id: reviewMutationId, list_id: reviewData.list_id, review: reviewData, skip, only_missing: true,
       } };
       await addToGrocery.mutateAsync(pendingReview.current);
       if (reviewOwner.current !== owner) return;

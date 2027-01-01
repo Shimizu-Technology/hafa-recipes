@@ -1,6 +1,8 @@
 """Trust-preserving planner-to-grocery coverage."""
 
-from datetime import date
+from datetime import date, datetime, timezone
+from fractions import Fraction
+from random import Random
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -14,6 +16,7 @@ from app.plan_grocery_lines import (
     shopping_key,
     shopping_lines,
 )
+from app.plan_quantities import parse_plan_quantity
 from app.routers import meal_plans
 
 
@@ -26,6 +29,9 @@ def isolated_mock_list(monkeypatch):
 
     monkeypatch.setattr(meal_plans, "get_or_create_user_list", resolve)
     monkeypatch.setattr(meal_plans, "_lock_grocery_list", resolve)
+
+
+ADDED = datetime(2027, 1, 1, 1, tzinfo=timezone.utc)  # January 1 on Guam, before every meal here.
 
 
 class _Result:
@@ -55,7 +61,10 @@ class _Session:
                     [(item.recipe_title, item.recipe_id) for item in self.listed if item.recipe_id]
                 )
             return _Result(self.listed)
-        return _Result(self.entries)
+        other_days = "BETWEEN" in str(statement)
+        return _Result(
+            [e for e in self.entries if (date(2027, 1, 1) <= getattr(e, "date", date(2027, 1, 1)) <= date(2027, 1, 3)) != other_days]
+        )
 
     def add(self, item):
         self.added.append(item)
@@ -256,11 +265,18 @@ def _planned(monkeypatch, meals, listed=()):
     """A session, user and request for a plan of (recipe id, title, ingredients) meals."""
     recipes = {}
     entries = []
-    for recipe_id, title, ingredients in meals:
+    for recipe_id, title, ingredients, *day in meals:
         recipes[recipe_id] = SimpleNamespace(
             id=recipe_id, extracted={"servings": 4, "components": [{"ingredients": ingredients}]}
         )
-        entries.append(SimpleNamespace(recipe_id=recipe_id, recipe_title=title, planned_servings=4))
+        entries.append(
+            SimpleNamespace(
+                recipe_id=recipe_id,
+                recipe_title=title,
+                planned_servings=4,
+                date=day[0] if day else date(2027, 1, 2),
+            )
+        )
 
     async def accessible(_db, recipe_id, _user):
         return recipes[recipe_id]
@@ -402,7 +418,8 @@ async def test_review_says_what_is_already_on_the_list(monkeypatch):
     preview = await meal_plans.preview_plan_grocery(request, session, user)
     assert preview["on_list"] == [
         {"line": 0, "same_recipes": True},
-        {"line": 1, "same_recipes": False},
+        # Typed by hand without an amount, so it can't be set against half an onion.
+        {"line": 1, "same_recipes": False, "unsure": True},
     ]
     # Someone in the household ticks one off while this is open: the addition still goes through.
     session.listed = []
@@ -410,7 +427,7 @@ async def test_review_says_what_is_already_on_the_list(monkeypatch):
     assert (await meal_plans.add_plan_to_grocery(request, session, user))["items_added"] == 4
 
 
-def _listed(name, recipe_id, quantity, unit, recipe_title=None, notes=None):
+def _listed(name, recipe_id, quantity, unit, recipe_title=None, notes=None, checked=False, added=ADDED):
     return SimpleNamespace(
         name=name,
         recipe_id=recipe_id,
@@ -418,6 +435,8 @@ def _listed(name, recipe_id, quantity, unit, recipe_title=None, notes=None):
         quantity=quantity,
         unit=unit,
         notes=notes,
+        checked=checked,
+        created_at=added,
     )
 
 
@@ -428,7 +447,11 @@ async def test_a_second_batch_is_not_taken_for_the_one_on_the_list(monkeypatch):
     for listed, covered in ([chicken], False), ([chicken] * 2, True):
         session, user, request = _planned(monkeypatch, twice, listed)
         preview = await meal_plans.preview_plan_grocery(request, session, user)
-        assert preview["on_list"] == [{"line": 0, "same_recipes": covered}]
+        (entry,) = preview["on_list"]
+        assert entry["same_recipes"] is covered
+        assert ("still" in entry) is not covered
+        if not covered:
+            assert (entry["still"]["quantity"], entry["have"]) == ("1 1/2", "1 1/2")
 
 
 async def _added(monkeypatch, meals, listed=()):
@@ -816,3 +839,175 @@ def test_a_joined_line_reads_two_onions(first, second, unit, each, expected):
     assert [line["name"] for line in shopping_lines(items)] == [expected]
     # One recipe's own line keeps its words.
     assert shopping_lines(items[:1])[0]["name"] == first
+
+
+PIKA = uuid4()
+
+
+def _need(*amounts, name="onion", unit=None):
+    return [{"name": name, "quantity": amount, "unit": unit} for amount in amounts]
+
+
+async def _review(monkeypatch, meals, listed):
+    session, user, request = _planned(monkeypatch, meals, listed)
+    preview = await meal_plans.preview_plan_grocery(request, session, user)
+    return session, user, request, preview
+
+
+async def _add_missing(monkeypatch, meals, listed=()):
+    """What the app does with the ticks it starts with: bring only what's missing. Returns the rows and the review."""
+    session, user, request, preview = await _review(monkeypatch, meals, listed)
+    off = {e["line"] for e in preview["on_list"] if e["same_recipes"] or e.get("unsure")}
+    skip = [i for n, line in enumerate(preview["lines"]) if n in off for i in line["items"]]
+    if len(skip) < len(preview["items"]):
+        _confirm(request, preview, skip)
+        request.only_missing = True
+        result = await meal_plans.add_plan_to_grocery(request, session, user)
+        assert await meal_plans.add_plan_to_grocery(request, session, user) == {**result, "replayed": True}
+        assert result["items_added"] == len(preview["lines"]) - len(off)
+    rows = [row for row in session.added if isinstance(row, GroceryItem)]
+    for row in rows:
+        row.checked = False
+    return rows, preview
+
+
+@pytest.mark.asyncio
+async def test_another_meal_adds_only_the_onion_that_is_missing(monkeypatch):
+    """Red Rice's onion is on the list, then Kadun Pika is planned for the same days (Claude, round 3)."""
+    meals = [(RECIPE_A, "Red Rice", _need("1") + _need("2", name="rice", unit="cups"))]
+    rows, _ = await _add_missing(monkeypatch, meals)
+    meals.append((PIKA, "Kadun Pika", _need("1") + _need("3", name="rice", unit="cups")))
+    more, preview = await _add_missing(monkeypatch, meals, rows)
+    onion, rice = preview["on_list"]
+    assert (onion["still"]["quantity"], onion["have"], onion["have_checked"]) == ("1", "1", None)
+    assert [source["recipe_title"] for source in onion["still"]["sources"]] == ["Kadun Pika"]
+    assert (rice["still"]["quantity"], rice["still"]["unit"], rice["have"]) == ("3", "cups", "2")
+    assert [(r.name, r.quantity, r.recipe_title) for r in more] == [
+        ("onion", "1", "Kadun Pika"),
+        ("rice", "3", "Kadun Pika"),
+    ]
+    assert (await _add_missing(monkeypatch, meals, rows + more))[0] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("listed", "needs", "entry"),
+    [
+        # Servings went up, or down, since it was added.
+        ([("1", None, {})], ["2"], {"still": "1", "have": "1"}),
+        ([("2", None, {})], ["1"], {"same_recipes": True}),
+        # Checked off: bought already, all of it or part of it.
+        ([("2", None, {"checked": True})], ["2"], {"same_recipes": True, "checked": "all"}),
+        ([("1", None, {"checked": True})], ["2"], {"still": "1", "have_checked": "1"}),
+        ([("1", None, {}), ("1", None, {"checked": True})], ["3"], {"still": "1", "have": "1", "have_checked": "1"}),
+        ([("1", None, {}), ("1", None, {"checked": True})], ["2"], {"same_recipes": True, "checked": "some"}),
+        # Typed by hand, with an amount that can be counted and ones that can't.
+        ([("1", None, {"typed": True})], ["2"], {"still": "1", "have": "1"}),
+        ([("2", None, {"typed": True})], ["2"], {"same_recipes": True}),
+        ([(None, None, {"typed": True})], ["2"], {"unsure": True}),
+        ([("1", "bag", {"typed": True})], ["2"], {"unsure": True}),
+        ([("1", "bag", {"typed": True, "checked": True})], ["2"], None),
+        # This recipe's own row, in another unit, without its amount or with a range.
+        ([("1", "lb", {})], ["2"], {"unsure": True}),
+        ([(None, None, {})], ["2"], {"unsure": True}),
+        ([("2-3", None, {})], ["2"], {"unsure": True}),
+        ([("2-3", None, {})], ["2-3"], {"same_recipes": True}),
+        ([("2-3", None, {})], ["2-3", "1"], {"still": "1", "have": None}),
+        # No amount asked for: what's there may do.
+        ([(None, None, {})], [None], {"same_recipes": True}),
+        ([("1", None, {})], [None], {"unsure": True}),
+        ([("1", None, {"typed": True})], [None], {"unsure": True}),
+        # For someone else's dinner.
+        ([("2", None, {"other": True})], ["2"], {}),
+        ([("2", None, {"other": True, "checked": True})], ["2"], None),
+        ([("2", "lb", {"other": True})], ["2"], {}),
+    ],
+)
+async def test_what_counts_as_already_there(monkeypatch, listed, needs, entry):
+    rows = []
+    for quantity, unit, how in listed:
+        recipe, title = (None, None) if how.get("typed") else (RECIPE_B, "Stew") if how.get("other") else (RECIPE_A, "Red Rice")
+        rows.append(_listed("Onions", recipe, quantity, unit, title, checked=how.get("checked", False)))
+    _, _, _, preview = await _review(monkeypatch, [(RECIPE_A, "Red Rice", _need(*needs))], rows)
+    if entry is None:
+        assert preview["on_list"] == []
+        return
+    (found,) = preview["on_list"]
+    if "still" in entry:
+        assert found["still"]["quantity"] == entry["still"]
+        assert (found["have"], found["have_checked"]) == (entry.get("have"), entry.get("have_checked"))
+        assert found["same_recipes"] is False
+    else:
+        assert found == {"line": 0, "same_recipes": False, **entry}
+
+
+@pytest.mark.asyncio
+async def test_another_day_keeps_its_own_onion(monkeypatch):
+    wednesday, next_week = date(2026, 12, 30), date(2027, 1, 8)
+    rice = (RECIPE_A, "Red Rice", _need("1"))
+
+    async def found(others, added=ADDED, quantity="1"):
+        row = _listed("onion", RECIPE_A, quantity, None, "Red Rice", added=added)
+        meals = [rice, (PIKA, "Kadun Pika", _need("1")), *[(*rice, day) for day in others]]
+        ((entry,)) = (await _review(monkeypatch, meals, [row]))[3]["on_list"]
+        return entry.get("still", {}).get("quantity"), entry["same_recipes"]
+
+    monday = datetime(2026, 12, 28, 1, tzinfo=timezone.utc)
+    # Added before Wednesday, one onion was Wednesday's. Two cover Wednesday and one of these. Three cover all.
+    assert await found([wednesday], monday) == (None, False)
+    assert await found([wednesday], monday, "2") == ("1", False)
+    # Added after Wednesday, it can't have been.
+    assert await found([wednesday]) == ("1", False)
+    # Next week's onion isn't spare for Kadun Pika. Without next week, it is.
+    assert await found([next_week], quantity="2") == ("1", False)
+    assert await found([], quantity="2") == (None, True)
+
+
+@pytest.mark.asyncio
+async def test_a_changed_list_is_reviewed_again(monkeypatch):
+    meals = [(RECIPE_A, "Red Rice", _need("1")), (PIKA, "Kadun Pika", _need("1"))]
+    onion = _listed("onion", RECIPE_A, "1", None, "Red Rice")
+    session, user, request, preview = await _review(monkeypatch, meals, [onion])
+    _confirm(request, preview)
+    request.only_missing = True
+    session.listed = []  # Someone took the other onion off.
+    with pytest.raises(meal_plans.HTTPException) as error:
+        await meal_plans.add_plan_to_grocery(request, session, user)
+    assert (error.value.status_code, session.added) == (409, [])
+    onion.checked, session.listed = True, [onion]  # Or only put it in the cart.
+    assert (await meal_plans.add_plan_to_grocery(request, session, user))["items_added"] == 1
+    for broken in ([{"line": 9, "still": {}}], [{"still": {}}], 5):
+        request.review, request.mutation_id = {**preview, "on_list": broken}, uuid4()
+        session.added = []
+        with pytest.raises(meal_plans.HTTPException) as error:
+            await meal_plans.add_plan_to_grocery(request, session, user)
+        assert error.value.status_code == 400
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("seed", range(25))
+async def test_planning_more_and_adding_again_never_buys_too_much_or_too_little(monkeypatch, seed):
+    random = Random(seed)
+    recipes = [
+        (uuid4(), f"Dinner {n}", [
+            {"name": name, "quantity": random.choice(["1", "2", "1/3", "3/4", "1 1/2"]), "unit": unit}
+            for name, unit in random.sample([("onion", None), ("onions, diced", None), ("rice", "cup"), ("soy sauce", "tbsp")], 3)
+        ])
+        for n in range(4)
+    ]
+    plan, rows = [], []
+    for _ in range(4):
+        plan += random.choices(recipes, k=random.choice([1, 1, 2]))
+        rows += (await _add_missing(monkeypatch, plan, rows))[0]
+        if random.random() < 0.4 and rows:
+            random.choice(rows).checked = True
+        want, have = {}, {}
+        for _, _, needs in plan:
+            for need in needs:
+                key = shopping_key(need["name"])
+                want[key] = want.get(key, 0) + parse_plan_quantity(need["quantity"])
+        for row in rows:
+            key = shopping_key(row.name)
+            have[key] = have.get(key, 0) + parse_plan_quantity(row.quantity)
+        assert have.keys() == want.keys()
+        assert all(abs(have[key] - want[key]) < Fraction(1, 20) for key in want), (want, have)

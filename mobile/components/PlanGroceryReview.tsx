@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@/components/Icon';
 import { Button, Text, TextScaleContext, View, useColors } from '@/components/Themed';
 import { fontWeight, layout, radius, spacing } from '@/constants/Colors';
-import { itemsToSkip, lineDetails, lineTitle, linesLeftOut, spokenDays } from '@/lib/planGroceries';
+import { allThere, itemsToSkip, lineDetails, lineToAdd, linesLeftOut, spokenDays } from '@/lib/planGroceries';
 import { spokenQuantity } from '@/lib/quantityPresentation';
 import type { PlanGroceryReview as Review } from '@/types/recipe';
 
@@ -38,8 +38,7 @@ export function PlanGroceryReview({ visible, days, review, pendingSkip, isError,
     : pendingSkip ? new Set(lines.flatMap((line, index) => (line.items.every((item) => pendingSkip.includes(item)) ? [index] : [])))
       : choice?.token === review.preview_token ? choice.leftOut : new Set(linesLeftOut(review));
   const count = lines.length - leftOut.size;
-  const addedBefore = (index: number) => Boolean(review?.on_list?.some((entry) => entry.line === index && entry.same_recipes));
-  const allOnList = lines.some((_, index) => addedBefore(index)) && lines.every((line, index) => line.at_home || addedBefore(index));
+  const allOnList = review ? allThere(review) : null;
   const toggle = (index: number) => {
     if (!review) return;
     const next = new Set(leftOut);
@@ -67,13 +66,13 @@ export function PlanGroceryReview({ visible, days, review, pendingSkip, isError,
           {heading}
           <Text style={[styles.summary, { color: colors.textSecondary }]}>
             {pendingSkip ? 'This may not have reached your list yet. Add it again to be sure. Nothing is added twice.'
-              : allOnList ? 'You already added these days. Check anything you need more of.' : 'Uncheck what you already have.'}
+              : allOnList ?? 'Uncheck what you already have.'}
           </Text>
             <RNView style={[styles.group, { backgroundColor: colors.backgroundElevated, borderColor: colors.hairline }]}>
               {lines.map((line, index) => {
                 const ticked = !leftOut.has(index);
-                const title = lineTitle(line);
-                const details = lineDetails(line, review, index, allOnList);
+                const title = lineToAdd(review, index);
+                const details = lineDetails(line, review, index, Boolean(allOnList));
                 return (
                   <TouchableOpacity key={index} onPress={() => toggle(index)} disabled={locked} activeOpacity={0.7}
                     accessibilityRole="checkbox" accessibilityState={{ checked: ticked, disabled: locked }}

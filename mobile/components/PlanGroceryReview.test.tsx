@@ -72,17 +72,29 @@ it('starts from the suggested ticks each time it opens, so the same days are not
 
 it('says when these days were already added', async () => {
   const sheet = await open({ review: { ...REVIEW, on_list: [{ line: 0, same_recipes: true }, { line: 2, same_recipes: true }] } });
-  expect(sheet.words()).toContain('You already added these days. Check anything you need more of.');
+  expect(sheet.words()).toContain('Everything for these days is already on your list. Check anything you need more of.');
   expect(sheet.words()).not.toContain('Already on your list'); // Said once, not on every line.
   expect(sheet.add().disabled).toBe(true);
   const water = { ...REVIEW, lines: [REVIEW.lines[1]] };
   await sheet.render({ review: water });
-  expect(sheet.words()).not.toContain('You already added these days');
+  expect(sheet.words()).not.toContain('Everything for these days');
 });
 
 it('holds the choices of an addition that may have reached the server', async () => {
   const sheet = await open({ pendingSkip: [0, 1] });
   expect(sheet.rows().map((row) => [row.props.accessibilityState.checked, row.props.disabled])).toEqual([[false, true], [false, true], [true, true]]);
+  await act(async () => sheet.add().onPress());
+  expect(sheet.onConfirm).toHaveBeenCalledWith([0, 1]);
+});
+
+it('offers only what is missing, and leaves what it cannot compare unticked', async () => {
+  const sheet = await open({ review: { ...REVIEW, on_list: [
+    { line: 0, same_recipes: false, unsure: true },
+    { line: 2, same_recipes: false, have: '1', have_checked: null, still: { name: 'onion', unit: null, quantity: '1', apart: [], missing: 0, sources: [{ recipe_id: 'b', recipe_title: 'Kådun Pika', meals: 1 }] } },
+  ] } });
+  expect(sheet.rows().map((row) => [row.props.accessibilityState.checked, row.props.accessibilityLabel])).toEqual([
+    [false, '1 chicken. Kelaguen. Already on your list'], [false, '1 water. Kelaguen'], [true, '1 more onion. Kådun Pika. 1 already on your list'],
+  ]);
   await act(async () => sheet.add().onPress());
   expect(sheet.onConfirm).toHaveBeenCalledWith([0, 1]);
 });

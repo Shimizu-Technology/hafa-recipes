@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { itemsToSkip, lineDetails, lineTitle, linesLeftOut, mealServings, shoppingDays, shoppingDaysLabel, spokenDays } from './planGroceries';
+import { itemsToSkip, lineDetails, lineTitle, lineToAdd, allThere, linesLeftOut, mealServings, shoppingDays, shoppingDaysLabel, spokenDays } from './planGroceries';
 import type { PlanGroceryLine, PlanGroceryReview } from '@/types/recipe';
 
 const day = (date: number, month = 0) => new Date(2027, month, date, 9);
@@ -55,7 +55,21 @@ describe('a review line', () => {
   it('says which meals need it, and what is already on the list', () => {
     const shared = line({ sources: [{ recipe_id: 'a', recipe_title: 'Kelaguen', meals: 2 }, { recipe_id: 'b', recipe_title: 'Red Rice', meals: 1 }, { recipe_id: 'c', recipe_title: 'Stew', meals: 3 }] });
     expect(lineDetails(shared, review([shared], { on_list: [{ line: 0, same_recipes: false }] }), 0))
-      .toBe('Kelaguen, twice · Red Rice · Stew, 3 times\nAlready on your list');
+      .toBe('Kelaguen, twice · Red Rice · Stew, 3 times\nAlso on your list for another meal');
+  });
+
+  it('says how much is there and how much is missing', () => {
+    const rice = line({ items: [0, 1], name: 'rice', unit: 'cup', quantity: '3', sources: [{ recipe_id: 'a', recipe_title: 'Red Rice', meals: 2 }] });
+    const still = { name: 'rice', unit: 'cup', quantity: '1', apart: [], missing: 0, sources: rice.sources };
+    const words = (entry: object) => { const value = review([rice], { on_list: [{ line: 0, same_recipes: false, ...entry }] }); return [lineToAdd(value, 0), lineDetails(rice, value, 0)]; };
+    expect(words({ still, have: '2' })).toEqual(['1 cup more rice', 'Red Rice, twice\n2 cups already on your list']);
+    expect(words({ still, have: '1', have_checked: '1' })).toEqual(['1 cup more rice', 'Red Rice, twice\n1 cup already on your list, 1 cup already checked off']);
+    expect(words({ still: { ...still, unit: 'cups', quantity: null, apart: ['2-3'] } })).toEqual(['2-3 cups more rice', 'Red Rice, twice\nThe rest is already on your list']);
+    expect(words({ same_recipes: true, checked: 'all' })[1]).toBe('Red Rice, twice\nAlready checked off');
+    expect(words({ same_recipes: true, checked: 'some' })[1]).toBe('Red Rice, twice\nAlready on your list, some of it checked off');
+    expect(words({ unsure: true })).toEqual(['3 cups rice', 'Red Rice, twice\nAlready on your list']);
+    expect(allThere(review([rice], { on_list: [{ line: 0, same_recipes: true, checked: 'all' }] }))).toBe('Everything for these days is on your list or checked off. Check anything you need more of.');
+    expect(allThere(review([rice], { on_list: [{ line: 0, same_recipes: false }] }))).toBeNull();
   });
 
   it('starts without water and without what these recipes already added', () => {
