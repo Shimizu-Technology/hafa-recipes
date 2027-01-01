@@ -535,7 +535,7 @@ export function DiscoverScreen({ active = true, initialTag }: { active?: boolean
       <Chip label="Under 30 min" icon="flash-outline" selected={timeFilter === 'quick'} onPress={() => setTimeFilter(current => current === 'quick' ? 'all' : 'quick')} accessibilityLabel="Under 30 minutes filter" />
       <Chip label="Surprise me" icon="shuffle-outline" onPress={openSurprise} />
       <Chip label="Top contributors" icon="people-outline" onPress={() => setShowAllContributors(true)} />
-      <Chip label="What can I make?" icon="basket-outline" onPress={() => router.push('/ingredient-search')} accessibilityLabel="What can I make, search by ingredient" />
+      <Chip label="What can I make?" onPress={() => router.push('/ingredient-search')} accessibilityLabel="What can I make, search by ingredient" />
     </ChipRow>
   </>;
 
