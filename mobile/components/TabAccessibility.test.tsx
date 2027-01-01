@@ -101,3 +101,16 @@ it('centres the top marker over a tab after the Import slot', async () => {
     expect(marker.calls.at(-1)).toBe(4 * 100 + (100 - 24) / 2);
   } finally { await act(async () => r.unmount()); }
 });
+
+it('comes back when it arrives while the keyboard is already leaving', async () => {
+  // Saving a recipe with the keyboard up opens its page between "will hide" and "did hide".
+  state.keyboard = true;
+  const r = createRoot();
+  try {
+    await act(async () => r.render(<HafaTabBar {...props(0)} />));
+    expect(r.container.queryAll(n => n.type === 'Pressable')).toHaveLength(0);
+    state.keyboard = false;
+    await act(async () => state.listeners.keyboardDidHide());
+    expect(r.container.queryAll(n => n.type === 'Pressable')).toHaveLength(5);
+  } finally { await act(async () => r.unmount()); }
+});
