@@ -66,7 +66,7 @@ vi.mock('@/lib/offlineStorage', () => ({
 vi.mock('@/lib/groceryWidget', () => ({ publishConfirmedGrocerySnapshot: vi.fn(async () => {}), requestGroceryWidgetRefresh: vi.fn() }));
 vi.mock('expo-crypto', () => ({ randomUUID: () => `synthetic-${++state.ids}` }));
 
-import { GroceryListChangedError, useGrocerySync, useRestoreGroceryItem, useToggleGroceryItem } from '@/hooks/useGrocery';
+import { GroceryListChangedError, useAddFromRecipe, useGrocerySync, useRestoreGroceryItem, useToggleGroceryItem } from '@/hooks/useGrocery';
 
 beforeEach(() => {
   state.queue = [];
@@ -124,6 +124,20 @@ it('queues Undo behind a pending check while still offline, then replays both in
     await act(async () => { await sync!.syncPendingChanges(); });
     expect(state.queue).toEqual([]);
     expect(state.server.checked).toBe(false);
+  } finally { await act(async () => root.unmount()); }
+});
+
+it('puts a recipe’s groceries on the list in the recipe’s order, and sends them so the server does too', async () => {
+  function Probe() { useAddFromRecipe(); return null; }
+  const root = createRoot();
+  try {
+    await act(async () => root.render(<Probe />));
+    state.offline = true;
+    const names = ['Chicken', 'Lemon', 'Coconut', 'Donne'];
+    const added = await state.mutationOptions[0].mutationFn({ recipeId: 'recipe-1', recipeTitle: 'Kelaguen', ingredients: names.map(name => ({ name, quantity: '1', unit: null })) });
+    expect(added.items.map((item: any) => item.name)).toEqual([...names, 'Limes']);
+    // The server dates each one as it arrives and shows the newest first.
+    expect(state.queue.map(entry => entry.mutation.item.name)).toEqual([...names].reverse());
   } finally { await act(async () => root.unmount()); }
 });
 

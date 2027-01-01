@@ -1,5 +1,6 @@
 import { recipeScope, assertRecipeScope } from '@/lib/recipeQueryScope';
 import { useRecipeQueryClient as useQueryClient, useRecipeMutation as useMutation } from '@/hooks/useRecipeQuery';
+import { combineGroceryLines } from '@/lib/combineIngredients';
 import { ingredientToGroceryItem } from '@/lib/recipeTrust';
 /** Durable, account-scoped grocery synchronization hooks. */
 
@@ -254,9 +255,10 @@ export function useAddFromRecipe() {
     recipeTitle: string;
     ingredients: Ingredient[];
   }>((snapshot, { recipeId, recipeTitle, ingredients }) =>
-    ingredients.map((ingredient) =>
+    // Last first: the list shows the newest on top, so this leaves it in the recipe's own order.
+    combineGroceryLines(ingredients.map(ingredientToGroceryItem)).reverse().map((line) =>
       createAddMutation(snapshot.list.id, {
-        ...ingredientToGroceryItem(ingredient),
+        ...line,
         recipe_id: recipeId,
         recipe_title: recipeTitle,
       }),

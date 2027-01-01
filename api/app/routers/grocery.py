@@ -1081,7 +1081,9 @@ async def add_from_recipe(
     grocery_list = await _lock_grocery_list(db, grocery_list.id)
     new_items = []
 
-    for ingredient in request.ingredients:
+    # The list shows the newest first, so each is a moment older than the one before it: the recipe's own order.
+    added_at = datetime.now(timezone.utc)
+    for position, ingredient in enumerate(request.ingredients):
         new_item = GroceryItem(
             user_id=user.id,
             list_id=grocery_list.id,
@@ -1093,6 +1095,7 @@ async def add_from_recipe(
             recipe_title=request.recipe_title,
             added_by_name=user.display_name,
             checked=False,
+            created_at=added_at - timedelta(microseconds=position),
         )
         db.add(new_item)
         new_items.append(new_item)

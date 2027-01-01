@@ -347,6 +347,9 @@ async def test_unticked_lines_stay_off_the_list_and_replay_the_same(monkeypatch)
     first = await meal_plans.add_plan_to_grocery(request, session, user)
     added = [row.name for row in session.added if isinstance(row, GroceryItem)]
     assert added == ["boneless chicken thighs", "Onions", "green onions, sliced", "onion"]
+    # The list shows the newest first, so the reviewed order needs each a moment older than the last.
+    times = [row.created_at for row in session.added if isinstance(row, GroceryItem)]
+    assert times == sorted(set(times), reverse=True)
     assert (first["items_added"], first["items_missing_amount"]) == (4, 0)
     assert first["message"] == "Added 4 ingredients to grocery list"
 
