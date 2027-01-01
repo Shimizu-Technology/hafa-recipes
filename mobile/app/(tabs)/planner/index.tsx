@@ -1,4 +1,4 @@
-import { useFailedLoad } from '@/hooks/useFailedLoad';
+import { loadFailed } from '@/lib/loadFailed';
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
 import { api } from '@/lib/api';
 import * as Crypto from 'expo-crypto';
@@ -437,10 +437,10 @@ function PlannerScreenContent() {
 
   // Fetch week data
   const weekOfStr = formatDateForApi(currentWeekStart);
-  const { data: weekPlan, isLoading, isPending, isError: weekError, isFetching, refetch } = useMealPlanWeek(
+  const { data: weekPlan, isLoading, isError: weekError, errorUpdateCount, isFetching, refetch } = useMealPlanWeek(
     weekOfStr, isLoaded && isSignedIn === true,
   );
-  const isError = useFailedLoad(weekError, isPending);
+  const isError = loadFailed({ isError: weekError, isLoading, errorUpdateCount });
   const { isPullRefreshing, onPullRefresh } = usePullToRefresh(refetch);
 
   // Native-stack reports the expanded header after the first content layout.

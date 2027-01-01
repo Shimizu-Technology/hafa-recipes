@@ -388,12 +388,12 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
     activeStorageKeyRef.current = null;
     loadedStorageKeyRef.current = null;
     setStorageKey(null);
+    const isRetry = isVisible && retryRequested.current;
+    retryRequested.current = false;
+    setIsRetryingHistory(isRetry);
     if (!isVisible) return;
 
-    const isRetry = retryRequested.current;
-    retryRequested.current = false;
     setIsLoadingHistory(true);
-    setIsRetryingHistory(isRetry);
     if (!isRetry) setHistoryError(null);
     updateLoadedStorageKey(null);
     updateMessages([]);
@@ -403,6 +403,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
     if (!clerkUserId) {
       setHistoryError('Sign in to use Ask Håfa and keep your conversations private.');
       setIsLoadingHistory(false);
+      setIsRetryingHistory(false);
       return;
     }
     void (async () => {
@@ -1137,7 +1138,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context }: RecipeC
                 {historyError}
               </Text>
               {clerkUserId && <Button title={isRetryingHistory ? 'Trying again…' : 'Try again'} variant="secondary" disabled={isRetryingHistory}
-                onPress={() => { retryRequested.current = true; setLoadAttempt(value => value + 1); }} />}
+                onPress={() => { if (retryRequested.current) return; retryRequested.current = true; setLoadAttempt(value => value + 1); }} />}
             </RNView>
           )}
 

@@ -1,4 +1,4 @@
-import { useFailedLoad } from '@/hooks/useFailedLoad';
+import { loadFailed } from '@/lib/loadFailed';
 import { fontFamily } from '@/constants/Colors';
 /**
  * Collection detail screen - shows all recipes in a collection.
@@ -143,13 +143,13 @@ export default function CollectionDetailScreen() {
   const {
     data: recipes,
     isLoading,
-    isPending,
     isFetching,
     isError: recipesError,
+    errorUpdateCount,
     refetch,
   } = useCollectionRecipes(id, !!collection);
-  const isError = useFailedLoad(recipesError, isPending);
-  const collectionFailed = useFailedLoad(collectionsQuery.isError, collectionsQuery.isPending);
+  const isError = loadFailed({ isError: recipesError, isLoading, errorUpdateCount });
+  const collectionFailed = loadFailed(collectionsQuery);
   const { isPullRefreshing, onPullRefresh } = usePullToRefresh(
     () => Promise.all([collectionsQuery.refetch(), refetch()]),
   );

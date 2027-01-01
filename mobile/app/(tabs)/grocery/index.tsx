@@ -1,4 +1,4 @@
-import { useFailedLoad } from '@/hooks/useFailedLoad';
+import { loadFailed } from '@/lib/loadFailed';
 import { useContext } from 'react';
 import { TextScaleContext } from '@/components/Themed';
 import { TextInput } from '@/components/Themed';
@@ -242,16 +242,16 @@ function GroceryScreenContent() {
   const {
     data: groceryItems,
     isLoading,
-    isPending,
     isFetching,
     isError: listError,
+    errorUpdateCount,
     isRefetchError,
     serverConfirmedAt,
     freshness,
     refetch,
     isRefetching,
   } = useGroceryList(showChecked, isAuthenticated);
-  const isError = useFailedLoad(listError, isPending);
+  const isError = loadFailed({ isError: listError, isLoading, errorUpdateCount });
   const { data: countData } = useGroceryCount(isAuthenticated);
   const { data: allGroceryItems } = useGroceryList(true, isAuthenticated);
   const pantry = usePantrySnapshot('active', isAuthenticated);

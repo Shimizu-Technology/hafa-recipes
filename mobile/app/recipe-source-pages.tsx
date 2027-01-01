@@ -1,4 +1,4 @@
-import { useFailedLoad } from '@/hooks/useFailedLoad';
+import { loadFailed } from '@/lib/loadFailed';
 import { recipeScope, assertRecipeScope } from '@/lib/recipeQueryScope';
 import { useRecipeQuery as useQuery } from '@/hooks/useRecipeQuery';
 import { useRef, useState } from 'react';
@@ -32,7 +32,7 @@ export default function RecipeSourcePagesScreen() {
   const pages = useQuery({ queryKey: ['recipe-source-pages', owner, id],
     queryFn: () => api.getRecipeSourcePages(id), enabled: Boolean(owner && id) && !removed,
     staleTime: 0, gcTime: 0 });
-  const failed = useFailedLoad(pages.isError, pages.isPending);
+  const failed = loadFailed(pages);
   const values = pages.data?.pages || [];
   const index = Math.min(page, Math.max(0, values.length - 1));
   const panelWidth = width > 700 ? (width - 48) / 2 : Math.max(280, width - 48);

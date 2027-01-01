@@ -1,4 +1,4 @@
-import { useFailedLoad } from '@/hooks/useFailedLoad';
+import { loadFailed } from '@/lib/loadFailed';
 import React, { useState } from 'react';
 import {
   Modal,
@@ -33,8 +33,8 @@ export default function VersionHistoryModal({
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const sheetTop = useSheetTop();
-  const { data: versions, isLoading, isPending, isFetching, isError, refetch } = useRecipeVersions(recipeId, visible);
-  const failed = useFailedLoad(isError, isPending);
+  const { data: versions, isLoading, isFetching, isError, errorUpdateCount, refetch } = useRecipeVersions(recipeId, visible);
+  const failed = loadFailed({ isError, isLoading, errorUpdateCount });
   const restoreMutation = useRestoreRecipeVersion();
   const [restoringId, setRestoringId] = useState<string | null>(null);
 
