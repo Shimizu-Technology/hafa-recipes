@@ -697,6 +697,8 @@ class ApiClient {
         quantityEstimate?: QuantityEstimate | null;
       }>;
       steps: string[];
+      /** The same, kept in the recipe's parts. */
+      components?: ReturnType<typeof import('./recipeEditor').componentsToSave>;
       equipment?: string[];
       notes?: string | null;
       tags?: string[] | null;

@@ -3,7 +3,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Recipe } from '@/types/recipe';
 
-/** The editor with the real draft hook over a pretend phone's storage: what's typed is kept, offered again, and gone once saved. */
+/** Both editors with the real draft hook over a pretend phone's storage: what's typed is kept, offered again, and gone once saved. */
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const phone = vi.hoisted(() => ({ storage: new Map<string, string>(), appState: null as null | ((state: string) => void) }));
 const mocks = vi.hoisted(() => ({
@@ -69,9 +69,10 @@ vi.mock('@/lib/quantityPresentation', async (original) => {
   const real = await original<typeof import('@/lib/quantityPresentation')>();
   return { ...real, spokenQuantity: (text: string) => { rowDraws.count += 1; return real.spokenQuantity(text); } };
 });
+import AddRecipeScreen from '../app/add-recipe';
 import EditRecipeScreen from '../app/edit-recipe/[id]';
 
-const EDIT = 'hafa_private_recipe_draft_v1:stable-a:edit:r1';
+const EDIT = 'hafa_private_recipe_draft_v1:stable-a:edit:r1', WRITE = 'hafa_private_recipe_draft_v1:stable-a:manual';
 const saved = { id: 'r1', content_revision: 5, is_public: false, review_state: 'ready', extracted: { title: 'Rice', servings: 4, times: {}, tags: [],
   components: [{ name: 'Main', steps: ['Combine.', 'Cook.'], ingredients: [{ name: 'Rice', quantity: '2', unit: 'cups' }, { name: 'Water', quantity: '3', unit: 'cups' }] }] } } as unknown as Recipe;
 
@@ -190,6 +191,34 @@ describe('Edit recipe', () => {
     await act(async () => find(tree, 'TouchableOpacity', /^Ingredient 20,/)[0].props.onAccessibilityAction({ nativeEvent: { actionName: 'moveUp' } }));
     expect(rowDraws.count).toBe(2);
     expect(find(tree, 'TouchableOpacity', /^Ingredient 19, 1 cup thing 20/)).toHaveLength(1);
+    await act(async () => tree.unmount());
+  });
+});
+
+describe('Write your own', () => {
+  // As released 3.2.2 (commit aaeae655a) stored it: two flat lists, "1" or a time for ids, no parts, and its own way of naming what an estimate was for.
+  const released = JSON.stringify({ title: 'Estufao', servings: '6', prepTime: '', cookTime: '1 hr', totalTime: '', notes: 'Mom’s', equipment: '', tags: 'dinner', isPublic: false, imageUri: null,
+    ingredients: [{ id: '1', name: 'chicken thighs', quantity: '2', unit: 'lb', notes: 'bone in' }, { id: '1767000000001', name: 'garlic', quantity: '', unit: '', notes: '' }],
+    steps: [{ id: '1', text: 'Brown the chicken.' }, { id: '1767000000002', text: 'Simmer until tender.' }],
+    sourceNutrition: null, estimatedNutrition: { calories: 410 }, estimatedNutritionTotal: null, nutritionBasis: 'recipe_servings', nutritionAssumptions: [],
+    nutritionFingerprint: JSON.stringify({ ingredients: [{ name: 'chicken thighs', quantity: '2', unit: 'lb', notes: 'bone in' }, { name: 'garlic', quantity: '', unit: '', notes: '' }], servings: '6' }) });
+
+  it('opens a draft from the version on phones today, and saves every word of it', async () => {
+    phone.storage.set(WRITE, released);
+    mocks.params = {};
+    const tree = await openScreen(<AddRecipeScreen />);
+    expect(words(tree)).toContain('Draft: Estufao');
+    await press(tree, 'Resume draft');
+    expect(find(tree, 'TouchableOpacity', /^Ingredient 1, 2 lb chicken thighs, bone in/)).toHaveLength(1);
+    expect(find(tree, 'TouchableOpacity', 'Step 2, Simmer until tender.')).toHaveLength(1);
+    // The estimate still counts: nothing it was worked out from has changed.
+    expect(tree.root.findAll(node => node.type === 'NutritionPanel' as any)[0].props.nutrition.perServing).toMatchObject({ calories: 410 });
+    const save = tree.root.findAll(node => node.type === 'TouchableOpacity' as any && node.findAll(child => child.type === 'Text' as any && child.props.children === 'Save private').length > 0).at(-1)!;
+    await act(async () => save.props.onPress());
+    await settle();
+    expect(mocks.createManualRecipe.mock.calls[0][0]).toMatchObject({ title: 'Estufao', servings: 6, cook_time: '1 hr', notes: 'Mom’s', tags: ['dinner'], nutrition: { calories: 410 },
+      ingredients: [{ name: 'chicken thighs', quantity: '2', unit: 'lb', notes: 'bone in' }, { name: 'garlic', quantity: null }], steps: ['Brown the chicken.', 'Simmer until tender.'] });
+    expect(phone.storage.has(WRITE)).toBe(false);
     await act(async () => tree.unmount());
   });
 });
