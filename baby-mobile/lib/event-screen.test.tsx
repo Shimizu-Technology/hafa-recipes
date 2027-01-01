@@ -1414,11 +1414,11 @@ describe("the event's ⋯ menu and Ask", () => {
     expect(sheetItem("More actions")).toBeUndefined();
     expect(renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children)).toContain("Only Kami can change their own visits.");
   });
-  it("keeps ⋯ only for an event that kept follow-up words from before, with no Help on an event that isn't a visit", async () => {
+  it("keeps ⋯ only for an event that kept follow-up words from before, with Help on every event", async () => {
     setup([event({ recurrence: null, follow_up: "Bring the report" })]);
     mock.params = { id: "class" };
     await mount(EventDetail);
-    expect(sheetItem("Help")).toBeUndefined();
+    expect(sheetItem("Help")).toBeDefined();
     expect(sheetItem("More actions")).toBeDefined();
     await act(async () => { await sheetItem("More actions").props.onPress(); });
     expect(labels()).toEqual(["Make a follow-up calendar item"]);
@@ -1442,13 +1442,13 @@ describe("the event's ⋯ menu and Ask", () => {
     expect(mock.push).toHaveBeenCalledWith({ pathname: "/ask-entry", params: { record_id: "class" } });
     expect(renderer!.root.findAllByType("Text" as React.ElementType).map((n) => n.props.children)).toContain("Ask");
   });
-  it("has Ask, and no Help, on an event that isn't a visit, before More actions", async () => {
+  it("has Help, then Ask, then More actions, then Edit on an event that isn't a visit", async () => {
     const b = setup([event({ recurrence: null, follow_up: "Bring the report" })]);
     mock.params = { id: "class" };
     b.state.bootstrap = { ...b.state.bootstrap!, ask_consent_version: 1, profile: { ...b.state.bootstrap!.profile, ai_consent: true, ai_consent_version: 1 } };
     await mount(EventDetail);
     const names = renderer!.root.findAll((n) => String(n.type) === "PressTarget").map((n) => n.props.accessibilityLabel);
-    expect(names.filter((name) => ["Help", "Ask about this", "More actions", "Edit"].includes(name))).toEqual(["Ask about this", "More actions", "Edit"]);
+    expect(names.filter((name) => ["Help", "Ask about this", "More actions", "Edit"].includes(name))).toEqual(["Help", "Ask about this", "More actions", "Edit"]);
   });
 });
 

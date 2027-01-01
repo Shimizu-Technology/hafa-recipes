@@ -130,7 +130,7 @@ export default function EventDetail() {
   const askable = !isCaregiver(b.state.bootstrap) && medical && askV2Active(b.state.bootstrap);
   const visitPage = medical && appointment, barTitle = visitPage ? "Visit" : eventKindName(shown) || "Event";
   const headerButtons = (askable || actions.length > 0 || !parentsOnly) && <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-    {askable && <AskButton title={barTitle} help={appointment} menu={actions.length > 0} hint="Opens Ask about this event, with a switch to everything"
+    {askable && <AskButton title={barTitle} menu={actions.length > 0} hint="Opens Ask about this event, with a switch to everything"
       onPress={() => router.push({ pathname: "/ask-entry", params: { record_id: row.id } })} />}
     {actions.length > 0 && <MenuButton label="More actions" onPress={() => setMenu(true)} />}
     {!parentsOnly && <EditButton onPress={() => repeating && !birthRecord ? setAsking(true) : edit()} />}
@@ -145,9 +145,8 @@ export default function EventDetail() {
   // in one word, since "Doctor’s appointment" is cut off beside Help and Edit.
   return <Screen title={barTitle} back compactTitle={visitPage}>
     {/* Edit, in words, for whoever can change it. A caregiver on a birth record can't, and nothing to do shows no button.
-        A visit has Help before it, as the care pages do (#909 Q9), so a caregiver on a parent's visit still has Help. */}
-    <Stack.Screen options={appointment ? headerActions(<CareActions action={headerButtons} />)
-      : headerButtons ? headerActions(headerButtons) : { unstable_headerRightItems: () => [], headerRight: () => null }} />
+        Help comes before it, as on the care pages (#909 Q9), so a caregiver who can't change the event still has Help. */}
+    <Stack.Screen options={headerActions(<CareActions action={headerButtons} />)} />
     <ActionSheet visible={menu} title={shown.title} actions={actions} onClose={() => setMenu(false)} />
     <ActionSheet visible={asking} title="This event repeats. What should change?" actions={scopes} cancelTitle="Keep as it is" onClose={() => setAsking(false)} />
     {pending && <Notice>Saved on this phone. It will sync when a connection is available.</Notice>}

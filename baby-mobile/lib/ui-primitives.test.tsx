@@ -612,8 +612,9 @@ it.each([
   await act(async () => control.props.onPress());
   expect(ask).toHaveBeenCalledOnce();
 });
-it("gives Ask its word on an event with no Help, and not on a narrower phone that needs the room", () => {
-  expect(askWordFits({ width: 375, fontScale: 1, title: "Class or workshop", help: false })).toBe(true);
+it("keeps Ask to its sparkle where a long title or a narrower phone needs the room", () => {
+  expect(askWordFits({ width: 375, fontScale: 1, title: "Event" })).toBe(true);
+  expect(askWordFits({ width: 375, fontScale: 1, title: "Class or workshop" })).toBe(false);
   expect(askWordFits({ width: 320, fontScale: 1, title: "" })).toBe(true);
   // Every size a 320-wide phone can't show a saved post's four buttons and Back side by side.
   for (const fontScale of [1, 1.235, 1.353, 1.5, 3.1]) expect(askWordFits({ width: 320, fontScale, title: "", menu: true })).toBe(false);
