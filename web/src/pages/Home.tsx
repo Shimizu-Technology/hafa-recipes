@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { appPictures, pictureHeight, pictureSet, pictureWidth, type AppPicture } from '../appPictures';
 import { appStore } from '../site';
 
@@ -35,6 +36,15 @@ const dishes = [
 ];
 
 export default function Home() {
+  // Phones swipe the row of pictures, so there it takes focus for anyone scrolling with a keyboard.
+  const row = useRef<HTMLDivElement>(null);
+  const [swipes, setSwipes] = useState(true);
+  useEffect(() => {
+    const measure = () => { if (row.current) setSwipes(row.current.scrollWidth > row.current.clientWidth); };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, []);
   return (
     <>
       <section className="hero">
@@ -56,8 +66,7 @@ export default function Home() {
         <div className="wrap">
           <h2 id="link-to-dinner">One recipe, from link to dinner</h2>
           <p className="intro">In TikTok or Safari, tap Share and choose Håfa Recipes. It pulls out the ingredients and steps, and points out details to check.</p>
-          {/* Phones swipe this row, so it takes focus for anyone scrolling with a keyboard. */}
-          <div className="steps" role="region" aria-labelledby="link-to-dinner" tabIndex={0}>
+          <div ref={row} className="steps" role="region" aria-labelledby="link-to-dinner" tabIndex={swipes ? 0 : undefined}>
             {steps.map((step) => (
               <div key={step.name}>
                 <Phone name={step.name} sizes="264px" />

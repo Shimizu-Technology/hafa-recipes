@@ -107,14 +107,14 @@ section { padding-block: var(--section); }
 @media (hover: hover) { .site-header .nav-link:hover, .site-footer a:hover { text-decoration: underline; } .cta:hover { opacity: 0.9; } }
 @media (prefers-reduced-motion: no-preference) { .cta { transition: transform 120ms ease-out; } .cta:active { transform: scale(0.98); } }
 
-@media (min-width: 720px) {
+/* In em, so large text keeps one column. */
+@media (min-width: 45em) {
   .stage { position: relative; width: min(100%, 520px); aspect-ratio: 520 / 696; }
   .stage .phone { position: absolute; width: 59.6%; }
   .stage .phone-recipe { z-index: 1; left: 0; top: 0; }
   .stage .phone-library { display: block; right: 0; top: 12%; }
   .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 280px)); gap: min(5vw, 56px); justify-content: center; margin: 44px 0 0; padding: 0; overflow: visible; }
 }
-/* In em, so large text keeps one column. */
 @media (min-width: 56.25em) {
   :root { --section: 104px; }
   h1 { font-size: min(4.5rem, 7.5vw); line-height: 1; }

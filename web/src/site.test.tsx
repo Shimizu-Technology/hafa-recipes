@@ -18,8 +18,9 @@ describe('website pages', () => {
     expect(render('/').split(`href="${appStore}"`)).toHaveLength(3);
   });
 
-  it('knows each address with or without a last slash, and shows home for anything else', () => {
+  it('knows each address with or without a last slash or .html, and shows home for anything else', () => {
     expect(pageFor('/privacy/')).toBe('/privacy');
+    for (const path of paths) expect(pageFor(path === '/' ? '/index.html' : `${path}.html`)).toBe(path);
     expect(pageFor('/')).toBe('/');
     expect(pageFor('/constructor')).toBe('/');
     expect(pageFor('/no-such-page')).toBe('/');

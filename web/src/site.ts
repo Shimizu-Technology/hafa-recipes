@@ -27,8 +27,8 @@ export const pages: Record<PagePath, { title: string; description: string }> = {
   },
 };
 
-/** The page an address shows. Anything unknown gets the home page, which is also what Netlify serves for it. */
+/** The page an address shows; Netlify also serves each file by name (/support.html). Anything unknown gets the home page, which is also what Netlify serves for it. */
 export function pageFor(pathname: string): PagePath {
-  const path = pathname.replace(/\/+$/, '') || '/';
+  const path = pathname.replace(/\/+$/, '').replace(/\.html$/, '') || '/';
   return Object.hasOwn(pages, path) ? (path as PagePath) : '/';
 }
