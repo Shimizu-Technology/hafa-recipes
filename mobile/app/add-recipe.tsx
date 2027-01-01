@@ -24,13 +24,14 @@ import { api, type NutritionEstimateValues } from '@/lib/api';
 import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import { CaptureAccountChangedError } from '@/lib/captureAccount';
 import { normalizeNutritionValues } from '@/lib/nutritionPresentation';
-import { emptyLists, listsFromRecipe, nutritionInputs } from '@/lib/recipeEditor';
+import { emptyLists, listsFromDraft, listsFromRecipe, nutritionInputs, type RecipeLists } from '@/lib/recipeEditor';
 import { equipmentText } from '@/lib/recipeEquipment';
 import { formatPublishDisclosure } from '@/lib/recipePublishing';
 import type { Nutrition } from '@/types/recipe';
 import { BasicsFields, NotesField, NutritionField, PhotoField, SaveButton, TagsField, TitleField, type Basics } from '../components/recipe-editor/RecipeFields';
 import { RecipeListsEditor } from '../components/recipe-editor/RecipeListsEditor';
 import { editorStyles } from '../components/recipe-editor/styles';
+import { useKeepEdits } from '../hooks/useKeepEdits';
 import { useKeepPlace } from '../hooks/useKeepPlace';
 import { noNutrition, noWords, nutritionFrom, useRecipeForm } from '../hooks/useRecipeForm';
 import { useRecipePhoto } from '../hooks/useRecipePhoto';
@@ -63,6 +64,10 @@ function start(initialData?: string) {
     },
   };
 }
+
+/** What an estimated amount was worked out from. */
+const contextOf = (lists: Pick<RecipeLists, 'ingredients' | 'steps'>, servings: string) =>
+  JSON.stringify([nutritionInputs(lists.ingredients, servings), lists.steps.map(step => step.text.trim()).filter(Boolean)]);
 
 function ManualRecipeForm() {
   const router = useRouter();
@@ -117,14 +122,18 @@ function ManualRecipeForm() {
   const chooseVisibility = (value: 'public' | 'private') => { setVisibilityTouched(true); setIsPublic(value === 'public'); };
 
   // An amount estimated for the recipe as it was read says nothing about a changed one.
-  const context = JSON.stringify([nutritionInputs(editor.ingredients, words.servings), editor.steps.map(step => step.text.trim()).filter(Boolean)]);
-  const [readContext] = useState(context);
+  const context = contextOf(editor, words.servings);
+  const [readContext, setReadContext] = useState(context);
 
-  const draft = usePrivateRecipeDraft(inbox.ownerId, 'manual', { ...form.draft, isPublic, imageUri, sourceNutrition },
+  const draft = usePrivateRecipeDraft(inbox.ownerId, 'manual', { ...form.draft, isPublic, imageUri, sourceNutrition, readContext },
     form.hasAnything || !!imageUri, saved => {
-      form.restore(saved);
+      // An older draft may say nothing about equipment; what was typed here before it isn't the draft's.
+      form.restore({ ...saved, equipment: saved.equipment ?? '' });
+      setReadContext(saved.readContext ?? contextOf(listsFromDraft(saved), saved.servings ?? ''));
       setVisibilityTouched(true); setIsPublic(saved.isPublic); setImageUri(saved.imageUri ?? null); setSourceNutrition(saved.sourceNutrition ?? null);
     }, saved => saved.title);
+  // Until this account's drafts can be reached there's nowhere to keep it, so leaving still asks.
+  useKeepEdits((form.hasAnything || !!imageUri) && !inbox.ownerId);
 
   const savingOwner = useRef<string | null>(null);
   /** From the tap on Save until it fails or the page leaves: a second tap would make the recipe twice. */
@@ -145,14 +154,17 @@ function ManualRecipeForm() {
         is_public: form.hasIngredients && form.hasSteps ? requestedPublic : false,
         nutrition: held?.perServing ?? null, nutrition_total: held?.total ?? null,
         nutrition_source_serving_size: source?.sourceServingSize ?? null, nutrition_source_per_serving: source?.sourcePerServing ?? null,
-        nutrition_serving_basis: nutrition.basis, nutrition_assumptions: nutrition.assumptions,
+        nutrition_serving_basis: held?.basis, nutrition_assumptions: held?.assumptions ?? [],
         source_type: importedSource,
       }, imageUri, guardOwner);
     },
     onSuccess: async (recipe) => {
       if (!isStill(savingOwner.current)) return;
       invalidateCreatedRecipeQueries(queryClient, recipe.id);
-      await draft.finish().catch(() => Alert.alert('Recipe saved', 'The on-device draft could not be removed. Discard it before starting another recipe.'));
+      await draft.finish().catch(() => {
+        Alert.alert('Recipe saved', 'The on-device draft could not be removed. Discard it before starting another recipe.');
+        return draft.leave();
+      });
       if (isStill(savingOwner.current)) router.replace(`/recipe/${recipe.id}`);
     },
     onError: (error: Error) => {
