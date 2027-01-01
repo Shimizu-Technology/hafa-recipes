@@ -28,7 +28,7 @@ import { BabySetupCard } from "@/components/stage-options";
 import { canAddBaby, canChangeBaby, familySpaces, offeredTrackers } from "../../../lib/spaces";
 import { lastChangeLine, loggedWord } from "../../../lib/logged-by";
 import { LegacyTimer } from "@/components/feed-timer";
-import { QuickLog } from "@/components/quick-log";
+import { QuickLog, type LogNews } from "@/components/quick-log";
 import { MoreLogs } from "@/components/more-logs";
 import { TrackerSuggestion } from "@/components/tracker-suggestion";
 import { trackerOnForChild } from "../../../lib/trackers";
@@ -219,13 +219,18 @@ export default function Today() {
   // In large text the dock fills the bottom half of a small phone, so a running sleep or what just saved leads the page.
   // A diaper or reading that needs the doctor leads the page too, for both parents: there it never moves what she's
   // reading or tapping, and says so if she's further down. With the log on the page itself, it goes right under the log.
-  const doctorCard = doctor.entries.length > 0 && <TodayDoctorLines entries={doctor.entries} now={now} />;
+  // `saying` is the entry what just saved is already saying it for, under its colours: this has it once that goes.
+  const doctorCard = (saying?: string) => {
+    const entries = doctor.entries.filter(({ record }) => record.id !== saying);
+    return entries.length > 0 && <TodayDoctorLines entries={entries} now={now} />;
+  };
   // One wrapper whether or not there's a card, so one coming or going never redraws what just saved from scratch: her
   // half-typed note, an open time picker and Undo stay as they are.
-  const leading = (status: ReactNode) => (status || doctorCard) && <View style={{ gap: 12 }}>{status}{doctorCard}</View>;
-  const screen = (footer?: ReactNode, quickStatus?: ReactNode, quickContent?: ReactNode, arrivals?: number) => (
+  const leading = (status: ReactNode, card = doctorCard()) => (status || card) && <View style={{ gap: 12 }}>{status}{card}</View>;
+  const screen = (footer?: ReactNode, quickStatus?: ReactNode, quickContent?: ReactNode, arrivals?: number, about?: LogNews) => (
     <Screen title={titleText} onRefresh={older ? () => setCalendarRefresh((key) => key + 1) : undefined}
-      footer={footer} lead={footer ? leading(quickStatus) : quickStatus} leadKey={footer ? (arrivals ?? 0) + doctor.arrivals : arrivals}>
+      footer={footer} lead={footer ? leading(quickStatus, doctorCard(about?.saying)) : quickStatus} leadKey={footer ? (arrivals ?? 0) + doctor.arrivals : arrivals}
+      leadNews={[{ count: arrivals ?? 0, words: about?.words }, ...(footer ? [{ count: doctor.arrivals, words: doctor.words, quiet: !!about?.saying && about.saying === doctor.last }] : [])]}>
       <Stack.Screen options={{ title: titleText }} />
       <View style={{ gap: 4 }}>
         {dateLine}
@@ -246,7 +251,7 @@ export default function Today() {
         <Icon name="chevron-forward" size={16} color={c.muted} />
       </PressTarget>}
       {quickContent}
-      {!footer && doctorCard}
+      {!footer && doctorCard()}
       {/* With no photos to show, the way into her album waits under when she last fed. Chosen ones stay on top (Kami, Dec 11). */}
       {!older && photos.albumRow && photoStrip}
       {/* Under the tiles, from bundled lines and this phone's records, so it's drawn with the page and moves nothing later. */}

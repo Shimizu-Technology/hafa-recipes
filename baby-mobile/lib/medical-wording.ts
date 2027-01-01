@@ -142,16 +142,32 @@ export const babyFeverCutoff = { f: 100.4, c: 38 } as const;
 /** Under 12 weeks: day 0 is the birth date, so day 84 is the first day it no longer applies. */
 export const babyFeverDays = 84;
 /**
- * Help's line about poop colour, and the same line after a diaper is logged that way (`stoolCall`). Family-only, and not
- * clinician-reviewed: a clinician review is required before any public release (docs/hafa-baby/DELIBERATE-EXCLUSIONS.md, "Safety lines").
- * AAP, "The Many Colors of Baby Poop", checked live 2027-01-01: "White poop is quite rare but needs to be brought to the
- * attention of a doctor as soon as possible.", "Seeing red can mean blood" and "any amount of bloody poop should be
- * evaluated because it can be a sign of a problem".
+ * Help's line about poop colour, and the line after a diaper is logged white, red or late black (`stoolCall`), which names
+ * the colour. Family-only, and not clinician-reviewed: a clinician review is required before any public release
+ * (docs/hafa-baby/DELIBERATE-EXCLUSIONS.md, "Safety lines"). AAP, checked live 2027-01-01:
+ * - "The Many Colors of Baby Poop": "White poop is quite rare but needs to be brought to the attention of a doctor as soon
+ *   as possible.", "Seeing red can mean blood", "any amount of bloody poop should be evaluated because it can be a sign of a
+ *   problem", and "Black-colored poop is worth paying attention to because blood typically turns from red to black over
+ *   time", which it says doesn't apply to the first few meconium bowel movements.
+ * - "Breast-Feeding Questions", for when those are over (`blackStoolDay`): "By day 5, passing black or dark green stools is
+ *   not normal. Your baby should be seen to make sure your baby is getting enough milk."
  */
-export const stoolLine = "Blood in poop, or white, grey or unusually pale poop, needs your baby’s doctor. Call them rather than waiting for a pattern in the logs.";
+export const stoolLine = "Blood in poop, white, gray or unusually pale poop, or poop still black after the first few days, needs your baby’s doctor. Call them rather than waiting for a pattern in the logs.";
+export const stoolLines = {
+  white: "White poop needs your baby’s doctor. Call now.",
+  red: "Red poop can mean blood, so call your baby’s doctor.",
+  black: "Black poop after the first few days can mean blood, so call your baby’s doctor.",
+  /** With no birth date to count from, she's the one who knows how old the baby is, so the line says when it counts. */
+  blackNoAge: "Black poop after the first 5 days needs your baby’s doctor.",
+} as const;
+/**
+ * The first day black poop is no longer meconium: 5 days old, with day 0 the birth date. AAP says "by day 5" without saying
+ * how it counts, and only a birth date is certain here, so this is the later reading: at least four full days old.
+ */
+export const blackStoolDay = 5;
 export const stoolSource = "AAP, stool colors";
 export const stoolUrl = "https://www.healthychildren.org/English/ages-stages/baby/Pages/The-Many-Colors-of-Poop.aspx";
-/** The line's own words, for a list row. The whole line and its source are on the entry. */
+/** Help's own words, for a list row. The whole line and its source are on the entry. */
 export const stoolMark = "Needs your baby’s doctor";
 
 /**

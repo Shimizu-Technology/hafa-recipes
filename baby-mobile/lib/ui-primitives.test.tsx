@@ -696,6 +696,33 @@ it("puts a screen's lead above its title, and never scrolls the page when someth
   later.mockRestore();
   expect(scrollTo).toHaveBeenLastCalledWith({ y: -152, animated: true });
 });
+it("says what's new at the top, by whichever count went up", async () => {
+  const tab = (saved: number, warned: number) => <ToastProvider><NativeHeaderContext.Provider value={true}><TabScreenContext.Provider value={true}>
+    <Screen title="Mia" lead={<Copy>Sleeping</Copy>} leadKey={saved + warned} leadNews={[{ count: saved, words: "Poo saved." }, { count: warned, words: "White poop needs your baby’s doctor. Call now." }]}><Copy>Sunday, December 6</Copy></Screen>
+  </TabScreenContext.Provider></NativeHeaderContext.Provider></ToastProvider>;
+  await act(async () => { renderer = create(tab(1, 0), { createNodeMock: () => ({ scrollTo: vi.fn() }) }); });
+  const words = () => renderer!.root.findAllByType("Text" as React.ElementType).map(t => String(t.props.children)), scroller = renderer!.root.findByType("ScrollView" as React.ElementType);
+  act(() => scroller.props.onScrollBeginDrag({ nativeEvent: { contentOffset: { x: 0, y: -152 } } }));
+  act(() => scroller.props.onScroll({ nativeEvent: { contentOffset: { x: 0, y: 480 } } }));
+  await act(async () => renderer!.update(tab(2, 0)));
+  expect(words()).toContain("Poo saved.");
+  await act(async () => renderer!.update(tab(2, 1)));
+  expect(words()).toContain("White poop needs your baby’s doctor. Call now.");
+});
+it("says nothing when what's new is already said where she tapped", async () => {
+  const tab = (warned: number, quiet: boolean) => <ToastProvider><NativeHeaderContext.Provider value={true}><TabScreenContext.Provider value={true}>
+    <Screen title="Mia" lead={<Copy>Sleeping</Copy>} leadKey={1 + warned} leadNews={[{ count: 1, words: "Poo saved." }, { count: warned, words: "White poop needs your baby’s doctor. Call now.", quiet }]}><Copy>Sunday, December 6</Copy></Screen>
+  </TabScreenContext.Provider></NativeHeaderContext.Provider></ToastProvider>;
+  await act(async () => { renderer = create(tab(0, false), { createNodeMock: () => ({ scrollTo: vi.fn() }) }); });
+  const words = () => renderer!.root.findAllByType("Text" as React.ElementType).map(t => String(t.props.children)), scroller = renderer!.root.findByType("ScrollView" as React.ElementType);
+  act(() => scroller.props.onScrollBeginDrag({ nativeEvent: { contentOffset: { x: 0, y: -152 } } }));
+  act(() => scroller.props.onScroll({ nativeEvent: { contentOffset: { x: 0, y: 480 } } }));
+  await act(async () => renderer!.update(tab(1, true)));
+  expect(words()).not.toContain("White poop needs your baby’s doctor. Call now.");
+  // The other parent's, a moment later, is still said.
+  await act(async () => renderer!.update(tab(2, false)));
+  expect(words()).toContain("White poop needs your baby’s doctor. Call now.");
+});
 it("says nothing new is at the top while its tab is hidden, says it once she's back, and Show honours Reduce Motion (#1009)", async () => {
   const scrollTo = vi.fn(), listeners: Record<string, () => void> = {}, nav = { focused: false };
   const navigation = { isFocused: () => nav.focused, addListener: (name: string, run: () => void) => { listeners[name] = run; return () => undefined; } };

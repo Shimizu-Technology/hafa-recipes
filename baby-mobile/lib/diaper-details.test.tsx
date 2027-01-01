@@ -3,7 +3,7 @@ import TestRenderer, { act, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type EditorDraft } from "./models";
 import { diaperDetailsSlot, doorFor } from "./entry-shape";
-import { stoolLine } from "./medical-wording";
+import { stoolLines } from "./medical-wording";
 
 // A diaper with its photo and details, from a quick log's Add photo & details: one page, one Save.
 const scope = vi.hoisted(() => ({
@@ -141,9 +141,9 @@ it("shows photos, colour, texture and notes with no toggle, then saves the diape
   expect(chips("Color")).toBeDefined();
   expect(chips("Texture")).toBeDefined();
   await act(async () => chips("Color")!.props.onChange("white"));
-  expect(words()).toContain(stoolLine);
+  expect(words()).toContain(stoolLines.white);
   await act(async () => chips("Color")!.props.onChange("yellow"));
-  expect(words()).not.toContain(stoolLine);
+  expect(words()).not.toContain(stoolLines.white);
   await act(async () => chips("Texture")!.props.onChange("seedy"));
   await act(async () => field("Notes")!.props.onChange("After the bottle"));
   await act(async () => button("Choose photos")!.props.onPress());

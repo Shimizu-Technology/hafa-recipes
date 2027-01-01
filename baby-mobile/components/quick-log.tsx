@@ -26,7 +26,7 @@ import { amountWords, bottleFits, bottleGoodFor, bottleInHand, bottleMax, formul
 import type { BottleSize } from "../lib/models";
 import { HeldLine } from "./held-line";
 import { StoolLine } from "./doctor-line";
-import { stoolCall } from "../lib/doctor-line";
+import { doctorLine } from "../lib/doctor-line";
 import { useBoundaryClock } from "./care-glance";
 
 export { sleepsChanged };
@@ -288,8 +288,10 @@ export function sendDraft(draft: Draft, write: (text: string) => unknown, auto =
 }
 
 /** The optional row after a diaper: colour for a poo, and a note. Skipping it costs nothing. */
-function Follow({ colors, color, texture, note, textureNote, onNoteChange, onTextureNoteChange, onNoteDone, onTextureLeft, onColor, onTexture, onFocusChange, onPhoto }: {
+function Follow({ colors, under, color, texture, note, textureNote, onNoteChange, onTextureNoteChange, onNoteDone, onTextureLeft, onColor, onTexture, onFocusChange, onOpen, onPhoto }: {
   colors: boolean; color?: PoopColor; texture?: Texture | null;
+  /** The doctor line for the colour she chose, straight under the colours, so she needn't scroll or close anything to see it. */
+  under?: React.ReactNode;
   /** What she's typed, kept by the row, so it outlives this (another panel opening hides it) and the row knows what's unsent. */
   note: string; textureNote: string;
   onNoteChange: (text: string) => void; onTextureNoteChange: (text: string) => void;
@@ -299,29 +301,21 @@ function Follow({ colors, color, texture, note, textureNote, onNoteChange, onTex
   onTextureLeft: () => void;
   /** Opens this diaper to add photos to it, what she wrote here sent first. Only where she can add them. */
   onPhoto?: () => unknown;
-  onColor: (value?: PoopColor) => void; onTexture?: (value: Texture | null) => void; onFocusChange: (holding: boolean) => void }) {
-  const c = useColors(), { fontScale } = useWindowDimensions(), input = useRef<TextInput>(null), [other, setOther] = useState(false);
+  onColor: (value?: PoopColor) => void; onTexture?: (value: Texture | null) => void; onFocusChange: (holding: boolean) => void;
+  /** She opened the rest, so the row gives her as long as any other touch does. */
+  onOpen: () => void }) {
+  const c = useColors(), { fontScale } = useWindowDimensions(), input = useRef<TextInput>(null), [other, setOther] = useState(false),
+    // Colours first: the rest waits behind one button, in whose place it opens. What's already there is never hidden.
+    [open, setOpen] = useState(!!texture || !!note || !!textureNote), wantsNote = useRef(false),
+    // The dock grows upward from its bottom edge, so there the rest opens over the colours: they, and the button that opens
+    // and closes it, stay under her thumb (UI-07).
+    up = useContext(GrowsUp);
+  useEffect(() => { if (open && wantsNote.current) { wantsNote.current = false; input.current?.focus(); } }, [open]);
   // Hidden while a box has focus (another panel opening over it), no blur comes: it isn't held for that any more.
   useEffect(() => () => onFocusChange(false), []);
   const noteStyle = { minHeight: 52, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 16, backgroundColor: c.tile, color: c.text, fontFamily: fonts.regular, fontSize: 16, lineHeight: 21 };
-  return <View style={{ gap: 8, paddingHorizontal: 12, paddingBottom: 12 }}>
-    {colors && <View accessibilityRole="radiogroup" accessibilityLabel="Color" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-      {swatches.map((swatch) => {
-        const on = swatch.value ? color === swatch.value : other;
-        return <PressTarget key={swatch.label} accessibilityRole="radio" accessibilityLabel={swatch.label} accessibilityState={{ selected: on }}
-          onPress={() => {
-            tap();
-            // Other has no stored colour: she says what it was in the note.
-            if (!swatch.value) { setOther(!other); if (color) onColor(undefined); if (!other) input.current?.focus(); return; }
-            setOther(false);
-            onColor(on ? undefined : swatch.value);
-          }}
-          style={{ flexGrow: 1, flexBasis: fontScale >= 1.3 ? "30%" : "22%", minWidth: 0, minHeight: quickTarget, borderRadius: 16, paddingVertical: 6, alignItems: "center", justifyContent: "center", gap: 4, backgroundColor: on ? c.action : c.tile }}>
-          <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: swatch.fill ?? "transparent", borderWidth: 1, borderColor: c.outline }} />
-          <Text key={fontScale} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 12, lineHeight: 15, color: on ? c.onAction : c.text }}>{swatch.label}</Text>
-        </PressTarget>;
-      })}
-    </View>}
+  const detailsButton = { minHeight: quickTarget, borderRadius: 16, paddingHorizontal: 14, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: c.tile } as const;
+  const details = open && <>
     {colors && <>
       <Copy kind="small">Texture</Copy>
       <Chips label="Texture" options={textureOptions} value={texture ?? ""} onChange={(value) => {
@@ -336,25 +330,56 @@ function Follow({ colors, color, texture, note, textureNote, onNoteChange, onTex
         onChangeText={onTextureNoteChange} onFocus={() => onFocusChange(true)} onSubmitEditing={() => onNoteDone(true)}
         onBlur={() => { onNoteDone(); onFocusChange(false); }} style={noteStyle} />}
     </>}
+    <View style={{ flexDirection: up ? "row" : "column", gap: 8 }}>
     <TextInput key={fontScale} ref={input} accessibilityLabel="Add a note" value={note} onChangeText={onNoteChange} placeholder={other ? "What color? (optional)" : "Add a note (optional)"} placeholderTextColor={c.muted} selectionColor={c.accentText}
       returnKeyType="done" maxLength={1000} maxFontSizeMultiplier={0} onFocus={() => onFocusChange(true)} onSubmitEditing={() => onNoteDone(true)}
       onBlur={() => { onNoteDone(); onFocusChange(false); }}
-      style={noteStyle} />
+      style={{ ...noteStyle, ...(up ? { flex: 1 } : {}) }} />
+    {/* In the dock it sits beside the note, so the dock is no taller for the button that closes it. */}
     {!!onPhoto && <PressTarget accessibilityRole="button" accessibilityLabel="Add photo" accessibilityHint="Opens this diaper so you can add photos. What you wrote here stays."
-      onPress={onPhoto} style={{ minHeight: quickTarget, borderRadius: 16, paddingHorizontal: 14, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: c.tile }}>
+      onPress={onPhoto} style={detailsButton}>
       <Icon name="camera-outline" size={20} color={c.accentText} />
-      <Text key={`p:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ flexShrink: 1, fontFamily: fonts.semibold, fontSize: 15, lineHeight: 19, color: c.text }}>Add photo</Text>
+      <Text key={`p:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ flexShrink: 1, fontFamily: fonts.semibold, fontSize: 15, lineHeight: 19, color: c.text }}>{up ? "Photo" : "Add photo"}</Text>
     </PressTarget>}
+    </View>
+  </>;
+  return <View style={{ gap: 8, paddingHorizontal: 12, paddingBottom: 12 }}>
+    {up && details}
+    {colors && <View accessibilityRole="radiogroup" accessibilityLabel="Color" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+      {swatches.map((swatch) => {
+        const on = swatch.value ? color === swatch.value : other;
+        return <PressTarget key={swatch.label} accessibilityRole="radio" accessibilityLabel={swatch.label} accessibilityState={{ selected: on }}
+          onPress={() => {
+            tap();
+            // Other has no stored colour: she says what it was in the note.
+            if (!swatch.value) { setOther(!other); if (color) onColor(undefined); if (!other) { if (open) input.current?.focus(); else { wantsNote.current = true; setOpen(true); } } return; }
+            setOther(false);
+            onColor(on ? undefined : swatch.value);
+          }}
+          style={{ flexGrow: 1, flexBasis: fontScale >= 2 ? "45%" : fontScale >= 1.3 ? "30%" : "22%", minWidth: 0, minHeight: quickTarget, borderRadius: 16, paddingVertical: 6, alignItems: "center", justifyContent: "center", gap: 4, backgroundColor: on ? c.action : c.tile }}>
+          <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: swatch.fill ?? "transparent", borderWidth: 1, borderColor: c.outline }} />
+          <Text key={fontScale} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 12, lineHeight: 15, color: on ? c.onAction : c.text }}>{swatch.label}</Text>
+        </PressTarget>;
+      })}
+    </View>}
+    {under}
+    {(!open || up) && <PressTarget accessibilityRole="button" accessibilityLabel={open ? "Hide details" : `Add details: ${[colors && "texture", "a note", onPhoto && "a photo"].filter(Boolean).join(", ")}`} accessibilityState={{ expanded: open }}
+      // Closing takes a box she's typing in with it, and no blur comes, so what's in it is sent here.
+      onPress={() => { tap(); if (open) { onNoteDone(); onFocusChange(false); } setOpen(!open); onOpen(); }} style={detailsButton}>
+      <Icon name={open ? "remove" : "add"} size={20} color={c.accentText} />
+      <Text key={`a:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ flexShrink: 1, fontFamily: fonts.semibold, fontSize: 15, lineHeight: 19, color: c.text }}>{open ? "Hide details" : "Add details"}</Text>
+    </PressTarget>}
+    {!up && details}
   </View>;
 }
 
 /** What just saved, with Undo. It fades on its own; nothing here needs an answer. */
-export function SavedRow({ saved, compact, color, texture, textureNote, photos, now, day, timeZone, onUndo, onGone, onMove, onColor, onTexture, onTextureNote, onNote }: TextureFollow & { saved: Saved;
+export function SavedRow({ saved, compact, under, color, texture, textureNote, photos, now, day, timeZone, onUndo, onGone, onMove, onColor, onTexture, onTextureNote, onNote }: TextureFollow & { saved: Saved;
   /** A diaper she can add photos to: Add photo opens it, as Tap to fix does. */
   photos?: boolean;
   /** Another log is open: one line with Undo, so the dock never buries the page. */
   compact?: boolean;
-  color?: PoopColor; now: Date; day?: PastDay; timeZone?: string | null; onUndo: () => void; onGone: () => void;
+  under?: React.ReactNode; color?: PoopColor; now: Date; day?: PastDay; timeZone?: string | null; onUndo: () => void; onGone: () => void;
   onMove: (iso: string | null) => void; onColor: (value?: PoopColor) => void; onNote: (note: string) => unknown }) {
   const c = useColors(), { fontScale, width } = useWindowDimensions(), reduced = useReducedMotion(), fade = useRef(new Animated.Value(1)).current,
     [choosing, setChoosing] = useState(false), [holding, setHolding] = useState(false), [touched, setTouched] = useState(0),
@@ -565,7 +590,7 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
     {choosing && !compact && !!saved.at && <View style={{ paddingHorizontal: 12, paddingBottom: 12 }}>
       <TimeChoices value={saved.at} now={now} day={day} timeZone={timeZone} onChange={(iso) => { setChoosing(false); onMove(iso); touch(); }} />
     </View>}
-    {!!saved.follow && !compact && <Follow colors={saved.follow === "color"} color={color} texture={texture} note={noteText} textureNote={textureText} onFocusChange={setHolding}
+    {!!saved.follow && !compact && <Follow colors={saved.follow === "color"} under={under} onOpen={touch} color={color} texture={texture} note={noteText} textureNote={textureText} onFocusChange={setHolding}
       onNoteChange={(text) => { drafts.note.text = text; setNoteText(text); review(); }}
       onTextureNoteChange={(text) => { drafts.texture.text = text; setTextureText(text); review(); }}
       // Her × sends what's there itself; a box losing focus as it puts the keyboard away doesn't send it again. Done, her
@@ -1024,7 +1049,7 @@ export function QuickPanels({ quick, keepsPlace, section = "all", pageSays, twoC
   /** The tiles are right under this, rather than docked at the bottom where it can't move them. */
   keepsPlace?: boolean;
   section?: "all" | "status" | "panel";
-  /** Today's own card with the doctor line is right under this, so it isn't said twice. */
+  /** Today's own card with the doctor line is right under this, so it isn't said twice. In large text this says it, and the card waits (`LogNews`). */
   pageSays?: boolean;
   twoColumns?: boolean;
 }) {
@@ -1036,7 +1061,15 @@ export function QuickPanels({ quick, keepsPlace, section = "all", pageSays, twoC
     showStatus = section !== "panel";
   // Docked tiles sit under the status and anchor it; the lead and an inline log read from the top.
   const topDown = section === "status" || !!keepsPlace;
-  const justSaved = showStatus && !!saved && <SavedRow key={saved.key} saved={saved.held && !saved.held.every((id) => undoable(b.state.outbox.find((m) => m.id === id))) ? { ...saved, undo: undefined } : saved} compact={!!flow.panel} now={now} day={pastDay} timeZone={timeZone} color={savedRow?.data.color ?? undefined}
+  // In the dock, with what just saved, on the side away from the tiles, so choosing White moves none of the buttons. It's
+  // read from the saved entry, so a corrected colour takes it away. After this it's on Today, the entry and its row.
+  const call = showStatus && !pageSays && !!saved && !saved.faded && savedRow && doctorLine(savedRow, b.state.bootstrap),
+    // Read top-down, it goes straight under the colours, and grows only what's below the one she tapped.
+    underColors = topDown && saved?.follow === "color" && !flow.panel;
+  const doctor = !!call && call !== "fever" && (underColors ? <StoolLine compact line={call} childId={savedRow!.child_id} />
+    : <Card style={{ paddingTop: 12, paddingBottom: 2, paddingHorizontal: 14 }}>{/* Read top-down, Today's own card waits while this says it, so this has the doctor to call. */}
+      <StoolLine compact line={call} childId={topDown ? savedRow!.child_id : undefined} /></Card>);
+  const justSaved = showStatus && !!saved && <SavedRow key={saved.key} saved={saved.held && !saved.held.every((id) => undoable(b.state.outbox.find((m) => m.id === id))) ? { ...saved, undo: undefined } : saved} compact={!!flow.panel} under={underColors && doctor} now={now} day={pastDay} timeZone={timeZone} color={savedRow?.data.color ?? undefined}
       texture={savedRow?.data.texture} textureNote={savedRow?.data.texture_note} photos={savedRow?.kind === "diaper" && photos(savedRow.space_id)} onUndo={() => void undo()}
       onGone={() => setSaved(keepsPlace ? keepPlace(saved) : (current) => (current?.key === saved.key ? null : current))}
       onMove={(iso) => {
@@ -1050,10 +1083,6 @@ export function QuickPanels({ quick, keepsPlace, section = "all", pageSays, twoC
       onTexture={(texture) => amend((row) => ({ data: withDiaperTexture(row.data, texture) }))}
       onTextureNote={(note) => amend((row) => row.data.texture === "other" ? { data: withDiaperTexture(row.data, "other", note) } : {})}
       onNote={(note) => amend((row) => (row.body === note ? {} : { body: note }))} />;
-  // With what just saved, on the side away from the tiles, so choosing White or Red moves none of the buttons. It's read
-  // from the saved entry, so a corrected colour takes it away. After this it's on Today, the entry and its row.
-  const doctor = showStatus && !pageSays && !!saved && !saved.faded && !!savedRow && stoolCall(savedRow.data) &&
-    <Card style={{ paddingTop: 12, paddingBottom: 2, paddingHorizontal: 14 }}><StoolLine compact /></Card>;
   return <QuickWritePending.Provider value={!!flow.pending}>
     {/* Docked at the bottom, what just saved grows upward over the running card, which stays put. Read top-down (the
       large-text lead, or inline above the tiles), it goes under the card instead, so a Switch never pushes down the card
@@ -1074,7 +1103,7 @@ export function QuickPanels({ quick, keepsPlace, section = "all", pageSays, twoC
     {showStatus && openSleep && <SleepCard sleeps={openSleeps} pending={flow.pending?.id === openSleep.id} timeZone={timeZone} onEnd={() => void endSleeps(new Date())}
       onStart={(occurred_at) => void amendCare(b, openSleep.id, () => ({ occurred_at })).catch((e) => toast(messageFor(e)))} />}
     {topDown && justSaved}
-    {topDown && doctor}
+    {topDown && !underColors && doctor}
     {panel === "breast" && finishing && <FinishedFeed side={finishing.side} start={finishing.start} now={now} timeZone={timeZone} next={next} running={running ?? runningFeed(rows, child.id, now)} pastDay={!!pastDay}
       childId={child.id} rows={rows} dayRows={quick.dayRows} detail={whose} onCancel={() => { tap(); setFinishing(null); }} onSave={finished} />}
     {panel === "breast" && !finishing && <Panel title={at || pastDay ? "Finished feed" : "Which side?"} detail={[whose, last?.data.side ? `Last: ${word[last.data.side]}, ${friendlyTime(last.occurred_at, now, timeZone)}` : ""].filter(Boolean).join(" · ") || undefined} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change}>
@@ -1117,6 +1146,15 @@ const tilesInline = 1.5;
 export function statusArrived(before: readonly string[], after: readonly string[]) {
   return after.some((id) => !before.includes(id));
 }
+/** What's new in the status, for the page: what to say about it, and the entry whose doctor line it's already saying. */
+export type LogNews = { words?: string; saying?: string };
+/** What just saved, in a sentence: "Poo saved.", and a tap that says what it did as it is ("Sleep started."). */
+export function savedWords({ label, recordId }: Pick<Saved, "label" | "recordId">, runningId?: string) {
+  // With several babies a label ends with whose it is ("Left, for Juniper"), which goes last here too.
+  const [, what, whose = ""] = /^(.*?)(, for .+)?$/s.exec(label)!;
+  if (recordId && recordId === runningId && (what === word.left || what === word.right)) return `Feed started, ${what.toLowerCase()} side${whose}.`;
+  return /^(Slept|Switched|Feed (paused|resumed))|\b(started|ended)$/.test(what) ? `${what}${whose}.` : `${what} saved${whose}.`;
+}
 export function QuickLog({ tiles = quickTiles, renderDock, docked = !!renderDock, ...props }: QuickProps & {
   /** What this baby has on. A tile with no quick panel goes where it goes. */
   tiles?: readonly Tracker[];
@@ -1126,9 +1164,9 @@ export function QuickLog({ tiles = quickTiles, renderDock, docked = !!renderDock
    * Today can place the quick actions in its footer and the status and other tiles in its scroll content. `arrivals`
    * counts what's newly in the status, so the page can bring it into view.
    */
-  renderDock?: (footer?: ReactNode, status?: ReactNode, otherTiles?: ReactNode, arrivals?: number) => ReactNode;
+  renderDock?: (footer?: ReactNode, status?: ReactNode, otherTiles?: ReactNode, arrivals?: number, about?: LogNews) => ReactNode;
 }) {
-  const quick = useQuickLog(props), { fontScale, height } = useWindowDimensions(), open = useOpenOnce(),
+  const b = useBaby(), quick = useQuickLog(props), { fontScale, height } = useWindowDimensions(), open = useOpenOnce(),
     { saved } = quick.flow,
     // Every running sleep counts, not just the newest: another phone ending one shows nothing new.
     showing = [...(saved && !saved.faded ? [`saved:${saved.key}`] : []), ...(quick.running ? [`feed:${quick.running.record.id}`] : []),
@@ -1137,6 +1175,9 @@ export function QuickLog({ tiles = quickTiles, renderDock, docked = !!renderDock
     [arrivals, setArrivals] = useState(() => ({ showing, count: showing.length ? 1 : 0 }));
   if (showing.join() !== arrivals.showing.join())
     setArrivals({ showing, count: arrivals.count + (statusArrived(arrivals.showing, showing) ? 1 : 0) });
+  const shown = saved && !saved.faded ? saved : null, line = shown && quick.savedRow ? doctorLine(quick.savedRow, b.state.bootstrap) : null,
+    news: LogNews = { words: shown ? savedWords(shown, quick.running?.record.id) : quick.running ? "A feed is running." : quick.openSleep ? "A sleep is running." : undefined,
+      saying: line && line !== "fever" ? quick.savedRow!.id : undefined };
   usePlaceBackOnLeaving(quick.flow.setSaved);
   if (!renderDock && !tiles.length && !showing.length && !saved) return null;
   function tileGrid(items: readonly Tracker[], twoColumns = false) {
@@ -1158,9 +1199,9 @@ export function QuickLog({ tiles = quickTiles, renderDock, docked = !!renderDock
       <Button title="Close" accessibilityLabel="Close quick log" variant="ghost" maxFontSizeMultiplier={1.6} onPress={quick.flow.close} />
     </View> : tileGrid(coreTiles, true);
     const status = (quick.flow.saved || quick.running || quick.openSleep) && <View style={{ gap: 8 }}>
-      <QuickPanels quick={quick} section="status" pageSays />
+      <QuickPanels quick={quick} section="status" />
     </View>;
-    return renderDock(footer, status, tileGrid(tiles.filter((tracker) => tracker.opens !== "quick-log")), arrivals.count);
+    return renderDock(footer, status, tileGrid(tiles.filter((tracker) => tracker.opens !== "quick-log")), arrivals.count, news);
   }
   const log = (shown: readonly Tracker[]) => <View style={{ gap: 8 }}>
     <QuickPanels quick={quick} keepsPlace={!isDocked} pageSays={!!renderDock && !isDocked} />
