@@ -53,6 +53,7 @@ import { useMinuteClock } from "./care-glance";
 import { deleteWithUndo } from "./record-menu";
 import { MedicalSource } from "./medical-source";
 import { Button, Card, Chips, Choice, Copy, Field, Grouped, PressTarget, QuietRow, Row, fonts, tap, useColors, useToast } from "./ui";
+import { wordsLimit } from "../lib/text-limit";
 
 /** Debounce delay before auto-saving typed text (note, weight, instructions) so a killed app doesn't lose them. */
 export const STEP_SAVE_DEBOUNCE_MS = 600;
@@ -120,7 +121,7 @@ function parseWeight(text: string): number | null | "invalid" {
 
 /** Horizontal multi-select chips for Sent home reasons (UI-01 single row, minHeight 44). */
 function ReasonChips({ selected, onToggle }: { selected: readonly SentHomeReason[]; onToggle: (reason: SentHomeReason) => void }) {
-  const c = useColors(), { fontScale } = useWindowDimensions();
+  const c = useColors(), { fontScale, width } = useWindowDimensions();
   return <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
     {sentHomeReasons.map(({ value, label }) => {
       const on = selected.includes(value);
@@ -140,7 +141,7 @@ function ReasonChips({ selected, onToggle }: { selected: readonly SentHomeReason
           backgroundColor: on ? c.action : c.soft,
         }}
       >
-        <Text key={fontScale} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, color: on ? c.onAction : c.text }}>
+        <Text key={fontScale} maxFontSizeMultiplier={wordsLimit(15, width)} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, color: on ? c.onAction : c.text }}>
           {label}
         </Text>
       </PressTarget>;

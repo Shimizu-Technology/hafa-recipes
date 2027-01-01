@@ -1,5 +1,6 @@
 import { Children, forwardRef, createContext, useContext, useEffect, useMemo, useRef, useState, type Context, type PropsWithChildren, type RefObject } from "react";
 import { onHeldReleased } from "../lib/held-release";
+import { wordsLimit } from "../lib/text-limit";
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -244,7 +245,7 @@ export function Copy({
   align,
   lines,
   numeric = false,
-  limit = 0,
+  limit,
   fit = false,
 }: {
   children: React.ReactNode;
@@ -254,12 +255,12 @@ export function Copy({
   align?: "left" | "center";
   lines?: number;
   numeric?: boolean;
-  /** How far it grows with text size. By default as far as she's set it. */
+  /** How far it grows with text size. By default as far as she's set it, while a long word still fits on a line (`wordsLimit`). */
   limit?: number;
   /** One line that shrinks to the width rather than breaking mid-word, for a single long word. */
   fit?: boolean;
 }) {
-  const c = useColors(), { fontScale } = useWindowDimensions(),
+  const c = useColors(), { fontScale, width } = useWindowDimensions(),
     style = type[kind];
   return (
     <Text
@@ -268,7 +269,7 @@ export function Copy({
       numberOfLines={fit ? 1 : lines}
       adjustsFontSizeToFit={fit}
       minimumFontScale={fit ? 0.4 : undefined}
-      maxFontSizeMultiplier={limit}
+      maxFontSizeMultiplier={limit ?? (kind === "title" ? titleLimit : kind === "heading" ? sectionHeadingLimit : wordsLimit(style.fontSize, width))}
       accessibilityRole={kind === "title" || kind === "heading" ? "header" : undefined}
       style={{
         ...style,
@@ -325,13 +326,13 @@ export function TopBar({ back, close, trailing, help, onClose }: { back: boolean
         })}
       >
         {close ? (
-          <Text key={fontScale} maxFontSizeMultiplier={help ? 1.6 : 0} style={{ fontFamily: fonts.semibold, fontSize: 17, lineHeight: 22, color: c.action }}>
+          <Text key={fontScale} maxFontSizeMultiplier={headerTextLimit} style={{ fontFamily: fonts.semibold, fontSize: 17, lineHeight: 22, color: c.action }}>
             Close
           </Text>
         ) : (
           <>
             <Icon name="chevron-back" size={24} />
-            <Text key={fontScale} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.regular, fontSize: 17, lineHeight: 22, color: c.action }}>
+            <Text key={fontScale} maxFontSizeMultiplier={headerTextLimit} style={{ fontFamily: fonts.regular, fontSize: 17, lineHeight: 22, color: c.action }}>
               Back
             </Text>
           </>
@@ -539,7 +540,10 @@ export function Screen({
       {nativeHeader && <Stack.Screen options={{ title: titleKind === "heading" ? "Entry" : title, headerShown: true,
         // An empty title is a bare bar (a page whose content leads with its own heading).
         headerLargeTitle: titleKind !== "heading" && !wrapTitle && !compactTitle && !!title,
-        ...(grouped && action ? { headerRight: () => action } : {}),
+        // As in tab-stack's `headerActions`: on iOS 26 our own pill, without the bar's glass capsule around it.
+        ...(grouped && action ? Platform.OS === "ios"
+          ? { unstable_headerRightItems: () => [{ type: "custom" as const, element: <>{action}</>, hidesSharedBackground: true }] }
+          : { headerRight: () => action } : {}),
         headerLeft: close || (back && !router.canGoBack())
           ? () => <HeaderAction title={close ? "Close" : "Back"}
             onPress={() => {
@@ -660,7 +664,7 @@ export function Button({
   size,
   numeric = false,
   lines,
-  maxFontSizeMultiplier = 0,
+  maxFontSizeMultiplier,
 }: {
   title: string;
   accessibilityLabel?: string;
@@ -678,10 +682,10 @@ export function Button({
   numeric?: boolean;
   /** Caps how many lines the label may wrap to (1 keeps a button's height fixed when its label changes). */
   lines?: number;
-  /** Caps how far the label grows with the text size, for a lesser action beside a big one. Unlimited by default. */
+  /** Caps how far the label grows with the text size, for a lesser action beside a big one. By default as far as the page's own words. */
   maxFontSizeMultiplier?: number;
 }) {
-  const c = useColors(), { fontScale } = useWindowDimensions(),
+  const c = useColors(), { fontScale, width } = useWindowDimensions(),
     off = disabled || busy,
     plain = variant === "ghost" || variant === "destructive",
     outlined = variant === "discard" || variant === "delete",
@@ -718,7 +722,7 @@ export function Button({
       <Text
         key={fontScale}
         numberOfLines={lines}
-        maxFontSizeMultiplier={maxFontSizeMultiplier}
+        maxFontSizeMultiplier={maxFontSizeMultiplier ?? wordsLimit(17, width, icon ? 66 : 40)}
         style={{ fontFamily: fonts.semibold, fontVariant: numeric ? ["tabular-nums"] : [], fontSize: 17, lineHeight: 22, color: ink, textAlign: "center", flexShrink: 1 }}
       >
         {title}
@@ -746,7 +750,7 @@ let accessoryCount = 0;
 export const KeyboardSave = createContext<{ label: string; onPress: () => void } | null>(null);
 /** Number pads have no return key on iOS; a Done bar keeps Save reachable. */
 export function KeyboardDone({ id, save }: { id: string; save?: { label: string; onPress: () => void } | null }) {
-  const c = useColors(), { fontScale } = useWindowDimensions();
+  const c = useColors(), { fontScale, width } = useWindowDimensions();
   if (Platform.OS !== "ios") return null;
   return (
     <InputAccessoryView nativeID={id}>
@@ -766,12 +770,12 @@ export function KeyboardDone({ id, save }: { id: string; save?: { label: string;
           onPress={() => Keyboard.dismiss()}
           style={{ minHeight: 44, paddingHorizontal: 12, justifyContent: "center" }}
         >
-          <Text key={fontScale} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 17, lineHeight: 22, color: c.action }}>Done</Text>
+          <Text key={fontScale} maxFontSizeMultiplier={wordsLimit(17, width)} style={{ fontFamily: fonts.semibold, fontSize: 17, lineHeight: 22, color: c.action }}>Done</Text>
         </PressTarget>
         {/* What it says if something's wrong sits in the panel, so the keyboard gets out of its way first. */}
         {!!save && <PressTarget accessibilityRole="button" accessibilityLabel={save.label} onPress={() => { Keyboard.dismiss(); save.onPress(); }}
           style={{ minHeight: 44, paddingHorizontal: 12, justifyContent: "center" }}>
-          <Text key={`s:${fontScale}`} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.bold, fontSize: 17, lineHeight: 22, color: c.accentText }}>Save</Text>
+          <Text key={`s:${fontScale}`} maxFontSizeMultiplier={wordsLimit(17, width)} style={{ fontFamily: fonts.bold, fontSize: 17, lineHeight: 22, color: c.accentText }}>Save</Text>
         </PressTarget>}
       </View>
     </InputAccessoryView>
@@ -1015,7 +1019,7 @@ export function Chips({
   label,
   scroll = false,
   disabled = false,
-  limit = 0,
+  limit,
 }: {
   options: { label: string; value: string; dot?: ColorValue }[];
   value: string;
@@ -1026,10 +1030,10 @@ export function Chips({
   scroll?: boolean;
   /** Greyed while a save is on its way, so what's sent is what's shown. */
   disabled?: boolean;
-  /** How far the labels grow with text size. By default as far as she's set it. */
+  /** How far the labels grow with text size. By default as far as the page's own words. */
   limit?: number;
 }) {
-  const c = useColors(), { fontScale } = useWindowDimensions(), scroller = useRef<ScrollView>(null),
+  const c = useColors(), { fontScale, width } = useWindowDimensions(), scroller = useRef<ScrollView>(null),
     frames = useRef<Record<string, Frame>>({}), view = useRef({ x: 0, width: 0 }), revealed = useRef<string | null>(null);
   // A sideways row shows the chosen chip: at once when it first lays out, so a long name that's chosen never opens half
   // off the edge, and gliding to one chosen later, even one that arrives with its choice and lays out after it. Visible
@@ -1079,7 +1083,7 @@ export function Chips({
             {!!o.dot && <View style={{ width: 9, height: 9, borderRadius: 4.5, backgroundColor: o.dot }} />}
             <Text
               key={fontScale}
-              maxFontSizeMultiplier={limit}
+              maxFontSizeMultiplier={limit ?? wordsLimit(15, width, 36)}
               style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, textAlign: "center", flexShrink: 1, color: on ? c.onAction : c.text }}
             >
               {o.label}
@@ -1120,14 +1124,14 @@ export interface FilterChip { label: string; value: string; icon?: IconName; dot
  * The sub-navigation chip row at the top of a list: 34pt pills that scroll edge to edge and fade
  * at the trailing edge instead of clipping a word. Selected is filled cocoa; the rest are sand.
  */
-export function FilterChips({ options, value, onChange, label, wrap = false, maxFontSizeMultiplier = 0, disabled = false }: { options: FilterChip[]; value: string; onChange: (value: string) => void; label: string;
+export function FilterChips({ options, value, onChange, label, wrap = false, maxFontSizeMultiplier, disabled = false }: { options: FilterChip[]; value: string; onChange: (value: string) => void; label: string;
   /** Every chip off, for touch and VoiceOver alike. */
   disabled?: boolean;
   /** Every choice in sight, on as many lines as it takes, for a choice she mustn't have to go looking for. */
   wrap?: boolean;
-  /** Caps how far the labels grow with the text size, for a switch that must stay compact. Unlimited by default. */
+  /** Caps how far the labels grow with the text size, for a switch that must stay compact. By default as far as the page's own words. */
   maxFontSizeMultiplier?: number }) {
-  const c = useColors(), { fontScale } = useWindowDimensions(), scroller = useRef<ScrollView>(null),
+  const c = useColors(), { fontScale, width } = useWindowDimensions(), scroller = useRef<ScrollView>(null),
     frames = useRef<Record<string, Frame>>({}), view = useRef({ x: 0, width: 0 });
   // Bring a chip chosen elsewhere (Today's "See all", a category row) into view; leave visible ones still.
   useEffect(() => {
@@ -1141,13 +1145,14 @@ export function FilterChips({ options, value, onChange, label, wrap = false, max
       accessibilityState={{ selected: on, checked: on, ...(disabled ? { disabled } : {}) }} {...(disabled ? { disabled } : {})}
       onLayout={(event) => { const { x, width } = event.nativeEvent.layout; frames.current[option.value] = { x, width }; }}
       onPress={() => { if (disabled) return; if (!on) tap(); onChange(option.value); }}
-      // A 44×44 minimum target around the 34pt pill, so even a one-word chip is easy to hit.
-      style={{ minWidth: 44, minHeight: 44, justifyContent: "center" }}>
+      // A 44×44 minimum target around the 34pt pill, so even a one-word chip is easy to hit. The 4pt above and below keep
+      // the lines of a wrapped row apart once large text makes a pill taller than that.
+      style={{ minWidth: 44, minHeight: 44, paddingVertical: 4, justifyContent: "center" }}>
       <View style={{ minHeight: 34, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 17, flexDirection: "row", alignItems: "center", gap: 6,
         backgroundColor: on ? c.action : c.surface }}>
         {option.icon && <Icon name={option.icon} size={16} color={ink} />}
         {!!option.dot && <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: option.dot }} />}
-        <Text key={fontScale} maxFontSizeMultiplier={maxFontSizeMultiplier}
+        <Text key={fontScale} maxFontSizeMultiplier={maxFontSizeMultiplier ?? wordsLimit(15, width, 28)}
           style={{ ...typeScale.subhead, fontFamily: on ? fonts.semibold : fonts.medium, color: ink }}>{option.label}</Text>
       </View>
     </PressTarget>;
@@ -1191,12 +1196,12 @@ export function QuietRow({ title, detail, spokenDetail, disabled, expanded, onPr
   spokenDetail?: string; disabled?: boolean;
   /** For a row that opens content under it: VoiceOver hears open or closed, and the chevron points down or up. */
   expanded?: boolean; onPress: () => void }) {
-  const c = useColors(), { fontScale } = useWindowDimensions();
+  const c = useColors(), { fontScale, width } = useWindowDimensions();
   return <PressTarget accessibilityRole="button" accessibilityLabel={[title, spokenDetail ?? detail].filter(Boolean).join(". ")} accessibilityState={disabled || expanded !== undefined ? { ...disabled ? { disabled } : {}, ...expanded !== undefined ? { expanded } : {} } : undefined} disabled={disabled} onPress={onPress}
     style={{ minHeight: 44, paddingVertical: 8, flexDirection: "row", alignItems: "center", gap: 8 }}>
     <View style={{ flex: 1, minWidth: 0 }}>
-      <Text key={fontScale} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.medium, fontSize: 15, lineHeight: 20, color: c.text }}>{dots(title)}</Text>
-      {!!detail && <Text key={`d:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.muted }}>{dots(detail)}</Text>}
+      <Text key={fontScale} maxFontSizeMultiplier={wordsLimit(15, width)} style={{ fontFamily: fonts.medium, fontSize: 15, lineHeight: 20, color: c.text }}>{dots(title)}</Text>
+      {!!detail && <Text key={`d:${fontScale}`} maxFontSizeMultiplier={wordsLimit(12, width)} style={{ ...typeScale.caption, color: c.muted }}>{dots(detail)}</Text>}
     </View>
     <Icon name={expanded === undefined ? "chevron-forward" : expanded ? "chevron-up" : "chevron-down"} size={16} color={c.muted} />
   </PressTarget>;
@@ -1228,7 +1233,9 @@ export function Empty({
   );
 }
 /** As big as the largest body text. Beyond that a long word in a section's name splits, "Emotion/al". */
-export const sectionHeadingLimit = 2.2;
+export const sectionHeadingLimit = 2;
+/** A page's own title starts bigger still, and stops about where iOS's do. */
+const titleLimit = 1.6;
 export function Section({
   title,
   action,
@@ -1337,8 +1344,7 @@ export function Row({
       </View>}
       {stacked && accessory}
       <View style={{ ...(stacked ? { flexBasis: "100%" } : { flex: 1 }), minWidth: 0, gap: 2, paddingTop: firstLineTop }}>
-        {/* A long word has nowhere to wrap at the very largest sizes, so that title stops just short of clipping. */}
-        <Copy numeric={numericTitle} kind="label" limit={stacked && title.split(/\s+/).some((word) => word.length >= 10) ? 2.6 : 0} lines={fontScale >= 1.3 || wrap ? undefined : 2}>{title}</Copy>
+        <Copy numeric={numericTitle} kind="label" lines={fontScale >= 1.3 || wrap ? undefined : 2}>{title}</Copy>
         {!!mark && <Copy kind="small" tone="error">{mark}</Copy>}
         {reservedDetailLines ? <View>
           <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ opacity: 0 }}>

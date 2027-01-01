@@ -6,10 +6,11 @@ import { messageFor, type BabyRecord, type RecordData } from "../lib/models";
 import { familySpaces } from "../lib/spaces";
 import { router } from "expo-router";
 import { added, bagTitle, findBags, grouped, packedLine, removed, starterItems, toggled, type BagSection } from "../lib/hospital-bag";
-import { Button, Card, Chips, Choice, Copy, Field, HeaderAction, Icon, PressTarget, Screen, Section, tap, useColors, useToast } from "@/components/ui";
+import { Button, Card, Chips, Choice, Copy, Field, Icon, PressTarget, Screen, Section, tap, useColors, useToast } from "@/components/ui";
 import { Sheet, SheetProblem } from "@/components/sheet";
 import { SyncStatus } from "@/components/sync-status";
 import { useExpectingVoice } from "../components/expecting-voice";
+import { HeaderPill } from "../components/tab-stack";
 import { bagAddLabel, bagIntro, bagSectionTitle } from "../lib/voice-words";
 import { profileToday, timingChild } from "../lib/timing";
 
@@ -78,7 +79,7 @@ export default function HospitalBag() {
   const sections = bag ? grouped(bag) : [], addable = sections.filter((section) => "add" in section),
     into = addable.find((section) => section.id === adding);
   return <Screen title={bagTitle} back subtitle={bag ? `${packedLine(bag)}${shared ? " · shared with your family" : ""}` : undefined} numericSubtitle
-    action={bag && <HeaderAction title={editing ? "Done" : "Edit"} onPress={() => setEditing(!editing)} />}
+    action={bag && <HeaderPill title={editing ? "Done" : "Edit"} onPress={() => setEditing(!editing)} />}
     // In Edit, one way to add, docked at the bottom: no field opens in every section and pushes the rest down. Its words
     // stop growing at 1.6×, so at the largest text it stays one line and leaves the list room above it.
     footerBelow

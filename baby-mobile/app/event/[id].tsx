@@ -151,10 +151,10 @@ export default function EventDetail() {
     <ActionSheet visible={asking} title="This event repeats. What should change?" actions={scopes} cancelTitle="Keep as it is" onClose={() => setAsking(false)} />
     {pending && <Notice>Saved on this phone. It will sync when a connection is available.</Notice>}
     <Card tone="hero" style={{ gap: 8 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
         <CategoryTile category={shown.category} size={44} />
         {/* Capped like a section heading, so a title never breaks mid-word beside its tile at the largest text. */}
-        <View style={{ flex: 1 }}><Copy kind="heading" limit={sectionHeadingLimit}>{shown.title}</Copy></View>
+        <View style={{ flex: 1, minHeight: 44, justifyContent: "center" }}><Copy kind="heading" limit={sectionHeadingLimit}>{shown.title}</Copy></View>
       </View>
       <Copy numeric>{when}</Copy>
       {!!shown.location && <Copy>{shown.location}</Copy>}

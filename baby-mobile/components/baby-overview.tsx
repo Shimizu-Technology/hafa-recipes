@@ -24,8 +24,8 @@ import type { BabyRecord, Child, EventOccurrence } from "../lib/models";
 import { openEvent } from "./event-row";
 import { SavedThumb } from "./saved-thumb";
 import { ChildFilter } from "./child-filter";
-import { Copy, Grouped, HeaderAction, Icon, PressTarget, Row, Screen, radii, typeScale, useColors, type IconName } from "./ui";
-import { CareActions, HeaderIconButton, headerActions } from "./tab-stack";
+import { Copy, Grouped, Icon, PressTarget, Row, Screen, radii, typeScale, useColors, type IconName } from "./ui";
+import { CareActions, HeaderIconButton, HeaderPill, headerActions } from "./tab-stack";
 
 /** The photo's frame: the same height empty, loading or drawn, so nothing under it moves (UI-07). */
 export const photoHeight = 220;
@@ -172,7 +172,7 @@ export function BabyOverview({ child }: { child: Child }) {
     // Fold Edit details to a circle at large text so Help and Edit fit on a narrow bar.
     edit = parent ? (fontScale >= 1.5
       ? <HeaderIconButton icon="pencil-outline" label="Edit details" onPress={openEdit} />
-      : <HeaderAction title="Edit details" onPress={openEdit} />) : undefined;
+      : <HeaderPill title="Edit details" onPress={openEdit} />) : undefined;
   return <Screen title={child.name.trim() || "Baby"} subtitle={born ? ageLine(child, today) : undefined} numericSubtitle back>
     <Stack.Screen options={headerActions(<CareActions action={edit} />)} />
     {/* Siblings, by name: the route changes, so back and reload stay on this child, and Today's choice stays as it was. One child shows none. */}

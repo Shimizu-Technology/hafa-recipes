@@ -29,6 +29,7 @@ import { HeldLine } from "./held-line";
 import { StoolLine } from "./doctor-line";
 import { doctorLine } from "../lib/doctor-line";
 import { useBoundaryClock } from "./care-glance";
+import { wordsLimit } from "../lib/text-limit";
 
 export { sleepsChanged };
 
@@ -311,7 +312,7 @@ function Follow({ colors, under, color, texture, note, textureNote, onNoteChange
   onColor: (value?: PoopColor) => void; onTexture?: (value: Texture | null) => void; onFocusChange: (holding: boolean) => void;
   /** She opened the rest, so the row gives her as long as any other touch does. */
   onOpen: () => void }) {
-  const c = useColors(), { fontScale } = useWindowDimensions(), input = useRef<TextInput>(null), [other, setOther] = useState(false),
+  const c = useColors(), { fontScale, width } = useWindowDimensions(), input = useRef<TextInput>(null), [other, setOther] = useState(false),
     // Colours first: the rest waits behind one button, in whose place it opens. What's already there is never hidden.
     [open, setOpen] = useState(!!texture || !!note || !!textureNote), wantsNote = useRef(false),
     // The dock grows upward from its bottom edge, so there the rest opens over the colours: they, and the button that opens
@@ -365,7 +366,7 @@ function Follow({ colors, under, color, texture, note, textureNote, onNoteChange
           }}
           style={{ flexGrow: 1, flexBasis: fontScale >= 2 ? "45%" : fontScale >= 1.3 ? "30%" : "22%", minWidth: 0, minHeight: quickTarget, borderRadius: 16, paddingVertical: 6, alignItems: "center", justifyContent: "center", gap: 4, backgroundColor: on ? c.action : c.tile }}>
           <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: swatch.fill ?? "transparent", borderWidth: 1, borderColor: c.outline }} />
-          <Text key={fontScale} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 12, lineHeight: 15, color: on ? c.onAction : c.text }}>{swatch.label}</Text>
+          <Text key={fontScale} maxFontSizeMultiplier={wordsLimit(12, width)} style={{ fontFamily: fonts.semibold, fontSize: 12, lineHeight: 15, color: on ? c.onAction : c.text }}>{swatch.label}</Text>
         </PressTarget>;
       })}
     </View>}
@@ -624,12 +625,12 @@ export function Panel({ title, detail, at, now, day, timeZone, needTime, onTime,
   /** She tried to save on another day before saying when. */
   needTime?: boolean; onTime: (iso: string | null) => void; children: React.ReactNode }) {
   // On another day "now" would be wrong, so the times are already open, and asking. Nothing saves until she answers.
-  const c = useColors(), { fontScale } = useWindowDimensions(), [open, setOpen] = useState(!!day), up = useContext(GrowsUp),
+  const c = useColors(), { fontScale, width } = useWindowDimensions(), [open, setOpen] = useState(!!day), up = useContext(GrowsUp),
     showing = open || !!needTime, asking = !!day && !at;
   // The times open on the side away from her choices (UI-07): above them in a dock, which grows upward, and under them
   // everywhere else, so the Save or the side she's reaching for stays where it was.
   const times = <>
-    {needTime && asking && <Text accessibilityLiveRegion="polite" key={`n:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.accentText, paddingHorizontal: 2 }}>Choose a time first.</Text>}
+    {needTime && asking && <Text accessibilityLiveRegion="polite" key={`n:${fontScale}`} maxFontSizeMultiplier={wordsLimit(12, width)} style={{ ...typeScale.caption, color: c.accentText, paddingHorizontal: 2 }}>Choose a time first.</Text>}
     {showing && <TimeChoices value={at ?? (day ? zonedInstant(day.key, 12, 0, day.timezone).toISOString() : now.toISOString())} now={now} day={day} timeZone={timeZone} onChange={(iso) => { onTime(iso); setOpen(false); }} />}
   </>;
   return <View style={{ backgroundColor: c.surface, borderRadius: radii.card, padding: 12, gap: 10 }}>

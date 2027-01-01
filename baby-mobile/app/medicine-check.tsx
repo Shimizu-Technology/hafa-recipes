@@ -8,10 +8,11 @@ import { askToNotify, medicineReason, useNotifyStatus } from "@/lib/reminder-per
 import { Button, Copy, Grouped, Notice, Row, Screen, Section, fonts, typeScale, useColors } from "@/components/ui";
 import { TimeField } from "@/components/time-field";
 import { CareActions, headerActions } from "@/components/tab-stack";
+import { wordsLimit } from "../lib/text-limit";
 
 /** One medicine's daily check, on this phone, for this person. Off unless she turns it on; it never holds a dose or a schedule. */
 export default function MedicineCheck() {
-  const b = useBaby(), c = useColors(), { fontScale } = useWindowDimensions(),
+  const b = useBaby(), c = useColors(), { fontScale, width } = useWindowDimensions(),
     params = useLocalSearchParams<{ child?: string; name?: string }>(), childId = params.child ?? "", name = (params.name ?? "").trim(),
     child = b.state.bootstrap!.children.find((one) => one.id === childId),
     check = checkFor(b.state.medicineChecks, childId, name),
@@ -38,7 +39,7 @@ export default function MedicineCheck() {
     <Copy tone="muted">{`Shows on Today whether ${name} was logged today. It keeps only what you log, and never suggests a dose or a time. Follow your doctor’s or the label’s instructions.`}</Copy>
     <Grouped separatorInset={16}>
       <View style={{ flexDirection: stacked ? "column" : "row", alignItems: stacked ? "flex-start" : "center", gap: stacked ? 8 : 12, minHeight: 56, paddingVertical: 8, paddingHorizontal: 16 }}>
-        <Text key={fontScale} maxFontSizeMultiplier={0} style={{ ...(stacked ? {} : { flex: 1, minWidth: 0 }), ...typeScale.headline, fontFamily: fonts.semibold, color: c.text }}>Check daily</Text>
+        <Text key={fontScale} maxFontSizeMultiplier={wordsLimit(17, width)} style={{ ...(stacked ? {} : { flex: 1, minWidth: 0 }), ...typeScale.headline, fontFamily: fonts.semibold, color: c.text }}>Check daily</Text>
         <Switch accessibilityLabel="Check daily" value={!!check} onValueChange={(on) => void save(on ? { remind_at: null } : null)} trackColor={{ true: c.action }} />
       </View>
     </Grouped>

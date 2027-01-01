@@ -14,7 +14,8 @@ vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
 /** The sheet over the page, drawn only while it's open, as a Modal is. */
 vi.mock("@/components/sheet", () => ({ Sheet: ({ visible, children, ...props }: { visible: boolean; children?: React.ReactNode }) => visible ? React.createElement("Sheet", props, children) : null,
   SheetProblem: ({ children }: { children: string }) => children ? React.createElement("SheetProblem", null, children) : null }));
-vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", HeaderAction: "HeaderAction",
+vi.mock("../components/tab-stack", () => ({ HeaderPill: "HeaderPill" }));
+vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", 
   Icon: "Icon", Notice: "Notice", PressTarget: "PressTarget", Screen: "Screen", Section: "Section", tap: vi.fn(), useColors: () => ({}), useToast: () => m.toast }));
 import HospitalBag from "../app/hospital-bag";
 

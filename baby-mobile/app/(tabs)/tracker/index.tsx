@@ -142,7 +142,7 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
     // Each log on Day and on the calendar's day has a long-press menu (`TrackerLogRow`).
     logRow = (entry: (typeof rows)[number]) => <TrackerLogRow key={entry.id} record={entry} units={b.units} rows={care.all} day={day} timeZone={timezone} personalSpace={b.state.bootstrap?.personal_space_id} now={now} logged={familyLine(entry, care.all, b.state.bootstrap, b.owner)} pending={b.state.outbox.some((m) => m.type === "save" && m.record.id === entry.id)} waiting={waitingFiles(b.state, entry)} />,
     blank = (() => {
-      if (future) return { title: "Nothing planned yet", body: "This day is still ahead. The calendar is where to add to it.", action: <HeaderPill title="Open the calendar" onPress={() => setView("month")} /> };
+      if (future) return { title: "Nothing planned yet", body: "This day is still ahead. The calendar is where to add to it.", action: <Button secondary title="Open the calendar" onPress={() => setView("month")} /> };
       const title = day === today ? "Nothing logged today" : "Nothing logged this day";
       if (logging) return { title: "Nothing logged this day", body: onNow.length || moreShown.length ? "Tap one of the log buttons to add one." : "Nothing is switched on to log. Buttons & cards has the list." };
       if (expecting) return { title, body: moreShown.length ? `You can log ${loggableWords(moreShown)}. Tap one above.` : "Nothing is switched on to log. Buttons & cards has the list." };

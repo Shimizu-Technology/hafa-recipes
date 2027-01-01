@@ -3,12 +3,13 @@ import { router } from "expo-router";
 import { Card, Copy, Icon, PressTarget, radii, tap, typeScale, useColors } from "./ui";
 import type { SetupStage } from "@/lib/child-setup";
 import type { Child } from "@/lib/models";
+import { wordsLimit } from "../lib/text-limit";
 
 const icons = { expecting: "calendar-outline", here: "heart-outline" } as const;
 
 /** Still expecting or here: the same two big targets on Today and in setup. */
 export function StageOptions({ labels, value, onChoose }: { labels: Record<SetupStage, string>; value?: SetupStage | null; onChoose: (stage: SetupStage) => void }) {
-  const c = useColors(), { fontScale } = useWindowDimensions(), choosing = value !== undefined;
+  const c = useColors(), { fontScale, width } = useWindowDimensions(), choosing = value !== undefined;
   return <View accessibilityRole={choosing ? "radiogroup" : undefined} style={{ flexDirection: fontScale >= 1.3 ? "column" : "row", gap: 12 }}>
     {(["expecting", "here"] as const).map((stage) => {
       const on = value === stage;
@@ -18,7 +19,7 @@ export function StageOptions({ labels, value, onChoose }: { labels: Record<Setup
         style={{ flex: fontScale >= 1.3 ? undefined : 1, minHeight: 92, paddingVertical: 16, paddingHorizontal: 10, borderRadius: radii.tile,
           backgroundColor: on ? c.action : c.surface, alignItems: "center", justifyContent: "center", gap: 8 }}>
         <Icon name={icons[stage]} size={24} color={on ? c.onAction : c.accentText} />
-        <Text key={fontScale} maxFontSizeMultiplier={0} style={{ ...typeScale.headline, color: on ? c.onAction : c.text, textAlign: "center" }}>{labels[stage]}</Text>
+        <Text key={fontScale} maxFontSizeMultiplier={wordsLimit(17, width)} style={{ ...typeScale.headline, color: on ? c.onAction : c.text, textAlign: "center" }}>{labels[stage]}</Text>
       </PressTarget>;
     })}
   </View>;

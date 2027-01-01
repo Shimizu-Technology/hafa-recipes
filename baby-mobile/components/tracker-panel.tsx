@@ -28,6 +28,7 @@ import { useVisitInfo } from "../lib/visit-titles";
 import { doseNear } from "../lib/medicine-checks";
 import { anotherDose } from "./another-dose";
 import { feelingWhere, noteWhere } from "../lib/writing-places";
+import { wordsLimit } from "../lib/text-limit";
 
 type Flow = ReturnType<typeof useLogFlow<string>> & { /** Its sheet has saved and is closing. */ leaving?: () => boolean };
 type PanelProps = Omit<React.ComponentProps<typeof Panel>, "title" | "detail" | "children">;
@@ -89,7 +90,7 @@ function FormPanel({ id, title, detail, start, panelProps, autoFocus, children, 
   hint?: (form: LogForm) => string | undefined;
   panelProps: PanelProps; saveAs: (form: LogForm) => void }) {
   // Follows `start` until she changes something, since what she last used can arrive after the panel opens.
-  const c = useColors(), { fontScale } = useWindowDimensions(), focus = useOpeningFocus(!!autoFocus), [typed, setTyped] = useState<LogForm | null>(null), [problem, setProblem] = useState(""), [fills, setFills] = useState(0), form = typed ?? start,
+  const c = useColors(), { fontScale, width } = useWindowDimensions(), focus = useOpeningFocus(!!autoFocus), [typed, setTyped] = useState<LogForm | null>(null), [problem, setProblem] = useState(""), [fills, setFills] = useState(0), form = typed ?? start,
     label = `Save ${title.toLowerCase()}`, onSave = () => { try { saveAs(form); } catch (e) { setProblem(messageFor(e)); } },
     // A new key, since the fields hold what she has typed and this replaces it.
     fill = (change: Partial<LogForm>) => { tap(); setTyped({ ...form, ...change }); setProblem(""); setFills(fills + 1); };
@@ -98,8 +99,8 @@ function FormPanel({ id, title, detail, start, panelProps, autoFocus, children, 
     {children}
     {offers?.(form, fill)}
     <OnSurface><KeyboardSave.Provider value={{ label, onPress: onSave }}><LogFields key={fills} id={id} start={form} standing={standing} autoFocus={focus.autoFocus} focusRef={focus.field} onChange={(next) => { setTyped(next); setProblem(""); }} /></KeyboardSave.Provider></OnSurface>
-    {!!hint?.(form) && <Text key={`h:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.muted }}>{hint(form)}</Text>}
-    {!!problem && <Text accessibilityLiveRegion="polite" key={fontScale} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.accentText }}>{problem}</Text>}
+    {!!hint?.(form) && <Text key={`h:${fontScale}`} maxFontSizeMultiplier={wordsLimit(12, width)} style={{ ...typeScale.caption, color: c.muted }}>{hint(form)}</Text>}
+    {!!problem && <Text accessibilityLiveRegion="polite" key={fontScale} maxFontSizeMultiplier={wordsLimit(12, width)} style={{ ...typeScale.caption, color: c.accentText }}>{problem}</Text>}
     <Button size="lg" icon="checkmark" title="Save" accessibilityLabel={label} onPress={onSave} />
   </Panel>;
 }
@@ -111,39 +112,39 @@ function PumpPanel({ start, detail, panelProps, onSave }: { start: BottleChoice;
   // Follows `start` until she changes it, since the last amount can arrive after the panel opens.
   const [changed, setAmount] = useState<AmountChoice | null>(null), amount = changed ?? { amount: start.amount, unit: start.unit },
     same = start.fromLast && amount.amount === start.amount && amount.unit === start.unit,
-    [empty, setEmpty] = useState(false), c = useColors(), { fontScale } = useWindowDimensions();
+    [empty, setEmpty] = useState(false), c = useColors(), { fontScale, width } = useWindowDimensions();
   return <Panel title="Pumping" detail={detail} {...panelProps}>
     <AmountStepper amount={amount} onChange={(next) => { setAmount(next); setEmpty(false); }} steps={pumpStep} note={same ? "Same as last time" : undefined} keep={start.fromLast ? "Same as last time" : undefined} />
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       {(["left", "right", "both"] as const).map((side) => <Option key={side} height={64} label={sideWords[side]} onPress={() => { if (amount.amount > 0 && amount.amount <= pumpMost) onSave(side, amount); else setEmpty(true); }} />)}
     </View>
-    {empty && <Text accessibilityLiveRegion="polite" key={fontScale} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.accentText }}>Enter the amount first.</Text>}
+    {empty && <Text accessibilityLiveRegion="polite" key={fontScale} maxFontSizeMultiplier={wordsLimit(12, width)} style={{ ...typeScale.caption, color: c.accentText }}>Enter the amount first.</Text>}
   </Panel>;
 }
 
 /** Where what's on this panel goes, in one quiet line. */
 function WhereItGoes({ children }: { children: string }) {
-  const c = useColors(), { fontScale } = useWindowDimensions();
-  return <Text key={fontScale} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.muted, paddingHorizontal: 2 }}>{children}</Text>;
+  const c = useColors(), { fontScale, width } = useWindowDimensions();
+  return <Text key={fontScale} maxFontSizeMultiplier={wordsLimit(12, width)} style={{ ...typeScale.caption, color: c.muted, paddingHorizontal: 2 }}>{children}</Text>;
 }
 
 function NotePanel({ detail, where, panelProps, onSave }: { detail?: string; where: string; panelProps: PanelProps; onSave: (text: string) => void }) {
-  const c = useColors(), { fontScale } = useWindowDimensions(), focus = useOpeningFocus(true), [note, setNote] = useState(""), [empty, setEmpty] = useState(false),
+  const c = useColors(), { fontScale, width } = useWindowDimensions(), focus = useOpeningFocus(true), [note, setNote] = useState(""), [empty, setEmpty] = useState(false),
     // The field says so when it's over the limit, and the words stay until she's shortened them.
     onPress = () => { const text = note.trim(); setEmpty(!text); if (text && !overBy(text, bodyLimit)) onSave(text); };
   useReportTyped(!!note.trim());
   return <Panel title="Note" detail={detail} {...panelProps}>
     <OnSurface><KeyboardSave.Provider value={{ label: "Save note", onPress }}><Field multiline label="What to remember" value={note} autoFocus={focus.autoFocus} inputRef={focus.field} onChange={(text) => { setNote(text); setEmpty(false); }} /></KeyboardSave.Provider></OnSurface>
     <WhereItGoes>{where}</WhereItGoes>
-    {empty && <Text accessibilityLiveRegion="polite" key={fontScale} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.accentText }}>Write the note first.</Text>}
+    {empty && <Text accessibilityLiveRegion="polite" key={fontScale} maxFontSizeMultiplier={wordsLimit(12, width)} style={{ ...typeScale.caption, color: c.accentText }}>Write the note first.</Text>}
     <Button size="lg" icon="checkmark" title="Save" accessibilityLabel="Save note" onPress={onPress} />
   </Panel>;
 }
 
 /** The panel's "Last" is only as good as the last look, so she hears when that didn't get through. */
 function OnThisPhone() {
-  const c = useColors(), { fontScale } = useWindowDimensions();
-  return <Text accessibilityLiveRegion="polite" key={fontScale} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.accentText }}>Showing what’s on this phone. Anything logged on another phone may be missing.</Text>;
+  const c = useColors(), { fontScale, width } = useWindowDimensions();
+  return <Text accessibilityLiveRegion="polite" key={fontScale} maxFontSizeMultiplier={wordsLimit(12, width)} style={{ ...typeScale.caption, color: c.accentText }}>Showing what’s on this phone. Anything logged on another phone may be missing.</Text>;
 }
 
 const Choices = ({ children }: { children: React.ReactNode }) => <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>{children}</View>;

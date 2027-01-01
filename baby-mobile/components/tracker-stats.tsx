@@ -23,6 +23,7 @@ import { growthChange, measuredOn } from "../lib/growth-chart";
 import { useVisitInfo } from "../lib/visit-titles";
 import type { useGrowthCare } from "../lib/growth-care";
 import { useOpenOnce } from "./more-logs";
+import { wordsLimit } from "../lib/text-limit";
 
 const words = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 const nothing = "–", barHint = "Shows this day's totals";
@@ -30,12 +31,12 @@ const nothing = "–", barHint = "Shows this day's totals";
 /** `spoken` names the tile out of its section, for labels like "Per day" that repeat across sections. */
 function Tile({ label, spoken, value, note, open }: { open: () => void; label: string; spoken?: string; value: string; note?: string }) {
   // At large text a tile is a label and value on one row, so a number doesn't take a third of the screen.
-  const c = useColors(), { fontScale } = useWindowDimensions(), row = fontScale >= 1.5;
+  const c = useColors(), { fontScale, width } = useWindowDimensions(), row = fontScale >= 1.5;
   return <Pressable accessibilityRole="button" onPress={open} accessibilityLabel={[`${spoken ?? label}: ${value}`, note && spokenAverageNote(note)].filter(Boolean).join(", ")} style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1, minHeight: 44, flexGrow: 1, flexBasis: row ? "100%" : "40%", minWidth: row ? undefined : 124 * Math.min(fontScale, 2), gap: 1 })}>
     <View style={row ? { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", justifyContent: "space-between", columnGap: 12 } : { gap: 1 }}>
       <Copy kind={row ? "label" : "small"} tone={row ? undefined : "muted"}>{label}</Copy>
       {/* In a row it may shrink and wrap, so a long value at the largest text stays on screen. */}
-      <Text key={fontScale} maxFontSizeMultiplier={0} style={{ flexShrink: row ? 1 : undefined, fontFamily: fonts.semibold, fontSize: row ? 17 : 24, lineHeight: row ? 22 : 30, color: c.text, fontVariant: ["tabular-nums"] }}>{value}</Text>
+      <Text key={fontScale} maxFontSizeMultiplier={wordsLimit(row ? 17 : 24, width)} style={{ flexShrink: row ? 1 : undefined, fontFamily: fonts.semibold, fontSize: row ? 17 : 24, lineHeight: row ? 22 : 30, color: c.text, fontVariant: ["tabular-nums"] }}>{value}</Text>
     </View>
     {!!note && <Copy numeric kind="small" tone="muted">{note}</Copy>}
   </Pressable>;
@@ -113,7 +114,7 @@ function GrowthStats({ child, care, today, now, open }: { child: Child; care: Gr
           {partial && <Copy kind="small" tone="muted">Some measurements may be missing.</Copy>}
         </>}
       </View>
-      <Button secondary icon="add" title="Add measurement" onPress={() => add(trackerRoute(growthTracker, { child: child.id }))} />
+      <Button secondary icon="add" title="Add a measurement" onPress={() => add(trackerRoute(growthTracker, { child: child.id }))} />
     </Card>
   </StatSection>;
 }

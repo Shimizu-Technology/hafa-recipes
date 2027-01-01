@@ -20,9 +20,9 @@ vi.mock("./today-care", () => ({ useTodayCare: ({ kinds }: { kinds: string[] }) 
 vi.mock("./visit-titles", () => ({ useVisitInfo: () => (id: string) => ({ title: m.titles[id], data: {} }) }));
 vi.mock("../components/event-row", () => ({ openEvent: m.open }));
 vi.mock("../components/saved-thumb", () => ({ SavedThumb: "SavedThumb" }));
-const ui = vi.hoisted(() => ({ Chips: "Chips", Copy: "Copy", Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", PressTarget: "PressTarget", Row: "Row", Screen: "Screen",
+const ui = vi.hoisted(() => ({ Chips: "Chips", Copy: "Copy", Grouped: "Grouped", Icon: "Icon", PressTarget: "PressTarget", Row: "Row", Screen: "Screen",
   radii: { card: 24 }, typeScale: { caption: {} }, useColors: () => ({ surface: "#fff", muted: "#999" }) }));
-vi.mock("../components/tab-stack", () => ({ CareActions: "CareActions", HeaderIconButton: "HeaderIconButton", headerActions: (element: unknown) => ({ headerRight: () => element }) }));
+vi.mock("../components/tab-stack", () => ({ CareActions: "CareActions", HeaderIconButton: "HeaderIconButton", HeaderPill: "HeaderPill", headerActions: (element: unknown) => ({ headerRight: () => element }) }));
 vi.mock("../components/ui", () => ui);
 import { BabyOverview, atBirthWords, lastGrowth, latestPhoto, nextVisit, photoHeight } from "../components/baby-overview";
 import { galleryItems, type GalleryItem } from "./gallery";

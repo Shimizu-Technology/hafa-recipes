@@ -6,7 +6,7 @@ import * as Crypto from "expo-crypto";
 import { useBaby } from "@/lib/context";
 import type { BabyRecord } from "@/lib/models";
 import { messageFor } from "@/lib/models";
-import { Button, HeaderAction, Card, Choice, Copy, Empty, Notice, Row, Screen, Section } from "@/components/ui";
+import { Button, Card, Choice, Copy, Empty, Notice, Row, Screen, Section } from "@/components/ui";
 import { friendlyTime } from "@/lib/care-format";
 import { ChildFilter, everyBaby } from "@/components/child-filter";
 import { SyncStatus } from "@/components/sync-status";
@@ -15,6 +15,7 @@ import { findBag, isBag, packedLine } from "../lib/hospital-bag";
 import { doneLine, findFirstWeek, isFirstWeek, startableBabies } from "../lib/first-week";
 import { writeFor } from "../lib/entry-shape";
 import { assignmentLabel } from "../lib/spaces";
+import { HeaderPill } from "../components/tab-stack";
 export default function Routines() {
   const b = useBaby(), params = useLocalSearchParams<{ start?: string; child?: string }>();
   // A child's home opens it on that child (#1206). One whose profile has gone, or who this account no longer sees, isn't guessed at.
@@ -68,7 +69,7 @@ function AvailableRoutines({ scoped }: { scoped?: string | null }) {
       onRefresh={() => b.sync()}
       subtitle="Plans you choose. Reminders you control."
       action={
-        routines.length > 0 && <HeaderAction
+        routines.length > 0 && <HeaderPill
           title="Create"
           onPress={create}
         />

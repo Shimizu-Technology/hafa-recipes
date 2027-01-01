@@ -9,7 +9,7 @@ vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
 vi.mock("@/lib/models", () => ({ messageFor: String }));
 vi.mock("@/lib/outbox", () => ({ replaceRecord: vi.fn() }));
 vi.mock("@/lib/history", () => ({ createHistoryPager: () => ({ reset: () => 1, snapshot: () => ({ ids: null, more: false, ticket: 1 }), cancel() {}, current: () => true }), historyRows: () => [] }));
-vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", HeaderAction: "HeaderAction", FilterChips: "FilterChips", Grouped: "Grouped", Empty: "Empty", Loading: "Loading", Notice: "Notice", Row: "Row", Screen: "Screen", useToast: () => vi.fn() }));
+vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", FilterChips: "FilterChips", Grouped: "Grouped", Empty: "Empty", Loading: "Loading", Notice: "Notice", Row: "Row", Screen: "Screen", useToast: () => vi.fn() }));
 vi.mock("@/components/header-search", () => ({ HeaderSearch: "HeaderSearch" }));
 vi.mock("../lib/journal-title", () => ({ firstWords: String, writtenTitle: String }));
 vi.mock("../lib/concerns", () => ({ concernLabel: String, isConcern: () => false }));
@@ -19,7 +19,7 @@ vi.mock("@/components/record-row", () => ({ RecordRow: "RecordRow" }));
 vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter", everyBaby: "all" }));
 vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
 vi.mock("@/components/visit-sections", () => ({ LinkQuestions: "LinkQuestions" }));
-vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", HeaderIconButton: "HeaderIconButton", headerActions: (element: unknown) => ({ headerRight: () => element }) }));
+vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", HeaderIconButton: "HeaderIconButton", HeaderPill: "HeaderPill", headerActions: (element: unknown) => ({ headerRight: () => element }) }));
 import { router } from "expo-router";
 import { JournalContent } from "../app/journal";
 
@@ -71,7 +71,7 @@ it("puts Help beside Write in Journal's header, folding Write to an icon at larg
   await act(async () => { renderer = create(<JournalContent />); });
   const care = () => renderer!.root.findAll((n) => String(n.type) === "CareActions");
   expect(care()).toHaveLength(1);
-  expect(care()[0].props.action.type).toBe("HeaderAction");
+  expect(care()[0].props.action.type).toBe("HeaderPill");
   expect(care()[0].props.action.props.title).toBe("Write");
   m.fontScale = 2;
   await act(async () => renderer!.update(<JournalContent key="large" />));

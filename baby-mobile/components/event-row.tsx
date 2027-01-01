@@ -9,6 +9,7 @@ import { canChangeBaby } from "../lib/spaces";
 import { dots } from "../lib/care-format";
 import { useVisitAsk } from "./visit-sections";
 import { Copy, Grouped, Icon, PressTarget, Row, fonts, typeScale, useColors, type IconName } from "./ui";
+import { wordsLimit } from "../lib/text-limit";
 
 const categoryIcon: Record<EventCategory, IconName> = { appointment: "medkit-outline", family: "people-outline", celebration: "gift-outline",
   milestone: "flag-outline", reminder: "notifications-outline", other: "calendar-outline" };
@@ -23,16 +24,16 @@ export function CategoryTile({ category, size = 36 }: { category?: EventCategory
 }
 /** An event among the logs on a day's timeline. */
 export function EventRow({ item, day }: { item: EventOccurrence; day: string }) {
-  const b = useBaby(), c = useColors(), { fontScale } = useWindowDimensions(), when = eventClock(item, day, b.state.bootstrap?.profile.timezone), stacked = fontScale >= 1.5,
+  const b = useBaby(), c = useColors(), { fontScale, width } = useWindowDimensions(), when = eventClock(item, day, b.state.bootstrap?.profile.timezone), stacked = fontScale >= 1.5,
     detail = [eventKindName(item), item.location].filter(Boolean).join(" · ");
   return <PressTarget accessibilityRole="button" accessibilityLabel={[`${when}, ${item.title}`, detail].filter(Boolean).join(". ")} accessibilityHint="Opens this event" onPress={() => openEvent(item)}
     style={{ flexDirection: stacked ? "column" : "row", alignItems: stacked ? "flex-start" : "center", gap: stacked ? 4 : 10, minHeight: 62, paddingVertical: 9, paddingLeft: 14, paddingRight: 12, backgroundColor: c.surface }}>
-    <Text key={`w:${fontScale}`} maxFontSizeMultiplier={0} style={{ width: stacked ? undefined : Math.ceil(66 * Math.min(fontScale, 1.5)), ...typeScale.caption, fontSize: 13, lineHeight: 18, color: c.muted, fontVariant: ["tabular-nums"] }}>{when}</Text>
+    <Text key={`w:${fontScale}`} maxFontSizeMultiplier={wordsLimit(13, width, 56)} style={{ width: stacked ? undefined : Math.ceil(66 * Math.min(fontScale, 1.5)), ...typeScale.caption, fontSize: 13, lineHeight: 18, color: c.muted, fontVariant: ["tabular-nums"] }}>{when}</Text>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: stacked ? undefined : 1, minWidth: 0, alignSelf: stacked ? "stretch" : undefined }}>
       <CategoryTile category={item.category} />
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text key={`t:${fontScale}`} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, color: c.text }}>{item.title}</Text>
-        {!!detail && <Text key={`d:${fontScale}`} numberOfLines={2} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, fontSize: 13, lineHeight: 17, color: c.muted }}>{dots(detail)}</Text>}
+        <Text key={`t:${fontScale}`} maxFontSizeMultiplier={wordsLimit(15, width, 56)} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, color: c.text }}>{item.title}</Text>
+        {!!detail && <Text key={`d:${fontScale}`} numberOfLines={2} maxFontSizeMultiplier={wordsLimit(13, width, 56)} style={{ ...typeScale.caption, fontSize: 13, lineHeight: 17, color: c.muted }}>{dots(detail)}</Text>}
       </View>
       <Icon name="chevron-forward" size={18} color={c.muted} />
     </View>
