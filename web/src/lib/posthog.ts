@@ -88,6 +88,16 @@ export function redactUrl(rawUrl: string): string {
   }
 }
 
+/** Cleans every address in a set of properties. */
+function redactUrls<T extends Record<string, unknown>>(properties: T): T {
+  return Object.fromEntries(
+    Object.entries(properties).map(([name, value]) => [
+      name,
+      typeof value === 'string' && /^https?:/i.test(value) ? redactUrl(value) : value,
+    ]),
+  ) as T;
+}
+
 export function sanitizePostHogEvent(
   event: CaptureResult | null,
 ): CaptureResult | null {
@@ -95,17 +105,11 @@ export function sanitizePostHogEvent(
     return event;
   }
 
-  const nextProperties = { ...event.properties };
-  if (typeof nextProperties.$current_url === 'string') {
-    nextProperties.$current_url = redactUrl(nextProperties.$current_url);
-  }
-  if (typeof nextProperties.$referrer === 'string' && nextProperties.$referrer !== '$direct') {
-    nextProperties.$referrer = redactUrl(nextProperties.$referrer);
-  }
-
   return {
     ...event,
-    properties: nextProperties,
+    properties: redactUrls(event.properties),
+    ...(event.$set && { $set: redactUrls(event.$set) }),
+    ...(event.$set_once && { $set_once: redactUrls(event.$set_once) }),
   };
 }
 
@@ -120,6 +124,10 @@ export function buildPostHogInitOptions(apiHost: string): Partial<PostHogConfig>
       maskAllInputs: true,
     },
     before_send: sanitizePostHogEvent,
+    // The same cleaning for the first page and for recordings.
+    get_current_url: redactUrl,
+    mask_personal_data_properties: true,
+    custom_personal_data_properties: [...SENSITIVE_QUERY_PARAMS],
   };
 }
 
