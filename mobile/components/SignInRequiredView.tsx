@@ -1,6 +1,6 @@
 import { Text } from '@/components/Themed';
 import React from 'react';
-import { View, StyleSheet, TouchableOpacity } from 'react-native';
+import { ScrollView, View, StyleSheet, TouchableOpacity } from 'react-native';
 import { useRouter } from 'expo-router';
 import Ionicons from '@/components/Icon';
 import { useColors } from '@/components/Themed';
@@ -16,7 +16,7 @@ export function SignInRequiredView({ icon, title, message }: SignInRequiredViewP
   const router = useRouter();
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
+    <ScrollView contentInsetAdjustmentBehavior="automatic" style={{ backgroundColor: colors.background }} contentContainerStyle={styles.container}>
       <View style={[styles.iconContainer, { backgroundColor: colors.card }]}>
         <Ionicons name={icon} size={48} color={colors.actionText} />
       </View>
@@ -40,17 +40,16 @@ export function SignInRequiredView({ icon, title, message }: SignInRequiredViewP
           Don't have an account? <Text style={styles.createAccountBold}>Create one</Text>
         </Text>
       </TouchableOpacity>
-    </View>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
-    flex: 1,
+    flexGrow: 1,
     justifyContent: 'center',
     alignItems: 'center',
     padding: 32,
-    overflow: 'hidden',
   },
   iconContainer: {
     width: 96,

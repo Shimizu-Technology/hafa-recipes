@@ -15,6 +15,7 @@ import {
   ActivityIndicator,
   Alert,
   useWindowDimensions,
+  ScrollView,
 } from 'react-native';
 import { useRouter, useLocalSearchParams, Stack } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -245,7 +246,7 @@ function CollectionDetailContent({ id }: { id: string }) {
     return (
       <View collapsable={false} style={styles.container}>
         <Stack.Screen options={{ headerLargeTitleEnabled: true, headerLargeTitleStyle: { fontFamily: fontFamily.display, color: colors.text, fontSize: 34 }, headerTitle: 'Collection' }} />
-        <RNView style={styles.loadingContainer}>
+        <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.loadingContainer}>
           {id && collectionsQuery.isLoading && !collectionFailed ? <ActivityIndicator size="large" color={colors.actionText} /> : (
             <>
               <Text style={[styles.emptyTitle, { color: colors.text }]} accessibilityRole="alert">
@@ -259,7 +260,7 @@ function CollectionDetailContent({ id }: { id: string }) {
               <Button title="Back to library" onPress={leaveCollection} variant="outline" />
             </>
           )}
-        </RNView>
+        </ScrollView>
       </View>
     );
   }
@@ -346,7 +347,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   loadingContainer: {
-    flex: 1,
+    flexGrow: 1,
     justifyContent: 'center',
     alignItems: 'center',
   },

@@ -162,7 +162,7 @@ function PantryScreenContent() {
     {!isSignedIn ? (
       <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.center}><Text style={styles.heading}>Save what you have</Text><Text style={{ color: colors.textSecondary }}>Sign in to keep a pantry and share it with your household.</Text><TouchableOpacity accessibilityRole="button" onPress={() => router.push('/(auth)/sign-in')} style={[styles.primary, { backgroundColor: colors.tint }]}><Text style={[styles.primaryText, { color: colors.onTint }]}>Sign in</Text></TouchableOpacity></ScrollView>
     ) : active.isLoading ? (
-      <RNView style={styles.center}><ActivityIndicator color={colors.actionText} /><Text style={{ color: colors.textSecondary }}>Loading pantry…</Text></RNView>
+      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.center}><ActivityIndicator color={colors.actionText} /><Text style={{ color: colors.textSecondary }}>Loading pantry…</Text></ScrollView>
     ) : active.isError ? (
       <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.center}><Text style={styles.heading}>Couldn’t load your pantry</Text><Text style={{ color: colors.textSecondary }}>Check your connection and try again.</Text><TouchableOpacity accessibilityRole="button" onPress={() => active.refetch()} style={[styles.primary, { backgroundColor: colors.tint }]}><Text style={[styles.primaryText, { color: colors.onTint }]}>Try again</Text></TouchableOpacity></ScrollView>
     ) : <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xxl + pillRoom }]} keyboardShouldPersistTaps="handled">
