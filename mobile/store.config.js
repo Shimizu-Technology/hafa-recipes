@@ -45,8 +45,14 @@ DISCOVER AND ORGANIZE
 AI can make mistakes. Review extracted ingredients, directions, allergens, temperatures, and food-safety guidance before cooking.
 
 Made in Guam by Shimizu Technology.`;
-const RELEASE_NOTES = `• Signing in is faster. Your recipe library opens sooner, with much less time on "Preparing your recipe library".
-• Deleting your account also clears the grocery list widget's unsent changes from your phone, and tells you if something couldn't be removed.`;
+const RELEASE_NOTES = `A calmer, clearer Håfa Recipes.
+
+• Cook Mode: what to get out comes first, each step shows the ingredients it needs, and "Next" tells you what's coming.
+• Recipes: calories and macros sit under the title, and Start cooking is always in reach.
+• Plan: opens on today, with earlier days folded away.
+• Grocery: items you add yourself come first.
+• Library and Discover: Ask moved to the top, so it no longer covers a recipe.
+• Largest text: words stay whole and buttons are no longer cut off.`;
 
 function requiredEnvironmentValue(environment, name) {
   const value = String(environment[name] ?? '').trim();

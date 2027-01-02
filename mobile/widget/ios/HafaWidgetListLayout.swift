@@ -57,7 +57,7 @@ struct HafaWidgetListLayout: Equatable {
   ) -> HafaWidgetListLayout {
     let unchecked = items.filter { !$0.checked }
     let sections = HafaWidgetSections.build(from: unchecked)
-    // A lone "Other" header adds nothing when there are no recipe groups, so
+    // A lone "Added by hand" header adds nothing when there are no recipe groups, so
     // that list cannot fold either. The app follows the same rule.
     let headers = showsHeaders && !(sections.count == 1 && sections[0].isOtherItems)
     func isCollapsed(_ section: HafaWidgetSection) -> Bool {
@@ -66,7 +66,7 @@ struct HafaWidgetListLayout: Equatable {
     func header(_ section: HafaWidgetSection) -> HafaWidgetRow {
       .header(HafaWidgetGroupHeader(
         key: section.key,
-        title: section.displayTitle,
+        title: section.title,
         remaining: section.items.count,
         isCollapsible: true,
         isCollapsed: isCollapsed(section)

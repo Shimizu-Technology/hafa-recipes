@@ -4,6 +4,7 @@ func item(
   _ id: String,
   checked: Bool = false,
   recipe: String? = nil,
+  recipeID: String? = nil,
   quantity: String? = nil,
   unit: String? = nil,
   updatedAt: String = "2026-11-17T00:00:00Z"
@@ -15,7 +16,7 @@ func item(
     unit: unit,
     notes: nil,
     checked: checked,
-    recipeID: recipe.map { "id-\($0)" },
+    recipeID: recipeID ?? recipe.map { "id-\($0)" },
     recipeTitle: recipe,
     addedByName: nil,
     createdAt: "2026-11-01T00:00:00Z",
@@ -54,9 +55,23 @@ let leonsList = [
 ]
 expect(
   describe(.make(items: leonsList, availableHeight: 300, metrics: large, showsHeaders: true)),
-  ["v Lasagna My Way (2)", "o Tony's seasoning", "o cumin", "v Other (1)", "o onion",
+  ["v Added by hand (1)", "o onion", "v Lasagna My Way (2)", "o Tony's seasoning", "o cumin",
    "# Checked", "x mozzarella", "x Eggplant", "x garlic powder"],
   "unchecked first, grouped like the app, checked newest first"
+)
+
+// A recipe without a name still gets its own group, a blank name alone counts as
+// added by hand, and two recipes with the same name stay apart.
+expect(
+  describe(.make(items: [
+    item("rice", recipe: "Red Rice", recipeID: "b"),
+    item("salt", recipeID: "c"),
+    item("achiote", recipe: "Red Rice", recipeID: "a"),
+    item("towels", recipe: " ", recipeID: " "),
+  ], availableHeight: 300, metrics: large, showsHeaders: true)),
+  ["v Added by hand (1)", "o towels", "v Recipe items (1)", "o salt",
+   "v Red Rice (1)", "o achiote", "v Red Rice (1)", "o rice"],
+  "missing, blank and repeated recipe names group like the app"
 )
 
 // A pending widget tap counts as the newest check even before the server
@@ -69,7 +84,7 @@ expect(
 
 // Medium has no headers and stops when the space runs out.
 let mediumLayout = HafaWidgetListLayout.make(items: leonsList, availableHeight: 100, metrics: medium, showsHeaders: false)
-expect(describe(mediumLayout), ["o Tony's seasoning", "o cumin", "o onion", "x mozzarella"], "medium fills four rows")
+expect(describe(mediumLayout), ["o onion", "o Tony's seasoning", "o cumin", "x mozzarella"], "medium fills four rows")
 precondition(!mediumLayout.showsOverflow)
 
 // A long list never shows checked rows, reserves the "more" line and counts
@@ -88,12 +103,24 @@ let tight = HafaWidgetListLayout.make(
 expect(describe(tight), ["v Adobo (1)", "o a"], "no orphaned header")
 precondition(tight.hiddenUncheckedCount == 1)
 
-// A lone "Other" group needs no header.
+// A lone "Added by hand" group needs no header.
 expect(
   describe(.make(items: [item("rice"), item("eggs")], availableHeight: 300, metrics: large, showsHeaders: true)),
   ["o rice", "o eggs"],
   "no header for ungrouped items"
 )
+
+// A long list keeps what was added by hand at the top, in every size.
+let longMixed = (1...12).map { item("a\($0)", recipe: "Adobo") } + [item("rice"), item("eggs")]
+expect(
+  describe(.make(items: longMixed, availableHeight: 104, metrics: medium, showsHeaders: true)),
+  ["v Added by hand (2)", "o rice", "o eggs"],
+  "medium keeps hand-added items first"
+)
+precondition(HafaWidgetListLayout.make(items: longMixed, availableHeight: 104, metrics: medium, showsHeaders: true).hiddenUncheckedCount == 12)
+precondition(HafaWidgetListLayout.preview(items: longMixed, limit: 3).map(\.id) == ["rice", "eggs", "a1"])
+// With nothing added by hand, the group isn't there at all.
+precondition(!describe(longLayout).contains { $0.contains("Added by hand") })
 
 // All done: checked rows fill the space so the last tap can be undone.
 expect(
@@ -104,7 +131,7 @@ expect(
 precondition(HafaWidgetListLayout.make(items: [], availableHeight: 300, metrics: large, showsHeaders: true).rows.isEmpty)
 
 // The small preview follows the list order and skips checked items.
-precondition(HafaWidgetListLayout.preview(items: leonsList, limit: 3).map(\.id) == ["Tony's seasoning", "cumin", "onion"])
+precondition(HafaWidgetListLayout.preview(items: leonsList, limit: 3).map(\.id) == ["onion", "Tony's seasoning", "cumin"])
 
 // Amounts read like the app's secondary line and ignore blanks.
 precondition(item("x", quantity: "2", unit: "cups").amountText == "2 cups")
@@ -122,7 +149,7 @@ let folded = HafaWidgetListLayout.make(
 )
 expect(
   describe(folded),
-  ["> Lasagna My Way (2)", "v Other (1)", "o onion", "# Checked", "x mozzarella", "x Eggplant", "x garlic powder"],
+  ["v Added by hand (1)", "o onion", "> Lasagna My Way (2)", "# Checked", "x mozzarella", "x Eggplant", "x garlic powder"],
   "folded group shows only its header"
 )
 precondition(folded.hiddenUncheckedCount == 0)
@@ -146,9 +173,9 @@ let allFolded = HafaWidgetListLayout.make(
   metrics: large,
   showsHeaders: true
 )
-expect(Array(describe(allFolded).prefix(3)), ["> Lasagna My Way (2)", "> Other (1)", "# Checked"], "all folded")
+expect(Array(describe(allFolded).prefix(3)), ["> Added by hand (1)", "> Lasagna My Way (2)", "# Checked"], "all folded")
 
-// A lone "Other" list has no header, so a stale fold cannot hide it.
+// A lone "Added by hand" list has no header, so a stale fold cannot hide it.
 expect(
   describe(.make(items: [item("rice")], collapsedKeys: ["other-items"], availableHeight: 300, metrics: large, showsHeaders: true)),
   ["o rice"],
@@ -227,8 +254,8 @@ try! store.mutateState { state in
 precondition(try! store.setCollapsedSections(accountScopeID: "scope", listID: "list-1", keys: ["recipe:id-Lasagna My Way"], updatedAt: 0))
 precondition(try! store.readState().currentCollapsedSectionKeys == ["recipe:id-Lasagna My Way"])
 expect(
-  describe(.make(items: leonsList, collapsedKeys: Set(try! store.readState().currentCollapsedSectionKeys), availableHeight: 300, metrics: large, showsHeaders: true)).prefix(2).map { $0 },
-  ["> Lasagna My Way (2)", "v Other (1)"],
+  describe(.make(items: leonsList, collapsedKeys: Set(try! store.readState().currentCollapsedSectionKeys), availableHeight: 300, metrics: large, showsHeaders: true)).prefix(3).map { $0 },
+  ["v Added by hand (1)", "o onion", "> Lasagna My Way (2)"],
   "a migrated title fold draws folded on the widget"
 )
 precondition(try! store.toggleCollapsedSection(accountScopeID: "scope", listID: "list-1", key: "recipe:id-Lasagna My Way", now: Date(timeIntervalSince1970: 4_000)))

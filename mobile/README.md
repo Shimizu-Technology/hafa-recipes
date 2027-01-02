@@ -108,7 +108,7 @@ app so testers can immediately see where changes are going.
 - **Collections** - Group recipes into custom folders
 - **Grocery List** - Add ingredients, check off while shopping
   - Items grouped by recipe with collapsible sections
-  - "Other Items" section for manual additions
+  - "Added by hand" first, for items people type in
   - Collapse state persists between sessions
 - **Meal Planner** - Plan your weekly meals
   - Add recipes to Breakfast, Lunch, Dinner, Snack slots
