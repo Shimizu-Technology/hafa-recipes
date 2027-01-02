@@ -1,5 +1,6 @@
 """Privacy, accounting, routing, and extraction-gate coverage."""
 
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID
@@ -336,4 +337,5 @@ def test_importing_ai_governance_needs_no_database_module():
 
     code = "import sys, app.ai_governance; sys.exit(int('app.db' in sys.modules or 'app.domains.workouts.spend' in sys.modules))"
     env = {"PATH": "/usr/bin:/bin", "ENVIRONMENT": "test"}
-    assert subprocess.run([sys.executable, "-c", code], cwd=".", env=env).returncode == 0
+    api_root = Path(__file__).resolve().parents[1]
+    assert subprocess.run([sys.executable, "-c", code], cwd=api_root, env=env).returncode == 0
