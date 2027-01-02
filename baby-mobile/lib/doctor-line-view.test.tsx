@@ -20,10 +20,10 @@ let renderer: ReactTestRenderer;
 const all = (type: string) => renderer.root.findAll((node) => String(node.type) === type);
 const words = () => all("Copy").map((node) => [node.props.children].flat().join("")), sources = () => all("MedicalSource").map((node) => node.props.url), buttons = () => all("Button").map((node) => node.props.title);
 const draw = (one: React.ReactElement) => act(async () => { renderer = create(one); });
-let arrivals = 0;
+let arrivals = 0, settled = false;
 function Page() {
   const doctor = useDoctorLines("2026-11-10", false);
-  arrivals = doctor.arrivals;
+  arrivals = doctor.arrivals; settled = doctor.settled;
   return <TodayDoctorLines entries={doctor.entries} now={new Date("2026-11-10T03:00:00Z")} />;
 }
 const today = () => draw(<Page />);
@@ -66,10 +66,20 @@ it("counts one the other parent just logged as new, and one corrected away as no
   expect(arrivals).toBe(0);
   m.rows = [white];
   await act(async () => renderer.update(<Page />));
-  expect(arrivals).toBe(1);
+  expect([arrivals, settled]).toEqual([1, false]);
   m.rows = [];
   await act(async () => renderer.update(<Page />));
-  expect([arrivals, renderer.toJSON()]).toEqual([1, null]);
+  // Undone while another page covered Today: coming back has nothing to announce.
+  expect([arrivals, renderer.toJSON(), settled]).toEqual([1, null, true]);
+});
+it("has nothing new to say about one she's already opened on this phone", async () => {
+  await today();
+  m.rows = [white];
+  await act(async () => renderer.update(<Page />));
+  expect(settled).toBe(false);
+  m.opened = ["d:white"];
+  await act(async () => renderer.update(<Page />));
+  expect([arrivals, settled]).toEqual([1, true]);
 });
 it("is a row once she's opened the entry on this phone, with what to do still said, and whole again if it comes to say something else", async () => {
   await draw(<EntryDoctorLine record={white} />);

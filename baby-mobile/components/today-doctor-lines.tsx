@@ -27,7 +27,9 @@ export function useDoctorLines(today: string, skip: boolean) {
     arrived = entries.find((one, at) => !seen.ids.includes(ids[at]));
   // Counted, so the page can say something new is at its top when she's further down it.
   if (ids.join() !== seen.ids.join()) setSeen({ ids, arrivals: seen.arrivals + (arrived ? 1 : 0), words: arrived ? doctorSays(arrived.line) : seen.words, last: arrived?.record.id ?? seen.last });
-  return { care, entries, arrivals: seen.arrivals, words: seen.words, last: seen.last };
+  // Undone or deleted since, or opened on this phone, the newest has nothing new to say when she comes back to Today.
+  const newest = entries.findIndex(({ record }) => record.id === seen.last), settled = newest < 0 || !!b.state.doctorOpened?.includes(ids[newest]);
+  return { care, entries, arrivals: seen.arrivals, words: seen.words, last: seen.last, settled };
 }
 /**
  * Nothing dismisses it: it goes when the entry is corrected or deleted, or the day after next. Once she's opened the entry
