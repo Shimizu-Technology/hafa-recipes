@@ -187,6 +187,72 @@ async def test_caller_cannot_change_scope_and_limit(sharing_db):
 
 
 @pytest.mark.asyncio
+async def test_a_new_phone_replaces_the_one_used_longest_ago(sharing_db):
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app_for(sharing_db)), base_url="https://test"
+    ) as client:
+
+        async def set_up(installation):
+            response = await client.post(
+                "/api/share/credentials", json={"installation_id": installation}
+            )
+            assert response.status_code == 201, response.text
+            return {"Authorization": "Bearer " + response.json()["token"]}
+
+        async def share(headers, capture=None):
+            capture = capture or {"capture_id": str(uuid4()), "url": f"https://example.com/{uuid4()}"}
+            return await client.post("/api/share/imports", json=capture, headers=headers)
+
+        async def active():
+            async with sharing_db() as db:
+                return await db.scalar(
+                    select(func.count())
+                    .select_from(ShareImportCredential)
+                    .where(
+                        ShareImportCredential.app_user_id == "stable_owner",
+                        ShareImportCredential.revoked_at.is_(None),
+                    )
+                )
+
+        async with sharing_db() as db:
+            other = ShareImportCredential(
+                app_user_id="other_owner",
+                installation_hash="other",
+                token_hash="other",
+                display_name="Other",
+                issued_at=utc_now() - timedelta(days=9),
+                expires_at=utc_now() + timedelta(days=9),
+            )
+            db.add(other)
+            await db.commit()
+
+        installations = [str(uuid4()) for _ in range(5)]
+        phones = [await set_up(installation) for installation in installations]
+        # The phone set up first is still in use; the second one isn't.
+        assert (await share(phones[0])).status_code == 202
+
+        sixth = await set_up(str(uuid4()))
+        assert await active() == 5
+        assert (await share(phones[1])).status_code == 401
+        for phone in [phones[0], *phones[2:], sixth]:
+            assert (await share(phone)).status_code == 202
+
+        # Renewing a phone that's already set up replaces nobody.
+        phones[2] = await set_up(installations[2])
+        assert await active() == 5
+        assert (await share(phones[0])).status_code == 202
+
+        # The replaced phone can come back, in the place of the one now unused longest.
+        phones[1] = await set_up(installations[1])
+        assert await active() == 5
+        assert (await share(phones[1])).status_code == 202
+        assert (await share(phones[3])).status_code == 401
+
+        async with sharing_db() as db:
+            assert (await db.get(ShareImportCredential, other.id)).revoked_at is None
+
+
+@pytest.mark.asyncio
 async def test_capture_preferences_cannot_broaden_capability_and_survive_rotation(sharing_db):
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app_for(sharing_db)), base_url="https://test"

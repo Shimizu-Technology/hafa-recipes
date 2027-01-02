@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
-from sqlalchemy import String, cast, delete, func, select
+from sqlalchemy import String, cast, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import ClerkUser, get_current_user
@@ -20,6 +20,8 @@ from app.share_credentials import SCOPE, TTL, get_share_credential, installation
 from app.widget_credentials import utc_now
 
 router = APIRouter(prefix="/api/share", tags=["share-import"])
+
+MAX_SHARING_PHONES = 5
 
 
 class CredentialRequest(BaseModel):
@@ -90,17 +92,21 @@ async def provision(
         )
         .with_for_update()
     )
-    if credential is None:
-        count = await db.scalar(
-            select(func.count())
-            .select_from(ShareImportCredential)
+    if credential is None or credential.revoked_at is not None:
+        # A new phone takes the place of the one used longest ago. That phone keeps any link
+        # shared to it, and finishes it when the app is next opened.
+        active = await db.scalars(
+            select(ShareImportCredential)
             .where(
                 ShareImportCredential.app_user_id == user.id,
                 ShareImportCredential.revoked_at.is_(None),
             )
+            .order_by(ShareImportCredential.issued_at.desc(), ShareImportCredential.id)
+            .with_for_update()
         )
-        if count >= 5:
-            raise HTTPException(409, "Too many active sharing installations")
+        for oldest in active.all()[MAX_SHARING_PHONES - 1 :]:
+            oldest.revoked_at = now
+    if credential is None:
         credential = ShareImportCredential(
             id=uuid4(), app_user_id=user.id, installation_hash=digest
         )
@@ -184,6 +190,7 @@ async def submit(
         raise HTTPException(
             429, "Sharing limit reached; try again later", headers={"Retry-After": "3600"}
         )
+    credential_id = credential.id
     actor = ClerkUser(
         id=credential.app_user_id,
         clerk_user_id="share-extension",
@@ -221,6 +228,17 @@ async def submit(
         )
     elif receipt.url != request.url:
         raise HTTPException(409, "Capture ID was already used for another link")
+    # Sharing from a phone counts as using it, so it isn't the next one replaced.
+    now = utc_now()
+    await db.execute(
+        update(ShareImportCredential)
+        .where(
+            ShareImportCredential.id == credential_id,
+            ShareImportCredential.revoked_at.is_(None),
+            ShareImportCredential.expires_at > now,
+        )
+        .values(issued_at=now)
+    )
     await db.commit()
     return {
         "capture_id": str(request.capture_id),
