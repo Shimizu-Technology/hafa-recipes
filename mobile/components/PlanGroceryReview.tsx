@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@/components/Icon';
 import { Button, Text, TextScaleContext, View, useColors } from '@/components/Themed';
 import { fontWeight, layout, radius, spacing } from '@/constants/Colors';
-import { itemsToSkip, lineDetails, lineTitle, linesLeftOut, spokenDays } from '@/lib/planGroceries';
+import { allThere, itemsToSkip, lineDetails, lineToAdd, linesLeftOut, reviewKey, spokenDays } from '@/lib/planGroceries';
 import { spokenQuantity } from '@/lib/quantityPresentation';
 import type { PlanGroceryReview as Review } from '@/types/recipe';
 
@@ -28,23 +28,22 @@ export function PlanGroceryReview({ visible, days, review, pendingSkip, isError,
   const insets = useSafeAreaInsets();
   // The tick stays level with the first line of its item at every text size.
   const tickOffset = (24 * useWindowDimensions().fontScale * useContext(TextScaleContext) - 24) / 2;
-  // The cook's own choices belong to one exact review; a changed plan starts from the suggested ones again.
-  const [choice, setChoice] = useState<{ token: string; leftOut: Set<number> } | null>(null);
+  // The cook's own choices belong to one exact review; a changed plan or list starts from the suggested ones again.
+  const [choice, setChoice] = useState<{ key: string; leftOut: Set<number> } | null>(null);
   // Closing forgets them too: next time, what was just added has to start unticked.
   useEffect(() => { if (!visible) setChoice(null); }, [visible]);
   const lines = review?.lines ?? [];
   const locked = pendingSkip !== null || isAdding;
   const leftOut = !review ? new Set<number>()
     : pendingSkip ? new Set(lines.flatMap((line, index) => (line.items.every((item) => pendingSkip.includes(item)) ? [index] : [])))
-      : choice?.token === review.preview_token ? choice.leftOut : new Set(linesLeftOut(review));
+      : choice?.key === reviewKey(review) ? choice.leftOut : new Set(linesLeftOut(review));
   const count = lines.length - leftOut.size;
-  const addedBefore = (index: number) => Boolean(review?.on_list?.some((entry) => entry.line === index && entry.same_recipes));
-  const allOnList = lines.some((_, index) => addedBefore(index)) && lines.every((line, index) => line.at_home || addedBefore(index));
+  const allOnList = review ? allThere(review) : null;
   const toggle = (index: number) => {
     if (!review) return;
     const next = new Set(leftOut);
     if (!next.delete(index)) next.add(index);
-    setChoice({ token: review.preview_token, leftOut: next });
+    setChoice({ key: reviewKey(review), leftOut: next });
   };
 
   const heading = <Text accessibilityRole="header" accessibilityLabel={spokenDays(`Groceries for ${days}`)} style={[styles.title, { color: colors.text }]}>{`Groceries for ${days}`}</Text>;
@@ -67,13 +66,13 @@ export function PlanGroceryReview({ visible, days, review, pendingSkip, isError,
           {heading}
           <Text style={[styles.summary, { color: colors.textSecondary }]}>
             {pendingSkip ? 'This may not have reached your list yet. Add it again to be sure. Nothing is added twice.'
-              : allOnList ? 'You already added these days. Check anything you need more of.' : 'Uncheck what you already have.'}
+              : allOnList ?? 'Uncheck what you already have.'}
           </Text>
             <RNView style={[styles.group, { backgroundColor: colors.backgroundElevated, borderColor: colors.hairline }]}>
               {lines.map((line, index) => {
                 const ticked = !leftOut.has(index);
-                const title = lineTitle(line);
-                const details = lineDetails(line, review, index, allOnList);
+                const title = lineToAdd(review, index);
+                const details = lineDetails(line, review, index, Boolean(allOnList));
                 return (
                   <TouchableOpacity key={index} onPress={() => toggle(index)} disabled={locked} activeOpacity={0.7}
                     accessibilityRole="checkbox" accessibilityState={{ checked: ticked, disabled: locked }}

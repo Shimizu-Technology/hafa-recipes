@@ -202,17 +202,49 @@ async def test_review_names_only_what_waits_on_this_households_list(isolated_pla
         await add_entry(db, recipe)
         db.add_all(
             [
-                GroceryItem(**rice, list_id=mine, checked=True),
+                # Bought over a week ago, so likely for other meals.
+                GroceryItem(**rice, list_id=mine, checked=True, updated_at=datetime.now(timezone.utc) - timedelta(days=8)),
                 GroceryItem(**rice, list_id=mine, checked=False, archived=True),
                 GroceryItem(**rice, list_id=other, checked=False),
             ]
         )
         await db.commit()
         assert (await review_request(db, user())).review["on_list"] == []
+        bought = GroceryItem(**rice, list_id=mine, checked=True, updated_at=datetime.now(timezone.utc) - timedelta(days=6))
+        db.add(bought)
+        await db.commit()
+        assert (await review_request(db, user())).review["on_list"] == [{"line": 0, "same_recipes": True, "checked": "all"}]
+        await db.delete(bought)
         db.add(GroceryItem(**rice, list_id=mine, checked=False))
         await db.commit()
         on_list = (await review_request(db, user())).review["on_list"]
         assert on_list == [{"line": 0, "same_recipes": True}]
+
+
+@pytest.mark.asyncio
+async def test_only_what_is_missing_reaches_the_list(isolated_plan_db):
+    """Checked off this week counts, other days' meals keep theirs, and a repeated request adds nothing more."""
+    _, sessions = isolated_plan_db
+    recipe, mine, _ = await seed(sessions)
+    before = datetime(2026, 10, 20, tzinfo=timezone.utc)
+    async with sessions() as db:
+        db.add(GroceryItem(name="rice", quantity="3", unit="cups", recipe_id=recipe, recipe_title="Rice",
+            user_id="cook", list_id=mine, checked=True, created_at=before))
+        for days in (-3, 0, 7):  # Two cups each: the first took two of the three.
+            db.add(MealPlanEntry(user_id="cook", date=DAY + timedelta(days=days), meal_type="dinner", recipe_id=recipe, recipe_title="Rice"))
+        await db.commit()
+        request = await review_request(db, user())
+        (entry,) = request.review["on_list"]
+        assert (entry["still"]["quantity"], entry["have"], entry["have_checked"]) == ("1", None, "1")
+        request.skip, request.only_missing = [], True
+        result = await plans.add_plan_to_grocery(request, db, user())
+        assert await plans.add_plan_to_grocery(request, db, user()) == {**result, "replayed": True}
+        rows = (await db.scalars(select(GroceryItem).where(GroceryItem.checked.is_(False)))).all()
+        assert [(row.name, row.quantity, row.unit, row.recipe_id) for row in rows] == [("Rice", "1", "cup", recipe)]
+        request.only_missing = False  # The same request can't come back meaning something else.
+        with pytest.raises(HTTPException) as error:
+            await plans.add_plan_to_grocery(request, db, user())
+        assert error.value.status_code == 409
 
 
 @pytest.mark.asyncio
