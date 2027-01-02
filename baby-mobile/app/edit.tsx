@@ -1,5 +1,6 @@
 import { SpitUpFeedHistory, SpitUpFields, SpitUpGuidance, SpitUpHistoryError, type SpitUpHistory, type SpitUpRead } from "../components/spit-up";
 import { spitUpAlert } from "../lib/spit-up-alert";
+import { undoneHere } from "../lib/undone-here";
 import { stoolCall } from "../lib/doctor-line";
 import { StoolLine } from "../components/doctor-line";
 import { savedInEditor } from "../lib/ask-changes";
@@ -1288,7 +1289,7 @@ export default function Edit() {
           label: "Undo",
           onPress: async () => {
             try {
-              await undo();
+              await undoneHere(d.id, undo);
               toast("Undone.");
             } catch (e) {
               toast(messageFor(e));
@@ -1297,7 +1298,7 @@ export default function Edit() {
         });
         void b.sync();
         // From a quick log's Add photo & details she goes back where she tapped it: Today, Tracker's day, or under Add.
-        if (callForSpitUp) showSpitUpCall(() => router.replace({ pathname: "/record/[id]", params: { id: d.id, saved: "1" } }));
+        if (callForSpitUp) showSpitUpCall(() => router.replace({ pathname: "/record/[id]", params: { id: d.id } }));
         else if (diaperDetails || d.kind === "spit_up") router.back();
         else router.dismissTo("/(tabs)/(today)");
         return;

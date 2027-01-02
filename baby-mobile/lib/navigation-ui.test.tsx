@@ -117,6 +117,7 @@ import CareHistory from "../app/care-history";
 import CareLogs from "../app/care-logs";
 import { expectNothingAboveMoves } from "./expect-ui07";
 import RecordDetail from "../app/record/[id]";
+import { undoneHere } from "./undone-here";
 import { Grouped, Notice, Row, Screen } from "../components/ui";
 import AskEntry from "../app/ask-entry";
 import AskTab from "../app/(tabs)/ask/index";
@@ -217,23 +218,32 @@ it("finishes a running sleep from its page the same way as End on Today: held wh
 });
 it("leaves with the entry when Undo takes back what she just saved, and otherwise says plainly it's gone", async () => {
   const bled = { ...row("bled", "feeding"), kind: "spit_up" as const, data: { type: "spit_up", size: "small", blood: true } };
-  const open = async (params: object) => {
+  const open = async (gone: () => object, undone: boolean) => {
     mock.baby = { ...mock.baby, records: [bled], state: { ...mock.baby.state, records: [bled], outbox: [] },
       api: { ...mock.baby.api, record: async () => bled }, commit: async (change: (state: any) => any) => { mock.baby.state = change(mock.baby.state); } };
-    mock.params = { id: "bled", ...params }; mock.stack = [{ pathname: "/(tabs)/(today)" }, { pathname: "/record/[id]", params: mock.params }];
+    mock.params = { id: "bled" }; mock.stack = [{ pathname: "/(tabs)/(today)" }, { pathname: "/record/[id]", params: mock.params }];
     await mount(<RecordDetail />);
-    // Undo: the row goes, and the delete waits to be sent, so the service still has it.
-    mock.baby = { ...mock.baby, records: [], state: { ...mock.baby.state, records: [], outbox: [{ id: "d", type: "delete", generation: 1, record: bled }] } };
-    await act(async () => { renderer!.update(<RecordDetail />); });
+    const go = async () => {
+      mock.baby = { ...mock.baby, records: [], state: { ...mock.baby.state, records: [], ...gone() } };
+      await act(async () => { renderer!.update(<RecordDetail />); });
+    };
+    await (undone ? undoneHere("bled", go) : go());
   };
+  // The row goes, and the delete waits to be sent, so the service still has it.
+  const deleting = () => ({ outbox: [{ id: "d", type: "delete", generation: 1, record: bled }] });
   const words = () => JSON.stringify(renderer!.toJSON());
-  await open({ saved: "1" });
-  expect(mock.stack.map((route) => route.pathname)).toEqual(["/(tabs)/(today)"]);
-  await act(async () => renderer!.unmount());
-  await open({});
+  await open(deleting, false);
   expect(mock.stack).toHaveLength(2);
   expect(words()).toContain("This entry isn’t here any more.");
   expect(words()).not.toContain("Opening your");
+  await act(async () => renderer!.unmount());
+  // Its family's rows are being brought back: it stays, and says nothing's gone.
+  await open(() => ({ changes: { cursor: {}, access: {}, resync: ["family"] } }), false);
+  expect(mock.stack).toHaveLength(2);
+  expect(words()).not.toContain("This entry isn’t here any more.");
+  await act(async () => renderer!.unmount());
+  await open(deleting, true);
+  expect(mock.stack.map((route) => route.pathname)).toEqual(["/(tabs)/(today)"]);
 });
 it("sends Doctor questions to the one-page summary, for the selected baby", async () => {
   mock.params = { filter: "question" };

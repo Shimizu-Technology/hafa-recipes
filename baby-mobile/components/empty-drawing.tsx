@@ -27,7 +27,7 @@ export function drawingHeight(windowHeight: number, fontScale: number, tight = f
 }
 /** How much of the window the keyboard has now. It can be up already: a search that finds nothing shows while she types. */
 function useKeyboardHeight() {
-  const [height, setHeight] = useState(() => Keyboard.metrics()?.height ?? 0);
+  const [height, setHeight] = useState(() => Keyboard.metrics?.()?.height ?? 0);
   useEffect(() => {
     const ios = Platform.OS === "ios",
       show = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", (event) => setHeight(event.endCoordinates.height)),

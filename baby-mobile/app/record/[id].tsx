@@ -23,7 +23,7 @@ import { moreKinds } from "../../lib/more-logs";
 import { shotTimeZone, useVisitInfo } from "../../lib/visit-titles";
 import { datedOnly, shotLabel } from "../../lib/well-visits";
 import { keyDate, recordDay } from "@/lib/tracker";
-import { inheritedFiles, mutationRecordId } from "@/lib/outbox";
+import { inheritedFiles, mutationRecordId, pendingRecords } from "@/lib/outbox";
 import { readRecord } from "../../lib/record-read";
 import { PrivateAttachment } from "@/components/private-attachment";
 import { VideoUploadStatus } from "../../components/video-upload-status";
@@ -50,6 +50,7 @@ import { paperProblems, visitPapers, withoutWaitingPaper } from "../../lib/visit
 import { useDeleteEntry } from "../../components/delete-entry";
 import { endSleepWithUndo } from "../../lib/quick-undo";
 import { activeTimeoutAt } from "../../lib/active-timers";
+import { isUndoneHere } from "../../lib/undone-here";
 
 function PrivateRecovery({ id }: { id: string }) {
   const deletion = useDeleteEntry(id, undefined, () => router.canGoBack() ? router.back() : router.replace("/"));
@@ -60,8 +61,7 @@ function PrivateRecovery({ id }: { id: string }) {
 }
 
 export default function RecordDetail() {
-  // `saved`: she came straight from saving it, with its Undo still up.
-  const { id, saved } = useLocalSearchParams<{ id: string; saved?: string }>(),
+  const { id } = useLocalSearchParams<{ id: string }>(),
     b = useBaby(),
     focused = useIsFocused(),
     shown = useRef(false),
@@ -93,7 +93,8 @@ export default function RecordDetail() {
     return readRecord(b, id, active)
       .then((found) => {
         // The service still has one this phone is deleting, until the delete reaches it, and can answer just as it does.
-        const now = b.latest(), here = now.records.some((r) => r.id === id) && !now.outbox.some((m) => m.type === "delete" && mutationRecordId(m) === id);
+        // While a family's rows are being brought back, one missing says nothing.
+        const now = b.latest(), here = !!now.changes?.resync?.length || pendingRecords(now).some((r) => r.id === id);
         if ((!found || !here) && active()) {
           setError(gone);
           setMissing(true);
@@ -109,8 +110,8 @@ export default function RecordDetail() {
   // A row can go while it's open, so this also runs when it leaves the list.
   useEffect(() => {
     if (record && !record.cache_partial) { shown.current = true; return; }
-    // Undo took back what she just saved, so this page goes with it, to where she logged it from.
-    if (!record && shown.current && saved && focused && router.canGoBack()) return router.back();
+    // Her own Undo took back what she just saved, so this page goes with it, to where she logged it from.
+    if (!record && shown.current && isUndoneHere(id) && focused && router.canGoBack()) return router.back();
     let active = true;
     void load(() => active);
     return () => {
