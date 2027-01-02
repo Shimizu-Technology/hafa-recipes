@@ -15,7 +15,11 @@ vi.mock("react-native", () => ({
   AccessibilityInfo: { isScreenReaderEnabled: async () => false, announceForAccessibility: () => undefined },
   Animated: { View: "AnimatedView", Value: class { setValue() {} stopAnimation() {} }, timing: () => ({ start() {} }) },
 }));
-vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, router: { replace: scope.replace, push: scope.push, back: scope.back, canGoBack: () => true }, useLocalSearchParams: () => scope.params, useFocusEffect: () => undefined }));
+vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, router: { replace: scope.replace, push: scope.push, back: scope.back, canGoBack: () => true }, useLocalSearchParams: () => scope.params, useFocusEffect: () => undefined,
+  useNavigation: () => ({ isFocused: () => !covered.by, addListener: (event: string, heard: () => void) => { if (event === "focus") covered.back.push(heard); return () => { covered.back = covered.back.filter((one) => one !== heard); }; } }) }));
+/** What's over Add, and who waits for it to go. */
+const covered = { by: "", back: [] as (() => void)[] };
+vi.mock("@/components/tab-stack", () => ({ HelpButton: "HelpButton" }));
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("@/lib/models", () => import("./models"));
@@ -33,7 +37,7 @@ vi.mock("@/lib/trackers", () => import("./trackers"));
 vi.mock("@/lib/api", () => ({ sendsCareDetails: true }));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: () => ({ all: scope.care, rows: scope.care, loading: false, error: "", refresh: vi.fn() }) }));
 const ui = await vi.hoisted(async () => ({ undoSettle: 0, KeyboardSave: (await import("react")).createContext(null), KeyboardDone: "KeyboardDone", PressTarget: "Pressable", Icon: "Icon", Button: "Button", Card: "Card", Copy: "Copy", Grouped: "Grouped", Row: "Row", QuietRow: "QuietRow", Screen: "Screen", OnSurface: "OnSurface", Field: "Field", Chips: "Chips",
-  easeOut: () => 0, fonts: {}, radii: {}, typeScale: { footnote: { fontSize: 14 }, caption: {} }, useColors: () => ({}), useToast: () => scope.toast, tap: () => undefined }));
+  easeOut: () => 0, fonts: {}, radii: {}, typeScale: { footnote: { fontSize: 14 }, caption: {} }, useColors: () => ({}), useClosingToast: () => scope.toast, useToast: () => scope.toast, tap: () => undefined }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 vi.mock("./ui", () => ui);
@@ -311,6 +315,27 @@ describe("Add", () => {
     expect(b.records.filter((row: BabyRecord) => row.kind === "feeding")).toHaveLength(0);
     expect(scope.toast.mock.calls.at(-1)![0]).toBe("Undone.");
   });
+  it("leaves Help up when a save finishes under it, and closes once it's closed", async () => {
+    setup([newborn]);
+    await mount();
+    await press("Diaper");
+    covered.by = "help-sheet";
+    await press("Pee");
+    expect(saves()).toHaveLength(1);
+    expect(scope.back).not.toHaveBeenCalled();
+    covered.by = "";
+    await act(async () => { [...covered.back].forEach((heard) => heard()); });
+    expect(scope.back).toHaveBeenCalledOnce();
+  });
+  it("waits for Help to be closed before a link takes this sheet's place", async () => {
+    setup([newborn]);
+    covered.by = "help-sheet"; scope.params = { open: "growth", link: "1" };
+    await mount();
+    expect(scope.replace).not.toHaveBeenCalled();
+    covered.by = "";
+    await act(async () => { [...covered.back].forEach((heard) => heard()); });
+    expect(scope.replace).toHaveBeenCalledOnce();
+  });
   it("closes the same way after a diaper, a bottle and a sleep", async () => {
     for (const [first, second, kind] of [["Diaper", "Pee", "diaper"], ["Bottle", "Save formula", "feeding"], ["Sleep", "Start", "sleep"]]) {
       setup([newborn]);
@@ -358,7 +383,8 @@ describe("Add", () => {
     expect(heading.parent!.props.style).not.toHaveProperty("paddingTop");
   });
   describe("nothing above the tapped tile moves (UI-07)", () => {
-    const page = () => JSON.stringify(renderer!.toJSON());
+    // The header's own button isn't on the page.
+    const page = () => JSON.stringify(renderer!.toJSON(), (key, value) => key === "action" ? undefined : value);
     /** The sheet down to a tile, which is everything that could move it. */
     const above = (label: string) => page().slice(0, page().indexOf(`"accessibilityLabel":"${label}"`));
     const labels = () => tiles().map((n) => n.props.accessibilityLabel as string);

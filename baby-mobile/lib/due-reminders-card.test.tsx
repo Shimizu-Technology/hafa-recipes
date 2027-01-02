@@ -12,7 +12,7 @@ vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/notification-route", () => import("./notification-route"));
 vi.mock("@/lib/reminder-due", () => import("./reminder-due"));
 vi.mock("@/lib/reminder-open", () => import("./reminder-open"));
-vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", PressTarget: "PressTarget", undoSettle: 350, useToast: () => scope.toast }));
+vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", PressTarget: "PressTarget", undoSettle: 350, useClosingToast: () => scope.toast, useToast: () => scope.toast }));
 import { DueReminders } from "../components/due-reminders";
 
 const id = "378b714d-a2b5-444a-a3bc-c7c9ec7708bd";

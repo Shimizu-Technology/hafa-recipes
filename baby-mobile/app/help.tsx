@@ -17,7 +17,7 @@ const howTo = [
   { title: "Take back what you just saved", steps: "Tap Undo in the message at the bottom of the screen, while it shows." },
   { title: "Change or delete something", steps: "Open it, then tap Edit at the top right. Delete is at the bottom, or in Details for a journal entry." },
   { title: "Time contractions", steps: "Tap Add, then Contraction timer. Tap Start when one begins and Stop when it ends. Tap any row in the list to fix its times. Your first person to call is right under it. From 37 weeks it’s on Today too." },
-  { title: "Call someone", steps: "Tap Help at the top of any tab, any log and most pages (not on forms like Edit or Add). 911 and your people to call are first. Edit beside People to call changes who’s there." },
+  { title: "Call someone", steps: "Tap Help at the top of any tab, any log and most pages (not while you set up a profile or write a note). 911 and your people to call are first. Edit beside People to call changes who’s there." },
   { title: "Get ready for a checkup", steps: "Open Tracker, then Doctor summary: one page with your questions, notes and daily totals." },
   { title: "Share with your family", steps: "On Today, tap the circle at the top right, then Family, to invite a partner or a caregiver." },
   { title: "Make the words bigger", steps: "Håfa Baby uses your phone’s text size. On iPhone: Settings, then Display & Brightness, then Text Size." },

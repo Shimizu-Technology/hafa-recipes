@@ -47,7 +47,7 @@ vi.mock("../components/ui", () => ({ PressTarget: "Pressable", KeyboardDone: "Ke
   Chips: ({ label, options, value, onChange }: { label: string; options: { value: string; label: string }[]; value: string; onChange: (value: string) => void }) =>
     React.createElement("View", { accessibilityLabel: label }, options.map((option) =>
       React.createElement("Pressable", { key: option.value, accessibilityLabel: option.label, accessibilityState: { selected: value === option.value }, onPress: () => onChange(option.value) }))),
-  get undoSettle() { return scope.settle; }, fonts: {}, sectionHeadingLimit: 2, radii: {}, typeScale: { footnote: { fontSize: 14, lineHeight: 19 } }, useColors: () => ({ action: "action", accentTint: "accentTint", tile: "tile", surface: "surface" }), useToast: () => scope.toast, tap: (kind = "select") => scope.taps.push(kind) }));
+  get undoSettle() { return scope.settle; }, fonts: {}, sectionHeadingLimit: 2, radii: {}, typeScale: { number: { fontSize: 44, lineHeight: 50 }, footnote: { fontSize: 14, lineHeight: 19 } }, useColors: () => ({ action: "action", accentTint: "accentTint", tile: "tile", surface: "surface" }), useToast: () => scope.toast, tap: (kind = "select") => scope.taps.push(kind) }));
 vi.mock("../components/motion", () => ({ useReducedMotion: () => false }));
 import { QuickLog, abandonDraft, draftUnsent, longNames, newDraft, quickTarget, resetDraft, savedRowFits, savedWords, sendDraft, statusTextLimit, twoAcrossTextLimit } from "../components/quick-log";
 import type { Tracker } from "./trackers";

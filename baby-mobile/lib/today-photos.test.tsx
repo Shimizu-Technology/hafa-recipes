@@ -92,7 +92,7 @@ vi.mock("../lib/files", () => ({ openAttachment: mock.share }));
 const ui = vi.hoisted(() => ({ Button: "Button", Copy: "Copy", Icon: "Icon", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Screen: "Screen", Row: "Row",
   radii: { tile: 22, card: 24 }, space: { gutter: 16 }, tap: () => undefined, fonts: {}, typeScale: { subhead: {}, headline: {}, footnote: {} },
   useColors: () => ({ surface: "#fff", soft: "#eee", addFill: "#a55", scrim: "#0006", muted: "#777", accentText: "#a55", border: "#ddd" }),
-  useToast: () => mock.toast }));
+  useClosingToast: () => mock.toast, useToast: () => mock.toast }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 import { TodayPhotoStrip, useTodayPhotoStrip, cardHeight, doorWords, pageWidth, photoHeight, sheetsOverToday, turnMs } from "../components/today-photos";

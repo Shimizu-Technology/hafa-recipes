@@ -10,7 +10,7 @@ import { profileToday } from "@/lib/timing";
 import { dayKey, dayRange } from "@/lib/tracker";
 import { heldDrafts, holdDraft, measuredBaby, checkupZone, visitDayOf, type Visit } from "@/lib/visits";
 import { shotLabel, shotNames, visitShots } from "@/lib/well-visits";
-import { Button, Copy, Field, Grouped, Notice, Row, tap, useToast } from "./ui";
+import { Button, Copy, Field, Grouped, Notice, Row, tap, useClosingToast, useToast } from "./ui";
 
 // Shots are dates. Prefer the usual profile noon, but when that would
 // shift the date at the clinic, use the middle of the overlapping hours.
@@ -32,7 +32,7 @@ function shotInstant(day: string, profile: string, clinic: string) {
  * On the page it lists them; `adding` is the Shots sheet, which saves one and calls `onSaved`. `arrived` says the sheet is still.
  */
 export function VisitShots({ visit, at, adding = false, arrived = true, onSaved }: { visit: Visit; at?: string; adding?: boolean; arrived?: boolean; onSaved?: () => void }) {
-  const b = useBaby(), toast = useToast(), timeZone = b.state.bootstrap?.profile.timezone ?? "", today = dayKey(profileToday(new Date(), checkupZone(visit.data, timeZone))),
+  const b = useBaby(), toast = useToast(), closing = useClosingToast(), timeZone = b.state.bootstrap?.profile.timezone ?? "", today = dayKey(profileToday(new Date(), checkupZone(visit.data, timeZone))),
     // The day this occurrence is shown on, which a moved date changes; `at` stays the one to come back to.
     when = visit.occurred_at ?? at, visitDay = when ? visitDayOf(when, visit.data, timeZone) : today,
     // A shot is given to a born baby, from the birth date to today, as Well visits & shots has it.
@@ -57,7 +57,7 @@ export function VisitShots({ visit, at, adding = false, arrived = true, onSaved 
       tap("success");
       // Only what was saved clears: a name typed while it saved stays.
       setName((now) => now === typed ? "" : now);
-      toast("Shot saved on this visit.", { label: "Undo", onPress: async () => {
+      closing("Shot saved on this visit.", { label: "Undo", onPress: async () => {
         try { await undo(); } catch (e) { toast(messageFor(e)); }
       } });
       onSaved?.();

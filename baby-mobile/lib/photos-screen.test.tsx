@@ -46,7 +46,7 @@ vi.mock("@/components/saved-thumb", () => ({ SavedThumb: (props: { id: string })
 vi.mock("../components/video-tile", () => ({ VideoPlayback: "VideoPlayback", videoPlaybackSupported: () => true }));
 vi.mock("@/components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
 const ui = vi.hoisted(() => ({ Button: "Button", Copy: "Copy", Empty: "Empty", FilterChips: "FilterChips", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen",
-  Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", fonts: {}, radii: {}, FOOTER_TOP: 10, typeScale: { subhead: {}, headline: { lineHeight: 23 }, footnote: {} }, useToast: () => mock.toast, useColors: () => ({ surface: "#fff" }),
+  Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", fonts: {}, radii: {}, FOOTER_TOP: 10, typeScale: { subhead: {}, headline: { lineHeight: 23 }, footnote: {} }, useClosingToast: () => mock.toast, useToast: () => mock.toast, useColors: () => ({ surface: "#fff" }),
   tap: mock.tap }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);

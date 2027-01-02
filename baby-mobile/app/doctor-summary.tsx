@@ -801,7 +801,7 @@ function SummaryReport() {
         </Section>}
         {hospitalChoices}
         {ready && (rows.logs.length > 0 || !!atBirthWords(child, rows.logs, timezone, rows.birth)) && <Section title="Also on the page">
-          <Copy numeric kind="small" tone="muted">{[atBirthWords(child, rows.logs, timezone, rows.birth), logCounts(rows.logs)].filter(Boolean).join(" · ")}</Copy>
+          <Copy numeric kind="small" tone="muted">{[atBirthWords(child, rows.logs, timezone, rows.birth), logCounts(rows.logs)].filter(Boolean).join(" · ").replace(/^[a-z]/, (first) => first.toUpperCase())}</Copy>
         </Section>}
         {mineOnPage && rows.her.length > 0 && <Section title="Your own logs">
           <Copy kind="small" tone="muted">As you typed them. Untick any you’d rather leave off.</Copy>

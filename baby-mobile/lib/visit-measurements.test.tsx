@@ -17,7 +17,7 @@ vi.mock("@/lib/text-limits", () => import("./text-limits"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("@/lib/visits", () => import("./visits"));
-vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Chips: "Chips", Copy: "Copy", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", tap: vi.fn(), useToast: () => m.toast }));
+vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Chips: "Chips", Copy: "Copy", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", tap: vi.fn(), useClosingToast: () => m.toast, useToast: () => m.toast }));
 import { VisitMeasurements } from "../components/visit-measurements";
 
 const guam = "Pacific/Guam";

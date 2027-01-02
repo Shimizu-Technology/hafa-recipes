@@ -39,7 +39,7 @@ vi.mock("@/lib/visits", () => import("./visits"));
 vi.mock("@/lib/phone-calendar", () => ({ phoneCalendarAvailable: () => mock.phone.available, phoneEvent: () => ({ title: "from-helper" }), phoneEventLine: () => "Only the title, time and place are copied.", addToPhoneCalendar: async (event: unknown) => { mock.phone.added.push(event); return mock.phone.result; } }));
 vi.mock("@/components/event-fields", () => import("../components/event-fields"));
 const ui = vi.hoisted(() => ({ fonts: {}, typeScale: {}, radii: {}, tap: () => undefined, FilterChips: "FilterChips", Icon: "Icon", PressTarget: "PressTarget", Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", Loading: "Loading", Notice: "Notice", Row: "Row", Section: "Section", sectionHeadingLimit: 2.2,
-  Screen: ({ children, footer, title, compactTitle }: { children: unknown; footer?: unknown; title?: string; compactTitle?: boolean }) => { mock.title = title; mock.compactTitle = compactTitle; return [children, footer]; }, useToast: () => mock.toast, useColors: () => ({ categories: {} }) }));
+  Screen: ({ children, footer, title, compactTitle }: { children: unknown; footer?: unknown; title?: string; compactTitle?: boolean }) => { mock.title = title; mock.compactTitle = compactTitle; return [children, footer]; }, useClosingToast: () => mock.toast, useToast: () => mock.toast, useColors: () => ({ categories: {} }) }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));

@@ -1,9 +1,8 @@
-import { cloneElement, useEffect, useRef, useState, type ReactElement } from "react";
+import { cloneElement, useEffect, useRef, useState, type ComponentType, type ReactElement, type ReactNode } from "react";
 import { Platform, type AccessibilityActionEvent, type PressableProps } from "react-native";
-import { Link, router, type Href } from "expo-router";
-import { requireOptionalNativeModule } from "expo";
+import { router, type Href } from "expo-router";
+import { requireNativeView, requireOptionalNativeModule } from "expo";
 import type { SFSymbol } from "sf-symbols-typescript";
-import { useScreenReader } from "../lib/use-screen-reader";
 import { ActionSheet, type MenuAction } from "./detail-chrome";
 import { tap, type IconName } from "./ui";
 
@@ -33,31 +32,42 @@ export function flatActions(actions: readonly ItemAction[]): (ItemAction & { gro
   return actions.flatMap((action) => action.actions?.length ? action.actions.map((one) => ({ ...one, group: action.label })) : [action]);
 }
 
+const linkPreview = "ExpoRouterNativeLinkPreview";
 /**
  * Whether expo-router's native menu is in this build: iOS, the new architecture, and its LinkPreview module linked.
- * Without it `Link.Menu` draws nothing at all, so the row would vanish rather than lose its menu.
+ * Without it the views below can't be drawn at all, so the row would vanish rather than lose its menu.
  */
 export function nativeMenu() {
   if (Platform.OS !== "ios" || (globalThis as { RN$Bridgeless?: boolean }).RN$Bridgeless !== true) return false;
-  return !!requireOptionalNativeModule("ExpoRouterNativeLinkPreview");
+  return !!requireOptionalNativeModule(linkPreview);
 }
 
-function nativeItem(action: ItemAction, later: (action: ItemAction) => void): ReactElement {
-  return action.actions?.length
-    ? <Link.Menu key={action.id} title={action.label} icon={action.systemImage}>{action.actions.map((one) => nativeItem(one, later))}</Link.Menu>
-    : <Link.MenuAction key={action.id} icon={action.systemImage} destructive={action.destructive} onPress={() => later(action)}>{action.label}</Link.MenuAction>;
+interface NativeChoice { identifier: string; title: string; icon?: SFSymbol; destructive?: boolean; displayInline?: boolean; onSelected: () => void; children?: ReactNode }
+let views: { Row: ComponentType<{ children: ReactNode }>; Choice: ComponentType<NativeChoice> } | undefined;
+/**
+ * The views `Link.Menu` draws (expo-router 57), used without the Link: it wraps its row in `display: contents`, a view
+ * with no size, and iOS leaves everything in one out of the accessibility tree. VoiceOver, Voice Control and Switch
+ * Control all read that tree. Here the row's view is as big as the row.
+ */
+const nativeViews = () => views ??= { Row: requireNativeView(linkPreview, "NativeLinkPreviewView"), Choice: requireNativeView(linkPreview, "LinkPreviewNativeActionView") };
+const nothing = () => undefined;
+
+function NativeChoices({ actions, later }: { actions: readonly ItemAction[]; later: (action: ItemAction) => void }) {
+  const { Choice } = nativeViews();
+  return actions.map((one) => one.actions?.length
+    ? <Choice key={one.id} identifier={one.id} title={one.label} icon={one.systemImage} onSelected={nothing}><NativeChoices actions={one.actions} later={later} /></Choice>
+    : <Choice key={one.id} identifier={one.id} title={one.label} icon={one.systemImage} destructive={one.destructive} onSelected={() => later(one)} />);
 }
 
 /**
  * A row that a tap opens, as before, and a long press offers `actions` on. On iOS it's the system menu
- * (UIContextMenuInteraction on the row's own view, via expo-router's `Link.Menu`): the row lifts, with no preview.
- * Destructive choices go in their own section at the end. Elsewhere, and on iOS while VoiceOver is on, the row is an
- * ordinary button with the same choices as its actions, and a long press opens the app's own sheet: expo-router puts the
- * native menu's row in a wrapper with no size of its own, and rows in one are missing from the accessibility tree. With none, it's the row alone, laid out exactly the same. `children` is one pressable that takes `onPress`.
+ * (UIContextMenuInteraction on the row's own view): the row lifts, with no preview. Destructive choices go in their own
+ * section at the end. Elsewhere a long press opens the app's own sheet. Either way the row is an ordinary button with the
+ * same choices as its accessibility actions, whatever is turned on: nothing tells an app about Voice Control. With none,
+ * it's the row alone, laid out exactly the same. `children` is one pressable that takes `onPress`.
  */
 export function ItemContextMenu({ href, title, actions, children }: { href: Href; title?: string; actions: readonly ItemAction[]; children: ReactElement<PressableProps> }) {
-  const [open, setOpen] = useState(false), [used, setUsed] = useState(false), choices = flatActions(actions),
-    native = actions.length > 0 && nativeMenu(), reader = useScreenReader(native);
+  const [open, setOpen] = useState(false), [used, setUsed] = useState(false), choices = flatActions(actions), native = actions.length > 0 && nativeMenu();
   // A choice waits for the menu to go. One still waiting when the row goes (another day, another tab) is dropped, not
   // shown over whatever is there now; a second choice replaces the first.
   const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -69,34 +79,30 @@ export function ItemContextMenu({ href, title, actions, children }: { href: Href
     pending.current = setTimeout(() => { pending.current = null; action.onPress(); }, menuDismissMs);
   };
   if (!actions.length) return cloneElement(children, { onPress: () => router.push(href) });
-  // A sheet that's open stays until it's closed, even if VoiceOver goes off meanwhile.
-  if (native && !reader && !open) {
-    const plain = actions.filter((one) => !one.destructive), risky = actions.filter((one) => one.destructive);
-    // No accessibilityActions here: with VoiceOver on, the row below is drawn instead, with them.
-    // The row keeps "button" (a Link's slot would make it a "link"), and a tap still pushes, once, through the Link.
-    return <Link href={href} push asChild>
-      <Link.Trigger>{cloneElement(children, { role: "button", onPress: undefined })}</Link.Trigger>
-      <Link.Menu>
-        {plain.map((one) => nativeItem(one, later))}
-        {risky.length > 0 && <Link.Menu inline>{risky.map((one) => nativeItem(one, later))}</Link.Menu>}
-      </Link.Menu>
-    </Link>;
+  const own = children.props.accessibilityActions ?? [];
+  const row = cloneElement(children, {
+    onPress: () => router.push(href),
+    ...(native ? {} : { onLongPress: () => { tap("hold"); setUsed(true); setOpen(true); }, delayLongPress: 350 }),
+    accessibilityActions: [...own, ...choices.map((one) => ({ name: one.id, label: one.group ? `${one.group}: ${one.label}` : one.label }))],
+    onAccessibilityAction: (event: AccessibilityActionEvent) => {
+      const picked = choices.find((one) => one.id === event.nativeEvent.actionName);
+      if (picked) picked.onPress();
+      else children.props.onAccessibilityAction?.(event);
+    },
+  });
+  if (native) {
+    const { Row, Choice } = nativeViews(), plain = actions.filter((one) => !one.destructive), risky = actions.filter((one) => one.destructive);
+    return <Row>
+      {row}
+      <Choice identifier="menu" title="" onSelected={nothing}>
+        <NativeChoices actions={plain} later={later} />
+        {risky.length > 0 && <Choice identifier="risky" title="" displayInline onSelected={nothing}><NativeChoices actions={risky} later={later} /></Choice>}
+      </Choice>
+    </Row>;
   }
   const sheet: MenuAction[] = choices.map((one) => ({ title: one.label, icon: one.icon, destructive: one.destructive, detail: one.group, now: one.now, onPress: one.onPress }));
-  const own = children.props.accessibilityActions ?? [];
   return <>
-    {cloneElement(children, {
-      onPress: () => router.push(href),
-      onLongPress: () => { tap("hold"); setUsed(true); setOpen(true); },
-      delayLongPress: 350,
-      // The same choices for TalkBack and VoiceOver, from the same list.
-      accessibilityActions: [...own, ...choices.map((one) => ({ name: one.id, label: one.group ? `${one.group}: ${one.label}` : one.label }))],
-      onAccessibilityAction: (event: AccessibilityActionEvent) => {
-        const picked = choices.find((one) => one.id === event.nativeEvent.actionName);
-        if (picked) picked.onPress();
-        else children.props.onAccessibilityAction?.(event);
-      },
-    })}
+    {row}
     {/* Drawn from the first long press on, so a long list of rows doesn't each carry a sheet it never opens. */}
     {used && <ActionSheet visible={open} title={title} actions={sheet} onClose={() => setOpen(false)} />}
   </>;
