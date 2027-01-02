@@ -29,6 +29,7 @@ class ShareImportCredential(Base):
     location = Column(String(100), nullable=False, default="Guam")
     is_public = Column(Boolean, nullable=False, default=False)
     display_name = Column(String(200), nullable=False)
+    # When this phone was set up, renewed or last shared a link.
     issued_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     expires_at = Column(DateTime(timezone=True), nullable=False)
     revoked_at = Column(DateTime(timezone=True))
