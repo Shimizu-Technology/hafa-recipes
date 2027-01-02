@@ -8,15 +8,13 @@ struct HafaWidgetSection: Identifiable, Hashable {
 
   var id: String { key }
   var isOtherItems: Bool { key == HafaWidgetSections.otherItemsKey }
-  /// Matches the app's grocery section header, which shortens "Other Items".
-  var displayTitle: String { isOtherItems ? "Other" : title }
 }
 
 /// Mirrors `groupGroceryItems` in `mobile/lib/grocerySections.ts` so the widget
-/// and the app list recipes in the same order.
+/// and the app show the same groups, with the same names, in the same order.
 enum HafaWidgetSections {
   static let otherItemsKey = "other-items"
-  static let otherItemsTitle = "Other Items"
+  static let otherItemsTitle = "Added by hand"
   private static let comparisonLocale = Locale(identifier: "en_US_POSIX")
 
   static func build(from items: [HafaWidgetItem]) -> [HafaWidgetSection] {
@@ -33,7 +31,7 @@ enum HafaWidgetSections {
       } else {
         recipeSections[key] = HafaWidgetSection(
           key: key,
-          title: normalizedTitle(item.recipeTitle) ?? "Recipe Items",
+          title: normalizedTitle(item.recipeTitle) ?? "Recipe items",
           recipeID: normalizedTitle(item.recipeID),
           items: [item]
         )
@@ -50,13 +48,14 @@ enum HafaWidgetSections {
       return titleOrder == .orderedSame ? left.key < right.key : titleOrder == .orderedAscending
     }
     if !otherItems.isEmpty {
-      result.append(
+      result.insert(
         HafaWidgetSection(
           key: otherItemsKey,
           title: otherItemsTitle,
           recipeID: nil,
           items: otherItems
-        )
+        ),
+        at: 0
       )
     }
     return result
