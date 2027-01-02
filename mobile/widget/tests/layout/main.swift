@@ -4,6 +4,7 @@ func item(
   _ id: String,
   checked: Bool = false,
   recipe: String? = nil,
+  recipeID: String? = nil,
   quantity: String? = nil,
   unit: String? = nil,
   updatedAt: String = "2026-11-17T00:00:00Z"
@@ -15,7 +16,7 @@ func item(
     unit: unit,
     notes: nil,
     checked: checked,
-    recipeID: recipe.map { "id-\($0)" },
+    recipeID: recipeID ?? recipe.map { "id-\($0)" },
     recipeTitle: recipe,
     addedByName: nil,
     createdAt: "2026-11-01T00:00:00Z",
@@ -57,6 +58,20 @@ expect(
   ["v Added by hand (1)", "o onion", "v Lasagna My Way (2)", "o Tony's seasoning", "o cumin",
    "# Checked", "x mozzarella", "x Eggplant", "x garlic powder"],
   "unchecked first, grouped like the app, checked newest first"
+)
+
+// A recipe without a name still gets its own group, a blank name alone counts as
+// added by hand, and two recipes with the same name stay apart.
+expect(
+  describe(.make(items: [
+    item("rice", recipe: "Red Rice", recipeID: "b"),
+    item("salt", recipeID: "c"),
+    item("achiote", recipe: "Red Rice", recipeID: "a"),
+    item("towels", recipe: " ", recipeID: " "),
+  ], availableHeight: 300, metrics: large, showsHeaders: true)),
+  ["v Added by hand (1)", "o towels", "v Recipe items (1)", "o salt",
+   "v Red Rice (1)", "o achiote", "v Red Rice (1)", "o rice"],
+  "missing, blank and repeated recipe names group like the app"
 )
 
 // A pending widget tap counts as the newest check even before the server
