@@ -32,9 +32,18 @@ export function linkedToFeed(event: BabyRecord, feed: BabyRecord, personalSpace?
     event.child_id === feed.child_id && (event.space_id ?? personalSpace) === (feed.space_id ?? personalSpace) && event.data.feed_id === feed.id;
 }
 
-/** Family release only. Exact health wording needs clinician review before public release, as in fever-call.ts. */
-export function spitUpCall(event: Event, rows: readonly BabyRecord[]) {
-  if (event.data.blood || event.data.bile) return true;
+/** Why an entry asks for a call: green or yellow, blood, or the third forceful vomit in a day. */
+export type SpitUpCall = "bile" | "blood" | "vomits";
+/**
+ * Family release only. Exact health wording needs clinician review before public release, as in fever-call.ts. Green or
+ * yellow comes before blood, since only it adds where to go (`spitUpErLine`).
+ */
+export function spitUpCall(event: Event, rows: readonly BabyRecord[]): SpitUpCall | null {
+  if (event.data.bile) return "bile";
+  if (event.data.blood) return "blood";
+  return thirdVomit(event, rows) ? "vomits" : null;
+}
+function thirdVomit(event: Event, rows: readonly BabyRecord[]) {
   if (event.data.type !== "vomit" || !event.child_id) return false;
   const at = Date.parse(event.occurred_at);
   const nearby = new Map([[event.id, at]]);

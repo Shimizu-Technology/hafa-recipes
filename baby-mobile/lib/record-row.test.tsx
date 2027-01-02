@@ -55,6 +55,15 @@ it("lists kicks and contractions by what they were", async () => {
   expect(seen.detail).toContain("10");
 });
 
+it("marks a bloody spit-up's row until it's corrected, whichever parent logged it", async () => {
+  const mark = async (data: object) => {
+    const seen = await shown({ ...row("spit_up", { type: "spit_up", size: "most", ...data }, "Spit-up"), created_by: "leon" } as BabyRecord) as { mark?: string };
+    await act(async () => renderer!.unmount());
+    return seen.mark;
+  };
+  expect([await mark({ blood: true }), await mark({ bile: true }), await mark({})]).toEqual(["Call your pediatrician now", "Call your pediatrician now", undefined]);
+});
+
 it("keeps a custom entry's own title beside its numbers", async () => {
   expect(await shown(row("custom", { label: "Bath", value: 2, unit: "min" }, "First bath with Dad"))).toEqual(expect.objectContaining({ title: "Bath · 2 min", detail: "First bath with Dad · 2:14 PM" }));
 });

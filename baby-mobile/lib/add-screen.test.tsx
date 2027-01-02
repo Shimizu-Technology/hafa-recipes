@@ -336,6 +336,19 @@ describe("Add", () => {
     await act(async () => { [...covered.back].forEach((heard) => heard()); });
     expect(scope.replace).toHaveBeenCalledOnce();
   });
+  it("doesn't close over a panel a newer link opened while a save waited under Help", async () => {
+    setup([newborn]);
+    await mount();
+    await press("Diaper");
+    covered.by = "help-sheet";
+    await press("Pee");
+    scope.params = { open: "bottle", link: "2" };
+    await act(async () => { renderer!.update(<Add />); });
+    covered.by = "";
+    await act(async () => { [...covered.back].forEach((heard) => heard()); });
+    expect(scope.back).not.toHaveBeenCalled();
+    expect(tile("Save formula")).toBeDefined();
+  });
   it("closes the same way after a diaper, a bottle and a sleep", async () => {
     for (const [first, second, kind] of [["Diaper", "Pee", "diaper"], ["Bottle", "Save formula", "feeding"], ["Sleep", "Start", "sleep"]]) {
       setup([newborn]);

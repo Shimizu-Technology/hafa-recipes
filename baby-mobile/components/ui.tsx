@@ -825,6 +825,20 @@ async function keepFieldInView(box: Measurable | null, page: PageScroll, seen: {
   // the next line measures from, and that line would be lost.
   if (y > at) scroller.scrollTo({ y, animated: focusing && !reduced });
 }
+/** Brings part of the page she's being asked about back under the header; never animated under Reduce Motion. */
+export function useShowOnPage() {
+  const page = useContext(PageScrollContext);
+  return (box: View | null) => {
+    const scroller = page?.scroller.current, frame = scroller?.getNativeScrollRef(), inside = page?.inner.current;
+    if (!page || !box || !scroller || !frame || !inside) return;
+    void Promise.all([spanOf(frame), spanOf(inside as unknown as Measurable), spanOf(box), AccessibilityInfo.isReduceMotionEnabled().catch(() => false)]).then(([view, inner, part, reduced]) => {
+      const top = Math.max(view.y, page.top) + space.md;
+      // In sight already: under the header, and clear of the bar and of a message over it.
+      if (part.y >= top && part.y + part.height <= view.y + view.height - page.footer.current - 120) return;
+      scroller.scrollTo({ y: part.y - inner.y - (top - view.y), animated: !reduced });
+    });
+  };
+}
 export function Field({
   label,
   value,

@@ -3,6 +3,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
+import { reportDockedFooter } from "./bottom-overlay";
 import { stoolLines } from "./medical-wording";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
@@ -891,6 +892,19 @@ it.each([["White", false], ["Red", false], ["White", true]] as const)("names %s 
   expect(order()).toEqual(docked ? ["Copy", "View"] : ["View", "Copy"]);
   await press("Yellow");
   expect(said()).not.toContain(line);
+});
+
+it.each([[640, 0, true], [300, 0, false], [300, 220, true]])("says a warning over the page too when it comes up under its edge or the bar over it (at %s, bar %s: %s)", async (y, bar, over) => {
+  setup();
+  const owner = {};
+  reportDockedFooter(owner, bar);
+  await act(async () => { renderer = create(view([]), { createNodeMock: (one) => one.type === "View" ? { measureInWindow: (tell: (...at: number[]) => void) => tell(0, y, 300, 220) } : null }); });
+  await press("Diaper");
+  await press("Poo");
+  scope.toast.mockClear();
+  await press("White");
+  expect(scope.toast.mock.calls).toEqual(over ? [[stoolLines.white]] : []);
+  reportDockedFooter(owner, 0);
 });
 
 it("keeps the follow-up open while saving texture and a separate Other note", async () => {

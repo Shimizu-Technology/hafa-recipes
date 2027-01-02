@@ -1,15 +1,16 @@
-import { useLayoutEffect, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { View } from "react-native";
 import { router } from "expo-router";
 import type { useBaby } from "../lib/context";
 import { useTodayCare } from "../lib/today-care";
 import { careSummary, friendlyTime } from "../lib/care-format";
 import { spitUpWindow, feedsBeforeSpitUp, spitUpCall, spitUpFeedId, spitUpSizes, spitUpTypes, linkedToFeed } from "../lib/spit-up";
-import { spitUpCallLine, spitUpCallTitle, spitUpDistinction, spitUpEmergency, spitUpFeedWarning, spitUpIntake, spitUpSource, vomitingSource } from "../lib/medical-wording";
+import { doctorLine } from "../lib/doctor-line";
+import { spitUpDistinction, spitUpIntake } from "../lib/medical-wording";
 import type { BabyRecord, RecordData } from "../lib/models";
 import { spitUpRoute } from "../lib/trackers";
-import { MedicalSource } from "./medical-source";
-import { Button, Card, Chips, Choice, Copy, Grouped, Notice, Row } from "./ui";
+import { SpitUpLine } from "./doctor-line";
+import { Button, Card, Chips, Choice, Copy, Grouped, Notice, Row, useShowOnPage } from "./ui";
 
 type Entry = Pick<BabyRecord, "id" | "child_id" | "occurred_at" | "data">;
 type BabyContext = Pick<ReturnType<typeof useBaby>, "records" | "state" | "online" | "unreachable">;
@@ -31,8 +32,11 @@ export function SpitUpHistoryError({ care, retry, offline }: { care: Pick<SpitUp
   </View>;
 }
 
-export function SpitUpFields({ entry, existing, autoFeed, change, feeds, baby }: {
-  entry: Entry; existing?: boolean; autoFeed: RefObject<string | null>; change: (data: RecordData) => void; feeds: BabyRecord[]; baby: BabyContext;
+export function SpitUpFields({ entry, existing, autoFeed, change, feeds, baby, when, missing = 0 }: {
+  /** The date and time, after what every entry needs. */
+  when: ReactNode;
+  /** How many times Save found no amount: each brings the choices into view. */
+  missing?: number; entry: Entry; existing?: boolean; autoFeed: RefObject<string | null>; change: (data: RecordData) => void; feeds: BabyRecord[]; baby: BabyContext;
 }) {
   const [choosing, choose] = useState(false);
   const zone = baby.state.bootstrap?.profile.timezone;
@@ -42,11 +46,17 @@ export function SpitUpFields({ entry, existing, autoFeed, change, feeds, baby }:
   useLayoutEffect(() => { autoFeed.current = id; }, [autoFeed, id]);
   const feed = options.find(row => row.id === id);
   const label = (row: BabyRecord) => `${careSummary("feeding", row.data, row.occurred_at)} · ${friendlyTime(row.occurred_at, undefined, zone)}`;
+  const amount = useRef<View>(null), show = useShowOnPage();
+  useEffect(() => { if (missing) show(amount.current); }, [missing]);
   return <>
+    {/* First, since nothing saves without it: on a small phone it was under Save. */}
+    <View ref={amount} collapsable={false} style={{ gap: 8 }}>
+      <Copy kind="label">How much did it look like?</Copy>
+      <Chips label="How much did it look like?" value={entry.data.size ?? ""} options={[...spitUpSizes]} onChange={size => change({ size: size as RecordData["size"] })} />
+    </View>
     <Chips label="What happened?" value={entry.data.type ?? "spit_up"} options={[...spitUpTypes]} onChange={type => change({ type: type as RecordData["type"] })} />
     <Copy kind="small" tone="muted">{spitUpDistinction} (AAP)</Copy>
-    <Copy kind="label">How much did it look like?</Copy>
-    <Chips label="How much did it look like?" value={entry.data.size ?? ""} options={[...spitUpSizes]} onChange={size => change({ size: size as RecordData["size"] })} />
+    {when}
     <Grouped>
       <Row title="After which feed?" detail={feed ? label(feed) : id ? "Linked feed" : "None"}
         numericDetail detailLines={1} expanded={choosing} onPress={() => choose(!choosing)} />
@@ -65,8 +75,8 @@ export function SpitUpFields({ entry, existing, autoFeed, change, feeds, baby }:
   </>;
 }
 
-export function SpitUpGuidance({ entry, read }: {
-  entry: Entry; read?: RefObject<SpitUpRead | null>;
+export function SpitUpGuidance({ entry, read, said }: {
+  entry: Entry; read?: RefObject<SpitUpRead | null>; said?: boolean;
 }) {
   // Backdated events can complete a 24-hour cluster with entries before or after the time being logged.
   const window = spitUpWindow(entry.occurred_at, 24, 24);
@@ -78,16 +88,11 @@ export function SpitUpGuidance({ entry, read }: {
   }, [read, care.finishRead]);
   const [show, setShow] = useState(false);
   const call = spitUpCall(entry, care.all);
+  // Said at the top of the entry's own page (`EntryDoctorLine`), from the same rows.
+  if (said) return null;
   return <>
     {!call && <Button variant="ghost" title={show ? "Hide when to call" : "When to call"} onPress={() => setShow(!show)} />}
-    {(call || show) && <View accessibilityRole={call ? "alert" : undefined}><Card tone="soft">
-      <Copy kind="label">{spitUpCallTitle}</Copy>
-      <Copy kind="small">{spitUpCallLine}</Copy>
-      <Copy kind="small">{spitUpFeedWarning}</Copy>
-      <Copy kind="small">{spitUpEmergency}</Copy>
-      <MedicalSource source="AAP HealthyChildren · Spit-up" url={spitUpSource} />
-      <MedicalSource source="AAP HealthyChildren · Vomiting" url={vomitingSource} />
-    </Card></View>}
+    {(call || show) && <Card tone="soft"><SpitUpLine whole line={call} childId={call ? entry.child_id : undefined} /></Card>}
   </>;
 }
 
@@ -99,7 +104,7 @@ export function SpitUpRecordDetail({ record, baby }: { record: BabyRecord; baby:
       <Row title="Linked feed" detail={feed ? friendlyTime(feed.occurred_at, undefined, baby.state.bootstrap?.profile.timezone) : undefined}
         onPress={() => router.push({ pathname: "/record/[id]", params: { id } })} />
     </Grouped>}
-    <SpitUpGuidance entry={record} />
+    <SpitUpGuidance entry={record} said={!!doctorLine(record, baby.state.bootstrap, baby.records)} />
   </>;
 }
 
