@@ -128,7 +128,7 @@ export function RecordRow({ record, pending = false, now, onPress, wrap, underDa
     <Row
       title={title}
       detail={details}
-      mark={doctorMark(record, bootstrap)}
+      mark={doctorMark(record, bootstrap, baby.records ?? [])}
       wrap={wrap}
       numericTitle={!!summary}
       numericDetail

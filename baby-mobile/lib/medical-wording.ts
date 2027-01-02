@@ -259,5 +259,13 @@ export const spitUpIntake = "Spit-up can look like more than it is. Intake stays
 // Emergency signs: https://www.seattlechildrens.org/conditions/a-z/emergency-symptoms-not-to-miss/
 export const spitUpCallTitle = "Call your pediatrician now";
 export const spitUpCallLine = "Call for blood, green or yellow spit-up or vomit, or repeated forceful vomiting. Call right away if your baby can’t keep feeds down, seems unwell, or has fewer wet diapers. Mention poor weight gain.";
+/**
+ * Green is more urgent than yellow. AAP's "Spitting Up - Reflux" (read live 2027-01-02) puts "Bile (green color) in the
+ * spit-up" under "Go to ER Now"; its vomiting page's ER line is green, "Exception: stomach juice which is yellow". One box
+ * is either color, so the call stays for both and the ER line names green alone, in the words Help already uses
+ * (`newbornErSigns`).
+ */
+export const spitUpErLine = "Go to the ER now for green vomit (bile).";
+export const spitUpErSource = "https://www.healthychildren.org/English/tips-tools/symptom-checker/Pages/symptomviewer.aspx?symptom=Spitting+Up+-+Reflux";
 export const spitUpFeedWarning = "Forceful vomiting within 15–30 minutes of every feed can be a sign of pyloric stenosis and needs prompt medical care.";
 export const spitUpEmergency = "Call 911 if your baby is choking and can’t breathe, turns blue, or goes limp.";

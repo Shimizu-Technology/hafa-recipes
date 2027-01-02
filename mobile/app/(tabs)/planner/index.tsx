@@ -652,7 +652,7 @@ function PlannerScreenContent() {
     const owner = reviewAccount;
     try {
       pendingReview.current ??= { startDate: reviewDays.start, endDate: reviewDays.end, review: {
-        preview_token: reviewData.preview_token, mutation_id: reviewMutationId, list_id: reviewData.list_id, review: reviewData, skip,
+        preview_token: reviewData.preview_token, mutation_id: reviewMutationId, list_id: reviewData.list_id, review: reviewData, skip, only_missing: true,
       } };
       await addToGrocery.mutateAsync(pendingReview.current);
       if (reviewOwner.current !== owner) return;
@@ -955,7 +955,7 @@ function PlannerScreenContent() {
 
       {/* Always in reach, however long the week is. */}
       {showDock && <RNView style={[styles.dock, { backgroundColor: colors.groupedBackground, borderTopColor: colors.hairline }]}
-        testID="plan-dock" onLayout={event => { dockHeight.current = event.nativeEvent.layout.height; if (focused.current) reportScreenDock(focused, dockHeight.current); }}>
+        nativeID="plan-dock" onLayout={event => { dockHeight.current = event.nativeEvent.layout.height; if (focused.current) reportScreenDock(focused, dockHeight.current); }}>
         {/* While the week loads, Ask keeps its place at the end and the groceries button's room stays empty. */}
         {showGroceries ? <TouchableOpacity
           style={[styles.groceryButton, { backgroundColor: canShop ? colors.tint : colors.surface2 }]}

@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   push: vi.fn(), setParams: vi.fn(), params: {} as { tag?: string },
   save: vi.fn(), unsave: vi.fn(),
   searchArgs: [] as unknown[],
+  recipes: [] as unknown[],
   availableMealTypes: ['breakfast', 'lunch', 'dinner', 'snack', 'dessert'] as string[] | undefined,
 }));
 
@@ -109,7 +110,7 @@ vi.mock('@/hooks/useViewPreference', async () => {
 });
 vi.mock('@/hooks/useRecipes', () => {
   const page = {
-    recipes: [],
+    get recipes() { return mocks.recipes; },
     total: 0,
     get isLoading() { return mocks.loading; },
     refetch: vi.fn(),
@@ -302,11 +303,31 @@ describe('Discover accessibility', () => {
       await act(async () => chip().props.onPress());
       expect(chip().props.accessibilityState).toEqual({ selected: true });
       expect(mocks.searchArgs.at(-1)).toEqual(expect.objectContaining({ timeFilter: 'quick' }));
-      expect(textOf(byLabel(renderer, 'Clear Discover filters')!)).toBe('Under 30 min ×');
+      // The chip that turned it on already says so; nothing repeats it.
+      expect(byLabel(renderer, 'Clear Discover filters')).toBeUndefined();
       await act(async () => chip().props.onPress());
       expect(chip().props.accessibilityState).toEqual({ selected: false });
       expect(mocks.searchArgs.at(-1)).not.toEqual(expect.objectContaining({ timeFilter: 'quick' }));
     } finally { await act(async () => renderer.unmount()); }
+  });
+
+  it('names the list for what it holds', async () => {
+    mocks.loading = false;
+    mocks.recipes = [{ id: 'r1', title: 'Red Rice' }];
+    let renderer!: ReactTestRenderer;
+    await act(async () => { renderer = create(<DiscoverScreen />); });
+    try {
+      const shown = (words: string) => renderer.root.findAllByType('ThemedText' as any).filter(n => n.props.children === words && n.props.style?.fontSize === 20).length;
+      expect([shown('All recipes'), shown('Under 30 min'), shown('Matching recipes')]).toEqual([1, 0, 0]);
+      const chip = () => renderer.root.findAllByType('button' as any).find(n => n.props.accessibilityLabel === 'Under 30 minutes filter')!;
+      await act(async () => chip().props.onPress());
+      expect([shown('All recipes'), shown('Under 30 min'), shown('Matching recipes')]).toEqual([0, 1, 0]);
+      // With anything else on too, the words above the list say all of it, and clear it.
+      const sheet = renderer.root.findByType(FilterBottomSheet);
+      await act(async () => sheet.props.onApply({ ...sheet.props.initialFilters, mealTypeFilter: 'dinner' }));
+      expect([shown('All recipes'), shown('Under 30 min'), shown('Matching recipes')]).toEqual([0, 0, 1]);
+      expect(textOf(byLabel(renderer, 'Clear Discover filters')!)).toContain('Under 30 min · dinner ×');
+    } finally { mocks.recipes = []; await act(async () => renderer.unmount()); }
   });
 
   it('keeps Discover as a grid and exposes unique actions through the header menu', async () => {
@@ -344,7 +365,7 @@ describe('Discover spacing under the header (UI-08)', () => {
       expect(flatStyle(content).paddingTop).toBe(16);
       if (loading) {
         // A scroll view, not a plain view, so iOS starts it below the translucent bar instead of at y=0 behind it.
-        const scroll = renderer.root.findAll(node => node.type === ('ScrollView' as any) && node.props.testID === 'discover-loading')[0];
+        const scroll = renderer.root.findAll(node => node.type === ('ScrollView' as any) && node.props.nativeID === 'discover-loading')[0];
         expect(scroll).toBeDefined();
         expect(scroll.props.contentInsetAdjustmentBehavior).toBe('automatic');
       }

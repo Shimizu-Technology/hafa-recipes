@@ -7,7 +7,7 @@ import { stoolLines } from "./medical-wording";
 
 // A diaper with its photo and details, from a quick log's Add photo & details: one page, one Save.
 const scope = vi.hoisted(() => ({
-  account: null as any, params: {} as Record<string, string>, dismiss: vi.fn(), back: vi.fn(), push: vi.fn(), toast: vi.fn(),
+  account: null as any, params: {} as Record<string, string>, dismiss: vi.fn(), back: vi.fn(), push: vi.fn(), toast: vi.fn(), show: vi.fn(),
   alert: vi.fn(), pickPhotos: vi.fn(), camera: vi.fn(), permission: vi.fn(),
   // As expo-router does: the route's params change, and a page mounted on it again reads them.
   setParams: vi.fn((next: Record<string, string | undefined>) => {
@@ -26,6 +26,7 @@ vi.mock("react-native", () => ({
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView", useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }) }));
 vi.mock("@react-native-community/datetimepicker", () => ({ default: "DateTimePicker" }));
 vi.mock("expo-image", () => ({ Image: "ExpoImage" }));
+vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", headerActions: () => ({}) }));
 vi.mock("expo-router", () => ({ useNavigation: () => ({ addListener: () => () => {}, isFocused: () => true }), useLocalSearchParams: () => scope.params, Stack: { Screen: () => null },
   router: { push: scope.push, dismissTo: scope.dismiss, back: scope.back, canGoBack: () => true, setParams: (next: Record<string, string | undefined>) => scope.setParams(next) } }));
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `fixture-${++id}` }; });
@@ -60,7 +61,7 @@ vi.mock("../lib/use-open-journal", () => ({ useOpenJournal: () => vi.fn() }));
 const ui = vi.hoisted(() => ({
   Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", Row: "Row", KeyboardDone: "KeyboardDone", FilterChips: "FilterChips", Icon: "Icon", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget",
   Screen: "Screen", Section: "Section", TopBar: () => null, fonts: {}, radii: {}, space: { header: 16 }, sectionHeadingLimit: 2.2, typeScale: { title1: {}, title2: {}, body: {}, caption: {} }, tap: vi.fn(),
-  useColors: () => ({}), useToast: () => scope.toast,
+  useColors: () => ({}), useShowOnPage: () => scope.show, useClosingToast: () => scope.toast, useToast: () => scope.toast,
 }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);

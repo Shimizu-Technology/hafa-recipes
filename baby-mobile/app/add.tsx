@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { View, useWindowDimensions } from "react-native";
-import { Copy, QuietRow, Row, Screen, tap, useToast } from "@/components/ui";
+import { Copy, QuietRow, Row, Screen, tap, useClosingToast, useToast } from "@/components/ui";
 import { ChildFilter } from "@/components/child-filter";
 import { useMinuteClock } from "@/components/care-glance";
 import { LegacyTimer } from "@/components/feed-timer";
 import { QuickPanels, quickFace, useQuickLog, type Saved } from "@/components/quick-log";
 import { LogTile, TrackerTile, tilesPerRow, useOpenOnce } from "@/components/more-logs";
 import { kindIcon } from "@/components/record-row";
+import { HelpButton } from "@/components/tab-stack";
+import { OverPage, onceOnTop } from "../components/over-page";
 import { useBaby } from "@/lib/context";
 import { useTodayCare } from "@/lib/today-care";
 import { journalHome } from "../lib/use-open-journal";
@@ -17,6 +19,7 @@ import { careChild, profileToday, todayStage, trackerStage } from "@/lib/timing"
 import { messageFor, type Child } from "@/lib/models";
 import { inAdd, keepItems, listedFor, otherStage, trackerById, trackerOnForChild, trackerRoute, type Tracker } from "../lib/trackers";
 import { babyLabel } from "../lib/spaces";
+import { useCoversToasts } from "../lib/bottom-overlay";
 
 const tileRow = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
 
@@ -29,17 +32,22 @@ const close = () => (router.canGoBack() ? router.back() : router.replace("/(tabs
  * takes this sheet's place with its own, the same one Today and Tracker open.
  */
 function Track({ child, now, stage, opening, openKey }: { opening?: string; openKey: string; child: Child; now: Date; stage: ReturnType<typeof trackerStage> }) {
-  const b = useBaby(), toast = useToast(), go = useOpenOnce(), { fontScale } = useWindowDimensions(),
+  const b = useBaby(), toast = useToast(), said = useClosingToast(), go = useOpenOnce(), navigation = useNavigation(), { fontScale } = useWindowDimensions(),
+    /** Gone, by Close or a swipe, or going: nothing later may close or replace what's then on screen. */
+    gone = useRef(false), stopWaiting = useRef<() => void>(undefined),
+    /** Now, or once Help over this sheet is closed. Only the last one asked for, and none once the sheet has gone. */
+    whenOnTop = (then: () => void) => { stopWaiting.current?.(); stopWaiting.current = onceOnTop(navigation, () => { if (!gone.current) then(); }); },
     // With two babies she can log for either from here, so it says which.
     who = b.state.bootstrap!.children.length > 1 ? babyLabel(child, b.state.bootstrap) : undefined,
     care = useTodayCare({ child: child.id }),
     afterSave = ({ label, undo, until, held }: Saved, current: boolean) => {
       // A Done or End's Undo takes back a held change, so it goes if leaving the app sends that change.
-      toast(`Saved: ${label}`, { label: "Undo", until, held: !!held?.length, onPress: async () => {
+      said(`Saved: ${label}`, { label: "Undo", until, held: !!held?.length, onPress: async () => {
         try { await undo?.(); toast("Undone."); } catch (e) { toast(messageFor(e)); }
       } });
-      // She's moved on since she tapped, to the other baby or off this sheet altogether, so it stays where she is.
-      if (current) close();
+      // She's moved on since she tapped, to the other baby or off this sheet altogether, so it stays where she is. Under
+      // Help it waits until that's closed: going back now would take the numbers to call off the screen.
+      if (current) whenOnTop(close);
     },
     quick = useQuickLog({ child, rows: care.all, absentFeeds: care.absentFeeds, now, who, afterSave, opensInPlace: true }),
     // Note and Custom aren't here: Save has Note, and Custom is switched on in Buttons & cards.
@@ -91,10 +99,14 @@ function Track({ child, now, stage, opening, openKey }: { opening?: string; open
   // (`openKey`), Add already open included, and never shuts a panel that's open. With an expecting sibling chosen it
   // waits until she picks the baby it's for. After that the page is hers.
   const opened = useRef<string | null>(null);
+  useEffect(() => navigation.addListener("beforeRemove", () => { gone.current = true; }), [navigation]);
+  useEffect(() => () => stopWaiting.current?.(), []);
   useEffect(() => {
     if (!linked || opened.current === openKey) return;
     opened.current = openKey;
-    if (linked.opens !== "quick-log" || panel !== linked.id) open(linked);
+    if (linked.opens !== "quick-log") whenOnTop(() => open(linked));
+    // What an earlier link or save was waiting to do isn't what she was sent here for now.
+    else { stopWaiting.current?.(); if (panel !== linked.id) open(linked); }
   }, [linked, openKey]);
   return <>
     <View style={{ gap: 8 }}>
@@ -147,13 +159,15 @@ export default function Add() {
     today = profileToday(now, b.state.bootstrap!.profile.timezone),
     // Add is where care is logged: with nobody chosen, the one baby who's born, even while Today shows a pregnancy (#970).
     child = careChild(b.state, today);
+  useCoversToasts();
   // Visit's "Who is it for?" names the other parent from its first draw: what the bootstrap read, freshened before it's tapped.
   useEffect(() => {
     const family = familySpaces(b.state.bootstrap).find((space) => space.role === "parent");
     if (family) void readParents(b, family).catch(() => {});
   }, []);
   return (
-    <Screen title="Add" close>
+    // The header draws it outside this page, so it says itself that it's on a sheet and Help opens over it.
+    <Screen title="Add" close action={<OverPage.Provider value><HelpButton /></OverPage.Provider>}>
       {child ? <>
         {b.state.bootstrap!.children.length > 1 && <ChildFilter only={child.id} />}
         {todayStage(child, today) === "none" && canChangeBaby(b.state.bootstrap, child) && <Row title={`Is ${child.name.trim()} here yet?`} detail="Add a due date or birth date and Today fills in." icon="person-add-outline"

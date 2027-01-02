@@ -8,7 +8,12 @@ import type { JobStatus } from '@/types/recipe';
 
 const ACTIVE_STATUSES: JobStatus['status'][] = ['queued', 'claimed', 'processing'];
 
+/** Still running, or stopped without a recipe to show for it. */
+export const isUnfinishedImport = (job: JobStatus) => ACTIVE_STATUSES.includes(job.status)
+  || ((job.status === 'failed' || job.status === 'expired') && !job.recipe_id);
+
 type ImportActivityCardProps = {
+  title?: string;
   jobs: JobStatus[];
   captures?: { id: string; createdAt: number; content: ReactNode }[];
   active?: { id: string; createdAt: number; content: ReactNode } | null;
@@ -107,7 +112,7 @@ export function importJobPresentation(job: JobStatus): ImportPresentation {
 
 /** A compact, explicit recovery surface for recent durable link imports. */
 export function ImportActivityCard({
-  jobs, captures = [], active, excludeJobId,
+  title = 'Imports', jobs, captures = [], active, excludeJobId,
   onOpenRecipe,
   onRestore,
   onCancel,
@@ -158,7 +163,7 @@ export function ImportActivityCard({
           <Text style={[styles.age, { color: colors.textMuted }]}>{importAgeLabel(job.completed_at || job.updated_at || job.created_at)}</Text>
           {presentation.action && <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />}
         </TouchableOpacity>
-        {onCancel && (ACTIVE_STATUSES.includes(job.status) || (!job.recipe_id && (job.status === 'failed' || job.status === 'expired'))) &&
+        {onCancel && isUnfinishedImport(job) &&
           <TouchableOpacity onPress={() => onCancel(job)} style={styles.cancelAction} accessibilityRole="button"
             accessibilityLabel={`${ACTIVE_STATUSES.includes(job.status) ? 'Cancel import' : 'Remove unfinished import'} ${importSourceLabel(job.url)}, ${detail}`}>
             <Text style={[styles.status, { color: colors.textSecondary }]}>{ACTIVE_STATUSES.includes(job.status) ? 'Cancel import' : 'Remove unfinished import'}</Text>
@@ -168,7 +173,7 @@ export function ImportActivityCard({
   };
 
   return <RNView style={styles.container}>
-    <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>Imports</Text>
+    <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>{title}</Text>
     <Card noPadding style={styles.card}>
     {rows.map((row, index) => <RNView key={row.id}>
       {index > 0 && <RNView style={[styles.separator, { backgroundColor: colors.hairline }]} />}

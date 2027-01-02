@@ -494,8 +494,22 @@ export interface PlanGroceryReview {
   items_unscaled: number;
   recipes_processed: number;
   lines: PlanGroceryLine[];
-  /** Lines already waiting on the list; `same_recipes` when these same recipes put them there. */
-  on_list?: { line: number; same_recipes: boolean }[];
+  on_list?: PlanGroceryOnList[];
+}
+
+/** A review line with something on the grocery list. With none of the optional parts, it's there for other meals. */
+export interface PlanGroceryOnList {
+  line: number;
+  /** There's enough already. */
+  same_recipes: boolean;
+  /** All or some of that was checked off lately. */
+  checked?: 'all' | 'some';
+  /** It's there, in an amount that can't be compared. */
+  unsure?: boolean;
+  /** Only part is there: what's still missing, and the amounts that aren't, when they're plain numbers. */
+  still?: Pick<PlanGroceryLine, 'name' | 'unit' | 'quantity' | 'apart' | 'missing' | 'sources'>;
+  have?: string | null;
+  have_checked?: string | null;
 }
 
 export interface MealPlanEntryCreate {

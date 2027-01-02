@@ -40,7 +40,7 @@ vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("../components/motion", () => ({ useReducedMotion: () => false }));
 vi.mock("../components/feed-timer", () => ({ useSecondClock: () => new Date() }));
 const ui = vi.hoisted(() => ({ undoSettle: 0, Copy: "Copy", KeyboardDone: "KeyboardDone", PressTarget: "Pressable", Icon: "Icon", Chips: "Chips", easeOut: () => 0, fonts: {}, radii: {}, typeScale: { footnote: {}, caption: {} },
-  useColors: () => ({}), useToast: () => scope.toast, tap: () => undefined, Button: "Button", Field: "Field", OnSurface: "OnSurface", KeyboardSave: { Provider: "KeyboardSave" } }));
+  useColors: () => ({}), useClosingToast: () => scope.toast, useToast: () => scope.toast, tap: () => undefined, Button: "Button", Field: "Field", OnSurface: "OnSurface", KeyboardSave: { Provider: "KeyboardSave" } }));
 vi.mock("../components/ui", () => ui);
 vi.mock("@/components/ui", () => ui);
 import { useEffect, useRef } from "react";
@@ -103,7 +103,7 @@ describe("the saved row beside tiles that don't move", () => {
     setup();
     await mount();
     await press("Pumping");
-    await press("Left");
+    await press("Save left");
     expect(row().props.pointerEvents).toBeUndefined();
     await act(async () => { await vi.advanceTimersByTimeAsync(9100); });
   };
@@ -129,7 +129,7 @@ describe("the saved row beside tiles that don't move", () => {
     setup();
     await mount();
     await press("Pumping");
-    await press("Left");
+    await press("Save left");
     await act(async () => { (scope.focus() as () => void)(); });
     expect(row()).toBeDefined();
     expect(labels().some((label) => label?.startsWith("Undo"))).toBe(true);
@@ -194,7 +194,7 @@ it("opens the same panel away from Today: a host needs only the flow, and it sav
     return <><SavedLog flow={flow} now={new Date()} /><TrackerPanel tracker={trackerById("pumping")!} child={child} now={new Date()} flow={flow} /></>;
   }
   await act(async () => { renderer = create(<Add />); });
-  await press("Right");
+  await press("Save right");
   expect(saved()[0]).toMatchObject({ kind: "pumping", child_id: "baby", data: { side: "right", amount: 3, unit: "oz" } });
   await press("Undo Pumping, Right, 3 oz");
   expect(pendingRecords(b.state).filter((row) => row.kind === "pumping")).toEqual([]);
@@ -234,7 +234,7 @@ it("logs pumping in two taps, at now, with its baby, and Undo takes it back", as
   await mount();
   const before = Date.now();
   await press("Pumping");
-  await press("Left");
+  await press("Save left");
   const [record] = saved();
   expect(record).toMatchObject({ kind: "pumping", child_id: "baby", title: "Pumping", data: { side: "left", amount: 3, unit: "oz" } });
   expect(new Date(record.occurred_at).getTime()).toBeGreaterThanOrEqual(before);
@@ -306,7 +306,7 @@ describe("typing a pumping amount", () => {
     await press("Pumping");
     await press("Milliliters");
     await typeAmount("7", "mL");
-    await press("Left");
+    await press("Save left");
     expect(saved()[0]).toMatchObject({ kind: "pumping", data: { side: "left", amount: 7, unit: "ml" } });
     expect(scope.toast).not.toHaveBeenCalled();
   });
@@ -320,7 +320,7 @@ describe("typing a pumping amount", () => {
     expect(amount().props.value).toBe("0.25");
     await press("Milliliters");
     expect(amount("mL").props.value).toBe("7");
-    await press("Left");
+    await press("Save left");
     expect(saved()[0].data).toEqual({ side: "left", amount: 7, unit: "ml" });
   });
   it("keeps a decimal in ounces, and the buttons carry on from what she typed", async () => {
@@ -331,7 +331,7 @@ describe("typing a pumping amount", () => {
     expect(amount().props.value).toBe("1.5");
     await press("More");
     expect(amount().props.value).toBe("1.75");
-    await press("Both");
+    await press("Save both");
     expect(saved()[0]).toMatchObject({ data: { side: "both", amount: 1.75, unit: "oz" } });
   });
   it("won't save with no amount, and says so", async () => {
@@ -340,13 +340,13 @@ describe("typing a pumping amount", () => {
     await press("Pumping");
     for (const nothing of ["", "0", "."]) {
       await typeAmount(nothing);
-      await press("Left");
+      await press("Save left");
       expect(saved()).toHaveLength(0);
     }
     expect(JSON.stringify(renderer!.toJSON())).toContain("Enter the amount first.");
     await typeAmount("2");
     expect(JSON.stringify(renderer!.toJSON())).not.toContain("Enter the amount first.");
-    await press("Left");
+    await press("Save left");
     expect(saved()).toHaveLength(1);
   });
   it("won't save more than the service can hold", async () => {
@@ -354,7 +354,7 @@ describe("typing a pumping amount", () => {
     await mount();
     await press("Pumping");
     await typeAmount("10001");
-    await press("Left");
+    await press("Save left");
     expect(saved()).toHaveLength(0);
   });
 });
@@ -557,11 +557,11 @@ it("on another day asks when before saving anything", async () => {
   setup();
   await mount({ key: "2026-11-02", timezone: "Pacific/Guam" });
   await press("Pumping");
-  await press("Right");
+  await press("Save right");
   expect(saved()).toEqual([]);
   expect(JSON.stringify(renderer!.toJSON())).toContain("Choose a time first.");
   await press("8 AM");
-  await press("Right");
+  await press("Save right");
   expect(saved()[0].occurred_at).toBe("2026-11-01T22:00:00.000Z");
 });
 
@@ -614,7 +614,7 @@ describe("from the review of #543", () => {
     await mount();
     await press("Pumping");
     expect(JSON.stringify(renderer!.toJSON())).toContain("For Mia");
-    await press("Left");
+    await press("Save left");
     expect(labels()).toContain("Undo Pumping, Left, 3 oz, for Mia");
   });
   it("10: doesn't name a baby with only one, or on her own logs", async () => {
@@ -636,7 +636,7 @@ describe("from the review of #543", () => {
     await press("Change time, Now");
     await press("Pick a time");
     await act(async () => renderer!.root.findByType("DateField" as never).props.onChange(new Date(Date.now() + 5 * 3600_000).toISOString()));
-    await press("Left");
+    await press("Save left");
     expect(new Date(saved()[0].occurred_at).getTime()).toBeLessThan(before + 60_000);
   });
 });
@@ -664,7 +664,7 @@ describe("from the re-check of #543", () => {
     await press("More");
     await again(other);
     await press("Pumping");
-    await press("Left");
+    await press("Save left");
     expect(saved()[0]).toMatchObject({ child_id: "other", data: { amount: 3 } });
   });
   it("High: a time picked for one baby doesn't carry to the other", async () => {
@@ -676,7 +676,7 @@ describe("from the re-check of #543", () => {
     await again(other);
     await press("Pumping");
     const before = Date.now();
-    await press("Left");
+    await press("Save left");
     expect(new Date(saved()[0].occurred_at).getTime()).toBeGreaterThanOrEqual(before - 1000);
   });
   it("High: her own log keeps what she typed when the baby on screen changes, since it isn't that baby's", async () => {
@@ -697,7 +697,7 @@ describe("from the re-check of #543", () => {
     await press("Less");
     await press("Less");
     await press("Less");
-    await press("Left");
+    await press("Save left");
     expect(saved()[0].data).toMatchObject({ amount: 5, unit: "ml" });
     await act(async () => renderer!.unmount());
     setup();
@@ -707,7 +707,7 @@ describe("from the re-check of #543", () => {
     await press("Less");
     await press("Less");
     await press("Less");
-    await press("Left");
+    await press("Save left");
     expect(saved()[0].data).toMatchObject({ amount: 0.25, unit: "oz" });
   });
   it("bottles step by five milliliters or half an ounce", async () => {
@@ -722,7 +722,7 @@ describe("from the re-check of #543", () => {
     await press("Pumping");
     scope.rows = [history("pumping", { side: "both", amount: 35, unit: "ml" })];
     await again();
-    await press("Left");
+    await press("Save left");
     expect(saved()[0].data).toMatchObject({ amount: 35, unit: "ml" });
   });
   it("history arriving after the panel opens leaves an amount she changed alone", async () => {
@@ -732,7 +732,7 @@ describe("from the re-check of #543", () => {
     await press("More");
     scope.rows = [history("pumping", { side: "both", amount: 35, unit: "ml" })];
     await again();
-    await press("Left");
+    await press("Save left");
     expect(saved()[0].data).toMatchObject({ amount: 3.25, unit: "oz" });
   });
   it("history arriving after the panel opens seeds an untouched temperature scale", async () => {

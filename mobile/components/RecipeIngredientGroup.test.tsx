@@ -45,16 +45,19 @@ it('keeps grouped names, notes, scaled estimates and costs available when checki
   } finally { await act(async () => root.unmount()); }
 });
 
-it('says each ingredient once: on its checkbox when it has one, on its words when it has none', async () => {
+it('is one stop for VoiceOver per ingredient, with its price and notes, on the checkbox or on the words', async () => {
   const root = createRoot({ textComponentTypes: ['Text'] });
-  const said = () => root.container.queryAll(n => ['Text', 'TouchableOpacity'].includes(String(n.type)) && n.props.accessibilityLabel === 'powdered sugar').map(n => n.type);
-  const silent = () => root.container.queryAll(n => n.type === 'Text' && n.props.accessible === false).length;
-  const page = (onToggle?: () => void) => <RecipeIngredientGroup ingredients={ingredients} scaleFactor={1} isScaled={false} scaleFontSize={n => n} onToggle={onToggle} />;
+  const list = [{ name: 'butter', quantity: '2', unit: 'tbsp', estimatedCost: 0.5, notes: 'softened' }, ingredients[0], ingredients[1]];
+  const stops = () => root.container.queryAll(n => ['Text', 'TouchableOpacity'].includes(String(n.type)) && n.props.accessible !== false && n.parent?.type !== 'Text' && n.parent?.type !== 'TouchableOpacity')
+    .map(n => [n.type, n.props.accessibilityLabel]);
+  const page = (onToggle?: () => void) => <RecipeIngredientGroup ingredients={list} scaleFactor={2} isScaled scaleFontSize={n => n} showCosts remark={index => index === 2 ? 'For both steps' : undefined} onToggle={onToggle} />;
+  const rows = ['4 tbsp butter, $1.00, softened', `3 cups filling of choice, $8.00, ${ingredients[0].notes}`, 'Why this AI estimate for filling of choice?', 'powdered sugar, Amount not stated, For both steps'];
   try {
-    await act(async () => root.render(page(vi.fn())));
-    expect([said(), silent()]).toEqual([['TouchableOpacity'], 2]);
-    await act(async () => root.render(page()));
-    expect([said(), silent()]).toEqual([['Text'], 0]);
+    for (const [toggle, type] of [[vi.fn(), 'TouchableOpacity'], [undefined, 'Text']] as const) {
+      await act(async () => root.render(page(toggle)));
+      expect(stops()).toEqual(rows.map((label, index) => [index === 2 ? 'TouchableOpacity' : type, label]));
+      for (const text of root.container.queryAll(n => n.type === 'Text' && n.props.accessible === false)) expect(text.props.accessibilityElementsHidden).toBe(true);
+    }
   } finally { await act(async () => root.unmount()); }
 });
 

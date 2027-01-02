@@ -4,29 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { careFirst, pendingRecords, waitingForEarlier } from "./outbox";
 
-const scope = vi.hoisted(() => ({ account: null as any, os: "ios", native: true as boolean, reader: false, heard: undefined as undefined | ((on: boolean) => void), toast: vi.fn(), alert: vi.fn(), push: vi.fn(), link: vi.fn(), tap: vi.fn() }));
+const scope = vi.hoisted(() => ({ account: null as any, os: "ios", native: true as boolean, heard: vi.fn(), toast: vi.fn(), alert: vi.fn(), push: vi.fn(), tap: vi.fn() }));
 vi.mock("react-native", () => ({
   Alert: { alert: (...args: unknown[]) => scope.alert(...args) },
   Platform: { get OS() { return scope.os; } }, Share: { share: vi.fn() }, View: "View", Text: "Text", ScrollView: "ScrollView",
   useWindowDimensions: () => ({ fontScale: 1, width: 390 }),
-  AccessibilityInfo: { isScreenReaderEnabled: () => Promise.resolve(scope.reader),
-    addEventListener: (_: string, heard: (on: boolean) => void) => { scope.heard = heard; return { remove: () => { scope.heard = undefined; } }; } },
+  AccessibilityInfo: { isScreenReaderEnabled: async () => { scope.heard(); return false; }, addEventListener: () => scope.heard() },
 }));
-vi.mock("expo", () => ({ requireOptionalNativeModule: (name: string) => scope.native && name === "ExpoRouterNativeLinkPreview" ? {} : null }));
-/**
- * expo-router's Link as `asChild` uses it: the trigger's child gets the Link's press, which navigates. `Link.Menu` and
- * `Link.MenuAction` are drawn as plain elements, so a test reads the menu's descriptors from their props.
- */
-vi.mock("expo-router", async () => {
-  const { Children, cloneElement, createElement, Fragment } = await import("react");
-  const Trigger = ({ children }: { children: React.ReactElement }) => children;
-  const Link = Object.assign(({ href, push, children }: { href: unknown; push?: boolean; children: React.ReactNode }) => {
-    const kids = Children.toArray(children) as React.ReactElement<any>[], trigger = kids.find((kid) => kid.type === Trigger)!, child = trigger.props.children;
-    return createElement(Fragment, null, cloneElement(child, { onPress: (event: unknown) => { child.props.onPress?.(event); scope.link(href, { push }); } }),
-      ...kids.filter((kid) => kid !== trigger));
-  }, { Trigger, Menu: "LinkMenu", MenuAction: "LinkMenuAction" });
-  return { Link, Stack: { Screen: () => null }, router: { push: (route: unknown) => scope.push(route), back: vi.fn() } };
-});
+/** The native menu's views are drawn as plain elements, so a test reads the menu from their props. */
+vi.mock("expo", () => ({ requireOptionalNativeModule: (name: string) => scope.native && name === "ExpoRouterNativeLinkPreview" ? {} : null,
+  requireNativeView: (_: string, view: string) => view }));
+vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, router: { push: (route: unknown) => scope.push(route), back: vi.fn() } }));
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("@/lib/models", () => import("./models"));
@@ -78,14 +66,19 @@ async function show(record: BabyRecord) {
   return renderer!.root;
 }
 type Descriptor = { id?: string; label: string; icon?: string; destructive?: boolean; inline?: boolean; actions?: Descriptor[]; onPress?: () => void };
-/** The native menu as iOS would build it, from the `Link.Menu`/`Link.MenuAction` elements drawn. */
+const choice = "LinkPreviewNativeActionView";
+/** The native menu as iOS would build it, from the views drawn: one with others in it is a menu. */
 function menuTree(root: ReactTestRenderer["root"]): Descriptor[] {
-  const read = (node: ReactTestRenderer["root"]): Descriptor => (node.type as unknown) === "LinkMenu"
-    ? { label: node.props.title ?? "", icon: node.props.icon, inline: node.props.inline, actions: node.children.filter((kid): kid is ReactTestRenderer["root"] => typeof kid !== "string").map(read) }
-    : { label: node.props.children, icon: node.props.icon, destructive: node.props.destructive, onPress: node.props.onPress };
-  const top = root.findAll((node) => (node.type as unknown) === "LinkMenu" && (node.parent?.type as unknown) !== "LinkMenu")[0];
-  return top ? read(top).actions! : [];
+  const inside = (node: ReactTestRenderer["root"]): ReactTestRenderer["root"][] => node.children.flatMap((kid) => typeof kid === "string" ? [] : (kid.type as unknown) === choice ? [kid] : inside(kid));
+  const read = (node: ReactTestRenderer["root"]): Descriptor => {
+    const kids = inside(node);
+    return kids.length ? { label: node.props.title, icon: node.props.icon, inline: node.props.displayInline, actions: kids.map(read) }
+      : { label: node.props.title, icon: node.props.icon, destructive: node.props.destructive, onPress: node.props.onSelected };
+  };
+  const row = nativeRow(root);
+  return row ? read(inside(row)[0]).actions! : [];
 }
+const nativeRow = (root: ReactTestRenderer["root"]) => root.findAll((node) => (node.type as unknown) === "NativeLinkPreviewView")[0];
 const names = (tree: Descriptor[]): unknown[] => tree.map((one) => one.actions ? { [one.label || "inline"]: names(one.actions) } : one.label);
 const pick = (tree: Descriptor[], label: string): Descriptor | undefined => tree.flatMap((one) => one.actions ? [pick(one.actions, label)] : [one]).find((one) => one?.label === label);
 /** Picks a native menu choice and lets the menu go away. */
@@ -98,8 +91,8 @@ beforeEach(() => {
   vi.useFakeTimers({ now });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("RN$Bridgeless", true);
-  scope.os = "ios"; scope.native = true; scope.reader = false;
-  for (const fn of [scope.toast, scope.alert, scope.push, scope.link, scope.tap]) fn.mockReset();
+  scope.os = "ios"; scope.native = true;
+  for (const fn of [scope.toast, scope.alert, scope.push, scope.heard, scope.tap]) fn.mockReset();
   scope.toast.mockImplementation(() => () => undefined);
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -127,19 +120,35 @@ describe("the iOS menu on a Tracker row", () => {
     const running = { ...row("feeding", { method: "breast", actions: [{ id: "s", action: "start", at: at(10), side: "left" }] }, "running"), occurred_at: at(10) };
     setup([running]);
     const root = await show(running);
-    expect(root.findAll((node) => (node.type as unknown) === "LinkMenu")).toHaveLength(0);
+    expect(nativeRow(root)).toBeUndefined();
     await act(async () => { root.findByType("PressTarget" as React.ElementType).props.onPress(); });
     expect(scope.push).toHaveBeenCalledExactlyOnceWith({ pathname: "/record/[id]", params: { id: "running" } });
   });
-  it("opens the entry once on a plain tap, through the Link, and keeps the row a button", async () => {
+  it("opens the entry once on a plain tap, and keeps the row a button", async () => {
     setup([row("diaper")]);
     const target = (await show(scope.account.records[0])).findByType("PressTarget" as React.ElementType);
-    expect(target.props).toMatchObject({ role: "button", accessibilityRole: "button" });
-    // With VoiceOver on, the row is a plain button instead (below).
-    expect(target.props.accessibilityActions).toBeUndefined();
+    expect(target.props.accessibilityRole).toBe("button");
     await act(async () => { target.props.onPress({}); });
-    expect(scope.link).toHaveBeenCalledExactlyOnceWith({ pathname: "/record/[id]", params: { id: "diaper" } }, { push: true });
-    expect(scope.push).not.toHaveBeenCalled();
+    expect(scope.push).toHaveBeenCalledExactlyOnceWith({ pathname: "/record/[id]", params: { id: "diaper" } });
+  });
+  it("is one named button with every choice as its action, whichever of VoiceOver, Voice Control and Switch Control is on", async () => {
+    setup([row("feeding", { method: "bottle" }, "feed")]);
+    const root = await show(scope.account.records[0]), target = root.findByType("PressTarget" as React.ElementType);
+    // All three read the accessibility tree. iOS tells an app only about VoiceOver, so nothing here may depend on asking.
+    expect(scope.heard).not.toHaveBeenCalled();
+    // A view with no size (`display: contents`, as expo-router's Link draws) is left out of that tree with its row in it.
+    expect(nativeRow(root).props.style).toBeUndefined();
+    expect(nativeRow(root).findAllByType("PressTarget" as React.ElementType)).toEqual([target]);
+    for (const hides of ["accessible", "accessibilityElementsHidden", "importantForAccessibility", "pointerEvents"]) expect(target.props[hides]).toBeUndefined();
+    // Voice Control says its name, Switch Control and VoiceOver land on it, and all of them offer its actions.
+    expect(target.props).toMatchObject({ accessibilityRole: "button", accessibilityLabel: expect.stringContaining("Bottle"), accessibilityHint: "Opens this entry to change it" });
+    expect(target.props.accessibilityActions).toEqual([{ name: "edit", label: "Edit" }, { name: "spit_up_small", label: "Spit up after this: Small spit-up" },
+      { name: "spit_up_details", label: "Spit up after this: More details…" }, { name: "add_photo", label: "Add a photo" }, { name: "delete", label: "Delete feed" }]);
+    // Nothing is closing, so nothing waits.
+    await act(async () => { target.props.onAccessibilityAction({ nativeEvent: { actionName: "edit" } }); });
+    expect(scope.push).toHaveBeenCalledExactlyOnceWith({ pathname: "/edit", params: { id: "feed", kind: "feeding" } });
+    await act(async () => { target.props.onAccessibilityAction({ nativeEvent: { actionName: "delete" } }); });
+    expect(scope.alert).toHaveBeenCalledWith("Delete this entry?", "You can undo this right after.", expect.any(Array));
   });
   it("opens Edit and More details… only once the menu has gone", async () => {
     setup([row("feeding", { method: "bottle" }, "feed")]);
@@ -215,7 +224,7 @@ describe("the long press on Android and the web", () => {
     scope.os = "android";
     setup([row("feeding", { method: "bottle" }, "feed")]);
     const root = await show(scope.account.records[0]), target = () => root.findByType("PressTarget" as React.ElementType);
-    expect(root.findAll((node) => (node.type as unknown) === "LinkMenu")).toHaveLength(0);
+    expect(nativeRow(root)).toBeUndefined();
     expect(target().props.accessibilityActions).toEqual([{ name: "edit", label: "Edit" }, { name: "spit_up_small", label: "Spit up after this: Small spit-up" },
       { name: "spit_up_details", label: "Spit up after this: More details…" }, { name: "add_photo", label: "Add a photo" }, { name: "delete", label: "Delete feed" }]);
     await act(async () => { target().props.onLongPress(); });
@@ -230,42 +239,11 @@ describe("the long press on Android and the web", () => {
     await act(async () => { target().props.onPress(); });
     expect(scope.push).toHaveBeenCalledExactlyOnceWith({ pathname: "/record/[id]", params: { id: "feed" } });
   });
-  it("with VoiceOver on, is an ordinary button on iPhone too, with every choice as its action, and changes as it's turned on or off", async () => {
-    scope.reader = true;
-    setup([row("diaper")]);
-    const root = await show(scope.account.records[0]), target = () => root.findByType("PressTarget" as React.ElementType), native = () => root.findAll((node) => (node.type as unknown) === "LinkMenu").length > 0;
-    expect(native()).toBe(false);
-    expect(target().props).toMatchObject({ accessibilityRole: "button", accessibilityHint: "Opens this entry to change it" });
-    expect(target().props.accessibilityActions).toEqual([{ name: "edit", label: "Edit" }, { name: "add_photo", label: "Add a photo" }, { name: "delete", label: "Delete diaper" }]);
-    await act(async () => { target().props.onAccessibilityAction({ nativeEvent: { actionName: "edit" } }); });
-    expect(scope.push).toHaveBeenLastCalledWith({ pathname: "/edit", params: { id: "diaper", kind: "diaper" } });
-    await act(async () => { target().props.onPress(); });
-    expect(scope.push).toHaveBeenLastCalledWith({ pathname: "/record/[id]", params: { id: "diaper" } });
-    await act(async () => { scope.heard!(false); });
-    expect(native()).toBe(true);
-    await act(async () => { scope.heard!(true); });
-    expect(native()).toBe(false);
-    // Turned off with the app's own sheet open: the sheet stays until it's closed.
-    await act(async () => { target().props.onLongPress(); });
-    await act(async () => { scope.heard!(false); });
-    const sheet = () => root.findAll((node) => (node.type as unknown) === "ActionSheet")[0];
-    expect(sheet().props.visible).toBe(true);
-    await act(async () => { sheet().props.onClose(); });
-    expect([native(), sheet()]).toEqual([true, undefined]);
-    await act(async () => renderer!.unmount());
-    expect(scope.heard).toBeUndefined();
-  });
-  it("listens to nothing on Android, where the row is the same either way", async () => {
-    scope.os = "android";
-    setup([row("diaper")]);
-    await show(scope.account.records[0]);
-    expect(scope.heard).toBeUndefined();
-  });
   it("falls back the same way on an iOS build without the native menu, rather than drawing nothing", async () => {
     scope.native = false;
     setup([row("diaper")]);
     const root = await show(scope.account.records[0]);
-    expect(root.findAll((node) => (node.type as unknown) === "LinkMenu")).toHaveLength(0);
+    expect(nativeRow(root)).toBeUndefined();
     expect(root.findByType("PressTarget" as React.ElementType).props.accessibilityActions).toEqual([{ name: "edit", label: "Edit" }, { name: "add_photo", label: "Add a photo" }, { name: "delete", label: "Delete diaper" }]);
   });
 });
@@ -282,13 +260,12 @@ describe("a list's log row: Care logs, Stats' details and Search", () => {
     const root = await list(scope.account.records[0]);
     expect(names(menuTree(root))).toEqual(["Edit", "Add a photo", { inline: ["Delete diaper"] }]);
     await act(async () => { root.findByType("PressTarget" as React.ElementType).props.onPress({}); });
-    expect(scope.link).toHaveBeenCalledExactlyOnceWith({ pathname: "/record/[id]", params: { id: "diaper" } }, { push: true });
-    expect(scope.push).not.toHaveBeenCalled();
+    expect(scope.push).toHaveBeenCalledExactlyOnceWith({ pathname: "/record/[id]", params: { id: "diaper" } });
   });
   it("draws a note with no menu, tapping as it did", async () => {
     setup([row("journal")]);
     const root = await list(scope.account.records[0]);
-    expect(root.findAll((node) => (node.type as unknown) === "LinkMenu")).toHaveLength(0);
+    expect(nativeRow(root)).toBeUndefined();
     await act(async () => { root.findByType("PressTarget" as React.ElementType).props.onPress(); });
     expect(scope.push).toHaveBeenCalledExactlyOnceWith({ pathname: "/record/[id]", params: { id: "journal" } });
   });
@@ -302,7 +279,7 @@ describe("a list's log row: Care logs, Stats' details and Search", () => {
     setup([]);
     const running = { ...row("feeding", { method: "breast", actions: [{ id: "s", action: "start", at: at(10), side: "left" }] }, "juniper-running"), occurred_at: at(10) };
     const root = await list(running);
-    expect(root.findAll((node) => (node.type as unknown) === "LinkMenu")).toHaveLength(0);
+    expect(nativeRow(root)).toBeUndefined();
   });
   it("says so when a log goes before her Delete does, rather than closing as if it went", async () => {
     const b = setup([row("diaper", { type: "wet" }, "juniper-diaper")]);

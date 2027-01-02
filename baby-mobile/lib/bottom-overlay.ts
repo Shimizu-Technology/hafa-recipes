@@ -4,7 +4,7 @@
  * The JS tab bar reports its measured height (bar + home indicator) here; overlays
  * mounted at the root use it while a tab screen is showing.
  */
-import { useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 
 /** Space between a floating overlay and the chrome below it. */
 export const OVERLAY_GAP = 12;
@@ -73,6 +73,26 @@ const getLowOverlay = () => lowOverlay;
 
 export function useLowOverlay(): boolean {
   return useSyncExternalStore(subscribe, getLowOverlay, getLowOverlay);
+}
+
+/** Sheets over the page, by owner. A toast is drawn on the page, so under one nobody can see it. */
+const sheets = new Set<object>();
+
+/** Whether a sheet covers where toasts are drawn. Read as a toast is asked for, which can be in the tap that closes it. */
+export const isUnderSheet = () => sheets.size > 0;
+
+export function useUnderSheet(): boolean {
+  return useSyncExternalStore(subscribe, isUnderSheet, isUnderSheet);
+}
+
+/** For a sheet's own screen: while it's up, and until the keyboard and then the sheet have gone, what its save says waits (`useClosingToast`). */
+export function useCoversToasts() {
+  const owner = useRef({}).current;
+  useEffect(() => {
+    sheets.add(owner);
+    notify();
+    return () => { sheets.delete(owner); notify(); };
+  }, []);
 }
 
 /** The tab bar is on screen whenever the root route is the tab group. */

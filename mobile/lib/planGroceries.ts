@@ -36,10 +36,53 @@ export function mealServings(entry: Pick<MealPlanEntry, 'planned_servings' | 'se
   return /^\d+$/.test(stated) ? `Serves ${stated}` : stated;
 }
 
-/** Lines that start unticked: what every kitchen has, and what these same recipes already put on the list. */
+const onList = (review: PlanGroceryReview, index: number) => review.on_list?.find((entry) => entry.line === index);
+
+/** Enough is on the list already, or it's there in an amount nobody can compare. */
+export const alreadyThere = (review: PlanGroceryReview, index: number) => Boolean(onList(review, index)?.same_recipes || onList(review, index)?.unsure);
+
+/** Lines that start unticked: what every kitchen has, and what's already on the list. */
 export function linesLeftOut(review: PlanGroceryReview): number[] {
-  const alreadyAdded = new Set((review.on_list ?? []).filter((entry) => entry.same_recipes).map((entry) => entry.line));
-  return review.lines.flatMap((line, index) => (line.at_home || alreadyAdded.has(index) ? [index] : []));
+  return review.lines.flatMap((line, index) => (line.at_home || alreadyThere(review, index) ? [index] : []));
+}
+
+/**
+ * What a review would add. A cook's own ticks hold while this stays the same: someone checking an item off in the store
+ * keeps them, and something new on the list starts from the suggested ones again.
+ */
+export function reviewKey(review: PlanGroceryReview): string {
+  const added = review.lines.map((_, index) => {
+    const still = onList(review, index)?.still;
+    return [alreadyThere(review, index), still ? [still.quantity, still.apart, still.missing] : null];
+  });
+  return `${review.preview_token}:${JSON.stringify(added)}`;
+}
+
+/** What the sheet says under its heading when there's nothing left to add, or null. */
+export function allThere(review: PlanGroceryReview): string | null {
+  const indexes = review.lines.map((_, index) => index);
+  if (!indexes.some((index) => alreadyThere(review, index)) || !indexes.every((index) => review.lines[index].at_home || alreadyThere(review, index))) return null;
+  const where = review.on_list?.some((entry) => entry.checked) ? 'on your list or checked off' : 'already on your list';
+  return `Everything for these days is ${where}. Check anything you need more of.`;
+}
+
+/** What's on the list already, next to what this line would add. `said`: the heading covers the plain case. */
+function onListWords(review: PlanGroceryReview, index: number, said: boolean): string | null {
+  const entry = onList(review, index);
+  if (!entry) return null;
+  if (entry.still) {
+    const { unit } = review.lines[index];
+    const parts = [
+      entry.have ? `${formatIngredientAmount(entry.have, unit)} already on your list` : null,
+      entry.have_checked ? `${formatIngredientAmount(entry.have_checked, unit)} already checked off` : null,
+    ].filter(Boolean);
+    if (parts.length) return parts.join(', ');
+    return entry.checked === 'all' ? 'The rest is already checked off'
+      : `The rest is already on your list${entry.checked ? ', some of it checked off' : ''}`;
+  }
+  if (entry.checked) return entry.checked === 'all' ? 'Already checked off' : 'Already on your list, some of it checked off';
+  if (entry.same_recipes || entry.unsure) return said ? null : 'Already on your list';
+  return 'Also on your list for another meal';
 }
 
 /** The review positions behind the unticked lines, which is what the API leaves out. */
@@ -47,15 +90,22 @@ export function itemsToSkip(review: PlanGroceryReview, leftOut: ReadonlySet<numb
   return review.lines.flatMap((line, index) => (leftOut.has(index) ? line.items : [])).sort((a, b) => a - b);
 }
 
-/** "3½ cups rice". Amounts that can't be added, such as "2-3", are listed next to the sum so none goes missing. */
-export function lineTitle(line: PlanGroceryLine): string {
+/** "3½ cups rice", or "1 more onion" when some is on the list already. Amounts that can't be added, such as "2-3", are listed next to the sum so none goes missing. */
+export function lineTitle(line: Pick<PlanGroceryLine, 'name' | 'unit' | 'quantity' | 'apart'>, more = false): string {
   const amounts = line.quantity ? [formatIngredientAmount(line.quantity, line.unit)] : [];
   line.apart.forEach((amount) => amounts.push(joinAmountAndUnit(amount.trim(), line.unit)));
-  return [amounts.join(' + '), line.name.trim()].filter(Boolean).join(' ');
+  return [amounts.join(' + '), more ? 'more' : '', line.name.trim()].filter(Boolean).join(' ');
+}
+
+/** What a line would add, in words. */
+export function lineToAdd(review: PlanGroceryReview, index: number): string {
+  const still = onList(review, index)?.still;
+  return still ? lineTitle(still, true) : lineTitle(review.lines[index]);
 }
 
 /** Which recipes need it, then anything to check about the amount. `allOnList`: the sheet already says so for every line. */
-export function lineDetails(line: PlanGroceryLine, review: PlanGroceryReview, index: number, allOnList = false): string {
+export function lineDetails(whole: PlanGroceryLine, review: PlanGroceryReview, index: number, allOnList = false): string {
+  const line = { ...whole, ...onList(review, index)?.still };
   // Two recipes can share a name, such as someone's own copy of a saved one.
   const meals = new Map<string, number>();
   line.sources.forEach((source) => {
@@ -65,9 +115,9 @@ export function lineDetails(line: PlanGroceryLine, review: PlanGroceryReview, in
   const sources = [...meals].map(([title, count]) => (count > 2 ? `${title}, ${count} times` : count === 2 ? `${title}, twice` : title)).join(' · ');
   const hasAmount = Boolean(line.quantity) || line.apart.length > 0;
   const notes = [
-    !allOnList && review.on_list?.some((entry) => entry.line === index) ? 'Already on your list' : null,
+    onListWords(review, index, allOnList),
     line.missing > 0 ? (hasAmount ? 'Plus some with no amount given' : 'No amount given') : null,
-    line.items.some((position) => review.items[position].unscaled) ? 'Not adjusted for servings' : null,
+    whole.items.some((position) => review.items[position].unscaled) ? 'Not adjusted for servings' : null,
   ].filter(Boolean);
   return [sources, ...notes].join('\n');
 }

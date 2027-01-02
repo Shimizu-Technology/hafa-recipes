@@ -38,7 +38,7 @@ it.each([
   await act(async () => renderer.render(modal));
   // A touchable around the whole sheet hides everything inside it from VoiceOver and, on iOS, stops
   // its list scrolling when the drag starts on a blank spot. The area that closes it sits beside it.
-  const outside = renderer.container.queryAll((node) => node.props.testID === 'tap-outside');
+  const outside = renderer.container.queryAll((node) => node.props.nativeID === 'tap-outside');
   expect(outside).toHaveLength(1);
   expect(outside[0].props.accessible).toBe(false);
   expect(outside[0].children).toHaveLength(0);

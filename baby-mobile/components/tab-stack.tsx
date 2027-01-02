@@ -129,7 +129,7 @@ export function TabActions({ action }: { action?: ViewProps["children"] }) {
   </View>;
 }
 
-/** A pushed care page's header: Help, then the page's own actions (Ask, ⋯, Edit or Search). Not on forms, whose header is Cancel and Save. */
+/** A pushed care page's header: Help, then the page's own actions (Ask, ⋯, Edit or Search). Not on the journal's composer, whose header is Cancel and Save. */
 export function CareActions({ action }: { action?: ViewProps["children"] }) {
   return <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
     <HelpButton />

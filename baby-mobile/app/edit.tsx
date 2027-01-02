@@ -1,9 +1,10 @@
 import { SpitUpFeedHistory, SpitUpFields, SpitUpGuidance, SpitUpHistoryError, type SpitUpHistory, type SpitUpRead } from "../components/spit-up";
-import { spitUpCallLine, spitUpCallTitle } from "../lib/medical-wording";
+import { spitUpAlert } from "../lib/spit-up-alert";
+import { undoneHere } from "../lib/undone-here";
 import { stoolCall } from "../lib/doctor-line";
 import { StoolLine } from "../components/doctor-line";
 import { savedInEditor } from "../lib/ask-changes";
-import { feedsBeforeSpitUp, spitUpCall, spitUpFlags, validSpitUpTime } from "../lib/spit-up";
+import { feedsBeforeSpitUp, spitUpCall, spitUpFlags, validSpitUpTime, type SpitUpCall } from "../lib/spit-up";
 import { FeedTiming, onMinute } from "../components/feed-timing";
 import { feedInterval, prepareFeed, timingForEdit } from "../lib/feed-timing";
 import { PhotoPreview } from "../components/photo-preview";
@@ -13,7 +14,7 @@ import { useSaveBeforeReload } from "../lib/offline-account";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, Alert, AppState, Platform, View } from "react-native";
 import { Image } from "expo-image";
-import { router, useLocalSearchParams, useNavigation } from "expo-router";
+import { router, Stack, useLocalSearchParams, useNavigation } from "expo-router";
 import * as Crypto from "expo-crypto";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
@@ -25,6 +26,7 @@ import { dropTemporary, fileDigest, freeBytes, preserveFile, removeLocal, sendab
 import { rememberPickedAsset, uploadAsset, uploadDigest } from "../lib/upload-digests";
 import { requestReminders } from "@/lib/reminders";
 import { Button, Card, Chips, Choice, Copy, FilterChips, Field, Loading, Notice, Screen, Section, useToast } from "@/components/ui";
+import { CareActions, headerActions } from "@/components/tab-stack";
 import { ContractionNotes } from "../components/contraction-notes";
 import { DateField } from "@/components/date-field";
 import { EventFields } from "@/components/event-fields";
@@ -145,6 +147,7 @@ export default function Edit() {
     [preparing, setPreparing] = useState<{ done: number; total: number } | null>(null),
     [preparingVideo, setPreparingVideo] = useState(false);
   const spitUp = draft?.kind === "spit_up";
+  const [missingAmount, setMissingAmount] = useState(0);
   const autoFeed = useRef<string | null>(null), spitUpRead = useRef<SpitUpRead | null>(null);
   const latest = useRef<EditorDraft | null>(null),
     // Where this draft is kept. A new concern's moves with its baby (`chooseBaby`), so it's a ref, not the route's.
@@ -940,7 +943,7 @@ export default function Edit() {
     if (d.kind === "diaper" && !d.data.type) throw Error("Choose Pee, Poo, Both or Dry.");
     if (diaperDetails && !d.existing && new Date(d.occurred_at).getTime() > Date.now() + 60_000) throw Error("That time hasn’t happened yet. Choose an earlier one.");
     if (d.kind === "spit_up") {
-      if (!d.data.size) throw Error("Choose how much it looked like.");
+      if (!d.data.size) { setMissingAmount((n) => n + 1); throw Error("Choose how much it looked like."); }
       if (!validSpitUpTime(d.occurred_at)) throw Error("Choose a time from now or earlier.");
       if (!d.existing && !b.state.bootstrap!.children.some(child => child.id === d.child_id && child.birth_date))
         throw Error("Choose a profile with a birth date.");
@@ -1239,7 +1242,7 @@ export default function Edit() {
         return;
       }
       latest.current = null;
-      let callForSpitUp = false;
+      let callForSpitUp: SpitUpCall | null = null;
       if (mutation.type === "save" && mutation.record.kind === "spit_up") {
         const entry = mutation.record, read = spitUpRead.current;
         let history: BabyRecord[] | undefined;
@@ -1256,17 +1259,19 @@ export default function Edit() {
           }
         }
         if (!b.current()) return;
-        if (gone.current) {
-          void b.sync();
-          return;
-        }
         const rows = history ?? pendingRecords(b.latest?.() ?? b.state),
           previous = d.existing ? saved : undefined;
-        callForSpitUp = spitUpCall(entry, rows) && (!previous || !spitUpCall(previous, rows) ||
-          (!!entry.data.bile && !previous.data.bile) || (!!entry.data.blood && !previous.data.blood));
+        callForSpitUp = !previous || !spitUpCall(previous, rows) ||
+          (!!entry.data.bile && !previous.data.bile) || (!!entry.data.blood && !previous.data.blood) ? spitUpCall(entry, rows) : null;
       }
-      const showSpitUpCall = (openEntry: () => void) =>
-        Alert.alert(spitUpCallTitle, spitUpCallLine, [{ text: "OK", onPress: openEntry }], { cancelable: false });
+      const showSpitUpCall = (openEntry?: () => void) => callForSpitUp && spitUpAlert({ call: callForSpitUp, childId: d.child_id,
+        bootstrap: b.latest?.().bootstrap ?? b.state.bootstrap, then: openEntry, openHelp: () => router.navigate("/help"), failed: toast });
+      // She left while it was saving: it's still said, and takes her nowhere.
+      if (gone.current && mutation.type === "save" && mutation.record.kind === "spit_up") {
+        showSpitUpCall();
+        void b.sync();
+        return;
+      }
       if (d.kind === "event") {
         const timezone = b.state.bootstrap!.profile.timezone, today = dayKey(profileToday(new Date(), timezone));
         toast(d.event_edit?.scope === "future" ? "Saved. This date and later ones changed."
@@ -1284,7 +1289,7 @@ export default function Edit() {
           label: "Undo",
           onPress: async () => {
             try {
-              await undo();
+              await undoneHere(d.id, undo);
               toast("Undone.");
             } catch (e) {
               toast(messageFor(e));
@@ -1565,6 +1570,7 @@ export default function Edit() {
     <Screen title={draft.existing ? "Edit event" : params.from ? "Book the next visit" : door.test ? "Log a test" : params.category === "appointment" ? "Book a visit" : "Add to the calendar"} back
       footerBelow
       footer={<Button title={draft.existing ? "Save changes" : params.from ? "Save next visit" : door.test ? "Save test" : "Save event"} icon="checkmark" size="lg" busy={busy} onPress={() => void save()} />}>
+      <Stack.Screen options={headerActions(<CareActions />)} />
       <EventFields draft={draft} change={change} quick={!params.from && !door.test} test={!!draft.data.completed_test} today={dayKey(profileToday(new Date(), b.state.bootstrap!.profile.timezone))} />
       {movesAwayFromDateChanges(draft) && <Notice>Changes you made to single dates won’t carry over to the new dates. If you don’t want that, leave the first date as it is.</Notice>}
       {/* Nothing typed yet is nothing to throw away, and back already leaves. */}
@@ -1706,6 +1712,7 @@ export default function Edit() {
       // Said once there's a change to keep: a saved entry only opened has none.
       subtitle={spitUp ? undefined : saved && (!draft.existing || hasEdits || !!logFormProblem.current) ? "Draft saved privately on this device." : "Your draft stays here while you write."}
     >
+      <Stack.Screen options={headerActions(<CareActions />)} />
       {/* For a question, a post or a category it's an optional detail, so it opens under the toggle that shows it. */}
       {dateFirst && whenFields}
       {!detailsOnly && whoShown}
@@ -1721,9 +1728,8 @@ export default function Edit() {
       {writing && <Button variant="ghost" title={showDetails ? "Hide optional details" : "Add photo, title or details"} onPress={() => setShowDetails(!showDetails)} />}
       {detailsOnly && showDetails && whoShown}
       {spitUpFeeds && <>
-        <DateField label="Date and time" value={draft.occurred_at} timeZone={b.state.bootstrap!.profile.timezone}
-          onChange={occurred_at => change({ occurred_at })} nudges={() => ({ latest: new Date() })} />
-        <SpitUpFields entry={draft} existing={draft.existing} autoFeed={autoFeed} change={data} feeds={spitUpFeeds.all} baby={b} />
+        <SpitUpFields missing={missingAmount} when={<DateField label="Date and time" value={draft.occurred_at} timeZone={b.state.bootstrap!.profile.timezone}
+          onChange={occurred_at => change({ occurred_at })} nudges={() => ({ latest: new Date() })} />} entry={draft} existing={draft.existing} autoFeed={autoFeed} change={data} feeds={spitUpFeeds.all} baby={b} />
       </>}
       {!spitUp && isLog && log!.id !== "note" && <LogFields id={log!.id} start={draft.log_form ?? formFrom(log!.id, draft.data, draft.title, b.units)} standing={standingGrowth} onChange={(form) => logForm(form, draft.data)} />}
       {!spitUp && !isLog && draft.kind !== "contraction" && ((!["feeding", "sleep", "diaper", "question", "source"].includes(draft.kind)) || showDetails) && (

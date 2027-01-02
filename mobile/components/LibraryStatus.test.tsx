@@ -41,7 +41,7 @@ it('collapses concurrent imports into one quiet progress row and clears private 
     await act(async () => r.render(<LibraryStatus {...props} />));
     const progress = r.container.queryAll(n => n.props.accessibilityLabel === 'Import in progress, view progress');
     expect(progress).toHaveLength(1);
-    await act(async () => progress[0].props.onPress()); expect(state.push).toHaveBeenCalledWith('/');
+    await act(async () => progress[0].props.onPress()); expect(state.push).toHaveBeenCalledWith({ pathname: '/', params: { show: 'imports' } });
     state.signedIn = false; state.jobs = [];
     await act(async () => r.render(<LibraryStatus {...props} />));
     expect(r.container.queryAll(n => n.type === 'Chip')).toHaveLength(0);
@@ -63,7 +63,7 @@ it.each([
     const row = r.container.queryAll(n => n.props.accessibilityLabel === label);
     expect(row).toHaveLength(1);
     expect(r.container.queryAll(n => n.props.accessibilityLabel === 'Import in progress, view progress')).toHaveLength(0);
-    await act(async () => row[0].props.onPress()); expect(state.push).toHaveBeenCalledWith('/');
+    await act(async () => row[0].props.onPress()); expect(state.push).toHaveBeenCalledWith({ pathname: '/', params: { show: 'imports' } });
     state.signedIn = false;
     await act(async () => r.render(<LibraryStatus {...props} />));
     expect(r.container.queryAll(n => n.props.accessibilityLabel === label)).toHaveLength(0);

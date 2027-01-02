@@ -84,6 +84,9 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
     scope = child?.id ?? null,
     // A day looks back one more, for a sleep that ran over midnight into it.
     care = useTodayCare({ kinds: timelineKinds, occurred_from: dayRange(addDays(day, -1), timezone).from, occurred_to: range.to, pages: 5, limit: 500, poll: day === today, child: scope }),
+    // A third vomit just past midnight marks the ones before it (`doctorMark`), so a past day with one reads the next day's too.
+    vomitThen = day < today && care.all.some((row) => row.kind === "spit_up" && row.data.type === "vomit"),
+    dayAfter = useTodayCare({ kinds: ["spit_up"], occurred_from: range.to, occurred_to: dayRange(addDays(day, 1), timezone).to, limit: 200, poll: false, child: scope, skip: !vomitThen }),
     recent = useTodayCare({ child: scope }),
     // The weeks a swipe away, so their dots are already there.
     strip = Array.from({ length: 90 }, (_, index) => addDays(weekOf(day)[0], index - 42)),
@@ -164,7 +167,7 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
   return (
     <Screen title="Tracker" back={pushed} scrollRef={scroller} onScrollY={(y) => { scrolled.current = y; }} onRefresh={() => {
       if (leadWithPlaces) setCalendarRefresh((key) => key + 1);
-      return Promise.all([care.refresh(), recent.refresh(), stats.refresh(), lately.refresh(), growthCare.refresh(), busiestRefresh.current?.()]);
+      return Promise.all([care.refresh(), vomitThen && dayAfter.refresh(), recent.refresh(), stats.refresh(), lately.refresh(), growthCare.refresh(), busiestRefresh.current?.()]);
     }} footer={dockQuickLog && view === "day" ? quickLog : undefined}>
       {/* One search across notes, questions, visits and logs (D6). Saved keeps its own. */}
       <Stack.Screen options={{ title: "Tracker", ...headerActions(pushed ? <CareActions action={searchButton} /> : <TabActions action={searchButton} />) }} />

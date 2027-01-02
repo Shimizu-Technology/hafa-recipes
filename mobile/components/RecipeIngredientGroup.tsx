@@ -25,6 +25,8 @@ type Props = {
   remark?: (index: number) => string | undefined;
 };
 
+const quiet = { accessible: false, accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' as const };
+
 /** Detail and Cook share the same amount, notes and uncertainty hierarchy. */
 export function RecipeIngredientGroup({ title, caption, ingredients, scaleFactor, isScaled, scaleFontSize, checked, onToggle, showCosts = false, selectable = false, remark }: Props) {
   const colors = useColors();
@@ -52,28 +54,30 @@ export function RecipeIngredientGroup({ title, caption, ingredients, scaleFactor
         const isChecked = checked?.(index) ?? false;
         const color = isChecked ? colors.textSecondary : colors.text;
         const remarkText = remark?.(index);
-        const cost = showCosts && typeof ingredient.estimatedCost === 'number'
-          ? <Text style={[styles.cost, { color: colors.textSecondary, fontSize: scaleFontSize(15), lineHeight }]}>${(ingredient.estimatedCost * scaleFactor).toFixed(2)}</Text> : null;
+        const price = showCosts && typeof ingredient.estimatedCost === 'number' ? `$${(ingredient.estimatedCost * scaleFactor).toFixed(2)}` : null;
+        const why = amount.isEstimate && amount.reason;
+        // One stop for VoiceOver on each ingredient: its checkbox, or its words when it has none, says the whole row.
+        const said = spokenQuantity([`${prefix}${name}`, price, why ? null : uncertainty, remarkText, notes].filter(Boolean).join(', '));
+        const cost = price ? <Text {...quiet} style={[styles.cost, { color: colors.textSecondary, fontSize: scaleFontSize(15), lineHeight }]}>{price}</Text> : null;
         return <View key={index} style={[styles.row, onToggle && { paddingLeft: inset }]}>
-          {onToggle && <TouchableOpacity accessibilityRole="checkbox" accessibilityLabel={spokenQuantity(`${prefix}${name}`)}
+          {onToggle && <TouchableOpacity accessibilityRole="checkbox" accessibilityLabel={said}
             accessibilityState={{ checked: isChecked }} onPress={() => onToggle(index)}
             style={[styles.check, { left: inset === 60 ? 6 : 0, top: 12 + (lineHeight * Math.min(textScale * fontScale, largest ?? Infinity) - 44) / 2 }]}>
             <Ionicons name={isChecked ? 'checkmark-circle' : 'ellipse-outline'} size={24} color={isChecked ? colors.actionText : colors.textSecondary} />
           </TouchableOpacity>}
           <View style={styles.main}>
-            {/* With a checkbox, the checkbox says the ingredient, so VoiceOver doesn't stop on it twice. */}
-            <Text selectable={selectable} maxFontSizeMultiplier={largest} {...(onToggle ? { accessible: false, importantForAccessibility: 'no' as const } : { accessibilityLabel: spokenQuantity(`${prefix}${name}`) })} style={[styles.name, { color, fontSize: scaleFontSize(17), lineHeight }, isChecked && styles.checked]}>
+            <Text selectable={selectable} maxFontSizeMultiplier={largest} {...(onToggle ? quiet : { accessibilityLabel: said })} style={[styles.name, { color, fontSize: scaleFontSize(17), lineHeight }, isChecked && styles.checked]}>
               {prefix ? <Text style={[styles.amount, isScaled && !isChecked && { color: colors.actionText }]}>{prefix}</Text> : null}
               {name}
             </Text>
-            {notes ? <Text selectable={selectable} style={[styles.secondary, { color: colors.textSecondary, fontSize: scaleFontSize(15), lineHeight: scaleFontSize(21) }]}>{notes}</Text> : null}
-            {remarkText ? <Text style={[styles.secondary, { color: colors.textSecondary, fontSize: scaleFontSize(15), lineHeight: scaleFontSize(21) }]}>{remarkText}</Text> : null}
-            {uncertainty ? amount.isEstimate && amount.reason ? <TouchableOpacity
+            {notes ? <Text {...quiet} selectable={selectable} style={[styles.secondary, { color: colors.textSecondary, fontSize: scaleFontSize(15), lineHeight: scaleFontSize(21) }]}>{notes}</Text> : null}
+            {remarkText ? <Text {...quiet} style={[styles.secondary, { color: colors.textSecondary, fontSize: scaleFontSize(15), lineHeight: scaleFontSize(21) }]}>{remarkText}</Text> : null}
+            {uncertainty ? why ? <TouchableOpacity
               accessibilityRole="button"
               accessibilityLabel={`Why this AI estimate for ${ingredient.name}?`}
-              onPress={() => Alert.alert('AI estimate', amount.reason!)} style={styles.estimate}>
+              onPress={() => Alert.alert('AI estimate', why)} style={styles.estimate}>
               <Text style={[styles.secondary, { color: colors.actionText, fontSize: scaleFontSize(13), lineHeight: scaleFontSize(18) }]}>{uncertainty} · Why?</Text>
-            </TouchableOpacity> : <Text style={[styles.secondary, { color: amount.isEstimate ? colors.textSecondary : colors.warning, fontSize: scaleFontSize(13), lineHeight: scaleFontSize(18) }]}>{uncertainty}</Text> : null}
+            </TouchableOpacity> : <Text {...quiet} style={[styles.secondary, { color: amount.isEstimate ? colors.textSecondary : colors.warning, fontSize: scaleFontSize(13), lineHeight: scaleFontSize(18) }]}>{uncertainty}</Text> : null}
             {costUnder && cost}
           </View>
           {!costUnder && cost}

@@ -9,7 +9,7 @@ vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
 vi.mock("@/lib/models", () => ({ messageFor: String }));
 vi.mock("@/lib/outbox", () => ({ replaceRecord: vi.fn() }));
 vi.mock("@/lib/history", () => ({ createHistoryPager: () => ({ reset: () => 1, snapshot: () => ({ ids: null, more: false, ticket: 1 }), cancel() {}, current: () => true }), historyRows: () => [] }));
-vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", FilterChips: "FilterChips", Grouped: "Grouped", Empty: "Empty", Loading: "Loading", Notice: "Notice", Row: "Row", Screen: "Screen", useToast: () => vi.fn() }));
+vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", FilterChips: "FilterChips", Grouped: "Grouped", Empty: "Empty", Loading: "Loading", Notice: "Notice", Row: "Row", Screen: "Screen", useClosingToast: () => vi.fn(), useToast: () => vi.fn() }));
 vi.mock("@/components/header-search", () => ({ HeaderSearch: "HeaderSearch" }));
 vi.mock("../lib/journal-title", () => ({ firstWords: String, writtenTitle: String }));
 vi.mock("../lib/concerns", () => ({ concernLabel: String, isConcern: () => false }));

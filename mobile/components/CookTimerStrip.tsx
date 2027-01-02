@@ -32,8 +32,8 @@ export function CookTimerStrip({ timers, recipeId, onOpen, onDismiss, back }: {
         <Ionicons name="arrow-back" size={18} color={colors.actionText} />
         <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} numberOfLines={1} style={[styles.time, { color: colors.actionText }, wide]}>{back.label}</Text>
       </TouchableOpacity>}
-      {/* A finished one is what the cook has to act on, so it comes first and says which time it was. */}
-      {orderCookTimers(timers, true).map(timer => {
+      {/* What's still counting comes first. A finished one has already rung, so it waits behind and says which time it was. */}
+      {orderCookTimers(timers).map(timer => {
         const done = timer.remaining === 0;
         const place = cookTimerPlace(timer, recipeId);
         const time = formatTime(timer.remaining), length = timeWords(timer.total);

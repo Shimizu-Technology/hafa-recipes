@@ -12,7 +12,7 @@ vi.mock("@/lib/context", () => ({ useBaby: () => ({ current: () => true, owner: 
 vi.mock("@/lib/use-events", () => ({ useUpcomingEvents: () => ({ items: m.items, failed: m.failed }) }));
 vi.mock("@/lib/events", () => import("./events"));
 vi.mock("../components/visit-sections", () => ({ useVisitAsk: () => m.ask ? { row: React.createElement("Row", { title: "Questions for the doctor" }) } : {} }));
-vi.mock("../components/ui", () => ({ Row: "Row", Copy: "Copy", Grouped: "Grouped", useToast: () => vi.fn() }));
+vi.mock("../components/ui", () => ({ Row: "Row", Copy: "Copy", Grouped: "Grouped", useClosingToast: () => vi.fn(), useToast: () => vi.fn() }));
 import { NextEvent, UpcomingChildVisit } from "../components/event-row";
 
 const child: Child = { id: "juniper", name: "Juniper", birth_date: "2019-10-01", revision: 1, space_id: "family" };

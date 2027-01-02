@@ -230,10 +230,15 @@ export default function Today() {
   // One wrapper whether or not there's a card, so one coming or going never redraws what just saved from scratch: her
   // half-typed note, an open time picker and Undo stay as they are.
   const leading = (status: ReactNode, card = doctorCard()) => (status || card) && <View style={{ gap: 12 }}>{status}{card}</View>;
+  /** What a doctor line that's just come has to say, short of the one the panel she saved it in already says. */
+  const doctorNews = (saying?: string | null) => {
+    const one = doctor.waiting.find((each) => each.id !== saying);
+    return { count: doctor.arrivals, words: one?.words, quiet: !one };
+  };
   const screen = (footer?: ReactNode, quickStatus?: ReactNode, quickContent?: ReactNode, arrivals?: number, about?: LogNews) => (
     <Screen title={titleText} onRefresh={older ? () => setCalendarRefresh((key) => key + 1) : undefined}
       footer={footer} lead={footer ? leading(quickStatus, doctorCard(about?.saying)) : quickStatus} leadKey={footer ? (arrivals ?? 0) + doctor.arrivals : arrivals}
-      leadNews={[{ count: arrivals ?? 0, words: about?.words }, ...(footer ? [{ count: doctor.arrivals, words: doctor.words, quiet: !!about?.saying && about.saying === doctor.last }] : [])]}>
+      leadNews={[{ count: arrivals ?? 0, words: about?.words }, ...(footer ? [doctorNews(about?.saying)] : [])]}>
       <Stack.Screen options={{ title: titleText, ...headerActions(<TabActions action={<SearchButton />} />) }} />
       <View style={{ gap: 4 }}>
         {dateLine}

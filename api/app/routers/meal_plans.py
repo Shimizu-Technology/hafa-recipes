@@ -8,7 +8,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
@@ -19,7 +19,8 @@ from app.models.grocery import GroceryItem, GroceryMutationReceipt
 from app.models.meal_plan import MealPlanEntry
 from app.models.recipe import Recipe
 from app.moderation import accessible_recipe_conditions, is_publicly_viewable
-from app.plan_grocery_lines import lines_on_list, list_rows, recipe_name, shopping_lines
+from app.plan_grocery_lines import list_rows, recipe_name, shopping_key, shopping_lines
+from app.plan_grocery_remainder import still_needed, with_only_missing
 from app.plan_quantities import format_plan_quantity, parse_plan_quantity, scaled_plan_quantity
 from app.plan_schema import (
     load_planned_servings,
@@ -104,6 +105,8 @@ class AddToGroceryRequest(BaseModel):
     # Positions in the reviewed items the cook unticked. The review itself stays whole, so it can be checked.
     # Only an app that reviews joined lines sends it, even when it's empty.
     skip: Optional[List[int]] = Field(default=None, max_length=5000)
+    # Add what the review's `on_list` says is still missing, rather than each ticked line in full.
+    only_missing: bool = False
 
 
 # ============================================================
@@ -477,7 +480,26 @@ async def clear_day(
     }
 
 
-async def plan_grocery_preview(request, db, user, grocery_list=None):
+def _meal_items(entry, recipe):
+    """What one planned meal needs, in the servings it's planned for."""
+    items = []
+    if not recipe or not recipe.extracted:
+        return items
+    for component in recipe.extracted.get("components", []):
+        for ingredient in component.get("ingredients", []):
+            quantity, unscaled = scaled_plan_quantity(
+                _normalized_quantity(ingredient.get("quantity")),
+                getattr(entry, "planned_servings", None), recipe.extracted.get("servings"),
+            )
+            unit = ingredient.get("unit")
+            items.append(dict(name=str(ingredient.get("name") or "Unknown"), quantity=quantity,
+                unit=unit if isinstance(unit, str) else None, notes=ingredient.get("notes"),
+                recipe_id=str(entry.recipe_id), recipe_title=entry.recipe_title, unscaled=unscaled))
+    return items
+
+
+async def plan_grocery_preview(request, db, user, grocery_list=None, recipes=None):
+    """`recipes` is filled with the ones it loads, for `grocery_still_needed`."""
     grocery_list = grocery_list or await get_or_create_user_list(db, user)
     result = await db.execute(select(MealPlanEntry).where(
         MealPlanEntry.user_id == user.id, MealPlanEntry.date >= request.start_date,
@@ -485,7 +507,7 @@ async def plan_grocery_preview(request, db, user, grocery_list=None):
     ).order_by(MealPlanEntry.date, MealPlanEntry.id))
     entries = result.scalars().all()
     await load_planned_servings(db, entries)
-    recipes = {}
+    recipes = {} if recipes is None else recipes
     for recipe_id in {entry.recipe_id for entry in entries}:
         recipe = await get_accessible_recipe(db, recipe_id, user)
         if recipe:
@@ -493,20 +515,9 @@ async def plan_grocery_preview(request, db, user, grocery_list=None):
     items = []
     meals = []
     for meal, entry in enumerate(entries):
-        recipe = recipes.get(entry.recipe_id)
-        if not recipe or not recipe.extracted:
-            continue
-        for component in recipe.extracted.get("components", []):
-            for ingredient in component.get("ingredients", []):
-                quantity, unscaled = scaled_plan_quantity(
-                    _normalized_quantity(ingredient.get("quantity")),
-                    getattr(entry, "planned_servings", None), recipe.extracted.get("servings"),
-                )
-                unit = ingredient.get("unit")
-                items.append(dict(name=str(ingredient.get("name") or "Unknown"), quantity=quantity,
-                    unit=unit if isinstance(unit, str) else None, notes=ingredient.get("notes"),
-                    recipe_id=str(entry.recipe_id), recipe_title=entry.recipe_title, unscaled=unscaled))
-                meals.append(meal)
+        found = _meal_items(entry, recipes.get(entry.recipe_id))
+        items += found
+        meals += [meal] * len(found)
     totals = {}
     for item in items:
         key = (item["name"].strip().casefold(), (item["unit"] or "").strip().casefold())
@@ -527,14 +538,60 @@ async def plan_grocery_preview(request, db, user, grocery_list=None):
                 items_unscaled=sum(i["unscaled"] for i in items), recipes_processed=len(recipes), preview_token=token)
 
 
-def _reviewed_addition(preview, skip):
-    """The review with the unticked items left out, the rows that puts on the list, and its counts to match."""
+# Something checked off longer ago was bought for other meals, and is likely eaten.
+CHECKED_OFF_COUNTS_FOR = timedelta(days=7)
+# How far around the chosen days the same recipe's other meals are looked for.
+OTHER_MEALS_WITHIN = timedelta(days=60)
+
+
+async def grocery_still_needed(request, db, user, grocery_list, preview, recipes):
+    """Each review line that has something on the list, and what's still missing from it."""
+    rows = (await db.execute(select(GroceryItem).options(load_only(
+        GroceryItem.name, GroceryItem.recipe_id, GroceryItem.recipe_title, GroceryItem.quantity, GroceryItem.unit,
+        GroceryItem.notes, GroceryItem.checked, GroceryItem.created_at, GroceryItem.updated_at,
+    )).where(
+        GroceryItem.list_id == grocery_list.id, GroceryItem.archived.is_(False),
+        or_(GroceryItem.checked.is_(False), GroceryItem.updated_at >= datetime.now(timezone.utc) - CHECKED_OFF_COUNTS_FOR),
+    ).order_by(GroceryItem.created_at, GroceryItem.id))).scalars().all()
+    if not rows or not preview["items"]:
+        return []
+    earlier, later = [], []
+    recipe_ids = {item["recipe_id"] for item in preview["items"]}
+    names = {recipe_name(item["recipe_title"]) for item in preview["items"]} - {""}
+    wanted = {shopping_key(line["name"]) for line in preview["lines"]}
+    # Other days only matter when a recipe's own row is one of these things.
+    if any((row.recipe_id or row.recipe_title) and shopping_key(row.name) in wanted for row in rows):
+        others = [entry for entry in (await db.execute(select(MealPlanEntry).where(
+            MealPlanEntry.user_id == user.id,
+            MealPlanEntry.date >= request.start_date - OTHER_MEALS_WITHIN,
+            MealPlanEntry.date <= request.end_date + OTHER_MEALS_WITHIN,
+            not_(MealPlanEntry.date.between(request.start_date, request.end_date)),
+        ).order_by(MealPlanEntry.date, MealPlanEntry.id))).scalars().all()
+            if str(entry.recipe_id) in recipe_ids or recipe_name(entry.recipe_title) in names]
+        await load_planned_servings(db, others)
+        recipes = dict(recipes)
+        for recipe_id in {entry.recipe_id for entry in others} - recipes.keys():
+            recipes[recipe_id] = await get_accessible_recipe(db, recipe_id, user)
+        for entry in others:
+            meal = (entry.date, _meal_items(entry, recipes[entry.recipe_id]))
+            if entry.date < request.start_date:
+                earlier.append(meal)
+            elif entry.date > request.end_date:
+                later.append(meal)
+    return still_needed(preview["lines"], preview["items"], rows, earlier, later)
+
+
+def _reviewed_addition(preview, skip, on_list=None):
+    """The review with the unticked items left out, the rows that puts on the list, and its counts to match.
+
+    With `on_list`, each line brings only what that says is still missing.
+    """
     if skip is None:  # 3.2.2 and earlier review every ingredient on its own, and count them that way.
         return preview["items"], preview
     left_out = set(skip)
     if not left_out <= set(range(len(preview["items"]))):
         raise HTTPException(status_code=400, detail="Invalid grocery review")
-    items = [item for position, item in enumerate(preview["items"]) if position not in left_out]
+    items = with_only_missing(preview, on_list or [], left_out)
     rows = list_rows(items)
     return rows, {**preview, "items": items, "items_added": len(rows),
         "items_missing_amount": sum(row["quantity"] is None for row in rows),
@@ -542,15 +599,39 @@ def _reviewed_addition(preview, skip):
         "message": f"Added {len(rows)} ingredient{'' if len(rows) == 1 else 's'} to grocery list"}
 
 
+def _check_on_list(preview, on_list):
+    """It comes back from the app, and a saved one is read again on every replay."""
+    lines = preview.get("lines")
+    if not isinstance(on_list, list) or not isinstance(lines, list) or not all(
+        isinstance(entry, dict) and type(entry.get("line")) is int and 0 <= entry["line"] < len(lines)
+        and ("still" not in entry or isinstance(entry["still"], dict) and isinstance(entry["still"].get("items"), list))
+        for entry in on_list
+    ) or len({entry["line"] for entry in on_list}) < len(on_list):
+        raise HTTPException(status_code=400, detail="Invalid grocery review")
+
+
+def _adds_the_same(preview, reviewed, current, left_out):
+    """Whether each ticked line still adds what was reviewed. Checking something off in the store changes nothing here."""
+    then, now = ({entry["line"]: entry for entry in on_list} for on_list in (reviewed, current))
+    for position, line in enumerate(preview["lines"]):
+        if left_out & set(line["items"]):
+            continue
+        before, after = then.get(position, {}), now.get(position, {})
+        enough = [bool(entry.get("same_recipes") or entry.get("unsure")) for entry in (before, after)]
+        # It got there since. Someone who ticked a line that was already there meant to.
+        if before.get("still") != after.get("still") or enough == [False, True]:
+            return False
+    return True
+
+
 @router.post("/to-grocery/preview")
 async def preview_plan_grocery(request: AddToGroceryRequest, db: AsyncSession = Depends(get_db), user: ClerkUser = Depends(get_current_user)):
     """Read-only review of the same quantities the final addition will use."""
     grocery_list = await get_or_create_user_list(db, user)
-    preview = await plan_grocery_preview(request, db, user, grocery_list)
-    waiting = (await db.execute(select(GroceryItem).options(load_only(GroceryItem.name, GroceryItem.recipe_id, GroceryItem.recipe_title, GroceryItem.quantity, GroceryItem.unit, GroceryItem.notes)).where(
-        GroceryItem.list_id == grocery_list.id, GroceryItem.checked.is_(False), GroceryItem.archived.is_(False)))).scalars().all()
-    # The list can change while someone reads this, so it isn't part of what the addition is bound to or checked against.
-    return {**preview, "on_list": lines_on_list(preview["lines"], preview["items"], waiting)}
+    recipes = {}
+    preview = await plan_grocery_preview(request, db, user, grocery_list, recipes)
+    # The list can change while someone reads this, so only what an addition takes from it is checked again.
+    return {**preview, "on_list": await grocery_still_needed(request, db, user, grocery_list, preview, recipes)}
 
 
 @router.post("/to-grocery")
@@ -558,6 +639,8 @@ async def add_plan_to_grocery(request: AddToGroceryRequest, db: AsyncSession = D
     modern = request.mutation_id is not None or request.list_id is not None or request.review is not None
     if modern and not (request.mutation_id and request.list_id and request.review and request.preview_token):
         raise HTTPException(status_code=400, detail="Review this grocery addition before confirming it.")
+    if request.only_missing and request.skip is None:  # Only said about joined lines, which always send `skip`.
+        raise HTTPException(status_code=400, detail="Invalid grocery review")
     grocery_list = await get_or_create_user_list(db, user)  # Holds the membership/account lock.
     if modern and request.list_id != grocery_list.id:
         raise HTTPException(status_code=409, detail="Your household changed. Review this list before adding groceries.")
@@ -567,11 +650,16 @@ async def add_plan_to_grocery(request: AddToGroceryRequest, db: AsyncSession = D
         # A first acceptance compares it to the authoritative calculation below.
         # Replays need no mutable recipe/plan reads or additional schema columns.
         reviewed = {key: value for key, value in request.review.items() if key != "on_list"}
+        on_list = request.review.get("on_list") or [] if request.only_missing else None
+        if request.only_missing:
+            _check_on_list(reviewed, on_list)
         try:
             bound = [user.id, str(request.list_id), str(request.start_date), str(request.end_date), request.preview_token, reviewed]
             # Only when used, so an addition sent before this field existed can still be replayed.
             if request.skip is not None:
                 bound.append(sorted(set(request.skip)))
+            if request.only_missing:
+                bound.append(on_list)
             serialized = json.dumps(bound, sort_keys=True, allow_nan=False)
         except (ValueError, TypeError):
             raise HTTPException(status_code=400, detail="Invalid grocery review") from None
@@ -582,15 +670,24 @@ async def add_plan_to_grocery(request: AddToGroceryRequest, db: AsyncSession = D
         if receipt:
             if receipt.actor_user_id != user.id or receipt.operation != "add" or receipt.request_hash != request_hash:
                 raise HTTPException(status_code=409, detail="This grocery addition has different ingredients. Review again.")
-            return {**_reviewed_addition(reviewed, request.skip)[1], "replayed": True}
-    elif request.skip is not None:
+            return {**_reviewed_addition(reviewed, request.skip, on_list)[1], "replayed": True}
+    elif request.skip is not None or request.only_missing:
         raise HTTPException(status_code=400, detail="Review this grocery addition before confirming it.")
-    preview = await plan_grocery_preview(request, db, user, grocery_list)
+    recipes = {}
+    preview = await plan_grocery_preview(request, db, user, grocery_list, recipes)
     if request.preview_token and request.preview_token != preview["preview_token"] or modern and reviewed != preview:
         raise HTTPException(status_code=409, detail="Your plan changed. Review the ingredients again.")
     if not preview["items"]:
         return preview
-    rows, added = _reviewed_addition(preview, request.skip)
+    if request.only_missing:
+        # Someone may have added, edited or removed some of it since. What this adds has to be what was reviewed.
+        current = await grocery_still_needed(request, db, user, grocery_list, preview, recipes)
+        if not _adds_the_same(preview, on_list, current, set(request.skip)):
+            raise HTTPException(status_code=409, detail="Your grocery list changed. Review the ingredients again.")
+        on_list = current
+    else:
+        on_list = None
+    rows, added = _reviewed_addition(preview, request.skip, on_list)
     if not rows:
         raise HTTPException(status_code=400, detail="Choose at least one ingredient to add.")
     if modern:

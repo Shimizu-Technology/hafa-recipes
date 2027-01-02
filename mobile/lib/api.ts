@@ -1817,7 +1817,7 @@ class ApiClient {
     return data;
   }
 
-  async addMealPlanToGrocery(startDate: string, endDate: string, review?: { preview_token: string; mutation_id: string; list_id: string; review: PlanGroceryReview; skip: number[] }): Promise<{
+  async addMealPlanToGrocery(startDate: string, endDate: string, review?: { preview_token: string; mutation_id: string; list_id: string; review: PlanGroceryReview; skip: number[]; only_missing: boolean }): Promise<{
     message: string;
     items_added: number;
     items_missing_amount: number;

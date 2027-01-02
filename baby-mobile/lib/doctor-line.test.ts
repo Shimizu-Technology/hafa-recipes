@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { doctorEntries, doctorLine, doctorFrom, doctorMark, openedKey, stoolCall, withOpened } from "./doctor-line";
-import { blackStoolDay, stoolLine, stoolLines, stoolMark } from "./medical-wording";
+import { doctorEntries, doctorLine, doctorFrom, doctorMark, doctorReadFrom, openedKey, stoolCall, withOpened } from "./doctor-line";
+import { blackStoolDay, spitUpCallTitle, stoolLine, stoolLines, stoolMark } from "./medical-wording";
 import type { BabyRecord } from "./models";
 
 const zone = "Pacific/Guam", bootstrap = { children: [{ id: "juniper", name: "Juniper", revision: 1, birth_date: "2026-10-01" }], profile: { timezone: zone } } as never;
-const row = (id: string, kind: "diaper" | "temperature" | "feeding", occurred_at: string, data: object, child_id: string | null = "juniper") => ({ id, kind, occurred_at, data, child_id, title: "", body: "" }) as unknown as BabyRecord;
+const row = (id: string, kind: "diaper" | "temperature" | "feeding" | "spit_up", occurred_at: string, data: object, child_id: string | null = "juniper") => ({ id, kind, occurred_at, data, child_id, title: "", body: "" }) as unknown as BabyRecord;
 const white = { type: "dirty", color: "white" }, hot = { value: 100.4, unit: "f" };
 
 describe("which entries carry the doctor line", () => {
@@ -29,11 +29,11 @@ describe("which entries carry the doctor line", () => {
     expect(stoolLines.blackNoAge).toContain(`after the first ${blackStoolDay} days`);
   });
   it("marks a late black poo's row, by its own time and not today's", () => {
-    const black = (at: string) => doctorMark(row("d", "diaper", at, { type: "dirty", color: "black" }), bootstrap);
+    const black = (at: string) => doctorMark(row("d", "diaper", at, { type: "dirty", color: "black" }), bootstrap, []);
     expect([black("2026-10-03T02:00:00Z"), black("2026-11-12T02:00:00Z")]).toEqual([undefined, stoolMark]);
     // With no baby on it there's no age, so the row keeps the condition too, and Today shows it.
     const loose = row("d", "diaper", "2026-11-12T02:00:00Z", { type: "dirty", color: "black" }, null);
-    expect(doctorMark(loose, bootstrap)).toBe(stoolLines.blackNoAge);
+    expect(doctorMark(loose, bootstrap, [])).toBe(stoolLines.blackNoAge);
     expect(doctorEntries([loose], doctorFrom("2026-11-12", zone), bootstrap).map(({ line }) => line)).toEqual(["blackNoAge"]);
   });
   it("remembers what she opened by what it says, and only the last few", () => {
@@ -43,17 +43,17 @@ describe("which entries carry the doctor line", () => {
   });
   it("has the fever line by the reading's own rule, for the baby it belongs to", () => {
     const at = "2026-11-01T02:00:00Z";
-    expect(doctorLine(row("t", "temperature", at, hot), bootstrap)).toBe("fever");
-    expect(doctorLine(row("t", "temperature", at, { value: 100.3, unit: "f" }), bootstrap)).toBeNull();
-    expect(doctorLine(row("t", "temperature", "2027-01-01T02:00:00Z", hot), bootstrap)).toBeNull();
-    expect(doctorLine(row("t", "temperature", at, hot, null), bootstrap)).toBeNull();
-    expect(doctorLine(row("t", "temperature", "not a time", hot), bootstrap)).toBeNull();
-    expect(doctorLine(row("f", "feeding", at, white), bootstrap)).toBeNull();
+    expect(doctorLine(row("t", "temperature", at, hot), bootstrap, [])).toBe("fever");
+    expect(doctorLine(row("t", "temperature", at, { value: 100.3, unit: "f" }), bootstrap, [])).toBeNull();
+    expect(doctorLine(row("t", "temperature", "2027-01-01T02:00:00Z", hot), bootstrap, [])).toBeNull();
+    expect(doctorLine(row("t", "temperature", at, hot, null), bootstrap, [])).toBeNull();
+    expect(doctorLine(row("t", "temperature", "not a time", hot), bootstrap, [])).toBeNull();
+    expect(doctorLine(row("f", "feeding", at, white), bootstrap, [])).toBeNull();
   });
   it("marks a row in the line's own words", () => {
     expect(stoolLine.toLowerCase()).toContain(stoolMark.toLowerCase());
-    expect(doctorMark(row("d", "diaper", "2026-11-01T02:00:00Z", white), bootstrap)).toBe(stoolMark);
-    expect(doctorMark(row("d", "diaper", "2026-11-01T02:00:00Z", { type: "dirty" }), bootstrap)).toBeUndefined();
+    expect(doctorMark(row("d", "diaper", "2026-11-01T02:00:00Z", white), bootstrap, [])).toBe(stoolMark);
+    expect(doctorMark(row("d", "diaper", "2026-11-01T02:00:00Z", { type: "dirty" }), bootstrap, [])).toBeUndefined();
   });
 });
 
@@ -76,5 +76,23 @@ describe("what Today shows", () => {
   it("goes once the colour is corrected, and has one with no baby on it", () => {
     expect(shown([row("d", "diaper", "2026-11-09T05:00:00Z", { type: "dirty", color: "yellow" }), row("s", "diaper", "2026-11-09T05:00:00Z", white, "gone")])).toEqual([]);
     expect(shown([row("n", "diaper", "2026-11-09T05:00:00Z", white, null)])).toEqual([["white", "n"]]);
+  });
+  it("keeps a spit-up with blood, green or yellow until it's corrected or deleted, whoever logged it", () => {
+    const bloody = row("s", "spit_up", "2026-11-09T05:00:00Z", { type: "spit_up", size: "most", blood: true }), plain = row("p", "spit_up", "2026-11-09T09:00:00Z", { type: "spit_up", size: "small" });
+    expect(shown([bloody, plain])).toEqual([["blood", "s"]]);
+    expect([doctorMark(bloody, bootstrap, []), doctorMark(plain, bootstrap, [])]).toEqual([spitUpCallTitle, undefined]);
+    expect(shown([{ ...bloody, data: { ...bloody.data, blood: false } }, plain])).toEqual([]);
+    expect(shown([plain])).toEqual([]);
+    expect(shown([row("g", "spit_up", "2026-11-09T05:00:00Z", { type: "spit_up", size: "small", bile: true, blood: true })])).toEqual([["bile", "g"]]);
+    expect(shown([row("n", "spit_up", "2026-11-09T05:00:00Z", { type: "spit_up", size: "small", blood: true }, null)])).toEqual([["blood", "n"]]);
+  });
+  it("counts three forceful vomits in a day from before Today's own two days, and lets go of all three when one goes", () => {
+    const vomit = (id: string, at: string) => row(id, "spit_up", at, { type: "vomit", size: "half" });
+    const three = [vomit("a", "2026-11-08T05:00:00Z"), vomit("b", "2026-11-08T12:00:00Z"), vomit("c", "2026-11-08T20:00:00Z")];
+    expect(Date.parse(doctorReadFrom(from))).toBeLessThanOrEqual(Date.parse(three[0]!.occurred_at));
+    expect(shown(three)).toEqual([["vomits", "c"]]);
+    expect(three.map((one) => doctorMark(one, bootstrap, three))).toEqual([spitUpCallTitle, spitUpCallTitle, spitUpCallTitle]);
+    const two = three.slice(1);
+    expect([shown(two), two.map((one) => doctorMark(one, bootstrap, two))]).toEqual([[], [undefined, undefined]]);
   });
 });

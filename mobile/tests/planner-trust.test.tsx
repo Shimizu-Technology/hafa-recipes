@@ -269,7 +269,7 @@ describe('planner loading recovery', () => {
       const scrollContainer = root.container.queryAll(node => node.type === 'ScrollView' && !!node.props.onScrollBeginDrag)[0];
       expect(scrollContainer.props.contentInsetAdjustmentBehavior).toBe('automatic');
       expect(scrollContainer.props.scrollToOverflowEnabled).toBe(true);
-      const days = root.container.queryAll(node => node.type === 'View' && !!node.props.onLayout && node.props.testID !== 'plan-dock');
+      const days = root.container.queryAll(node => node.type === 'View' && !!node.props.onLayout && node.props.nativeID !== 'plan-dock');
       expect(days).toHaveLength(7);
       await act(async () => days.forEach((day, index) => day.props.onLayout({ nativeEvent: { layout: { y: 100 + index * 200 } } })));
       expect(routeMocks.scrollTo).toHaveBeenCalledWith({ y: -104, animated: false });
@@ -310,7 +310,7 @@ describe('planner loading recovery', () => {
       await act(async () => root.render(<PlannerScreen />));
       vi.mocked(planHooks.useMealPlanWeek).mockReturnValue({ data: { days: [] }, isLoading: false, refetch } as any);
       await act(async () => root.render(<PlannerScreen />));
-      const days = root.container.queryAll(node => node.type === 'View' && !!node.props.onLayout && node.props.testID !== 'plan-dock');
+      const days = root.container.queryAll(node => node.type === 'View' && !!node.props.onLayout && node.props.nativeID !== 'plan-dock');
       await act(async () => days.forEach((day, index) => day.props.onLayout({ nativeEvent: { layout: { y: 100 + index * 200 } } })));
       routeMocks.scrollTo.mockClear();
       const today = root.container.queryAll(node => node.type === 'TouchableOpacity' && node.props.accessibilityLabel?.endsWith('Go to today'))[0];
@@ -512,7 +512,7 @@ describe('planner loading recovery', () => {
       expect(reviewMocks.add).not.toHaveBeenCalled();
       expect(renderer.container.queryAll(node => node.props.title === 'Add 1 item')).toHaveLength(1);
       await act(async () => renderer.container.queryAll(node => node.props.title === 'Add 1 item')[0].props.onPress());
-      expect(reviewMocks.add).toHaveBeenCalledWith(expect.objectContaining({ review: expect.objectContaining({ list_id: 'household-a', preview_token: 'review-token', mutation_id: 'request-id', skip: [1] }) }));
+      expect(reviewMocks.add).toHaveBeenCalledWith(expect.objectContaining({ review: expect.objectContaining({ list_id: 'household-a', preview_token: 'review-token', mutation_id: 'request-id', skip: [1], only_missing: true }) }));
     } finally { reviewMocks.state = {}; await act(async () => renderer.unmount()); }
   });
   it('lifts what floats above its bar only while Plan is on screen', async () => {
@@ -521,7 +521,7 @@ describe('planner loading recovery', () => {
     const Probe = () => { height.push(useScreenDockHeight()); return null; };
     const root = createRoot({ textComponentTypes: ['Text'] });
     await act(async () => root.render(<><PlannerScreen /><Probe /></>));
-    const dock = root.container.queryAll(node => node.props.testID === 'plan-dock')[0];
+    const dock = root.container.queryAll(node => node.props.nativeID === 'plan-dock')[0];
     await act(async () => dock.props.onLayout({ nativeEvent: { layout: { height: 68 } } }));
     expect(height.at(-1)).toBe(68);
     await act(async () => root.render(<><Probe /></>));
@@ -565,7 +565,7 @@ describe('planner loading recovery', () => {
       await press(node => node.props.title === 'Add 1 item');
       expect(reviewMocks.add.mock.calls[1][0]).toEqual(reviewMocks.add.mock.calls[0][0]);
       // Done: a week that has ended has nothing to shop for, so the grocery action goes away and only Ask stays in the bar.
-      const dock = root.container.queryAll(node => node.props.testID === 'plan-dock');
+      const dock = root.container.queryAll(node => node.props.nativeID === 'plan-dock');
       expect(dock).toHaveLength(1);
       expect(dock[0].queryAll(node => /^(Add groceries|Finish adding|No meals to shop for)/.test(String(node.props.accessibilityLabel ?? '')))).toHaveLength(0);
       expect(dock[0].queryAll(node => node.props.accessibilityLabel === 'Ask Håfa')).toHaveLength(1);

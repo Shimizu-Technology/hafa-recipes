@@ -677,7 +677,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
         <Text style={[styles.stepCounter, largeText && { marginBottom: 4 }]}>
           Step {currentStepIndex + 1} <Text style={styles.stepCounterMuted}>of {steps.length}</Text>
         </Text>
-        <RNView style={styles.progressContainer} testID="cook-progress">
+        <RNView style={styles.progressContainer} nativeID="cook-progress">
           {marks > 1 ? steps.map((step, index) => (
             <RNView key={step.stepNumber} style={[styles.progressMark, index <= currentStepIndex && styles.progressMarkDone]} />
           )) : <RNView style={styles.progressMark}>

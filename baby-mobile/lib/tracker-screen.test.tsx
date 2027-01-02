@@ -505,6 +505,24 @@ it("logs into the day on screen: past days ask for the time, future days have no
   expect(empty.props.title).toBe("Nothing planned yet");
 });
 
+it("reads the next day's spit-ups for a past day with a vomit, so a third after midnight marks it on first opening", async () => {
+  const after = () => mock.requests.filter((r) => r.kinds?.join() === "spit_up").at(-1);
+  mock.params = { day: "2026-10-26" };
+  mock.care = [row("vomit", "spit_up", "2026-10-26T13:30:00.000Z", { type: "vomit", size: "most" })];
+  await mount();
+  expect(after()).toMatchObject({ occurred_from: "2026-10-26T14:00:00.000Z", occurred_to: "2026-10-27T14:00:00.000Z", poll: false, child: "baby", skip: false });
+  await act(async () => renderer!.unmount());
+  // Nothing to read for a day without one, or for today.
+  mock.care = [row("little", "spit_up", "2026-10-26T13:30:00.000Z", { type: "spit_up", size: "small" })];
+  await mount();
+  expect(after()).toMatchObject({ skip: true });
+  await act(async () => renderer!.unmount());
+  mock.params = {};
+  mock.care = [row("vomit", "spit_up", "2026-11-04T01:30:00.000Z", { type: "vomit", size: "most" })];
+  await mount();
+  expect(after()).toMatchObject({ skip: true });
+});
+
 it("opens a day from a link, and ignores anything that isn't a date", async () => {
   mock.params = { day: "2026-10-26", at: "1" };
   await mount();

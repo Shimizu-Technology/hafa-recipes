@@ -16,7 +16,7 @@ vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/outbox", () => import("./outbox"));
 vi.mock("@/components/category-picker", () => ({ CategoryPicker: () => null }));
-vi.mock("@/components/ui", () => ({ useToast: () => scope.toast, Button: "Button", Card: "Card", Copy: "Copy" }));
+vi.mock("@/components/ui", () => ({ useClosingToast: () => scope.toast, useToast: () => scope.toast, Button: "Button", Card: "Card", Copy: "Copy" }));
 vi.mock("@/components/tab-stack", () => ({ headerActions: (element: React.ReactNode) => ({ element }), CareActions: ({ action }: { action?: React.ReactNode }) => action ?? null, HeaderPill: "HeaderPill", HeaderIconButton: "HeaderIconButton" }));
 vi.mock("../components/detail-chrome", () => ({ MenuButton: "MenuButton", ActionSheet: "ActionSheet" }));
 import { DeleteQuestions, HeldDeletes, RecordMenu, deleteWithUndo } from "../components/record-menu";

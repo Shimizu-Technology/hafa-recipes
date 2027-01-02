@@ -373,7 +373,7 @@ describe('Library spacing under the header (UI-08)', () => {
       await act(async () => renderer.render(React.createElement(HistoryScreen)));
       expect(renderer.container.queryAll(n => n.type === 'FlatList')).toHaveLength(0);
       // A scroll view, not a plain view, so iOS starts it below the translucent bar instead of at y=0 behind it.
-      const loading = renderer.container.queryAll(n => n.props.testID === 'library-loading')[0];
+      const loading = renderer.container.queryAll(n => n.props.nativeID === 'library-loading')[0];
       expect(loading.type).toBe('ScrollView');
       expect(loading.props.contentInsetAdjustmentBehavior).toBe('automatic');
       expect(flatStyle(loading.props.contentContainerStyle).paddingTop).toBe(16);

@@ -83,7 +83,6 @@ it('puts running timers first, then paused, then finished, so a finished one nev
     ({ recipeId: name, remaining, endTime, isPaused } as CookTimer);
   const all = [timer('done first', 0, 10), timer('done last', 0, 20), timer('paused', 5, 15, true), timer('long', 900, 900), timer('soon', 30, 30)];
   expect(orderCookTimers(all).map((t) => t.recipeId)).toEqual(['soon', 'long', 'paused', 'done last', 'done first']);
-  expect(orderCookTimers(all, true).map((t) => t.recipeId)).toEqual(['done last', 'done first', 'soon', 'long', 'paused']);
 });
 
 it('gives every time in a step its own number, and the first one the step’s, as saved timers have it', () => {

@@ -28,7 +28,7 @@ function CollectionsScreenContent() {
   const { data: collections, isLoading: isLoadingCollections, isError, errorUpdateCount,
     isFetching: isFetchingCollections, refetch: refetchCollections } = useCollections(Boolean(isSignedIn));
   const isCollectionsError = loadFailed({ isError, isLoading: isLoadingCollections, errorUpdateCount });
-  return <View style={{ flex: 1, backgroundColor: colors.background }}>
+  return <View collapsable={false} style={{ flex: 1, backgroundColor: colors.background }}>
     <Stack.Screen options={{ headerLargeTitleEnabled: true, headerLargeTitleStyle: { fontFamily: fontFamily.display, color: colors.text, fontSize: 34 }, title: 'Collections' }} />
     {!isSignedIn ? <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ paddingHorizontal: layout.margin, paddingTop: layout.underHeader, paddingBottom: 16 + pillRoom }}><SignInBanner message="Sign in to open your collections" /></ScrollView> : <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ paddingHorizontal: layout.margin, paddingTop: layout.underHeader, gap: 12, paddingBottom: 40 + pillRoom }}>
       {isLoadingCollections && !isCollectionsError && <ActivityIndicator accessibilityLabel="Loading collections" />}

@@ -21,7 +21,7 @@ import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import { useCopyPersonalPantry, usePantrySnapshot, usePantryWrite } from '@/hooks/usePantry';
 import { appRoutes } from '@/lib/routes';
 import { showToast } from '@/lib/toast';
-import { pantryDateForEntry, pantryDateFromEntry, pantryDateStatus, parsePantryNames } from '@/lib/pantry';
+import { pantryDateForEntry, pantryDateFromEntry, pantryDateStatus, pantrySearchNames, parsePantryNames } from '@/lib/pantry';
 import type { PantryDateKind, PantryItem, PantryItemFields } from '@/types/pantry';
 
 const emptyFields = (): PantryItemFields => ({
@@ -64,6 +64,8 @@ function PantryScreenContent() {
   const uncopiedPersonal = (personal.data?.items ?? []).filter(
     (item) => !active.data?.copied_personal_item_ids?.includes(item.id),
   );
+  // What the recipe search would use: nothing past its date or used up.
+  const canSearch = pantrySearchNames(active.data?.items ?? [], today).length > 0;
   const expiring = (active.data?.items ?? []).filter((item) => pantryDateStatus(item, today) !== 'ok').length;
 
   const openEditor = (item?: PantryItem) => {
@@ -155,12 +157,12 @@ function PantryScreenContent() {
     ],
   );
 
-  return <RNView style={[styles.root, { backgroundColor: colors.groupedBackground }]}>
+  return <RNView collapsable={false} style={[styles.root, { backgroundColor: colors.groupedBackground }]}>
     <Stack.Screen options={{ headerLargeTitleEnabled: true, headerLargeTitleStyle: { fontFamily: fontFamily.display, color: colors.text, fontSize: 34 }, title: 'My pantry' }} />
     {!isSignedIn ? (
       <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.center}><Text style={styles.heading}>Save what you have</Text><Text style={{ color: colors.textSecondary }}>Sign in to keep a pantry and share it with your household.</Text><TouchableOpacity accessibilityRole="button" onPress={() => router.push('/(auth)/sign-in')} style={[styles.primary, { backgroundColor: colors.tint }]}><Text style={[styles.primaryText, { color: colors.onTint }]}>Sign in</Text></TouchableOpacity></ScrollView>
     ) : active.isLoading ? (
-      <RNView style={styles.center}><ActivityIndicator color={colors.actionText} /><Text style={{ color: colors.textSecondary }}>Loading pantry…</Text></RNView>
+      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.center}><ActivityIndicator color={colors.actionText} /><Text style={{ color: colors.textSecondary }}>Loading pantry…</Text></ScrollView>
     ) : active.isError ? (
       <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.center}><Text style={styles.heading}>Couldn’t load your pantry</Text><Text style={{ color: colors.textSecondary }}>Check your connection and try again.</Text><TouchableOpacity accessibilityRole="button" onPress={() => active.refetch()} style={[styles.primary, { backgroundColor: colors.tint }]}><Text style={[styles.primaryText, { color: colors.onTint }]}>Try again</Text></TouchableOpacity></ScrollView>
     ) : <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xxl + pillRoom }]} keyboardShouldPersistTaps="handled">
@@ -169,8 +171,8 @@ function PantryScreenContent() {
           ? 'Household pantry. Everyone on your shared grocery list sees it.'
           : 'Keep track of what you have, then find something to cook.'}
       </Text>
-      <TouchableOpacity style={[styles.primary, sheet, { borderColor: colors.border }]} onPress={() => router.push(appRoutes.ingredientSearch)} accessibilityRole="button">
-        <Ionicons name="restaurant-outline" color={colors.text} size={19} /><Text style={[styles.primaryText, { color: colors.text }]}>Find recipes from my pantry</Text>
+      <TouchableOpacity style={[styles.primary, sheet, { borderColor: colors.border }]} onPress={() => router.push(appRoutes.ingredientSearch)} disabled={!canSearch} accessibilityRole="button" accessibilityState={{ disabled: !canSearch }}>
+        <Ionicons name="restaurant-outline" color={canSearch ? colors.text : colors.textMuted} size={19} /><Text style={[styles.primaryText, { color: canSearch ? colors.text : colors.textMuted }]}>Find recipes from my pantry</Text>
       </TouchableOpacity>
       {expiring > 0 && <RNView style={[styles.notice, { backgroundColor: colors.warning + '16' }]}><Ionicons name="time-outline" size={18} color={colors.warning} /><Text style={[styles.noticeText, { color: colors.text }]}>{expiring} item{expiring === 1 ? '' : 's'} need a date check. Past dates are left out of recipe search.</Text></RNView>}
       {active.data?.scope === 'household' && uncopiedPersonal.length > 0 && <RNView style={[styles.personal, sheet]}>

@@ -33,3 +33,14 @@ it.each([1, 3.57])('keeps − and + where they are when the count gets longer (t
   // Stacked, the count goes under the buttons, so its lines push nothing that was just tapped.
   expect(before.indexOf('Increase servings') < before.indexOf('99 servings, up from 4')).toBe(fontScale > 1);
 });
+
+it('leaves nothing behind when Scale closes at the recipe’s own servings, and keeps the line under “Back to 4”', async () => {
+  const root = createRoot({ textComponentTypes: ['Text'] });
+  const at = (servings: number, open: boolean) => act(async () => root.render(<RecipeServings servings={servings} written={4} planned={null} open={open} onChange={vi.fn()} onReset={vi.fn()} />));
+  const shown = () => root.container.queryAll(node => node.type === 'View').length > 0;
+  await at(4, false); expect(shown()).toBe(false);
+  await at(8, true); await at(4, true); await at(4, false); expect(shown()).toBe(false);
+  await at(8, true); await at(8, false); expect(shown()).toBe(true);
+  await at(4, false); expect(shown()).toBe(true);
+  await act(async () => root.unmount());
+});

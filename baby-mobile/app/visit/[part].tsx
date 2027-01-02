@@ -12,6 +12,7 @@ import { VisitMeasurements } from "@/components/visit-measurements";
 import { VisitNumbers } from "@/components/visit-numbers";
 import { VisitShots } from "@/components/visit-shots";
 import { VisitQuestions, VisitSaid } from "@/components/visit-sections";
+import { useCoversToasts } from "../../lib/bottom-overlay";
 
 const titles = { numbers: "Measurements", shots: "Shots", said: "What they said", question: "Questions for the doctor" } as const;
 
@@ -31,6 +32,7 @@ export default function VisitSheet() {
     // or made all day saves on its own day.
     shown = event && occurrenceAt(event, at),
     visit = event && shown && { ...event, occurred_at: shown.occurrence_start, data: { ...event.data, all_day: shown.all_day } };
+  useCoversToasts();
   useEffect(() => navigation.addListener("beforeRemove", () => { removed.current = true; }), [navigation]);
   useEffect(() => () => { removed.current = true; }, []);
   /** Once, after the keyboard has gone; `then` runs with the page back, as a push from inside the sheet never draws (iOS 18.5). */

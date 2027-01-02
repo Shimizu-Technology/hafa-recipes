@@ -254,7 +254,7 @@ it("keeps every number's name and button whole at the largest text: they grow to
 it("describes where Help lives accurately and uses American spelling in How to", async () => {
   const topic = (title: string) => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityLabel === title)[0];
   await act(async () => topic("Call someone").props.onPress());
-  expect(copy()).toContainEqual(expect.stringContaining("Tap Help at the top of any tab, any log and most pages (not on forms like Edit or Add)."));
+  expect(copy()).toContainEqual(expect.stringContaining("Tap Help at the top of any tab, any log and most pages (not while you set up a profile or write a note)."));
   await act(async () => topic("Log a feed, diaper or sleep").props.onPress());
   const all = copy().join(" ");
   expect(all).not.toContain("at the top of any screen");
