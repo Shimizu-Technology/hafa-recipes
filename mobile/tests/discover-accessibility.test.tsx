@@ -365,7 +365,7 @@ describe('Discover spacing under the header (UI-08)', () => {
       expect(flatStyle(content).paddingTop).toBe(16);
       if (loading) {
         // A scroll view, not a plain view, so iOS starts it below the translucent bar instead of at y=0 behind it.
-        const scroll = renderer.root.findAll(node => node.type === ('ScrollView' as any) && node.props.testID === 'discover-loading')[0];
+        const scroll = renderer.root.findAll(node => node.type === ('ScrollView' as any) && node.props.nativeID === 'discover-loading')[0];
         expect(scroll).toBeDefined();
         expect(scroll.props.contentInsetAdjustmentBehavior).toBe('automatic');
       }

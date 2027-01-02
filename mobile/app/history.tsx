@@ -709,7 +709,7 @@ export function HistoryScreen({ active = true, initialTag }: { active?: boolean;
         </ScrollView>
       ) : (isLoading || (waiting && !couldntLoad)) && !displayRecipes?.length ? (
         // A scroll view, so iOS insets the skeleton below the large-title bar instead of behind it.
-        <ScrollView testID="library-loading" contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ paddingTop: layout.underHeader }}>
+        <ScrollView nativeID="library-loading" contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ paddingTop: layout.underHeader }}>
           <SkeletonRecipeList count={isGrid ? 6 : 4} layout={isGrid ? 'grid' : 'list'} />
         </ScrollView>
       ) : (

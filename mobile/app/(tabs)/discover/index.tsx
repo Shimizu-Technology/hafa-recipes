@@ -634,7 +634,7 @@ export function DiscoverScreen({ active = true, initialTag }: { active?: boolean
       {isRandomLoading && <ActivityIndicator accessibilityLabel="Finding a recipe" color={colors.tint} style={{ marginVertical: 12 }} />}
       {(isLoading || (hasServerFilters && isDiscoverSearchFetching)) && !displayRecipes?.length ? (
         // A scroll view, so iOS insets the tools and skeleton below the large-title bar instead of behind it.
-        <ScrollView testID="discover-loading" contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled">
+        <ScrollView nativeID="discover-loading" contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled">
           <RNView style={[styles.listContent, { paddingBottom: 0 }]}>{discoverTools}</RNView>
           <SkeletonRecipeList count={6} layout="grid" />
         </ScrollView>

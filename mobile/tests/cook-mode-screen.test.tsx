@@ -335,7 +335,7 @@ describe('CookModeScreen', () => {
 
   it('draws one progress mark per step and fills them up to the current one', async () => {
     const r = await renderScreen();
-    const filled = () => r.root.findByProps({ testID: 'cook-progress' }).props.children.map((mark: any) => Boolean([mark.props.style].flat()[1]));
+    const filled = () => r.root.findByProps({ nativeID: 'cook-progress' }).props.children.map((mark: any) => Boolean([mark.props.style].flat()[1]));
     expect(filled()).toEqual([true, false, false, false]);
     await act(async () => buttonByLabel(r, 'Next step').props.onPress());
     expect(filled()).toEqual([true, true, false, false]);

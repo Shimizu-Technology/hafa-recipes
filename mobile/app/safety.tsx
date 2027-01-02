@@ -88,7 +88,7 @@ export default function SafetyCenterScreen() {
   };
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.groupedBackground }]}>
+    <View collapsable={false} style={[styles.container, { backgroundColor: colors.groupedBackground }]}>
       <Stack.Screen options={{ title: 'Safety Center', headerLargeTitleEnabled: true, headerLargeTitleStyle: { fontFamily: fontFamily.display, color: colors.text, fontSize: 34 } }} />
       <ScrollView contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}

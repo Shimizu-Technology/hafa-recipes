@@ -269,7 +269,7 @@ export default function SignUpScreen() {
   // Verification screen
   if (pendingVerification) {
     return (
-      <View style={styles.container}><Stack.Screen options={{ headerShown: true, headerLargeTitleEnabled: true, headerLargeTitleStyle: { fontFamily: fontFamily.display, color: colors.text, fontSize: 34 }, headerShadowVisible: false,
+      <View collapsable={false} style={styles.container}><Stack.Screen options={{ headerShown: true, headerLargeTitleEnabled: true, headerLargeTitleStyle: { fontFamily: fontFamily.display, color: colors.text, fontSize: 34 }, headerShadowVisible: false,
         headerStyle: { backgroundColor: colors.background }, headerTintColor: colors.actionText,
         title: 'Check your email', headerLeft: () => (<TouchableOpacity
             style={[styles.backButton, { minHeight: 44, marginBottom: 0 }]}
@@ -337,7 +337,7 @@ export default function SignUpScreen() {
   }
 
   return (
-    <View style={styles.container}><Stack.Screen options={{ headerShown: true, headerLargeTitleEnabled: true, headerLargeTitleStyle: { fontFamily: fontFamily.display, color: colors.text, fontSize: 34 }, headerShadowVisible: false,
+    <View collapsable={false} style={styles.container}><Stack.Screen options={{ headerShown: true, headerLargeTitleEnabled: true, headerLargeTitleStyle: { fontFamily: fontFamily.display, color: colors.text, fontSize: 34 }, headerShadowVisible: false,
         headerStyle: { backgroundColor: colors.background }, headerTintColor: colors.actionText,
         title: 'Create account', headerLeft: () => (<TouchableOpacity
             style={[styles.backButton, { minHeight: 44, marginBottom: 0 }]}

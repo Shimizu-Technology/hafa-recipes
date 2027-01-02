@@ -243,7 +243,7 @@ function CollectionDetailContent({ id }: { id: string }) {
 
   if (!collection) {
     return (
-      <View style={styles.container}>
+      <View collapsable={false} style={styles.container}>
         <Stack.Screen options={{ headerLargeTitleEnabled: true, headerLargeTitleStyle: { fontFamily: fontFamily.display, color: colors.text, fontSize: 34 }, headerTitle: 'Collection' }} />
         <RNView style={styles.loadingContainer}>
           {id && collectionsQuery.isLoading && !collectionFailed ? <ActivityIndicator size="large" color={colors.actionText} /> : (
