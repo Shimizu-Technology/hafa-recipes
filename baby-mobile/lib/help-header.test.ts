@@ -37,7 +37,12 @@ it("gives Tracker its one Help on a pushed Day and the tab header's Help on the 
   expect(tracker).toContain("...headerActions(pushed ? <CareActions action={searchButton} /> : <TabActions action={searchButton} />)");
   expect(count(tracker, "CareActions") + count(tracker, "TabActions") + count(tracker, "HelpButton")).toBe(2);
 });
-it.each(["app/add.tsx", "app/child.tsx", "app/birth.tsx", "app/profile.tsx", "app/people.tsx"])("leaves Help off the form %s", (file) => {
+it("puts Help in Add's header, opening over Add rather than under it", () => {
+  const add = source("app/add.tsx");
+  expect(add).toContain('<Screen title="Add" close action={<OverPage.Provider value><HelpButton /></OverPage.Provider>}>');
+  expect(helps(add)).toBe(1);
+});
+it.each(["app/child.tsx", "app/birth.tsx", "app/profile.tsx", "app/people.tsx"])("leaves Help off the form %s", (file) => {
   expect(helps(source(file))).toBe(0);
 });
 it("gives the pushed Ask its own Help and the Ask tab only the tab header's, as the word like everywhere else", () => {

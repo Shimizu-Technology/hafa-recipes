@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { View, useWindowDimensions } from "react-native";
 import { Copy, QuietRow, Row, Screen, tap, useToast } from "@/components/ui";
 import { ChildFilter } from "@/components/child-filter";
@@ -8,6 +8,8 @@ import { LegacyTimer } from "@/components/feed-timer";
 import { QuickPanels, quickFace, useQuickLog, type Saved } from "@/components/quick-log";
 import { LogTile, TrackerTile, tilesPerRow, useOpenOnce } from "@/components/more-logs";
 import { kindIcon } from "@/components/record-row";
+import { HelpButton } from "@/components/tab-stack";
+import { OverPage, onceOnTop } from "../components/over-page";
 import { useBaby } from "@/lib/context";
 import { useTodayCare } from "@/lib/today-care";
 import { journalHome } from "../lib/use-open-journal";
@@ -30,7 +32,7 @@ const close = () => (router.canGoBack() ? router.back() : router.replace("/(tabs
  * takes this sheet's place with its own, the same one Today and Tracker open.
  */
 function Track({ child, now, stage, opening, openKey }: { opening?: string; openKey: string; child: Child; now: Date; stage: ReturnType<typeof trackerStage> }) {
-  const b = useBaby(), toast = useToast(), go = useOpenOnce(), { fontScale } = useWindowDimensions(),
+  const b = useBaby(), toast = useToast(), go = useOpenOnce(), navigation = useNavigation(), { fontScale } = useWindowDimensions(),
     // With two babies she can log for either from here, so it says which.
     who = b.state.bootstrap!.children.length > 1 ? babyLabel(child, b.state.bootstrap) : undefined,
     care = useTodayCare({ child: child.id }),
@@ -39,8 +41,9 @@ function Track({ child, now, stage, opening, openKey }: { opening?: string; open
       toast(`Saved: ${label}`, { label: "Undo", until, held: !!held?.length, onPress: async () => {
         try { await undo?.(); toast("Undone."); } catch (e) { toast(messageFor(e)); }
       } });
-      // She's moved on since she tapped, to the other baby or off this sheet altogether, so it stays where she is.
-      if (current) close();
+      // She's moved on since she tapped, to the other baby or off this sheet altogether, so it stays where she is. Under
+      // Help it waits until that's closed: going back now would take the numbers to call off the screen.
+      if (current) onceOnTop(navigation, close);
     },
     quick = useQuickLog({ child, rows: care.all, absentFeeds: care.absentFeeds, now, who, afterSave, opensInPlace: true }),
     // Note and Custom aren't here: Save has Note, and Custom is switched on in Buttons & cards.
@@ -155,7 +158,8 @@ export default function Add() {
     if (family) void readParents(b, family).catch(() => {});
   }, []);
   return (
-    <Screen title="Add" close>
+    // The header draws it outside this page, so it says itself that it's on a sheet and Help opens over it.
+    <Screen title="Add" close action={<OverPage.Provider value><HelpButton /></OverPage.Provider>}>
       {child ? <>
         {b.state.bootstrap!.children.length > 1 && <ChildFilter only={child.id} />}
         {todayStage(child, today) === "none" && canChangeBaby(b.state.bootstrap, child) && <Row title={`Is ${child.name.trim()} here yet?`} detail="Add a due date or birth date and Today fills in." icon="person-add-outline"
