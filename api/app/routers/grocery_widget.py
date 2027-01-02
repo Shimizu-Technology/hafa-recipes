@@ -212,16 +212,21 @@ async def issue_grocery_widget_credential(
         )
     ).scalar_one_or_none()
     if existing is None:
-        active_count = await db.scalar(
-            select(func.count())
-            .select_from(GroceryWidgetCredential)
+        # A new phone takes the place of the one used longest ago, which may have lost the app
+        # without signing out. If that phone is still around, opening the app reconnects it.
+        active = await db.scalars(
+            select(GroceryWidgetCredential)
             .where(GroceryWidgetCredential.app_user_id == user.id)
-        )
-        if active_count >= MAX_WIDGET_INSTALLATIONS_PER_USER:
-            raise HTTPException(
-                status_code=409,
-                detail="Too many active widget installations",
+            .order_by(
+                func.coalesce(
+                    GroceryWidgetCredential.last_used_at, GroceryWidgetCredential.issued_at
+                ).desc(),
+                GroceryWidgetCredential.id,
             )
+            .with_for_update()
+        )
+        for oldest in active.all()[MAX_WIDGET_INSTALLATIONS_PER_USER - 1 :]:
+            await db.delete(oldest)
         existing = GroceryWidgetCredential(
             id=uuid4(),
             app_user_id=user.id,

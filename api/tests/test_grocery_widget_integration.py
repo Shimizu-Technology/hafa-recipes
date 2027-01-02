@@ -3,7 +3,7 @@
 import importlib
 import os
 from datetime import timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -358,23 +358,77 @@ async def test_expired_credential_and_unversioned_bearer_are_rejected(widget_dat
 
 
 @pytest.mark.asyncio
-async def test_installation_cap_is_enforced_without_leaking_tokens(widget_database):
-    await _seed_list(widget_database)
+async def test_a_new_phone_replaces_the_one_used_longest_ago(widget_database):
+    grocery_list, _ = await _seed_list(widget_database)
+    now = utc_now()
+    async with widget_database() as db:
+        other = GroceryWidgetCredential(
+            app_user_id="housemate",
+            list_id=grocery_list.id,
+            installation_hash="other",
+            token_hash="other",
+            issued_at=now - timedelta(days=60),
+            expires_at=now + timedelta(days=30),
+        )
+        db.add(other)
+        await db.commit()
+
+    async def snapshot(client, phone):
+        response = await client.get(
+            "/api/grocery/widget/snapshot", headers=_widget_headers(phone["token"])
+        )
+        return response.status_code
+
+    async def stored():
+        async with widget_database() as db:
+            return {
+                str(row.id): row
+                for row in await db.scalars(
+                    select(GroceryWidgetCredential).where(
+                        GroceryWidgetCredential.app_user_id == "stable_user"
+                    )
+                )
+            }
+
     transport = httpx.ASGITransport(app=_app(widget_database))
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        issued = [await _issue(client) for _ in range(5)]
-        overflow = await client.post(
-            "/api/grocery/widget/credentials",
-            json={"installation_id": str(uuid4())},
-            headers={"Authorization": "Bearer clerk-test-token"},
-        )
+        installations = [uuid4() for _ in range(5)]
+        phones = [await _issue(client, installation) for installation in installations]
+        # Set up first and still in use. The second was used once, then its app was deleted
+        # without signing out. The rest have only been set up.
+        async with widget_database() as db:
+            for days, phone in zip((50, 40, 30, 20, 10), phones):
+                row = await db.get(GroceryWidgetCredential, UUID(phone["credential_id"]))
+                row.issued_at = now - timedelta(days=days)
+            used_once = await db.get(GroceryWidgetCredential, UUID(phones[1]["credential_id"]))
+            used_once.last_used_at = now - timedelta(days=39)
+            await db.commit()
+        assert await snapshot(client, phones[0]) == 200
 
-    assert overflow.status_code == 409
-    assert len({item["credential_id"] for item in issued}) == 5
+        sixth = await _issue(client)
+        assert await snapshot(client, phones[1]) == 401
+        for phone in [phones[0], *phones[2:], sixth]:
+            assert await snapshot(client, phone) == 200
+        assert len(await stored()) == 5
+
+        # Setting up a phone that's already there replaces nobody.
+        renewed = await _issue(client, installations[2])
+        assert len(await stored()) == 5
+
+        # A replaced phone comes back when its app is opened, in place of the one used
+        # longest ago and not the one just set up again.
+        async with widget_database() as db:
+            row = await db.get(GroceryWidgetCredential, UUID(phones[3]["credential_id"]))
+            row.last_used_at = now - timedelta(days=1)
+            await db.commit()
+        back = await _issue(client, installations[1])
+        assert await snapshot(client, phones[3]) == 401
+        for phone in [phones[0], renewed, phones[4], sixth, back]:
+            assert await snapshot(client, phone) == 200
+
+    rows = await stored()
+    assert len(rows) == 5
+    issued = [*phones, sixth, renewed, back]
+    assert not {phone["token"] for phone in issued} & {row.token_hash for row in rows.values()}
     async with widget_database() as db:
-        stored_hashes = set(
-            (
-                await db.execute(select(GroceryWidgetCredential.token_hash))
-            ).scalars().all()
-        )
-    assert all(item["token"] not in stored_hashes for item in issued)
+        assert await db.get(GroceryWidgetCredential, other.id) is not None
