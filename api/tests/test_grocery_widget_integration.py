@@ -394,12 +394,14 @@ async def test_a_new_phone_replaces_the_one_used_longest_ago(widget_database):
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         installations = [uuid4() for _ in range(5)]
         phones = [await _issue(client, installation) for installation in installations]
-        # Set up first and still in use. Nobody signed out of the second, but its app was
-        # deleted, so its widget never asks again.
+        # Set up first and still in use. The second was used once, then its app was deleted
+        # without signing out. The rest have only been set up.
         async with widget_database() as db:
             for days, phone in zip((50, 40, 30, 20, 10), phones):
                 row = await db.get(GroceryWidgetCredential, UUID(phone["credential_id"]))
                 row.issued_at = now - timedelta(days=days)
+            used_once = await db.get(GroceryWidgetCredential, UUID(phones[1]["credential_id"]))
+            used_once.last_used_at = now - timedelta(days=39)
             await db.commit()
         assert await snapshot(client, phones[0]) == 200
 
@@ -410,17 +412,23 @@ async def test_a_new_phone_replaces_the_one_used_longest_ago(widget_database):
         assert len(await stored()) == 5
 
         # Setting up a phone that's already there replaces nobody.
-        await _issue(client, installations[2])
+        renewed = await _issue(client, installations[2])
         assert len(await stored()) == 5
-        assert await snapshot(client, phones[3]) == 200
 
-        # A replaced phone comes back when its app is opened.
+        # A replaced phone comes back when its app is opened, in place of the one used
+        # longest ago and not the one just set up again.
+        async with widget_database() as db:
+            row = await db.get(GroceryWidgetCredential, UUID(phones[3]["credential_id"]))
+            row.last_used_at = now - timedelta(days=1)
+            await db.commit()
         back = await _issue(client, installations[1])
-        assert await snapshot(client, back) == 200
+        assert await snapshot(client, phones[3]) == 401
+        for phone in [phones[0], renewed, phones[4], sixth, back]:
+            assert await snapshot(client, phone) == 200
 
     rows = await stored()
     assert len(rows) == 5
-    issued = [*phones, sixth, back]
+    issued = [*phones, sixth, renewed, back]
     assert not {phone["token"] for phone in issued} & {row.token_hash for row in rows.values()}
     async with widget_database() as db:
         assert await db.get(GroceryWidgetCredential, other.id) is not None
