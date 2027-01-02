@@ -31,6 +31,7 @@ import { doctorLine, isStoolCall, type StoolCall } from "../lib/doctor-line";
 import { stoolLines } from "../lib/medical-wording";
 import { useBoundaryClock } from "./care-glance";
 import { wordsLimit } from "../lib/text-limit";
+import { getDockedFooterHeight, useTabBarHeight } from "../lib/bottom-overlay";
 
 export { sleepsChanged };
 
@@ -635,8 +636,8 @@ export function SavedRow({ saved, compact, under, over, within, color, texture, 
  * says it too: scrolling to it would move the colours from under her finger (UI-07).
  */
 function SaidInSight({ line, children }: { line: StoolCall; children: React.ReactNode }) {
-  const box = useRef<View>(null), toast = useToast(), { height } = useWindowDimensions();
-  useEffect(() => { box.current?.measureInWindow?.((_x, y, _width, tall) => { if (y + Math.min(tall, 160) > height - 100) toast(stoolLines[line]); }); }, []);
+  const box = useRef<View>(null), toast = useToast(), { height } = useWindowDimensions(), tabs = useTabBarHeight();
+  useEffect(() => { box.current?.measureInWindow?.((_x, y, _width, tall) => { if (y + Math.min(tall, 160) > height - tabs - getDockedFooterHeight()) toast(stoolLines[line]); }); }, []);
   return <View ref={box} collapsable={false}>{children}</View>;
 }
 
