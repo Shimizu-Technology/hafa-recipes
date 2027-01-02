@@ -61,7 +61,7 @@ vi.mock("../lib/use-open-journal", () => ({ useOpenJournal: () => vi.fn() }));
 const ui = vi.hoisted(() => ({
   Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", Row: "Row", KeyboardDone: "KeyboardDone", FilterChips: "FilterChips", Icon: "Icon", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget",
   Screen: "Screen", Section: "Section", TopBar: () => null, fonts: {}, radii: {}, space: { header: 16 }, sectionHeadingLimit: 2.2, typeScale: { title1: {}, title2: {}, body: {}, caption: {} }, tap: vi.fn(),
-  useColors: () => ({}), useToast: () => scope.toast,
+  useColors: () => ({}), useClosingToast: () => scope.toast, useToast: () => scope.toast,
 }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);

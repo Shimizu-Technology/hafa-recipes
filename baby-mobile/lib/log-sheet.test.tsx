@@ -69,7 +69,7 @@ const ui = await vi.hoisted(async () => {
     Grouped: "Grouped", Row: "Row", QuietRow: "QuietRow", Notice: "Notice", OnSurface: "OnSurface", Field: "Field", Chips: "Chips", // Help is drawn beside Close, so what the bar was given stays plain data.
     TopBar: ({ help, ...rest }: { help?: React.ReactNode }) => React.createElement("TopBar", rest, help),
     space: { xs: 4, sm: 8, md: 12, gutter: 16, header: 16, card: 22, section: 26 }, easeOut: () => 0, fonts: {}, radii: {}, typeScale: { footnote: {}, caption: {}, headline: {} },
-    useColors: () => ({}), useToast: () => scope.toast, tap: () => undefined, Segmented: "Segmented", sectionHeadingLimit: 2.2,
+    useColors: () => ({}), useClosingToast: () => scope.toast, useToast: () => scope.toast, tap: () => undefined, Segmented: "Segmented", sectionHeadingLimit: 2.2,
     // A page that asks to be scrolled gets a scroller that remembers it.
     Screen: ({ children, scrollRef, footer }: { children: React.ReactNode; scrollRef?: { current: unknown }; footer?: React.ReactNode }) => {
       if (scrollRef) scrollRef.current = { scrollTo: scope.scrollTo };

@@ -35,7 +35,7 @@ vi.mock("../components/journal-composer", () => ({ JournalComposer: "JournalComp
 vi.mock("../components/saved-thumb", () => ({ SavedThumb: "SavedThumb" }));
 vi.mock("@/components/date-field", () => import("../components/date-field"));
 const ui = vi.hoisted(() => ({ fonts: {}, typeScale: {}, radii: {}, tap: () => undefined, Icon: "Icon", PressTarget: "PressTarget", Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", Loading: "Loading", Notice: "Notice", Section: "Section",
-  Screen: ({ children, footer }: { children: unknown; footer?: unknown }) => [children, footer], useToast: () => mock.toast, useColors: () => ({}) }));
+  Screen: ({ children, footer }: { children: unknown; footer?: unknown }) => [children, footer], useClosingToast: () => mock.toast, useToast: () => mock.toast, useColors: () => ({}) }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 // Delete in the editor has its own tests (record-menu, event-screen).

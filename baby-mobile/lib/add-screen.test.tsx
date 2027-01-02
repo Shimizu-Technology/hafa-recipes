@@ -16,7 +16,7 @@ vi.mock("react-native", () => ({
   Animated: { View: "AnimatedView", Value: class { setValue() {} stopAnimation() {} }, timing: () => ({ start() {} }) },
 }));
 vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, router: { replace: scope.replace, push: scope.push, back: scope.back, canGoBack: () => true }, useLocalSearchParams: () => scope.params, useFocusEffect: () => undefined,
-  useNavigation: () => ({ isFocused: () => !covered.by, addListener: (_: string, heard: () => void) => { covered.back.push(heard); return () => { covered.back = covered.back.filter((one) => one !== heard); }; } }) }));
+  useNavigation: () => ({ isFocused: () => !covered.by, addListener: (event: string, heard: () => void) => { if (event === "focus") covered.back.push(heard); return () => { covered.back = covered.back.filter((one) => one !== heard); }; } }) }));
 /** What's over Add, and who waits for it to go. */
 const covered = { by: "", back: [] as (() => void)[] };
 vi.mock("@/components/tab-stack", () => ({ HelpButton: "HelpButton" }));
@@ -37,7 +37,7 @@ vi.mock("@/lib/trackers", () => import("./trackers"));
 vi.mock("@/lib/api", () => ({ sendsCareDetails: true }));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: () => ({ all: scope.care, rows: scope.care, loading: false, error: "", refresh: vi.fn() }) }));
 const ui = await vi.hoisted(async () => ({ undoSettle: 0, KeyboardSave: (await import("react")).createContext(null), KeyboardDone: "KeyboardDone", PressTarget: "Pressable", Icon: "Icon", Button: "Button", Card: "Card", Copy: "Copy", Grouped: "Grouped", Row: "Row", QuietRow: "QuietRow", Screen: "Screen", OnSurface: "OnSurface", Field: "Field", Chips: "Chips",
-  easeOut: () => 0, fonts: {}, radii: {}, typeScale: { footnote: { fontSize: 14 }, caption: {} }, useColors: () => ({}), useToast: () => scope.toast, tap: () => undefined }));
+  easeOut: () => 0, fonts: {}, radii: {}, typeScale: { footnote: { fontSize: 14 }, caption: {} }, useColors: () => ({}), useClosingToast: () => scope.toast, useToast: () => scope.toast, tap: () => undefined }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 vi.mock("./ui", () => ui);
@@ -326,6 +326,15 @@ describe("Add", () => {
     covered.by = "";
     await act(async () => { [...covered.back].forEach((heard) => heard()); });
     expect(scope.back).toHaveBeenCalledOnce();
+  });
+  it("waits for Help to be closed before a link takes this sheet's place", async () => {
+    setup([newborn]);
+    covered.by = "help-sheet"; scope.params = { open: "growth", link: "1" };
+    await mount();
+    expect(scope.replace).not.toHaveBeenCalled();
+    covered.by = "";
+    await act(async () => { [...covered.back].forEach((heard) => heard()); });
+    expect(scope.replace).toHaveBeenCalledOnce();
   });
   it("closes the same way after a diaper, a bottle and a sleep", async () => {
     for (const [first, second, kind] of [["Diaper", "Pee", "diaper"], ["Bottle", "Save formula", "feeding"], ["Sleep", "Start", "sleep"]]) {

@@ -85,7 +85,7 @@ export function useUnderSheet(): boolean {
   return useSyncExternalStore(subscribe, isUnderSheet, isUnderSheet);
 }
 
-/** For a sheet's own screen: while it's up, and until the keyboard and then the sheet have gone, toasts wait for it. */
+/** For a sheet's own screen: while it's up, and until the keyboard and then the sheet have gone, what its save says waits (`useClosingToast`). */
 export function useCoversToasts() {
   const owner = useRef({}).current;
   useEffect(() => {

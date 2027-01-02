@@ -12,7 +12,7 @@ import { looseQuestions, nextAppointment, nextFitting, withoutVisitWords, onVisi
 import { dayKey, keyDate } from "@/lib/tracker";
 import { olderChild } from "../lib/child-home";
 import { profileToday } from "@/lib/timing";
-import { Button, Card, Choice, Copy, Field, FilterChips, Grouped, Row, tap, useToast } from "./ui";
+import { Button, Card, Choice, Copy, Field, FilterChips, Grouped, Row, tap, useClosingToast, useToast } from "./ui";
 import { kindIcon } from "./record-row";
 import { VisitMeasurements } from "./visit-measurements";
 import { VisitNumbers } from "./visit-numbers";
@@ -54,7 +54,7 @@ function QuickAdd({ target, text, write, label, action, placeholder, multiline, 
  * closes it, and `open` takes the way to Journal's editor so it can close first.
  */
 function VisitCapture({ visit, kind, onSaved, open, inputRef }: { visit: Visit; kind: "question" | "journal"; onSaved?: () => void; open?: (go: () => void) => void; inputRef?: RefObject<TextInput | null> }) {
-  const b = useBaby(), toast = useToast(), target = visit.id,
+  const b = useBaby(), toast = useToast(), closing = useClosingToast(), target = visit.id,
     // Questions are for the family's visit; her notes start where her new entries do (Settings, #999).
     defaultShared = kind === "question" || startsShared(b.state.bootstrap),
     event = b.records.find((row) => row.id === visit.id) ?? visit,
@@ -124,8 +124,8 @@ function VisitCapture({ visit, kind, onSaved, open, inputRef }: { visit: Visit; 
         // What the doctor said can be taken back from the toast, as Numbers and Shots can.
         const undo = kind === "journal" && saved ? undoSaved(b, saved) : undefined;
         const said = privateNote ? (kind === "journal" ? "Saved. Only you can see it, here and in Journal." : `Saved on this phone in Journal. Not attached to the shared ${series ? "repeating visit" : "visit"}.`) : "Saved on this phone. Waiting to sync.";
-        if (undo) toast(said, { label: "Undo", onPress: async () => { try { await undo(); toast("Undone."); } catch (e) { toast(messageFor(e)); } } });
-        else toast(said);
+        if (undo) closing(said, { label: "Undo", onPress: async () => { try { await undo(); toast("Undone."); } catch (e) { toast(messageFor(e)); } } });
+        else closing(said);
         void b.sync();
         onSaved?.();
         return true;

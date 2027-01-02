@@ -18,7 +18,7 @@ vi.mock("@/lib/care-format", () => import("./care-format"));
 vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("@/lib/files", () => ({ exportDeviceBackup: vi.fn() }));
 vi.mock("@/components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
-vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", Notice: "Notice", Screen: "Screen", Section: "Section", useToast: () => scope.toast }));
+vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", Notice: "Notice", Screen: "Screen", Section: "Section", useClosingToast: () => scope.toast, useToast: () => scope.toast }));
 import Sync, { rebase } from "../app/sync";
 import { ApiError } from "./api";
 import { StaleChildRead, staleChildReads, withoutHeldDraft, withoutRefusedRetry, withoutTracking } from "./outbox";

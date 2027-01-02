@@ -12,7 +12,7 @@ import { trackerById } from "../lib/trackers";
 import { useMinuteClock } from "./care-glance";
 import { useLogFlow } from "./quick-log";
 import { InSheet, TrackerPanel } from "./tracker-panel";
-import { Copy, FilterChips, Grouped, Notice, Row, useToast } from "./ui";
+import { Copy, FilterChips, Grouped, Notice, Row, useClosingToast, useToast } from "./ui";
 
 const kinds = [{ label: "My weight", value: "my_weight" }, { label: "Blood pressure", value: "blood_pressure" }] as const;
 type Which = (typeof kinds)[number]["value"];
@@ -31,7 +31,7 @@ function reading(row: BabyRecord, units?: DisplayUnits) {
  * On the page it lists them; `adding` is the Numbers sheet, which saves one and calls `onSaved`, with Undo in the toast.
  */
 export function VisitNumbers({ visit, at, adding = false, arrived = true, onSaved }: { visit: Visit; at?: string; adding?: boolean; arrived?: boolean; onSaved?: () => void }) {
-  const b = useBaby(), toast = useToast(), now = useMinuteClock(), boot = b.state.bootstrap!, timeZone = boot.profile.timezone, today = dayKey(profileToday(now, checkupZone(visit.data, timeZone))),
+  const b = useBaby(), toast = useToast(), closing = useClosingToast(), now = useMinuteClock(), boot = b.state.bootstrap!, timeZone = boot.profile.timezone, today = dayKey(profileToday(now, checkupZone(visit.data, timeZone))),
     // The day this occurrence is shown on, which a moved date changes; `at` stays the one to come back to.
     when = visit.occurred_at ?? at, visitDay = when ? visitDayOf(when, visit.data, timeZone) : today,
     // On a series, each date shows its own, as a baby's measurements do.
@@ -43,7 +43,7 @@ export function VisitNumbers({ visit, at, adding = false, arrived = true, onSave
     [which, setWhich] = useState<Which>(() => rows.some((row) => row.data.label === "My weight") && !rows.some((row) => row.data.label === "Blood pressure") ? "blood_pressure" : "my_weight"),
     flow = useLogFlow<string>(pastDay, (saved, current) => {
       if (current) onSaved?.();
-      toast(`Saved: ${saved.label}`, { label: "Undo", until: saved.until, held: !!saved.held?.length, onPress: async () => {
+      closing(`Saved: ${saved.label}`, { label: "Undo", until: saved.until, held: !!saved.held?.length, onPress: async () => {
         try { await saved.undo?.(); toast("Undone."); } catch (e) { toast(messageFor(e)); }
       } });
     }),

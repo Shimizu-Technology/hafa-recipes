@@ -27,7 +27,7 @@ vi.mock("@/components/add-visit", () => import("../components/add-visit"));
 vi.mock("@/lib/visits", () => import("./visits"));
 vi.mock("@/components/ui", () => ({
   Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", Field: "Field", Grouped: "Grouped", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", QuietRow: "QuietRow", Row: "Row", Screen: "Screen", Section: "Section",
-  tap: () => undefined, useColors: () => ({}), useToast: () => m.toast,
+  tap: () => undefined, useColors: () => ({}), useClosingToast: () => m.toast, useToast: () => m.toast,
 }));
 vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter", everyBaby: "all" }));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));

@@ -4,7 +4,7 @@ import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { usePreventRemove } from "expo-router/react-navigation";
 import { Alert, Platform, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Button, Notice, QuietRow, TopBar, space, useColors, useToast } from "@/components/ui";
+import { Button, Notice, QuietRow, TopBar, space, useClosingToast, useColors, useToast } from "@/components/ui";
 import { useMinuteClock } from "@/components/care-glance";
 import { useLogFlow, type Saved } from "@/components/quick-log";
 import { InSheet, SavedLog, TrackerPanel } from "@/components/tracker-panel";
@@ -38,7 +38,7 @@ function confirmDiscard(discard: () => void) {
  */
 export default function LogSheet() {
   const params = useLocalSearchParams<{ tracker?: string | string[]; child?: string | string[]; day?: string | string[] }>(), id = one(params.tracker), childId = one(params.child),
-    b = useBaby(), c = useColors(), toast = useToast(), now = useMinuteClock(), arrived = useArrived(), insets = useSafeAreaInsets(), navigation = useNavigation(),
+    b = useBaby(), c = useColors(), toast = useToast(), said = useClosingToast(), now = useMinuteClock(), arrived = useArrived(), insets = useSafeAreaInsets(), navigation = useNavigation(),
     timezone = b.state.bootstrap!.profile.timezone,
     // Another day is a real one, and not still to come: anything else asks nothing and saves nothing.
     asked = one(params.day), day = asked && realPastDay(asked, dayKey(profileToday(now, timezone))) ? asked : undefined, badDay = !!asked && !day,
@@ -79,7 +79,7 @@ export default function LogSheet() {
       // Decided when the save finishes, from the baby as they are then, the same way the saved row decides it.
       if (current && readingFever(saved, latest.current.state)) return flow.setSaved(saved);
       if (current) leave();
-      toast(`Saved: ${saved.label}`, { label: "Undo", until: saved.until, held: !!saved.held?.length, onPress: async () => {
+      said(`Saved: ${saved.label}`, { label: "Undo", until: saved.until, held: !!saved.held?.length, onPress: async () => {
         try { await saved.undo?.(); toast("Undone."); } catch (e) { toast(messageFor(e)); }
       } });
     },

@@ -1,4 +1,4 @@
-import { Children, forwardRef, createContext, isValidElement, useContext, useEffect, useMemo, useRef, useState, type Context, type PropsWithChildren, type RefObject } from "react";
+import { Children, forwardRef, createContext, isValidElement, useCallback, useContext, useEffect, useMemo, useRef, useState, type Context, type PropsWithChildren, type RefObject } from "react";
 import { onHeldReleased } from "../lib/held-release";
 import { wordLimit, wordsLimit, wordsScale } from "../lib/text-limit";
 import {
@@ -1410,10 +1410,15 @@ export interface ToastAction {
  * Shows a toast, and returns what takes that one away early, say once its Undo has nothing left to undo. A `second`
  * action (Open album beside Undo) puts both buttons on their own row under the words, so neither crowds them.
  */
-type ShowToast = (value: string, action?: ToastAction, second?: ToastAction) => () => void;
+type ShowToast = (value: string, action?: ToastAction, second?: ToastAction, afterSheet?: boolean) => () => void;
 const ToastContext = createContext<ShowToast>(() => () => undefined);
 export function useToast() {
   return useContext(ToastContext);
+}
+/** For what a save that closes its sheet says: it shows once the sheet has gone. Anything else said under one shows, and goes, as it would anywhere. */
+export function useClosingToast() {
+  const toast = useContext(ToastContext);
+  return useCallback((value: string, action?: ToastAction) => toast(value, action, undefined, true), [toast]);
 }
 export function ToastProvider({ children }: PropsWithChildren) {
   const insets = useSafeAreaInsets(), { fontScale } = useWindowDimensions();
@@ -1438,17 +1443,17 @@ export function ToastProvider({ children }: PropsWithChildren) {
       if (open.current === key) open.current = null;
       setToast((current) => (current?.key === key ? null : current));
     },
-    /** Asked for under a sheet. It shows, and its time starts, once she can see it. */
+    /** What a save said as its sheet closed (`useClosingToast`). It shows, and its time starts, once she can see it. */
     waiting = useRef<{ message: string; actions: ToastAction[]; key: number } | null>(null),
     present = (next: { message: string; actions: ToastAction[]; key: number }) => {
       appeared.current = Date.now();
       open.current = next.message ? next.key : null;
       setToast(next.message ? next : null);
     },
-    show = useRef<ShowToast>((message, action, second) => {
+    show = useRef<ShowToast>((message, action, second, afterSheet) => {
       const key = ++shown.current, next = { message, actions: [action, second].filter((one): one is ToastAction => !!one), key };
       waiting.current = null;
-      if (message && isUnderSheet()) waiting.current = next; else present(next);
+      if (message && afterSheet && isUnderSheet()) waiting.current = next; else present(next);
       return () => { if (waiting.current?.key === key) waiting.current = null; close(key); };
     }),
     underSheet = useUnderSheet(),
@@ -1508,7 +1513,8 @@ export function ToastProvider({ children }: PropsWithChildren) {
     const next = waiting.current;
     if (underSheet || !next) return;
     waiting.current = null;
-    present(next);
+    // An Undo whose time ran out while it waited isn't offered, or said to VoiceOver.
+    present({ ...next, actions: next.actions.filter((one) => !(one.until && one.until <= Date.now())) });
   }, [underSheet]);
   useEffect(() => onHeldReleased(() => {
     // One still waiting can't take back what has been sent either.

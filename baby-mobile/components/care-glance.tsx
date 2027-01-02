@@ -89,9 +89,10 @@ export function CareGlance({ child, rows, now, running, timeZone, sides = true, 
     wide = (text: string) => longestRun(text.replace(/\s/g, nbsp)) * 1.07, agoShare = stacked ? 0.45 : typeScale.footnote.fontSize / typeScale.number.fontSize,
     main = (text: string, ago = false) => {
       const { fontSize } = typeScale.number, size = stacked ? Math.min(1.4 * fontSize, (width - 76) / (wide(text) + (ago ? wide(" ago") * agoShare : 0))) : fontSize;
-      return <Text key={`main:${fontScale}`} {...(stacked ? { allowFontScaling: false } : { numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.6, maxFontSizeMultiplier: 1.4 })}
+      return <Text key={`main:${fontScale}`} numberOfLines={1} {...(stacked ? { allowFontScaling: false } : { adjustsFontSizeToFit: true, minimumFontScale: 0.6, maxFontSizeMultiplier: 1.4 })}
         style={{ ...typeScale.number, ...(stacked ? { fontSize: size, lineHeight: typeScale.number.lineHeight * 1.4 } : {}), color: c.text }}>
-        {ago ? <>{text} <Text style={{ fontSize: agoShare * size, color: c.muted }}>ago</Text></> : text}
+        {/* The space is the small word's, as it's counted above, so the two stay on the one line. */}
+        {ago ? <>{text}<Text style={{ fontSize: agoShare * size, color: c.muted }}>{`${nbsp}ago`}</Text></> : text}
       </Text>;
     },
     eyebrow = (text: string) => <Text key={`${text}:${fontScale}`} maxFontSizeMultiplier={wordsLimit(14, width)} style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: c.accentText }}>{text}</Text>;

@@ -28,7 +28,7 @@ vi.mock("@/lib/api", () => ({ sendsCareDetails: true }));
 const ui = await vi.hoisted(async () => ({
   undoSettle: 0, KeyboardSave: { Provider: "KeyboardSave" }, KeyboardDone: "KeyboardDone", PressTarget: "Pressable", Icon: "Icon", Button: "Button", Card: "Card", Copy: "Copy",
   Grouped: "Grouped", Row: "Row", QuietRow: "QuietRow", Notice: "Notice", OnSurface: "OnSurface", Field: "Field", Chips: "Chips", FilterChips: "FilterChips",
-  easeOut: () => 0, fonts: {}, radii: {}, typeScale: { footnote: {}, caption: {}, headline: {} }, useColors: () => ({}), useToast: () => scope.toast, tap: () => undefined,
+  easeOut: () => 0, fonts: {}, radii: {}, typeScale: { footnote: {}, caption: {}, headline: {} }, useColors: () => ({}), useClosingToast: () => scope.toast, useToast: () => scope.toast, tap: () => undefined,
 }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);

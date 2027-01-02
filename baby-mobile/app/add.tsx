@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { View, useWindowDimensions } from "react-native";
-import { Copy, QuietRow, Row, Screen, tap, useToast } from "@/components/ui";
+import { Copy, QuietRow, Row, Screen, tap, useClosingToast, useToast } from "@/components/ui";
 import { ChildFilter } from "@/components/child-filter";
 import { useMinuteClock } from "@/components/care-glance";
 import { LegacyTimer } from "@/components/feed-timer";
@@ -32,18 +32,22 @@ const close = () => (router.canGoBack() ? router.back() : router.replace("/(tabs
  * takes this sheet's place with its own, the same one Today and Tracker open.
  */
 function Track({ child, now, stage, opening, openKey }: { opening?: string; openKey: string; child: Child; now: Date; stage: ReturnType<typeof trackerStage> }) {
-  const b = useBaby(), toast = useToast(), go = useOpenOnce(), navigation = useNavigation(), { fontScale } = useWindowDimensions(),
+  const b = useBaby(), toast = useToast(), said = useClosingToast(), go = useOpenOnce(), navigation = useNavigation(), { fontScale } = useWindowDimensions(),
+    /** Gone, by Close or a swipe, or going: nothing later may close or replace what's then on screen. */
+    gone = useRef(false), stopWaiting = useRef<() => void>(undefined),
+    /** Now, or once Help over this sheet is closed. Only the last one asked for, and none once the sheet has gone. */
+    whenOnTop = (then: () => void) => { stopWaiting.current?.(); stopWaiting.current = onceOnTop(navigation, () => { if (!gone.current) then(); }); },
     // With two babies she can log for either from here, so it says which.
     who = b.state.bootstrap!.children.length > 1 ? babyLabel(child, b.state.bootstrap) : undefined,
     care = useTodayCare({ child: child.id }),
     afterSave = ({ label, undo, until, held }: Saved, current: boolean) => {
       // A Done or End's Undo takes back a held change, so it goes if leaving the app sends that change.
-      toast(`Saved: ${label}`, { label: "Undo", until, held: !!held?.length, onPress: async () => {
+      said(`Saved: ${label}`, { label: "Undo", until, held: !!held?.length, onPress: async () => {
         try { await undo?.(); toast("Undone."); } catch (e) { toast(messageFor(e)); }
       } });
       // She's moved on since she tapped, to the other baby or off this sheet altogether, so it stays where she is. Under
       // Help it waits until that's closed: going back now would take the numbers to call off the screen.
-      if (current) onceOnTop(navigation, close);
+      if (current) whenOnTop(close);
     },
     quick = useQuickLog({ child, rows: care.all, absentFeeds: care.absentFeeds, now, who, afterSave, opensInPlace: true }),
     // Note and Custom aren't here: Save has Note, and Custom is switched on in Buttons & cards.
@@ -95,10 +99,12 @@ function Track({ child, now, stage, opening, openKey }: { opening?: string; open
   // (`openKey`), Add already open included, and never shuts a panel that's open. With an expecting sibling chosen it
   // waits until she picks the baby it's for. After that the page is hers.
   const opened = useRef<string | null>(null);
+  useEffect(() => navigation.addListener("beforeRemove", () => { gone.current = true; }), [navigation]);
+  useEffect(() => () => stopWaiting.current?.(), []);
   useEffect(() => {
     if (!linked || opened.current === openKey) return;
     opened.current = openKey;
-    if (linked.opens !== "quick-log" || panel !== linked.id) open(linked);
+    if (linked.opens !== "quick-log") whenOnTop(() => open(linked)); else if (panel !== linked.id) open(linked);
   }, [linked, openKey]);
   return <>
     <View style={{ gap: 8 }}>

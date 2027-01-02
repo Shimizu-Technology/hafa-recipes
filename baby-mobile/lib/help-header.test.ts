@@ -24,7 +24,7 @@ it.each([
   ["the Baby page", "components/baby-overview.tsx"],
   ["Settings", "app/settings.tsx"],
   // Its header is Back and its title. A feed is corrected here at 3am, like it's logged in the sheet, which has Help.
-  ["an entry's editor", "app/edit.tsx"],
+  ["an entry's editor and a visit's", "app/edit.tsx", 2],
 ] as [string, string, number?][])("puts Help in %s's header", (_, file, branches = 1) => {
   // A page that returns early draws one header per branch, never two at once.
   const text = source(file);

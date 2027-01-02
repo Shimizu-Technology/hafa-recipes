@@ -58,7 +58,7 @@ import { HeaderSearch } from "../components/header-search";
 import { MedicalSource } from "../components/medical-source";
 import * as uiForIcon from "../components/ui";
 import { AccountButton, AskButton, CareActions, HeaderIconButton, HeaderPill, HelpButton, SearchButton, TabActions, TabStack, askWordFits, headerActions, initials } from "../components/tab-stack";
-import { Choice, Copy, OnSurface, PressTarget, Row, Chips, chipScroll, ToastProvider, Button, palettes, useToast, Screen, useColors, NativeHeaderContext, TabScreenContext, FilterChips, Card, Field, KeyboardSave, Section, sectionHeadingLimit, space, swipesAway } from "../components/ui";
+import { Choice, Copy, OnSurface, PressTarget, Row, Chips, chipScroll, ToastProvider, Button, palettes, useClosingToast, useToast, Screen, useColors, NativeHeaderContext, TabScreenContext, FilterChips, Card, Field, KeyboardSave, Section, sectionHeadingLimit, space, swipesAway } from "../components/ui";
 import { SyncStatus } from "../components/sync-status";
 import { heldReleased } from "./held-release";
 import { BannerShown } from "./offline-account";
@@ -846,7 +846,7 @@ it("keeps the feed number on one line while preserving readable facts and body s
     feed = optimisticRecord({ id: "feed", kind: "feeding", child_id: "baby", title: "Feed", body: "", occurred_at: "2026-10-31T00:50:00Z", data: { method: "breast", side: "left", duration_minutes: 15 } });
   await mount(<CareGlance child={{ id: "baby", name: "Isla", revision: 1 }} rows={[feed]} now={now} />);
   const texts = renderer!.root.findAllByType("Text" as React.ElementType), number = texts.find(t => t.props.maxFontSizeMultiplier === 1.4)!;
-  expect(number.findAllByType("Text" as React.ElementType).find(t => t.props.children === "ago")).toBeDefined();
+  expect(number.findAllByType("Text" as React.ElementType).find(t => t.props.children === "\u00A0ago")).toBeDefined();
   expect(number.props.adjustsFontSizeToFit).toBe(true);
   expect(number.props.numberOfLines).toBe(1);
   expect(number.props.style.fontSize).toBe(44);
@@ -869,7 +869,7 @@ it.each([[1.5, 375], [3.1, 375], [3.1, 402], [3.1, 320]])("sizes the stacked tim
   for (const minutes of [0, 45, 125, 1439, 4320]) {
     const { allowFontScaling, adjustsFontSizeToFit, numberOfLines, style, label } = await time(minutes) as Record<string, any>;
     // iOS's fitting drew "Just now" at 16pt under a 40pt label. The line's height is the same at every size (UI-07).
-    expect([allowFontScaling, adjustsFontSizeToFit, numberOfLines]).toEqual([false, undefined, undefined]);
+    expect([allowFontScaling, adjustsFontSizeToFit, numberOfLines]).toEqual([false, undefined, 1]);
     expect(style.fontSize).toBeGreaterThan(label);
     sizes.push(style.fontSize);
   }
@@ -887,13 +887,13 @@ it("formats time since last feed in the same exact-to-the-minute duration format
     return flatten(num.children);
   };
   await mount(<CareGlance child={{ id: "baby", name: "Juniper", revision: 1 }} rows={[feedAt(75)]} now={now} />);
-  expect(shownNumber()).toBe("1\u00A0h 15\u00A0min ago");
+  expect(shownNumber()).toBe("1\u00A0h 15\u00A0min\u00A0ago");
   await mount(<CareGlance child={{ id: "baby", name: "Juniper", revision: 1 }} rows={[feedAt(45)]} now={now} />);
-  expect(shownNumber()).toBe("45\u00A0min ago");
+  expect(shownNumber()).toBe("45\u00A0min\u00A0ago");
   await mount(<CareGlance child={{ id: "baby", name: "Juniper", revision: 1 }} rows={[feedAt(120)]} now={now} />);
-  expect(shownNumber()).toBe("2\u00A0h ago");
+  expect(shownNumber()).toBe("2\u00A0h\u00A0ago");
   await mount(<CareGlance child={{ id: "baby", name: "Juniper", revision: 1 }} rows={[feedAt(2880)]} now={now} />);
-  expect(shownNumber()).toBe("2\u00A0days ago");
+  expect(shownNumber()).toBe("2\u00A0days\u00A0ago");
 });
 
 it("draws its own Soft search field instead of UIKit's grey one, and clears it from the field", async () => {
@@ -1105,7 +1105,7 @@ it.each([15, 2457, 4320])("keeps the ago suffix inside the elapsed-time line (%d
   await mount(<CareGlance child={{ id: "baby", name: "Isla", revision: 1 }} rows={[feed]} now={now} />);
   const line = renderer!.root.findAllByType("Text" as React.ElementType).find(t => t.props.maxFontSizeMultiplier === 1.4)!;
   expect(line.props.numberOfLines).toBe(1);
-  expect(line.findAllByType("Text" as React.ElementType).find(t => t.props.children === "ago")).toBeDefined();
+  expect(line.findAllByType("Text" as React.ElementType).find(t => t.props.children === "\u00A0ago")).toBeDefined();
 });
 
 it.each([[1, false], [3.1, true]])("says the next side right after the time in large text, before the rest of the feed (%s)", async (fontScale, sideFirst) => {
@@ -1278,8 +1278,8 @@ it("takes away an Undo for a held change once leaving the app has sent it, and l
   vi.useRealTimers();
 });
 describe("A toast asked for under a sheet (Save growth on the keyboard's bar)", () => {
-  let show: ReturnType<typeof useToast>;
-  const Host = () => { show = useToast(); return null; }, Sheet = () => { useCoversToasts(); return null; };
+  let show: ReturnType<typeof useToast>, tell: ReturnType<typeof useToast>;
+  const Host = () => { show = useClosingToast(); tell = useToast(); return null; }, Sheet = () => { useCoversToasts(); return null; };
   const page = (sheet: boolean) => <ToastProvider><Host />{sheet && <Sheet />}</ToastProvider>;
   const said = () => renderer!.root.findAllByType("Text" as React.ElementType).map(n => String(n.props.children));
   const undos = () => renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).filter(n => n.props.accessibilityLabel === "Undo");
@@ -1313,6 +1313,25 @@ describe("A toast asked for under a sheet (Save growth on the keyboard's bar)", 
     await go(() => heldReleased());
     await go(() => renderer!.update(page(false)));
     expect(said()).toContain("Diaper deleted."); expect(undos()).toHaveLength(0);
+  });
+  it("shows anything else said under one at once, and not again when it goes", async () => {
+    await mount(page(true));
+    await go(() => tell("That didn’t save."));
+    expect(said()).toContain("That didn’t save.");
+    mock.timings = [];
+    await go(() => renderer!.update(page(false)));
+    expect(mock.timings).toEqual([]);
+  });
+  it("offers no Undo whose time ran out while it waited", async () => {
+    await mount(page(true));
+    await go(() => show("Saved: Feed", { label: "Undo", until: Date.now() + 8_000, onPress: vi.fn() }));
+    await go(() => vi.advanceTimersByTime(9_000));
+    await go(() => renderer!.update(page(false)));
+    expect(said()).toContain("Saved: Feed"); expect(undos()).toHaveLength(0);
+    // A plain message's time, not an Undo's.
+    mock.timings = [];
+    await go(() => vi.advanceTimersByTime(5_000));
+    expect(mock.timings).toEqual([expect.objectContaining({ toValue: 0 })]);
   });
 });
 describe("A toast with two actions (Photo's Undo and Open album, Dec 10)", () => {

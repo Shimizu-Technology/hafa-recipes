@@ -16,7 +16,7 @@ import { dayKey, keyDate, recordDay } from "@/lib/tracker";
 import { leadingGrowth, measurementDay } from "../lib/growth-chart";
 import { olderChild } from "../lib/child-home";
 import { measuredAt, measuredBaby, checkupZone, visitDayOf, visitIsSeries, visitMeasurements, type Visit } from "@/lib/visits";
-import { Button, Copy, Field, Grouped, Notice, Row, tap, useToast } from "@/components/ui";
+import { Button, Copy, Field, Grouped, Notice, Row, tap, useClosingToast, useToast } from "@/components/ui";
 import { LogFields } from "./log-fields";
 
 /**
@@ -55,7 +55,7 @@ function accessStamp(state: DeviceState, id?: string) {
 export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visit: Visit & { repeats?: boolean }; at?: string; adding?: boolean; onSaved?: () => void }) {
   const b = useBaby();
   const heldForms = formsFor(b.api);
-  const toast = useToast(), timeZone = b.state.bootstrap?.profile.timezone ?? "", now = new Date(), today = dayKey(profileToday(now, checkupZone(visit.data, timeZone))),
+  const toast = useToast(), closing = useClosingToast(), timeZone = b.state.bootstrap?.profile.timezone ?? "", now = new Date(), today = dayKey(profileToday(now, checkupZone(visit.data, timeZone))),
     // The day this occurrence is shown on, which a moved date changes; `at` stays the one to come back to.
     when = visit.occurred_at ?? at, visitToday = visitDayOf(now.toISOString(), visit.data, timeZone),
     visitDay = when ? visitDayOf(when, visit.data, timeZone) : visitToday,
@@ -123,7 +123,7 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
       tap("success");
       // Only what was sent goes: anything typed while it saved stays for next time.
       if (heldForms.get(key) === sent) heldForms.delete(key);
-      toast("Measurements saved, and on the Growth chart.", { label: "Undo", onPress: async () => {
+      closing("Measurements saved, and on the Growth chart.", { label: "Undo", onPress: async () => {
         try { await undo(); } catch (e) { toast(messageFor(e)); }
       } });
       onSaved?.();
