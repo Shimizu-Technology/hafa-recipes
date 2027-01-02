@@ -21,9 +21,9 @@
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "strict-origin-when-cross-origin"
     Permissions-Policy = "camera=(), microphone=(), geolocation=()"
-    Content-Security-Policy = "default-src 'self'; script-src 'self' https://us-assets.i.posthog.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://us.i.posthog.com https://us-assets.i.posthog.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    Content-Security-Policy = "default-src 'self'; script-src 'self' https://us-assets.i.posthog.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://us.i.posthog.com https://us-assets.i.posthog.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 
-# Serve this extensionless JSON file directly, ahead of the SPA catch-all.
+# Serve this extensionless file as JSON.
 [[headers]]
   for = "/.well-known/apple-app-site-association"
   [headers.values]
@@ -50,7 +50,12 @@
   force = true
   signed = "RECIPE_PROXY_SECRET"
 
+# The demo recipe at the address our website pictures show.
 [[redirects]]
-  from = "/*"
-  to = "/index.html"
+  from = "/chicken-kelaguen"
+  to = "/demo/chicken-kelaguen/index.html"
   status = 200
+
+# Every page is its own file, so any other address gets 404.html. /support/ goes to /support.
+[build.processing.html]
+  pretty_urls = true
