@@ -955,7 +955,7 @@ function PlannerScreenContent() {
 
       {/* Always in reach, however long the week is. */}
       {showDock && <RNView style={[styles.dock, { backgroundColor: colors.groupedBackground, borderTopColor: colors.hairline }]}
-        testID="plan-dock" onLayout={event => { dockHeight.current = event.nativeEvent.layout.height; if (focused.current) reportScreenDock(focused, dockHeight.current); }}>
+        nativeID="plan-dock" onLayout={event => { dockHeight.current = event.nativeEvent.layout.height; if (focused.current) reportScreenDock(focused, dockHeight.current); }}>
         {/* While the week loads, Ask keeps its place at the end and the groceries button's room stays empty. */}
         {showGroceries ? <TouchableOpacity
           style={[styles.groceryButton, { backgroundColor: canShop ? colors.tint : colors.surface2 }]}

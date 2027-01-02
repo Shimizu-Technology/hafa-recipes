@@ -6,5 +6,5 @@ import { Keyboard, Pressable, StyleSheet } from 'react-native';
  * starts on a blank spot (between two cards, beside a heading) does nothing.
  */
 export function TapOutside({ onPress }: { onPress: () => void }) {
-  return <Pressable testID="tap-outside" accessible={false} focusable={false} importantForAccessibility="no" style={StyleSheet.absoluteFill} onPress={() => (Keyboard.isVisible() ? Keyboard.dismiss() : onPress())} />;
+  return <Pressable nativeID="tap-outside" accessible={false} focusable={false} importantForAccessibility="no" style={StyleSheet.absoluteFill} onPress={() => (Keyboard.isVisible() ? Keyboard.dismiss() : onPress())} />;
 }

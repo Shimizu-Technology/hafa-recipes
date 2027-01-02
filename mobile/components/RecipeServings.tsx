@@ -28,8 +28,9 @@ export function RecipeServings({ servings, written, planned, open, onChange, onR
   const scaled = servings !== written;
   const label = servingsLabel(servings, scaled ? written : null);
 
-  // Once it has shown, the line stays for the visit: "Back to 4" doesn't pull the page up under the finger (UI-07).
-  kept.current ||= scaled || planned !== null;
+  // Once it has shown, the line stays, so "Back to 4" doesn't pull the page up under the finger (UI-07). Closing Scale at the
+  // recipe's own servings leaves nothing behind: the whole control goes away there anyway.
+  kept.current = scaled || planned !== null || (!open && kept.current);
   if (!open) return kept.current ? <View style={[styles.box, styles.line, box]}>
     <Text style={styles.kept}>{planned !== null ? plannedLabel(planned, written) : label}</Text>
     {scaled && <TouchableOpacity style={styles.back} onPress={onReset} accessibilityRole="button" accessibilityLabel={`Go back to ${written} servings`}>

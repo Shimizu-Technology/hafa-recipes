@@ -3,6 +3,7 @@ import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
 import { askForAccess } from '@/lib/photoAccess';
 import { servingsLabel } from '@/lib/servingsNote';
 import { withCookingPlace, type CookingPlace, type PickedServings } from '@/lib/cookingContext';
+import { recipeQuestions } from '@/lib/recipeQuestions';
 import { assertRecipeScope, recipeScope } from '@/lib/recipeQueryScope';
 /**
  * Recipe Chat Modal - AI-powered recipe assistant.
@@ -110,15 +111,6 @@ interface RecipeChatModalProps {
   timers?: React.ReactNode;
 }
 
-// Quick suggestion chips for recipe-specific chat
-const RECIPE_SUGGESTIONS = [
-  "What substitutions can I make?",
-  "Make this dairy-free",
-  "Scale for 8 servings",
-  "What wine pairs well?",
-  "Any tips for this recipe?",
-];
-
 // Mid-recipe the questions are about the pan, not the plan.
 const STEP_SUGGESTIONS = [
   "How do I know when this step is done?",
@@ -171,7 +163,7 @@ function RecipeChatModalContent({ isVisible, onClose, recipe, context, cooking, 
   const isGeneralMode = !recipe;
   const chatMode: ChatMode = isGeneralMode ? 'general' : 'recipe';
   const place = isGeneralMode ? undefined : cooking;
-  const quickSuggestions = isGeneralMode ? COOKING_SUGGESTIONS : place ? STEP_SUGGESTIONS : RECIPE_SUGGESTIONS;
+  const quickSuggestions = isGeneralMode ? COOKING_SUGGESTIONS : place ? STEP_SUGGESTIONS : recipeQuestions(recipe, servings);
   const { userId: clerkUserId } = useAuth();
   const [storageKey, setStorageKey] = useState<string | null>(null);
   

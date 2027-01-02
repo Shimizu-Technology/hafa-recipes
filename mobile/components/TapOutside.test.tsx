@@ -31,7 +31,7 @@ describe('TapOutside', () => {
     const r = createRoot();
     try {
       await act(async () => r.render(<TapOutside onPress={onPress} />));
-      const backdrop = r.container.queryAll(n => n.props.testID === 'tap-outside')[0];
+      const backdrop = r.container.queryAll(n => n.props.nativeID === 'tap-outside')[0];
       expect(backdrop.props.accessible).toBe(false);
       await act(async () => backdrop.props.onPress());
       expect(keyboard.dismiss).toHaveBeenCalledOnce();
@@ -47,7 +47,7 @@ describe('TapOutside', () => {
     const r = createRoot();
     try {
       await act(async () => r.render(<TapOutside onPress={onPress} />));
-      const backdrop = r.container.queryAll(n => n.props.testID === 'tap-outside')[0];
+      const backdrop = r.container.queryAll(n => n.props.nativeID === 'tap-outside')[0];
       await act(async () => backdrop.props.onPress());
       expect(onPress).toHaveBeenCalledOnce();
       expect(keyboard.dismiss).not.toHaveBeenCalled();
