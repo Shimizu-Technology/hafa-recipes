@@ -8,7 +8,7 @@ import { drawingHeight, EmptyDrawing } from "../components/empty-drawing";
 let renderer: ReactTestRenderer | undefined;
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); Object.assign(m, { height: 874, fontScale: 1, scheme: "light" }); });
 afterEach(async () => { await act(async () => renderer?.unmount()); vi.unstubAllGlobals(); });
-const draw = () => act(async () => { renderer = create(<EmptyDrawing name="photos" />); });
+const draw = (name: "photos" | "saved" = "photos") => act(async () => { renderer = create(<EmptyDrawing name={name} />); });
 
 it("gives the words the room: the drawing shrinks, then goes", async () => {
   expect([drawingHeight(874, 1), drawingHeight(667, 1), drawingHeight(667, 1.3), drawingHeight(874, 3.1)]).toEqual([160, 112, 72, 0]);
@@ -17,10 +17,10 @@ it("gives the words the room: the drawing shrinks, then goes", async () => {
   await draw();
   expect(renderer!.toJSON()).toBeNull();
 });
-it.each(["light", "dark"])("has its own picture in %s, which VoiceOver skips", async (scheme) => {
+it.each([["photos", "light"], ["photos", "dark"], ["saved", "light"], ["saved", "dark"]] as const)("%s has its own picture in %s, which VoiceOver skips", async (name, scheme) => {
   m.scheme = scheme;
-  await draw();
+  await draw(name);
   const image = renderer!.root.findByType("Image" as never);
-  expect(String(image.props.source)).toContain(`photos-${scheme}`);
+  expect(String(image.props.source)).toContain(`${name}-${scheme}`);
   expect(image.props).toMatchObject({ accessible: false, accessibilityElementsHidden: true, importantForAccessibility: "no" });
 });

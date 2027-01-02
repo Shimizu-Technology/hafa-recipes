@@ -641,6 +641,20 @@ it("leads Saved's header with one Help, beside Select and the account, and fits 
   expect(labels().filter(l => l === "Help")).toHaveLength(1);
   mock.fontScale = 1;
 });
+it("draws Saved's own picture over an empty page and over a search that finds nothing", async () => {
+  const drawn = () => renderer!.root.findAll(n => String(n.type) === "Image" && String(n.props.source).includes("saved-light")).length;
+  await mount(<Library />);
+  expect(drawn()).toBe(0);
+  const search = renderer!.root.findAllByType("TextInput" as React.ElementType).find(n => n.props.placeholder === "Search Saved")!;
+  mock.history = { rows: [] };
+  await act(async () => search.props.onChangeText("zzz"));
+  expect(renderer!.root.findAll(n => n.props.children === "No matching posts").length).toBeGreaterThan(0);
+  expect(drawn()).toBe(1);
+  await act(async () => renderer!.unmount());
+  await mount(<Library />);
+  expect(renderer!.root.findAll(n => n.props.children === "No matching posts")).toEqual([]);
+  expect(drawn()).toBe(1);
+});
 it("keeps the same rows when selecting posts for categories, and leaves an untitled source's title alone", async () => {
   const record = mock.baby.records.find((entry: any) => entry.kind === "source");
   record.title = "Saved source";

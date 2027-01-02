@@ -36,5 +36,7 @@ it("opens the entry on every answer before the phone or Help, and says the numbe
   m.open.mockRejectedValue(new Error("no phone"));
   show({ phone: office }).press(`Call ${office}`);
   expect(m.open).toHaveBeenCalledWith("tel:6715550142");
+  expect(then).toHaveBeenCalledTimes(3);
+  expect(then.mock.invocationCallOrder[2]).toBeLessThan(m.open.mock.invocationCallOrder[0]!);
   await vi.waitFor(() => expect(failed).toHaveBeenCalledWith(`This device couldn’t do that. The number is ${office}.`));
 });
