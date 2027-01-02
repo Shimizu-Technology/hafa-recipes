@@ -1297,7 +1297,7 @@ export default function Edit() {
         });
         void b.sync();
         // From a quick log's Add photo & details she goes back where she tapped it: Today, Tracker's day, or under Add.
-        if (callForSpitUp) showSpitUpCall(() => router.replace({ pathname: "/record/[id]", params: { id: d.id } }));
+        if (callForSpitUp) showSpitUpCall(() => router.replace({ pathname: "/record/[id]", params: { id: d.id, saved: "1" } }));
         else if (diaperDetails || d.kind === "spit_up") router.back();
         else router.dismissTo("/(tabs)/(today)");
         return;

@@ -2389,7 +2389,7 @@ it("opens the recorded feed in the spit-up form, allows None, and shows AAP guid
   await press("Button", "Save spit-up");
   expect(mock.baby.state.outbox.find((change: Mutation) => change.type === "save")?.record.data).toEqual({ type: "spit_up", size: "small", feed_id: null, blood: true });
   await acknowledgeSpitUpCall();
-  expect(mock.replace).toHaveBeenLastCalledWith({ pathname: "/record/[id]", params: { id: expect.any(String) } });
+  expect(mock.replace).toHaveBeenLastCalledWith({ pathname: "/record/[id]", params: { id: expect.any(String), saved: "1" } });
 });
 
 const acknowledgeSpitUpCall = () => act(async () => {
@@ -2595,7 +2595,7 @@ it.each([false, true])("checks the eager remote window and the latest pending ro
   const rows = pending ? [first] : [first, second];
   await act(async () => answer({ items: rows, total: rows.length, has_more: false }));
   await acknowledgeSpitUpCall();
-  expect(mock.replace).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: "uuid-1" } });
+  expect(mock.replace).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: "uuid-1", saved: "1" } });
   expect(readsBeforeChoosingVomit).toBe(1);
 });
 

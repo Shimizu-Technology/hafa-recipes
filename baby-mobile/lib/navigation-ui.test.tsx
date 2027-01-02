@@ -18,7 +18,7 @@ vi.mock("react-native", () => ({
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
   RefreshControl: "RefreshControl", View: "View", Image: "Image", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView", TextInput: "TextInput", Modal: "Modal", Share: { share: vi.fn(async () => ({})) },
   ActivityIndicator: "ActivityIndicator", InputAccessoryView: "InputAccessoryView", KeyboardAvoidingView: "KeyboardAvoidingView",
-  Platform: { OS: "ios" }, Keyboard: { dismiss: vi.fn(), addListener: (event: string, fn: () => void) => { mock.keyboard[event] = fn; return { remove() { mock.removed.push(event); } }; } }, Alert: { alert: vi.fn() },
+  Platform: { OS: "ios" }, Keyboard: { dismiss: vi.fn(), metrics: () => undefined, addListener: (event: string, fn: () => void) => { mock.keyboard[event] = fn; return { remove() { mock.removed.push(event); } }; } }, Alert: { alert: vi.fn() },
   useColorScheme: () => "light", useWindowDimensions: () => ({ fontScale: mock.fontScale, height: 844, width: mock.width }),
   AccessibilityInfo: { isReduceMotionEnabled: async () => true, isScreenReaderEnabled: async () => false, announceForAccessibility: vi.fn(), addEventListener: () => ({ remove() {} }) },
   Easing: { bezier: vi.fn() }, Animated: {
@@ -214,6 +214,26 @@ it("finishes a running sleep from its page the same way as End on Today: held wh
   await act(async () => { await action.onPress(); });
   expect(mock.baby.state.outbox).toEqual([]);
   expect(mock.toasts.at(-1)![0]).toBe("Undone.");
+});
+it("leaves with the entry when Undo takes back what she just saved, and otherwise says plainly it's gone", async () => {
+  const bled = { ...row("bled", "feeding"), kind: "spit_up" as const, data: { type: "spit_up", size: "small", blood: true } };
+  const open = async (params: object) => {
+    mock.baby = { ...mock.baby, records: [bled], state: { ...mock.baby.state, records: [bled], outbox: [] },
+      api: { ...mock.baby.api, record: async () => bled }, commit: async (change: (state: any) => any) => { mock.baby.state = change(mock.baby.state); } };
+    mock.params = { id: "bled", ...params }; mock.stack = [{ pathname: "/(tabs)/(today)" }, { pathname: "/record/[id]", params: mock.params }];
+    await mount(<RecordDetail />);
+    // Undo: the row goes, and the delete waits to be sent, so the service still has it.
+    mock.baby = { ...mock.baby, records: [], state: { ...mock.baby.state, records: [], outbox: [{ id: "d", type: "delete", generation: 1, record: bled }] } };
+    await act(async () => { renderer!.update(<RecordDetail />); });
+  };
+  const words = () => JSON.stringify(renderer!.toJSON());
+  await open({ saved: "1" });
+  expect(mock.stack.map((route) => route.pathname)).toEqual(["/(tabs)/(today)"]);
+  await act(async () => renderer!.unmount());
+  await open({});
+  expect(mock.stack).toHaveLength(2);
+  expect(words()).toContain("This entry isn’t here any more.");
+  expect(words()).not.toContain("Opening your");
 });
 it("sends Doctor questions to the one-page summary, for the selected baby", async () => {
   mock.params = { filter: "question" };

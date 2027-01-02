@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, View } from "react-native";
 import { Image } from "expo-image";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
+import { useIsFocused } from "expo-router/react-navigation";
 import * as Crypto from "expo-crypto";
 import { useBaby } from "@/lib/context";
 import { careSummary, duration, friendlyTime, isCare, summaryHoldsTitle } from "@/lib/care-format";
@@ -59,8 +60,11 @@ function PrivateRecovery({ id }: { id: string }) {
 }
 
 export default function RecordDetail() {
-  const { id } = useLocalSearchParams<{ id: string }>(),
+  // `saved`: she came straight from saving it, with its Undo still up.
+  const { id, saved } = useLocalSearchParams<{ id: string; saved?: string }>(),
     b = useBaby(),
+    focused = useIsFocused(),
+    shown = useRef(false),
     toast = useToast(),
     openJournal = useOpenJournal(),
     [error, setError] = useState(""),
@@ -87,8 +91,10 @@ export default function RecordDetail() {
   function load(active = () => true) {
     const gone = "This entry isn’t here any more. It may have been deleted, or someone made it private.";
     return readRecord(b, id, active)
-      .then((shown) => {
-        if (!shown && active()) {
+      .then((found) => {
+        // The service still has one this phone is deleting, until the delete reaches it, and can answer just as it does.
+        const now = b.latest(), here = now.records.some((r) => r.id === id) && !now.outbox.some((m) => m.type === "delete" && mutationRecordId(m) === id);
+        if ((!found || !here) && active()) {
           setError(gone);
           setMissing(true);
         }
@@ -102,7 +108,9 @@ export default function RecordDetail() {
   }
   // A row can go while it's open, so this also runs when it leaves the list.
   useEffect(() => {
-    if (record && !record.cache_partial) return;
+    if (record && !record.cache_partial) { shown.current = true; return; }
+    // Undo took back what she just saved, so this page goes with it, to where she logged it from.
+    if (!record && shown.current && saved && focused && router.canGoBack()) return router.back();
     let active = true;
     void load(() => active);
     return () => {
