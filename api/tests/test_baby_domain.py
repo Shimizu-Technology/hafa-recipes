@@ -149,7 +149,7 @@ def test_sleep_citations_show_duration_or_progress(data, expected):
 
 @pytest.mark.parametrize(
     ("kind", "expected"),
-    [("wet", "Wet"), ("dirty", "Dirty"), ("both", "Wet and dirty"), ("dry", "Dry"), (None, "Diaper change")],
+    [("wet", "Pee"), ("dirty", "Poo"), ("both", "Pee and poo"), ("dry", "Dry"), (None, "Diaper change")],
 )
 def test_diaper_citations_name_the_change(kind, expected):
     assert shown("diaper", {"type": kind}) == expected

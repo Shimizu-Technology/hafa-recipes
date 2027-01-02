@@ -452,7 +452,7 @@ def care_summary(record):
             label = None
         return f"Sleep · {label}" if label else "Sleep"
     if record.kind == "diaper":
-        return {"wet": "Wet", "dirty": "Dirty", "both": "Wet and dirty", "dry": "Dry"}.get(
+        return {"wet": "Pee", "dirty": "Poo", "both": "Pee and poo", "dry": "Dry"}.get(
             data.get("type"), "Diaper change"
         )
     if record.kind == "spit_up":

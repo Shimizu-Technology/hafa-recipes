@@ -784,7 +784,7 @@ it("saves a diaper on one choice in stored words, with no sheet and no Save", as
   expect(boxes()).toHaveLength(1);
 });
 
-it.each([["Poo", "dirty"], ["Both", "both"]])("offers colour after %s, one tap per change, with Undo intact", async (label, type) => {
+it.each([["Poo", "dirty", "Poo"], ["Both", "both", "Pee and poo"]])("offers colour after %s, one tap per change, with Undo intact", async (label, type, saved) => {
   const b = setup();
   await mount();
   await press("Diaper");
@@ -797,7 +797,7 @@ it.each([["Poo", "dirty"], ["Both", "both"]])("offers colour after %s, one tap p
   // A second tap clears it with an explicit null: the API keeps a field a PATCH leaves out.
   await press("Green");
   expect(pendingRecords(b.state)[0].data).toEqual({ type, color: null });
-  await press(`Undo ${label}`);
+  await press(`Undo ${saved}`);
   expect(pendingRecords(b.state)).toEqual([]);
 });
 
@@ -941,7 +941,7 @@ it("keeps the follow-up open while saving texture and a separate Other note", as
   expect(lastSave().data).toEqual({ type: "both", color: "yellow", texture: "sticky" });
   await press("Sticky");
   expect(lastSave().data).toEqual({ type: "both", color: "yellow", texture: null });
-  await press("Undo Both");
+  await press("Undo Pee and poo");
   expect(pendingRecords(b.state)).toEqual([]);
 });
 

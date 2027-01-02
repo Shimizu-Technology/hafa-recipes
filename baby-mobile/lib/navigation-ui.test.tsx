@@ -190,14 +190,14 @@ it("opens a growth record's baby's chart from its page, and offers it nowhere el
   mock.baby.state = { ...mock.baby.state, records: [growth], bootstrap: { ...mock.baby.state.bootstrap, children: [{ id: "mia", name: "Mia", birth_date: "2026-10-01" }] } };
   mock.params = { id: "weighed" };
   await mount(<RecordDetail />);
-  await press("Growth chart");
+  await press("Growth");
   expect(mock.stack.at(-1)).toEqual({ pathname: "/growth", params: { child: "mia" } });
   await act(async () => renderer!.unmount());
   mock.params = { id: "nap" };
   mock.baby.records = [row("nap", "sleep")];
   mock.baby.state = { ...mock.baby.state, records: mock.baby.records };
   await mount(<RecordDetail />);
-  expect(renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).some((n) => String(n.props.accessibilityLabel).startsWith("Growth chart"))).toBe(false);
+  expect(renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).some((n) => String(n.props.accessibilityLabel).startsWith("Growth"))).toBe(false);
 });
 it("finishes a running sleep from its page the same way as End on Today: held while Undo shows, and Undo takes it back", async () => {
   const sleep = { ...row("nap", "sleep"), occurred_at: "2026-10-30T00:00:00Z", data: {} };

@@ -21,7 +21,7 @@ vi.mock("@/modules/hafa-baby-care/src", () => ({
     return 1;
   },
 }));
-vi.mock("../lib/care-widget", () => ({ careTapLabel: () => "Wet diaper" }));
+vi.mock("../lib/care-widget", () => ({ careTapLabel: () => "Diaper · Pee" }));
 vi.mock("./ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", Notice: "Notice", Section: "Section" }));
 vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", Notice: "Notice", Section: "Section" }));
 import { WidgetTaps } from "../components/widget-taps";

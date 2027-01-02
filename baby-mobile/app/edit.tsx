@@ -1381,7 +1381,7 @@ export default function Edit() {
         // Offered only while there's room, so a full Today never gets a button that can only say no.
         onToday ? undefined : photos && sharesToday(b.latest().bootstrap, child!, mutation.space_id) && roomOnToday(b.latest(), child!) ? { label: "Show on Today", onPress: async () => { toast((await showOnToday(d.id, child!)) ?? "On Today."); } }
         // Something new, written from Add, has no list behind it to go back to.
-        : !d.existing && (d.kind === "journal" || d.kind === "question") ? { label: "See journal", onPress: () => openJournal(d.kind) } : undefined
+        : !d.existing && (d.kind === "journal" || d.kind === "question") ? { label: "See in Journal", onPress: () => openJournal(d.kind) } : undefined
       );
       void b.sync();
       // New milestones and photos added from another page go back to the list that opened them.

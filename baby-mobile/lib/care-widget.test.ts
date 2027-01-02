@@ -230,7 +230,8 @@ describe("the Lock Screen snapshot", () => {
     expect(careBinding(state({ active: false }))).toBeNull();
   });
   it("labels a queued tap without its details", () => {
-    expect(careTapLabel(tap("x"))).toBe("Wet diaper");
+    expect(careTapLabel(tap("x"))).toBe("Diaper · Pee");
+    expect(careTapLabel({ kind: "log", body: { kind: "diaper", data: { type: "both" } } })).toBe("Diaper · Pee and poo");
     expect(careTapLabel({ kind: "log", body: { kind: "feeding" } })).toBe("Feed started");
     expect(careTapLabel({ kind: "feed_action", body: { action: "switch" } })).toBe("Switched sides");
     // The widget's Undo of a diaper the API already had, waiting to be sent.
