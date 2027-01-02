@@ -45,6 +45,7 @@ import {
   type WaterKey,
   type WeightUnit,
 } from "../lib/birth-day";
+import { statedExpecting } from "../lib/expecting";
 import { waterCall, waterCallRoom, waterCallSources } from "../lib/medical-wording";
 import type { Voice } from "../lib/labor";
 import { CheckPhotos } from "./check-photos";
@@ -167,6 +168,9 @@ export function StepEditor({ row, onDone, onDraftText, week, voice = "mine", cal
   autoFocus?: boolean;
 }) {
   const b = useBaby(), c = useColors(), toast = useToast(), timeZone = b.state.bootstrap!.profile.timezone, [problem, setProblem] = useState(""),
+    // Hers to call "My weight" only once the family has said who's expecting, which holds after the birth too. Anyone else, and
+    // a phone that can't tell, says "Her weight".
+    mine = !!b.owner && statedExpecting(b.state.bootstrap!.children.find((one) => one.id === row.child_id)) === b.owner,
     defaultWeightUnit: WeightUnit = b.units ? adultWeightUnit(b.units) : startingUnit(b.records) === "metric" ? "kg" : "lb",
     initialWeightInput = row.data.check?.weight != null ? String(row.data.check.weight) : "",
     initialWeightUnit: WeightUnit = row.data.check?.weight_unit ?? defaultWeightUnit,
@@ -445,7 +449,7 @@ export function StepEditor({ row, onDone, onDraftText, week, voice = "mine", cal
             </View>
             <View style={{ gap: 8 }}>
               <Field
-                label={`Her weight, ${weightUnit} (optional)`}
+                label={`${mine ? "My" : "Her"} weight, ${weightUnit} (optional)`}
                 value={weightInput}
                 onChange={onWeightChange}
                 numeric

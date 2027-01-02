@@ -382,7 +382,7 @@ export function TrackerStats({ answer, lately, view, today, childId, on, now, gr
           onPress={() => router.push({ pathname: "/daily-patterns", params: { child: childId } })} />
         <QuietRow title="Compare days" detail="Changes in feeds, bottle amounts, diapers and sleep"
           onPress={() => router.push({ pathname: "/care-trends", params: { child: childId } })} />
-        <QuietRow title="Measurements & growth" detail="Latest readings and growth charts"
+        <QuietRow title="Growth" detail="Latest readings and growth charts"
           onPress={openGrowth} />
       </>}
     </View>

@@ -624,7 +624,7 @@ describe("child doctor summary hospital opt-in and privacy (#1112)", () => {
     title: "Afternoon note", space_id: "fam",
   });
 
-  it("excludes all birth entries from Your journal and Health concerns, online and offline, while preserving ordinary notes", async () => {
+  it("excludes all birth entries from Journal and Health concerns, online and offline, while preserving ordinary notes", async () => {
     const birthConcern = row("b-conc", "journal", "2026-11-03T13:15:00Z", "Birth concern", {
       title: "Birth step concern", space_id: "fam", data: { birth_step: "labor", concern: true },
     });

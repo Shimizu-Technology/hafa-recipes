@@ -1220,7 +1220,7 @@ describe("health concerns (#977)", () => {
     // Counted as the album sorts it: a photo until this phone reads it isn't an image. The summary itself still says Attachments.
     expect(item.props.detail).toContain("1 photo");
     // A concern isn't also in the journal she ticks.
-    const journal = renderer!.root.findAll((n) => String(n.type) === "Section").find((n) => n.props.title === "Your journal")!;
+    const journal = renderer!.root.findAll((n) => String(n.type) === "Section").find((n) => n.props.title === "Journal")!;
     expect(journal.findAll((n) => String(n.type) === "Choice").map((n) => n.props.label)).not.toContain("Looks yellow");
     await share();
     expect(mock.shared[0]).toContain("Looks yellow.</b> Eyes and chest. Attachments in the app.");
@@ -1295,12 +1295,12 @@ describe("hospital details opt-in and exact preview (#1112)", () => {
     expect(mock.shared[0]).not.toMatch(/Last check|Return at 5-1-1|Hospital visits|Private labor note/);
   });
 
-  it("excludes birth entries from Your journal, leaves legacy hospital lines unchecked, shows exact preview before share, and resets opt-in on each export", async () => {
+  it("excludes birth entries from Journal, leaves legacy hospital lines unchecked, shows exact preview before share, and resets opt-in on each export", async () => {
     serveAll(); expecting();
     await mount();
 
-    // Your journal contains only the ordinary journal entry, never birth entries.
-    const journalChoices = section("Your journal")!.findAll((n) => String(n.type) === "Choice").map((n) => n.props.label);
+    // Journal contains only the ordinary journal entry, never birth entries.
+    const journalChoices = section("Journal")!.findAll((n) => String(n.type) === "Choice").map((n) => n.props.label);
     expect(journalChoices).toEqual(["Park walk"]);
 
     // Legacy shared hospital lines start unchecked; private entries and maternal weight are absent.
@@ -1324,7 +1324,7 @@ describe("hospital details opt-in and exact preview (#1112)", () => {
     // Back to edit preserves form state without sharing (UX-05).
     await act(async () => { button("Back to edit")!.props.onPress(); });
     expect(mock.shared).toEqual([]);
-    expect(section("Your journal")).toBeDefined();
+    expect(section("Journal")).toBeDefined();
 
     // Open preview again, opt in to only the first hospital line inside preview, verify exact preview updates, then confirm share.
     await act(async () => { await footerButton().props.onPress(); });
@@ -1356,7 +1356,7 @@ describe("hospital details opt-in and exact preview (#1112)", () => {
     mock.baby.api.records = vi.fn(() => Promise.reject(new ApiError("You're offline.", 0)));
     await mount();
 
-    expect(section("Your journal")!.findAll((n) => String(n.type) === "Choice").map((n) => n.props.label)).toEqual(["Park walk"]);
+    expect(section("Journal")!.findAll((n) => String(n.type) === "Choice").map((n) => n.props.label)).toEqual(["Park walk"]);
     expect(section("Hospital visits & checks")!.findAll((n) => String(n.type) === "Choice").every((n) => n.props.selected === false)).toBe(true);
 
     // Open offline questions-and-notes preview without hitting API or sharing yet.

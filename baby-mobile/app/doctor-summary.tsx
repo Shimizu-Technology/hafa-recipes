@@ -807,7 +807,7 @@ function SummaryReport() {
           <Copy kind="small" tone="muted">As you typed them. Untick any you’d rather leave off.</Copy>
           {herList(rows.her)}
         </Section>}
-        <Section title="Your journal">
+        <Section title="Journal">
           <Copy kind="small" tone="muted">{!mineOnPage ? "Only what you tick goes on the page." : "Only what you tick goes on the page. Entries only you can see (marked Just me) start unticked, so they stay off unless you tick them."}</Copy>
           {rows.journal.length ? list(rows.journal, (row) => [when(row), row.space_id && row.space_id !== b.state.bootstrap!.personal_space_id ? "Family" : "Just me", summaryWords(row).detail].filter(Boolean).join(". "), (row) => summaryWords(row).title) : <Copy kind="small" tone="muted">Nothing in these dates.</Copy>}
         </Section>

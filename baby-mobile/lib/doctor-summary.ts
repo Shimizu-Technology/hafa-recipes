@@ -40,7 +40,7 @@ export function visitSummaryRange(at: string | undefined, today: string, timezon
 const otherTextureNote = (row: BabyRecord) =>
   row.kind === "diaper" && row.data.texture === "other" && diaperTexture(row.data).startsWith("Other: ");
 
-/** Any labor / birth-day journal entry: never listed in Your journal or Health concerns (#1112). */
+/** Any labor / birth-day journal entry: never listed in Journal or Health concerns (#1112). */
 export const isBirthEntry = isBirthStep;
 
 type AccessBootstrap = Pick<Bootstrap, "active" | "personal_space_id" | "spaces"> | null | undefined;
@@ -163,7 +163,7 @@ function entriesIn(all: BabyRecord[], childId: string | null, first: string, las
     // What she noticed about this baby, each a line of text, found the way her journal is: by the visit, or these dates. A
     // worry about herself (no baby) is for her own visit's page, or one opened with no baby, never the baby's.
     concerns: all.filter((row) => isConcern(row) && !isBirthEntry(row) && ownEntry(row) && (visitId && row.data.event_id === visitId || (row.child_id ?? null) === childId && (inRange(row) || !!visitDay && recordDay(row.occurred_at, checkupZone ?? timezone) === visitDay))).sort(newest),
-    // A good moment is the family's keepsake (#988); birth/labor entries stay out of Your journal in every summary mode (#1112).
+    // A good moment is the family's keepsake (#988); birth/labor entries stay out of Journal in every summary mode (#1112).
     journal: all.filter((row) => row.kind === "journal" && !row.data.private_recovery && !isConcern(row) && !isMoment(row) && !isBirthEntry(row) && ownEntry(row) && (visitId && row.data.event_id === visitId || forBaby(row) && (inRange(row) || !!visitDay && recordDay(row.occurred_at, checkupZone ?? timezone) === visitDay))).sort(newest),
     // Only this baby's: a log with no baby is hers, or a removed baby's, and neither belongs on this page.
     logs: logs.filter(ownEntry).sort(newest),

@@ -589,7 +589,7 @@ describe("Today follows the trackers", () => {
     account.state = { ...account.state, selectedChild: juniper.id };
     await render();
     const rows = find("Row", () => true);
-    expect(rows.slice(0, 3).map(node => node.props.title)).toEqual(["Visits & results", "Photos & papers", "Measurements & growth"]);
+    expect(rows.slice(0, 3).map(node => node.props.title)).toEqual(["Well visits & shots", "Photos & papers", "Growth"]);
     expect(find("NextEvent", () => true)[0].props.visitChild.id).toBe(juniper.id);
     expect(tiles().filter(label => newbornTiles.includes(String(label)))).toEqual([]);
     expect(find("CareGlance", () => true)).toHaveLength(0);
@@ -645,7 +645,7 @@ describe("Today follows the trackers", () => {
     await render();
 
     const rows = find("Row", () => true);
-    expect(rows.slice(0, 2).map((node) => node.props.title)).toEqual(["Visits & results", "Measurements & growth"]);
+    expect(rows.slice(0, 2).map((node) => node.props.title)).toEqual(["Well visits & shots", "Growth"]);
     const albums = find("Row", (p) => p.title === "Photos & papers");
     expect(albums).toHaveLength(1);
     expect(String(albums[0].parent?.type)).toBe("Grouped");

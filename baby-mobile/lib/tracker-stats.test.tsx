@@ -458,7 +458,7 @@ it("opens comparisons and growth for the child on Stats even before totals arriv
       today={today} childId="shown" now={now} />);
   });
   const links = renderer!.root.findAll(n => String(n.type) === "QuietRow");
-  for (const [title, pathname] of [["Daily patterns", "/daily-patterns"], ["Compare days", "/care-trends"], ["Measurements & growth", "/growth"]]) {
+  for (const [title, pathname] of [["Daily patterns", "/daily-patterns"], ["Compare days", "/care-trends"], ["Growth", "/growth"]]) {
     links.find(n => n.props.title === title)!.props.onPress();
     expect(mock.push).toHaveBeenLastCalledWith({ pathname, params: { child: "shown" } });
   }
@@ -621,7 +621,7 @@ describe("At a glance first", () => {
     expect(order.indexOf("At a glance")).toBeLessThan(order.indexOf("View all Feeding"));
     expect(order.indexOf("View all Diapers")).toBeLessThan(order.indexOf("More reports"));
     expect(renderer!.root.findAll((n) => String(n.type) === "QuietRow").map((n) => n.props.title))
-      .toEqual(["Daily patterns", "Doctor summary", "Daily patterns", "Compare days", "Measurements & growth"]);
+      .toEqual(["Daily patterns", "Doctor summary", "Daily patterns", "Compare days", "Growth"]);
   });
   it("tells wet diapers from all diapers, with the same all-diapers rate as the Diapers tile", async () => {
     // 10 logged days: 39 diapers, 28 of them wet (pee or both).

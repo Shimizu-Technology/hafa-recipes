@@ -46,7 +46,7 @@ export function AgeCard({ child, today, now }: { child: Child; /** The profile's
     <View style={{ height: 1, backgroundColor: c.border }} />
     {/* As on the age page: the visit if it's booked, or Well visits, where it can be. */}
     <PressTarget accessibilityRole="button" accessibilityLabel={[`Next: ${checkup.title}`, when].filter(Boolean).join(", ")}
-      accessibilityHint={checkup.booked ? "Opens the visit" : "Opens Well visits"}
+      accessibilityHint={checkup.booked ? "Opens the visit" : "Opens Well visits & shots"}
       onPress={() => checkup.booked ? openEvent(checkup.booked) : router.push({ pathname: "/well-visits", params: { child: child.id } })}
       style={{ minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
       <View style={{ flexShrink: 1, gap: 2 }}>

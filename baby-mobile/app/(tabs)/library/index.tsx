@@ -240,7 +240,7 @@ export default function Library() {
         icon="pencil-outline" onPress={() => router.push({ pathname: "/edit", params: { draft: key, kind: "source" } })} />)}
     </Disclosure>}
     {/* Posts live here and her own writing doesn't, so someone looking for it in Saved can still get there. */}
-    {!selecting && <QuietRow title="Your journal" detail="Your own entries and doctor questions are kept there" onPress={() => router.push(journalHome())} />}
+    {!selecting && <QuietRow title="Journal" detail="Your own entries and doctor questions are kept there" onPress={() => router.push(journalHome())} />}
     {organizing && <CategoryPicker sourceIds={selected} onClose={() => setOrganizing(false)} onSaved={(r, ids) => void categorized(r, ids)} />}
   </Screen>;
 }

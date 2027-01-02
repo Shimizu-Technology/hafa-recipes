@@ -1235,35 +1235,35 @@ describe("finding Journal again", () => {
   it("opens one on top from an entry with none under it, on the kind she was reading, and Back returns", async () => {
     mock.stack = [{ pathname: "/(tabs)/(today)" }, { pathname: "/record/[id]" }];
     await entry("journal");
-    await press("Your journal");
+    await press("Journal");
     expect(mock.stack).toHaveLength(3);
     expect(mock.stack.at(-1)).toEqual({ pathname: "/journal", params: { filter: "journal", at: expect.any(String) } });
     await act(async () => renderer!.unmount());
     mock.stack = [{ pathname: "/(tabs)/(today)" }, { pathname: "/record/[id]" }];
     await entry("question");
-    await press("Your journal");
+    await press("Journal");
     expect(mock.stack.at(-1)!.params.filter).toBe("question");
   });
   it("goes back to the Journal she came through, so its search and filter stay as she left them", async () => {
     mock.stack = [{ pathname: "/(tabs)/(today)" }, { pathname: "/journal", params: { filter: "question", at: "1" } }, { pathname: "/record/[id]" }];
     await entry("journal");
-    await press("Your journal");
+    await press("Journal");
     expect(mock.stack.map((route) => route.pathname)).toEqual(["/(tabs)/(today)", "/journal"]);
     expect(mock.stack.at(-1)!.params.filter).toBe("question");
   });
   it("only offers it on what lives in Journal", async () => {
     mock.params = { id: "Saved source" };
     await mount(<RecordDetail />);
-    expect(renderer!.root.findAll((n) => n.props.accessibilityLabel?.startsWith?.("Your journal"))).toHaveLength(0);
+    expect(renderer!.root.findAll((n) => n.props.accessibilityLabel?.startsWith?.("Journal"))).toHaveLength(0);
   });
   it("gives Saved a quiet way there, and keeps diary entries out of its list", async () => {
     await mount(<Library />);
     expect(mock.views.every((view) => view.kind !== "journal")).toBe(true);
-    await press("Your journal");
+    await press("Journal");
     expect(mock.stack.at(-1)).toEqual({ pathname: "/journal", params: { filter: "all", at: expect.any(String) } });
     // Choosing posts leaves room for nothing else.
     await press("Select");
-    expect(renderer!.root.findAll((n) => n.props.accessibilityLabel?.startsWith?.("Your journal"))).toHaveLength(0);
+    expect(renderer!.root.findAll((n) => n.props.accessibilityLabel?.startsWith?.("Journal"))).toHaveLength(0);
   });
 });
 it("hides suggestions on posts with a queued save, drops (new) for a same-name category, and ignores a double tap", async () => {

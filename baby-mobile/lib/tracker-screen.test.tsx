@@ -159,7 +159,7 @@ describe("one baby at a time", () => {
     mock.care = [{ ...row("past", "diaper", "2026-11-03T02:30:00Z", { type: "wet" }), child_id: juniper.id }];
     await act(async () => renderer!.update(<Tracker />));
     const places = () => renderer!.root.findAll(node => String(node.type) === "Row").slice(0, 3);
-    expect(places().map(node => node.props.title)).toEqual(["Visits & results", "Photos & papers", "Measurements & growth"]);
+    expect(places().map(node => node.props.title)).toEqual(["Well visits & shots", "Photos & papers", "Growth"]);
     const upcoming = () => renderer!.root.findByType("UpcomingChildVisit" as never).props;
     expect(upcoming().child.id).toBe(juniper.id);
     expect(upcoming().refreshKey).toBe(0);
@@ -618,9 +618,9 @@ describe("each view has its own things, once", () => {
   });
   it("puts Measurements and Doctor summary below the day's logs, and opens each for this baby in one tap (#11)", async () => {
     await mount();
-    expect(quiet()).toEqual(["Measurements & growth", "Doctor summary", "Mia", "Care logs", "Buttons & cards"]);
+    expect(quiet()).toEqual(["Growth", "Doctor summary", "Mia", "Care logs", "Buttons & cards"]);
     const order = renderer!.root.findAll((n) => ["Empty", "QuietRow"].includes(String(n.type))).map((n) => String(n.type) === "QuietRow" ? n.props.title : "Empty");
-    expect(order.slice(0, 3)).toEqual(["Empty", "Measurements & growth", "Doctor summary"]);
+    expect(order.slice(0, 3)).toEqual(["Empty", "Growth", "Doctor summary"]);
     const [growth, summary, overview] = renderer!.root.findAll((n) => String(n.type) === "QuietRow");
     await act(async () => growth.props.onPress());
     expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/growth", params: { child: "baby" } });
@@ -648,7 +648,7 @@ describe("each view has its own things, once", () => {
     mock.baby.state.bootstrap.children = [juniper];
     await mount();
     await show("month");
-    const detail = () => renderer!.root.findAll((n) => String(n.type) === "QuietRow" && n.props.title === "Measurements & growth")[0].props.detail;
+    const detail = () => renderer!.root.findAll((n) => String(n.type) === "QuietRow" && n.props.title === "Growth")[0].props.detail;
     expect(detail()).toBe("Latest weight, length and head circumference");
     juniper.birth_date = "2024-11-04";
     await act(async () => renderer!.update(<Tracker />));
@@ -838,7 +838,7 @@ it("goes straight to the day and the log once she's born, with nothing else to c
   await act(async () => renderer!.update(<Tracker />));
   expect(renderer!.root.findAll((n) => String(n.type) === "TrackerMonth")).toHaveLength(0);
   expect(screen().props.footer).toBeTruthy();
-  expect(renderer!.root.findAll((n) => String(n.type) === "QuietRow").map((n) => n.props.title)).toEqual(["Measurements & growth", "Doctor summary", "Mia", "Care logs", "Buttons & cards"]);
+  expect(renderer!.root.findAll((n) => String(n.type) === "QuietRow").map((n) => n.props.title)).toEqual(["Growth", "Doctor summary", "Mia", "Care logs", "Buttons & cards"]);
 });
 
 describe("Tracker follows the trackers", () => {
