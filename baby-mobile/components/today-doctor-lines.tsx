@@ -23,13 +23,16 @@ export function useDoctorLines(today: string, skip: boolean) {
   const b = useBaby(), from = doctorFrom(today, b.state.bootstrap?.profile.timezone),
     // Every baby's two days, past one page of them, so however many came after it an entry isn't cut off.
     care = useTodayCare({ kinds, child: null, occurred_from: doctorReadFrom(from), skip, pages: 3, limit: 300 }), entries = skip ? [] : doctorEntries(care.all, from, b.state.bootstrap),
-    ids = entries.map(({ record, line }) => openedKey(record, line)), [seen, setSeen] = useState(() => ({ ids, arrivals: 0, words: undefined as string | undefined, last: undefined as string | undefined })),
-    arrived = entries.find((one, at) => !seen.ids.includes(ids[at]));
+    ids = entries.map(({ record, line }) => openedKey(record, line)), [seen, setSeen] = useState(() => ({ ids, arrivals: 0, arrived: [] as string[] })),
+    fresh = ids.filter((id) => !seen.ids.includes(id));
   // Counted, so the page can say something new is at its top when she's further down it.
-  if (ids.join() !== seen.ids.join()) setSeen({ ids, arrivals: seen.arrivals + (arrived ? 1 : 0), words: arrived ? doctorSays(arrived.line) : seen.words, last: arrived?.record.id ?? seen.last });
-  // Undone or deleted since, or opened on this phone, the newest has nothing new to say when she comes back to Today.
-  const newest = entries.findIndex(({ record }) => record.id === seen.last), settled = newest < 0 || !!b.state.doctorOpened?.includes(ids[newest]);
-  return { care, entries, arrivals: seen.arrivals, words: seen.words, last: seen.last, settled };
+  if (ids.join() !== seen.ids.join()) setSeen({ ids, arrivals: seen.arrivals + (fresh.length ? 1 : 0), arrived: [...fresh, ...seen.arrived.filter((id) => !fresh.includes(id))] });
+  // What those have to say, the newest first. One undone or deleted since, or opened on this phone, has nothing; any other still does.
+  const waiting = seen.arrived.flatMap((id) => {
+    const one = entries[ids.indexOf(id)];
+    return one && !b.state.doctorOpened?.includes(id) ? [{ id: one.record.id, words: doctorSays(one.line) }] : [];
+  });
+  return { care, entries, arrivals: seen.arrivals, waiting };
 }
 /**
  * Nothing dismisses it: it goes when the entry is corrected or deleted, or the day after next. Once she's opened the entry
