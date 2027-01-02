@@ -502,7 +502,7 @@ export const herDoctorHeading = (bootstrap: Account) => contactsShared(bootstrap
 
 /** A baby's doctor, once however many babies share them. */
 function babyDoctors(bootstrap: Account) {
-  const groups = new Map<string, { names: string[]; contact: CareContact }>();
+  const groups = new Map<string, { names: string[]; contact: CareLine }>();
   for (const child of bootstrap?.children ?? []) {
     const doctor = child.details?.doctor;
     if (!dialable(doctor)) continue;
@@ -511,19 +511,43 @@ function babyDoctors(bootstrap: Account) {
     if (found) found.names.push(babyLabel(child, bootstrap));
     else groups.set(key, { names: [babyLabel(child, bootstrap)], contact: doctor });
   }
-  return [...groups.entries()].map(([key, { names, contact }]) => ({ key: `baby:${key}`, heading: `${names.join(" and ")}’s doctor`, contact }));
+  return [...groups.entries()].map(([key, { names, contact }]) => ({ key: `baby:${key}`, heading: `${names.join(" and ")}’s doctor`, names, contact }));
 }
 const personLine = (person: Person): CallLine =>
   ({ key: `person:${person.id}`, heading: person.name?.trim() ?? "", contact: { name: person.name, phone: person.phone }, ...(person.note ? { note: person.note } : {}), dial: person.call });
+/** The digits a number dials, without the country's 1, so "+1 671 …" and "671-…" are one number. */
+const dials = (phone: string | null | undefined) => dialUrl(phone)?.replace(/^tel:\+?(?:1(?=\d{10}$))?/, "") ?? null;
+/**
+ * A baby's doctor who's also someone to call is listed once, in that person's place and with their words, saying whose
+ * doctor it is and with the after-hours number. Any other doctor follows, so no number on Help is ever lost.
+ */
+function withBabyDoctors(people: CallLine[], doctors: ReturnType<typeof babyDoctors>): CallLine[] {
+  const lines = [...people], taken = new Set<number>();
+  const rest = doctors.filter(({ heading, names, contact }) => {
+    const main = dials(contact.phone) ?? dials(contact.after_hours_phone),
+      at = lines.findIndex((line, index) => !taken.has(index) && line.dial !== false && !!main && dials(line.contact.phone) === main);
+    if (at < 0) return true;
+    taken.add(at);
+    const line = lines[at]!, late = dials(contact.phone) ? contact.after_hours_phone : undefined,
+      listed = people.some((one) => one.dial !== false && !!late && dials(one.contact.phone) === dials(late));
+    lines[at] = {
+      ...line,
+      heading: !line.heading ? heading : names.every((name) => line.heading.toLowerCase().includes(name.toLowerCase())) ? line.heading : `${line.heading}, ${heading}`,
+      contact: { ...line.contact, ...(late && !listed ? { after_hours_phone: late } : {}) },
+    };
+    return false;
+  });
+  return [...lines, ...rest.map(({ key, heading, contact }) => ({ key, heading, contact }))];
+}
 /** Her and her family's numbers on Help, under the ones everyone gets: the people to call in their order, then the babies' doctors. */
 export function callLines(bootstrap: Account, today: Date): CallLine[] {
   if (!contactsOn(bootstrap)) return [];
   const people = savedPeople(bootstrap);
-  if (people) return [...people.entries.map(personLine), ...babyDoctors(bootstrap)];
+  if (people) return withBabyDoctors(people.entries.map(personLine), babyDoctors(bootstrap));
   const mine = savedContacts(bootstrap);
   return [
     ...(dialable(mine?.doctor) ? [{ key: "doctor", heading: herDoctorHeading(bootstrap), contact: mine.doctor }] : []),
-    ...babyDoctors(bootstrap),
+    ...babyDoctors(bootstrap).map(({ key, heading, contact }) => ({ key, heading, contact })),
     ...(dialable(mine?.delivery) && deliveryMatters(bootstrap, today) ? [{ key: "delivery", heading: "Where you plan to deliver", contact: mine.delivery }] : []),
   ];
 }

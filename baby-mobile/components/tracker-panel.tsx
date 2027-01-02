@@ -116,7 +116,7 @@ function PumpPanel({ start, detail, panelProps, onSave }: { start: BottleChoice;
   return <Panel title="Pumping" detail={detail} {...panelProps}>
     <AmountStepper amount={amount} onChange={(next) => { setAmount(next); setEmpty(false); }} steps={pumpStep} note={same ? "Same as last time" : undefined} keep={start.fromLast ? "Same as last time" : undefined} />
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      {(["left", "right", "both"] as const).map((side) => <Option key={side} height={64} label={sideWords[side]} onPress={() => { if (amount.amount > 0 && amount.amount <= pumpMost) onSave(side, amount); else setEmpty(true); }} />)}
+      {(["left", "right", "both"] as const).map((side) => <Option key={side} height={64} label={`Save ${sideWords[side].toLowerCase()}`} onPress={() => { if (amount.amount > 0 && amount.amount <= pumpMost) onSave(side, amount); else setEmpty(true); }} />)}
     </View>
     {empty && <Text accessibilityLiveRegion="polite" key={fontScale} maxFontSizeMultiplier={wordsLimit(12, width)} style={{ ...typeScale.caption, color: c.accentText }}>Enter the amount first.</Text>}
   </Panel>;

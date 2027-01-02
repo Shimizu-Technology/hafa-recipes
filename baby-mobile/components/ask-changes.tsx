@@ -5,7 +5,8 @@ import { useBaby } from "@/lib/context";
 import { kindName, messageFor, type AskChange, type BabyRecord, type Bootstrap } from "@/lib/models";
 import { callFor, changeStatus, editorDraft, editSlot, fellThrough, holds, keptAsCopy, leftInEditor, knownGone, removeAskChange, saveAskChanges, secondDoses, standsAsAdded, startsFeed, stuckChange, undoAskChanges, undoFor, undoableChanges, waitingChange, whoSees, type ChangeStatus } from "../lib/ask-changes";
 import { friendlyDate, friendlyTime } from "../lib/care-format";
-import { spitUpCallLine, spitUpCallTitle } from "../lib/medical-wording";
+import { useOpenHelp } from "./over-page";
+import { spitUpAlert } from "../lib/spit-up-alert";
 import { heldUntil, pendingRecords } from "../lib/outbox";
 import { holdLonger } from "../lib/quick-care";
 import { goesToRecentlyDeleted } from "../lib/recently-deleted";
@@ -78,7 +79,7 @@ function Line({ line, change }: { line: AskChange["lines"][number]; change: AskC
  * a card of its own, so an old one can't be saved by mistake.
  */
 export function AskChanges({ changes, active }: { changes: readonly AskChange[]; active: boolean }) {
-  const b = useBaby(), toast = useToast(), c = useColors(), rows = pendingRecords(b.state), now = Date.now(),
+  const b = useBaby(), toast = useToast(), openHelp = useOpenHelp(), c = useColors(), rows = pendingRecords(b.state), now = Date.now(),
     [busy, setBusy] = useState(false), [error, setError] = useState(""), working = useRef(false), [, redraw] = useState(0),
     status = new Map(changes.map((change) => [change.id, changeStatus(b.state, change, rows)])),
     waiting = changes.filter((change) => status.get(change.id) === "open"),
@@ -125,7 +126,8 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
     // As every delete and timer tap here: Undo's time starts once it's written, and what it takes back waits a moment past it.
     if (waits.length) await holdLonger(b, waits, Date.now() + undoShown(reader) + undoGrace).catch(() => undefined);
     toast(open.every((change) => change.action === "delete") ? "Deleted." : "Saved.");
-    if (callFor(b.latest?.() ?? b.state, open).spitUp) Alert.alert(spitUpCallTitle, spitUpCallLine, [{ text: "OK" }], { cancelable: false });
+    const spitUp = callFor(b.latest?.() ?? b.state, open).spitUp;
+    if (spitUp) spitUpAlert({ call: spitUp.call, childId: spitUp.child, bootstrap: b.state.bootstrap, openHelp, failed: toast });
     const reminds = open.find((change) => { const data = (change.now ?? change.entry)?.data; return change.kind === "routine" ? data?.enabled : change.kind === "event" && data?.reminder_minutes?.length; });
     if (reminds && (await askToNotify("event").catch(() => "granted" as const)) !== "granted") toast("Saved. To be reminded, turn on notifications for Håfa Baby in your phone’s Settings.");
   });

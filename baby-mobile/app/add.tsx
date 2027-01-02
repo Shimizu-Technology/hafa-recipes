@@ -104,7 +104,9 @@ function Track({ child, now, stage, opening, openKey }: { opening?: string; open
   useEffect(() => {
     if (!linked || opened.current === openKey) return;
     opened.current = openKey;
-    if (linked.opens !== "quick-log") whenOnTop(() => open(linked)); else if (panel !== linked.id) open(linked);
+    if (linked.opens !== "quick-log") whenOnTop(() => open(linked));
+    // What an earlier link or save was waiting to do isn't what she was sent here for now.
+    else { stopWaiting.current?.(); if (panel !== linked.id) open(linked); }
   }, [linked, openKey]);
   return <>
     <View style={{ gap: 8 }}>

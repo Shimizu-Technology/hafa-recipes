@@ -55,7 +55,7 @@ export function useRowMenu(record: BabyRecord, rows: readonly BabyRecord[], now:
 /** A Tracker Day row with its long-press menu. */
 export function TrackerLogRow(props: Omit<Parameters<typeof TimelineRow>[0], "wrap" | "mark"> & { rows: readonly BabyRecord[] }) {
   const b = useBaby(), actions = useRowMenu(props.record, props.rows, props.now);
-  return <TimelineRow {...props} mark={doctorMark(props.record, b.state.bootstrap)} wrap={(row, href, title) => <ItemContextMenu href={href} title={title} actions={actions}>{row}</ItemContextMenu>} />;
+  return <TimelineRow {...props} mark={doctorMark(props.record, b.state.bootstrap, b.records)} wrap={(row, href, title) => <ItemContextMenu href={href} title={title} actions={actions}>{row}</ItemContextMenu>} />;
 }
 
 /** A list's log row (Care logs, Stats' details, Search) with the same long-press menu. Anything with none taps as before. */

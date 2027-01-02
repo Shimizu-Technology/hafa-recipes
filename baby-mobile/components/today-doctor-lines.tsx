@@ -4,17 +4,17 @@ import { View } from "react-native";
 import { useBaby } from "@/lib/context";
 import { useTodayCare } from "@/lib/today-care";
 import { careSummary, friendlyTime } from "../lib/care-format";
-import { doctorEntries, doctorFrom, openedKey, type DoctorLine } from "../lib/doctor-line";
-import { babyFeverCallTitle, stoolLines } from "../lib/medical-wording";
+import { doctorEntries, doctorFrom, doctorReadFrom, isStoolCall, openedKey, type DoctorLine } from "../lib/doctor-line";
+import { babyFeverCallTitle, spitUpCallTitle, stoolLines } from "../lib/medical-wording";
 import type { Kind } from "../lib/models";
 import { babyLabel } from "../lib/spaces";
-import { StoolLine } from "./doctor-line";
+import { SpitUpLine, StoolLine } from "./doctor-line";
 import { FeverCall } from "./fever-call";
 import { Card, Copy, Icon, PressTarget, useColors } from "./ui";
 
 /** The line in a sentence: what to do, and for a diaper, which colour. */
-const doctorSays = (line: DoctorLine) => (line === "fever" ? babyFeverCallTitle : stoolLines[line]);
-const kinds: readonly Kind[] = ["temperature", "diaper"];
+const doctorSays = (line: DoctorLine) => (line === "fever" ? babyFeverCallTitle : isStoolCall(line) ? stoolLines[line] : spitUpCallTitle);
+const kinds: readonly Kind[] = ["temperature", "diaper", "spit_up"];
 /**
  * What Today's doctor lines are about: entries from today and yesterday, whoever logged them and whichever baby the page
  * shows. It's its own read, so a day of feeds can't push one out of the latest care. Today says when it fails and retries it.
@@ -22,7 +22,7 @@ const kinds: readonly Kind[] = ["temperature", "diaper"];
 export function useDoctorLines(today: string, skip: boolean) {
   const b = useBaby(), from = doctorFrom(today, b.state.bootstrap?.profile.timezone),
     // Every baby's two days, past one page of them, so however many came after it an entry isn't cut off.
-    care = useTodayCare({ kinds, child: null, occurred_from: from, skip, pages: 3, limit: 300 }), entries = skip ? [] : doctorEntries(care.all, from, b.state.bootstrap),
+    care = useTodayCare({ kinds, child: null, occurred_from: doctorReadFrom(from), skip, pages: 3, limit: 300 }), entries = skip ? [] : doctorEntries(care.all, from, b.state.bootstrap),
     ids = entries.map(({ record, line }) => openedKey(record, line)), [seen, setSeen] = useState(() => ({ ids, arrivals: 0, words: undefined as string | undefined, last: undefined as string | undefined })),
     arrived = entries.find((one, at) => !seen.ids.includes(ids[at]));
   // Counted, so the page can say something new is at its top when she's further down it.
@@ -45,7 +45,8 @@ export function TodayDoctorLines({ entries, now }: { entries: ReturnType<typeof 
         dialled = entries.slice(0, at).some((one) => one.record.child_id === record.child_id && !short(one)),
         says = doctorSays(line);
       return <View key={`${record.id}:${line}`} style={{ gap: 4 }}>
-        {!opened && (line === "fever" ? <FeverCall childId={record.child_id!} /> : <StoolLine line={line} childId={dialled ? undefined : record.child_id} />)}
+        {!opened && (line === "fever" ? <FeverCall childId={record.child_id!} /> : isStoolCall(line) ? <StoolLine line={line} childId={dialled ? undefined : record.child_id} />
+          : <SpitUpLine line={line} childId={dialled ? undefined : record.child_id} />)}
         <PressTarget accessibilityRole="button" accessibilityLabel={[opened && says.replace(/\.?$/, "."), words.join(", ")].filter(Boolean).join(" ")} accessibilityHint="Opens this entry"
           onPress={() => router.push({ pathname: "/record/[id]", params: { id: record.id } })}
           style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8 }}>

@@ -221,7 +221,7 @@ export default function Library() {
               onAccept={() => void accept([record], record.id)} onDismiss={() => void dismiss(record)} />}
           </View>)}
         </Grouped>
-      ) : <Empty title={q ? "No matching posts" : view === "now" ? "Nothing for right now yet" : view === "upcoming" ? "Nothing coming up yet"
+      ) : <Empty drawing={q || view === "all" ? "saved" : undefined} title={q ? "No matching posts" : view === "now" ? "Nothing for right now yet" : view === "upcoming" ? "Nothing coming up yet"
         : view === "inbox" ? "You’re caught up." : "Tips you save from TikTok and other apps land here"}
         body={q ? "Try another phrase. Search includes text inside what you saved." : timed
           ? "Saved tips that mention a pregnancy week or a child’s age show up here. You can add timing to any saved item."

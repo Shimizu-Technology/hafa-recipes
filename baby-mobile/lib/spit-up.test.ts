@@ -44,17 +44,17 @@ describe("a spit-up entry", () => {
   });
 
   it("calls attention to either flag or the third forceful vomit within 24 hours for that child", () => {
-    expect(spitUpCall({ ...event, data: { blood: true } }, [])).toBe(true);
-    expect(spitUpCall({ ...event, data: { bile: true } }, [])).toBe(true);
+    expect(spitUpCall({ ...event, data: { blood: true } }, [])).toBe("blood");
+    expect(spitUpCall({ ...event, data: { bile: true } }, [])).toBe("bile");
     const first = row("first", "spit_up", "2026-12-19T11:30:01Z", "juniper", { type: "vomit" });
     const second = row("second", "spit_up", "2026-12-20T10:00:00Z", "juniper", { type: "vomit" });
-    expect(spitUpCall(event, [first, second, event])).toBe(true);
-    expect(spitUpCall(first, [second, event])).toBe(true);
-    expect(spitUpCall(second, [first, { ...event, occurred_at: "2026-12-21T08:00:00Z" }])).toBe(false);
-    expect(spitUpCall(event, [first, first, event])).toBe(false);
-    expect(spitUpCall(event, [first, { ...second, child_id: "sibling" }])).toBe(false);
-    expect(spitUpCall(event, [first, { ...second, occurred_at: "2026-12-19T11:30:00Z" }])).toBe(false);
-    expect(spitUpCall({ ...event, data: { type: "spit_up" } }, [first, second])).toBe(false);
+    expect(spitUpCall(event, [first, second, event])).toBe("vomits");
+    expect(spitUpCall(first, [second, event])).toBe("vomits");
+    expect(spitUpCall(second, [first, { ...event, occurred_at: "2026-12-21T08:00:00Z" }])).toBe(null);
+    expect(spitUpCall(event, [first, first, event])).toBe(null);
+    expect(spitUpCall(event, [first, { ...second, child_id: "sibling" }])).toBe(null);
+    expect(spitUpCall(event, [first, { ...second, occurred_at: "2026-12-19T11:30:00Z" }])).toBe(null);
+    expect(spitUpCall({ ...event, data: { type: "spit_up" } }, [first, second])).toBe(null);
   });
 
   it("switches off at the first birthday, remains addable, and respects a parent's choice", () => {

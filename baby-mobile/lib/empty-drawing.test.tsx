@@ -11,8 +11,8 @@ afterEach(async () => { await act(async () => renderer?.unmount()); vi.unstubAll
 const draw = () => act(async () => { renderer = create(<EmptyDrawing name="photos" />); });
 
 it("gives the words the room: the drawing shrinks, then goes", async () => {
-  expect([drawingHeight(874, 1), drawingHeight(667, 1), drawingHeight(667, 1.3), drawingHeight(874, 3.1)]).toEqual([160, 112, 0, 0]);
-  expect([drawingHeight(874, 1, true), drawingHeight(667, 1, true)]).toEqual([112, 0]);
+  expect([drawingHeight(874, 1), drawingHeight(667, 1), drawingHeight(667, 1.3), drawingHeight(874, 3.1)]).toEqual([160, 112, 72, 0]);
+  expect([drawingHeight(874, 1, true), drawingHeight(667, 1, true)]).toEqual([112, 72]);
   m.fontScale = 3.1;
   await draw();
   expect(renderer!.toJSON()).toBeNull();

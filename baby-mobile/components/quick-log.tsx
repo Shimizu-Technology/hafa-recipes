@@ -15,7 +15,7 @@ import { nbsp, dots, careSummary, contentWords, diaperColorSwatches, duration, f
 import { activeTimer, clockText, type FeedSide } from "@/lib/feed-timer";
 import { feedWrite, queueFeedTap, startFeed, type FeedControl, undoGrace, undoShown } from "@/lib/running-feed";
 import { router } from "expo-router";
-import { Button, Card, Chips, Copy, Icon, KeyboardDone, PressTarget, easeOut, fonts, radii, tap, typeScale, undoSettle, useColors, useToast, type IconName } from "./ui";
+import { Button, Card, Chips, Copy, Icon, KeyboardDone, PressTarget, easeOut, fonts, radii, tap, typeScale, undoSettle, useColors, useShowOnPage, useToast, type IconName } from "./ui";
 import { useReducedMotion } from "./motion";
 import { useSecondClock } from "./feed-timer";
 import { TimeChip, TimeChoices, type PastDay } from "./quick-time";
@@ -27,7 +27,7 @@ import { amountWords, bottleFits, bottleGoodFor, bottleInHand, bottleMax, formul
 import type { BottleSize } from "../lib/models";
 import { HeldLine } from "./held-line";
 import { StoolLine } from "./doctor-line";
-import { doctorLine } from "../lib/doctor-line";
+import { doctorLine, isStoolCall } from "../lib/doctor-line";
 import { useBoundaryClock } from "./care-glance";
 import { wordsLimit } from "../lib/text-limit";
 
@@ -392,12 +392,14 @@ function Follow({ colors, under, color, texture, note, textureNote, onNoteChange
 }
 
 /** What just saved, with Undo. It fades on its own; nothing here needs an answer. */
-export function SavedRow({ saved, compact, under, color, texture, textureNote, photos, now, day, timeZone, onUndo, onGone, onMove, onColor, onTexture, onTextureNote, onNote }: TextureFollow & { saved: Saved;
+export function SavedRow({ saved, compact, under, over, within, color, texture, textureNote, photos, now, day, timeZone, onUndo, onGone, onMove, onColor, onTexture, onTextureNote, onNote }: TextureFollow & { saved: Saved;
   /** A diaper she can add photos to: Add photo opens it, as Tap to fix does. */
   photos?: boolean;
   /** Another log is open: one line with Undo, so the dock never buries the page. */
   compact?: boolean;
-  under?: React.ReactNode; color?: PoopColor; now: Date; day?: PastDay; timeZone?: string | null; onUndo: () => void; onGone: () => void;
+  under?: React.ReactNode;
+  /** What a docked row needs her to read first: a card over it, or the same words `within` it where its own take two lines. */
+  over?: React.ReactNode; within?: React.ReactNode; color?: PoopColor; now: Date; day?: PastDay; timeZone?: string | null; onUndo: () => void; onGone: () => void;
   onMove: (iso: string | null) => void; onColor: (value?: PoopColor) => void; onNote: (note: string) => unknown }) {
   const c = useColors(), { fontScale, width } = useWindowDimensions(), reduced = useReducedMotion(), fade = useRef(new Animated.Value(1)).current,
     [choosing, setChoosing] = useState(false), [holding, setHolding] = useState(false), [touched, setTouched] = useState(0),
@@ -589,14 +591,16 @@ export function SavedRow({ saved, compact, under, color, texture, textureNote, p
     chip = !!time && <TimeChip label={time} open={choosing} onPress={() => { if (!settled() || dismissed.current || undone.current) return; tap(); setChoosing(!choosing); }}
       // Nothing of the chip reaches toward Undo.
       hitSlop={{ top: 8, bottom: 8, left: 8, right: saved.undo ? 0 : 8 }} />;
-  return <Animated.View pointerEvents={saved.faded ? "none" : undefined} accessibilityElementsHidden={saved.faded ? true : undefined} importantForAccessibility={saved.faded ? "no-hide-descendants" : undefined}
+  return <>{!stacked && over}<Animated.View pointerEvents={saved.faded ? "none" : undefined} accessibilityElementsHidden={saved.faded ? true : undefined} importantForAccessibility={saved.faded ? "no-hide-descendants" : undefined}
     style={{ opacity: fade, borderRadius: radii.toast, backgroundColor: c.surface, borderWidth: 1, borderColor: c.outline }}>
     {stacked
       // The largest text, or no room for one row: what saved on its own lines, then the time and Undo on theirs, at opposite ends and a full
       // clearance below the words, so nothing squeezes the words to a letter a line. A long time ("Yesterday 11:45 PM")
       // wraps under Undo rather than pushing out of the card.
-      ? <View style={{ paddingTop: large ? 8 : 4, paddingHorizontal: 12, paddingBottom: 4, gap: undoClearance }}>
+      ? <View style={{ paddingTop: large ? 8 : 4, paddingHorizontal: 12, paddingBottom: 4, gap: within ? 0 : undoClearance }}>
         <View style={{ flexDirection: "row", alignItems: "flex-start", gap: rowGap }}><View style={{ flex: 1, minWidth: 0 }}>{words}</View>{close}</View>
+        {/* Its source's link is as tall as the clearance it stands in for. */}
+        {within}
         {(chip || undo) && <View style={{ flexDirection: "row", alignItems: "center", justifyContent: chip && undo ? "space-between" : "flex-end", flexWrap: "wrap", gap: undoClearance }}>
           {chip}
           {undo}
@@ -622,7 +626,14 @@ export function SavedRow({ saved, compact, under, color, texture, textureNote, p
       onTexture={(value) => { if (dismissed.current) return; onTexture?.(value); touch(); }}
       onColor={(value) => { if (dismissed.current) return; onColor(value); touch(); }}
       onPhoto={photos && saved.recordId ? () => openFix() : undefined} />}
-  </Animated.View>;
+  </Animated.View></>;
+}
+
+/** What a tap just brought up, scrolled to if it came up under the edge of the page: at the largest text a warning under the colours did. */
+function ComesIntoView({ children }: { children: React.ReactNode }) {
+  const box = useRef<View>(null), show = useShowOnPage();
+  useEffect(() => { show(box.current, true); }, []);
+  return <View ref={box} collapsable={false}>{children}</View>;
 }
 
 /**
@@ -1084,13 +1095,15 @@ export function QuickPanels({ quick, keepsPlace, section = "all", pageSays, twoC
   const topDown = section === "status" || !!keepsPlace;
   // In the dock, with what just saved, on the side away from the tiles, so choosing White moves none of the buttons. It's
   // read from the saved entry, so a corrected colour takes it away. After this it's on Today, the entry and its row.
-  const call = showStatus && !pageSays && !!saved && !saved.faded && savedRow && doctorLine(savedRow, b.state.bootstrap),
+  const call = showStatus && !pageSays && !!saved && !saved.faded && savedRow && doctorLine(savedRow, b.state.bootstrap, b.records),
     // Read top-down, it goes straight under the colours, and grows only what's below the one she tapped.
     underColors = topDown && saved?.follow === "color" && !flow.panel;
-  const doctor = !!call && call !== "fever" && (underColors ? <StoolLine compact line={call} childId={savedRow!.child_id} />
+  const doctor = !!call && isStoolCall(call) && (underColors ? <ComesIntoView key={call}><StoolLine compact line={call} childId={savedRow!.child_id} /></ComesIntoView>
     : <Card style={{ paddingTop: 12, paddingBottom: 2, paddingHorizontal: 14 }}>{/* Read top-down, Today's own card waits while this says it, so this has the doctor to call. */}
       <StoolLine compact line={call} childId={topDown ? savedRow!.child_id : undefined} /></Card>);
-  const justSaved = showStatus && !!saved && <SavedRow key={saved.key} saved={saved.held && !saved.held.every((id) => undoable(b.state.outbox.find((m) => m.id === id))) ? { ...saved, undo: undefined } : saved} compact={!!flow.panel} under={underColors && doctor} now={now} day={pastDay} timeZone={timeZone} color={savedRow?.data.color ?? undefined}
+  const justSaved = showStatus && !!saved && <SavedRow key={saved.key} saved={saved.held && !saved.held.every((id) => undoable(b.state.outbox.find((m) => m.id === id))) ? { ...saved, undo: undefined } : saved} compact={!!flow.panel} under={underColors && doctor}
+      // Docked, it's over the row, or in it where the row is on two lines: a second card there ran off the top of a small phone.
+      over={!topDown && doctor} within={!topDown && !!call && isStoolCall(call) && <StoolLine compact line={call} />} now={now} day={pastDay} timeZone={timeZone} color={savedRow?.data.color ?? undefined}
       texture={savedRow?.data.texture} textureNote={savedRow?.data.texture_note} photos={savedRow?.kind === "diaper" && photos(savedRow.space_id)} onUndo={() => void undo()}
       onGone={() => setSaved(keepsPlace ? keepPlace(saved) : (current) => (current?.key === saved.key ? null : current))}
       onMove={(iso) => {
@@ -1108,7 +1121,6 @@ export function QuickPanels({ quick, keepsPlace, section = "all", pageSays, twoC
     {/* Docked at the bottom, what just saved grows upward over the running card, which stays put. Read top-down (the
       large-text lead, or inline above the tiles), it goes under the card instead, so a Switch never pushes down the card
       it was tapped on. */}
-    {!topDown && doctor}
     {!topDown && justSaved}
     {showStatus && running && <RunningCard feed={running} writing={flow.pending} timeZone={timeZone}
       onAction={(kind) => {
@@ -1196,9 +1208,9 @@ export function QuickLog({ tiles = quickTiles, renderDock, docked = !!renderDock
     [arrivals, setArrivals] = useState(() => ({ showing, count: showing.length ? 1 : 0 }));
   if (showing.join() !== arrivals.showing.join())
     setArrivals({ showing, count: arrivals.count + (statusArrived(arrivals.showing, showing) ? 1 : 0) });
-  const shown = saved && !saved.faded ? saved : null, line = shown && quick.savedRow ? doctorLine(quick.savedRow, b.state.bootstrap) : null,
+  const shown = saved && !saved.faded ? saved : null, line = shown && quick.savedRow ? doctorLine(quick.savedRow, b.state.bootstrap, b.records) : null,
     news: LogNews = { words: shown ? savedWords(shown, quick.running?.record.id) : quick.running ? "A feed is running." : quick.openSleep ? "A sleep is running." : undefined,
-      saying: line && line !== "fever" ? quick.savedRow!.id : undefined };
+      saying: isStoolCall(line) ? quick.savedRow!.id : undefined };
   usePlaceBackOnLeaving(quick.flow.setSaved);
   if (!renderDock && !tiles.length && !showing.length && !saved) return null;
   function tileGrid(items: readonly Tracker[], twoColumns = false) {

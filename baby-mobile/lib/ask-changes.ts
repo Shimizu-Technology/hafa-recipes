@@ -2,7 +2,7 @@ import * as Crypto from "expo-crypto";
 import type { useBaby } from "./context";
 import { reduceFeed, retimedActions, runningFeed } from "./feed-reducer";
 import { prepareFeed } from "./feed-timing";
-import { doctorLine } from "./doctor-line";
+import { doctorLine, isStoolCall } from "./doctor-line";
 import { repeatsBody } from "./journal-title";
 import { kindName, type AskChange, type AskChangeFields, type AskChangeKept, type BabyRecord, type DeviceState, type EditorDraft, type Mutation, type RecordData, type RecordWrite } from "./models";
 import { doseNear } from "./medicine-checks";
@@ -363,13 +363,16 @@ export function callFor(state: DeviceState, changes: readonly AskChange[]) {
     return row ? [{ row, change }] : [];
   });
   return {
-    spitUp: saved.some(({ row, change }) => row.kind === "spit_up" && spitUpCall(row, rows) &&
-      !(change.was && spitUpCall({ ...row, ...change.was, data: { ...row.data, ...change.was.data } }, rows) && !change.now?.data.blood && !change.now?.data.bile)),
-    fever: saved.find(({ row }) => doctorLine(row, state.bootstrap) === "fever")?.row.child_id ?? null,
+    // The first one that wasn't already said before this change, for its alert.
+    spitUp: saved.flatMap(({ row, change }) => {
+      const call = row.kind === "spit_up" ? spitUpCall(row, rows) : null;
+      return call && !(change.was && spitUpCall({ ...row, ...change.was, data: { ...row.data, ...change.was.data } }, rows) && !change.now?.data.blood && !change.now?.data.bile) ? [{ child: row.child_id ?? null, call }] : [];
+    })[0] ?? null,
+    fever: saved.find(({ row }) => doctorLine(row, state.bootstrap, rows) === "fever")?.row.child_id ?? null,
     // Each baby it was saved for, by child id, once for each colour. One saved with no baby on it (null) still has the line, with Help in place of a doctor.
     stool: saved.flatMap(({ row }) => {
-      const line = doctorLine(row, state.bootstrap);
-      return line && line !== "fever" ? [{ child: row.child_id ?? null, line }] : [];
+      const line = doctorLine(row, state.bootstrap, rows);
+      return isStoolCall(line) ? [{ child: row.child_id ?? null, line }] : [];
     }).filter((one, at, all) => all.findIndex((other) => other.child === one.child && other.line === one.line) === at),
   };
 }

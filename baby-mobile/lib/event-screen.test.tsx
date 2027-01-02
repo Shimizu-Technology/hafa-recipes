@@ -4,7 +4,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type EditorDraft, type Mutation, type RecordPage } from "./models";
 
-const mock = vi.hoisted(() => ({ phone: { available: true, added: [] as unknown[], result: "saved" }, title: "" as string | undefined, upcoming: { items: [] as any[] }, baby: null as any, params: {} as Record<string, string>, compactTitle: undefined as boolean | undefined, push: vi.fn(), back: vi.fn(), replace: vi.fn(), dismiss: vi.fn(), dismissTo: vi.fn(), nav: undefined as unknown, reader: undefined as Promise<boolean> | undefined, toast: vi.fn(), alerts: [] as any[], ids: 0, focus: false }));
+const mock = vi.hoisted(() => ({ phone: { available: true, added: [] as unknown[], result: "saved" }, title: "" as string | undefined, upcoming: { items: [] as any[] }, baby: null as any, params: {} as Record<string, string>, compactTitle: undefined as boolean | undefined, push: vi.fn(), back: vi.fn(), replace: vi.fn(), dismiss: vi.fn(), dismissTo: vi.fn(), nav: undefined as unknown, reader: undefined as Promise<boolean> | undefined, toast: vi.fn(), shown: vi.fn(), alerts: [] as any[], ids: 0, focus: false }));
 vi.mock("react-native", () => ({ View: "View", Image: "Image", Text: "Text", Pressable: "Pressable", useWindowDimensions: () => ({ width: 390, fontScale: 1 }), Alert: { alert: (...args: unknown[]) => mock.alerts.push(args) }, AppState: { addEventListener: () => ({ remove() {} }) }, AccessibilityInfo: { isScreenReaderEnabled: () => mock.reader ?? Promise.resolve(false) }, Platform: { OS: "ios" }, Modal: "Modal", ScrollView: "ScrollView" }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }) }));
 vi.mock("@/components/category-picker", () => ({ CategoryPicker: () => null }));
@@ -39,7 +39,7 @@ vi.mock("@/lib/visits", () => import("./visits"));
 vi.mock("@/lib/phone-calendar", () => ({ phoneCalendarAvailable: () => mock.phone.available, phoneEvent: () => ({ title: "from-helper" }), phoneEventLine: () => "Only the title, time and place are copied.", addToPhoneCalendar: async (event: unknown) => { mock.phone.added.push(event); return mock.phone.result; } }));
 vi.mock("@/components/event-fields", () => import("../components/event-fields"));
 const ui = vi.hoisted(() => ({ fonts: {}, typeScale: {}, radii: {}, tap: () => undefined, FilterChips: "FilterChips", Icon: "Icon", PressTarget: "PressTarget", Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", Loading: "Loading", Notice: "Notice", Row: "Row", Section: "Section", sectionHeadingLimit: 2.2,
-  Screen: ({ children, footer, title, compactTitle }: { children: unknown; footer?: unknown; title?: string; compactTitle?: boolean }) => { mock.title = title; mock.compactTitle = compactTitle; return [children, footer]; }, useClosingToast: () => mock.toast, useToast: () => mock.toast, useColors: () => ({ categories: {} }) }));
+  Screen: ({ children, footer, title, compactTitle }: { children: unknown; footer?: unknown; title?: string; compactTitle?: boolean }) => { mock.title = title; mock.compactTitle = compactTitle; return [children, footer]; }, useShowOnPage: () => mock.shown, useClosingToast: () => mock.toast, useToast: () => mock.toast, useColors: () => ({ categories: {} }) }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
@@ -2397,7 +2397,7 @@ const acknowledgeSpitUpCall = () => act(async () => {
   expect(title).toBe("Call your pediatrician now");
   expect(message).toContain("repeated forceful vomiting");
   expect(mock.replace).not.toHaveBeenCalled();
-  buttons[0].onPress();
+  buttons.find((one: { text: string }) => one.text === "OK").onPress();
 });
 const spitEntry = (id: string, occurred_at: string, child_id: string | null = "baby") =>
   optimisticRecord({ id, kind: "spit_up", child_id, occurred_at, title: "Spit-up", body: "", data: { type: "vomit", size: "half" } });
@@ -2410,6 +2410,23 @@ function openSpitUp(records: BabyRecord[] = [], online = false) {
   mock.params = { kind: "spit_up", child: "baby" };
   return b;
 }
+
+it("asks for the amount first, and brings it into view when Save finds none", async () => {
+  openSpitUp();
+  await mount(Edit);
+  const order = renderer!.root.findAll(node => ["Chips", "DateField"].includes(String(node.type))).map(node => node.props.label);
+  expect(order[0]).toBe("How much did it look like?");
+  expect(mock.shown).not.toHaveBeenCalled();
+  for (const times of [1, 2]) {
+    await press("Button", "Save spit-up");
+    expect(mock.shown).toHaveBeenCalledTimes(times);
+  }
+  expect(mock.baby.state.outbox).toEqual([]);
+  await act(async () => spitSize().props.onChange("small"));
+  await press("Button", "Save spit-up");
+  expect(mock.baby.state.outbox).toHaveLength(1);
+  expect(mock.shown).toHaveBeenCalledTimes(2);
+});
 
 it("shows and retries a failed feed picker read without moving the editor controls", async () => {
   mock.focus = true;

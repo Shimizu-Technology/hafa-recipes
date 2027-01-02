@@ -987,7 +987,7 @@ it("with two babies and none picked, the care reads follow the baby Today shows"
   await render();
   const [care, medicine, spitUps, doctor] = scope.reads.slice(-4);
   // Either baby's fever or white diaper is shown, whichever one the page is on.
-  expect(doctor).toMatchObject({ kinds: ["temperature", "diaper"], child: null });
+  expect(doctor).toMatchObject({ kinds: ["temperature", "diaper", "spit_up"], child: null });
   expect(care.child).toBeTruthy();
   expect(medicine).toEqual({ kinds: ["medicine"], child: care.child });
   expect(spitUps).toMatchObject({ kinds: ["spit_up"], child: care.child });
