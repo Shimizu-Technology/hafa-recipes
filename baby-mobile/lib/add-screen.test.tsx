@@ -146,7 +146,7 @@ describe("Add", () => {
     // A Note starts About where Note says (the baby once born), so a draft about herself isn't moved to the baby.
     await press("Note");
     expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "journal", mode: "note" } });
-    const past = renderer!.root.findAllByType("QuietRow" as React.ElementType).find((n) => n.props.title === "Your journal")!;
+    const past = renderer!.root.findAllByType("QuietRow" as React.ElementType).find((n) => n.props.title === "Journal")!;
     expect(past).toBeDefined();
     await act(async () => past.props.onPress());
     expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/journal", params: { filter: "all", at: expect.any(String) } });
@@ -173,7 +173,7 @@ describe("Add", () => {
   it("leaves Photos & papers out with no baby yet, since there's no album to open", async () => {
     setup([]);
     await mount();
-    expect(renderer!.root.findAllByType("QuietRow" as React.ElementType).map((n) => n.props.title)).toEqual(["Your journal"]);
+    expect(renderer!.root.findAllByType("QuietRow" as React.ElementType).map((n) => n.props.title)).toEqual(["Journal"]);
   });
   it("D3b: Visit, last in Keep, opens the event form as a doctor's visit, with the family's parents read as Add opens", async () => {
     const b: any = setup([{ ...newborn, space_id: "fam" }]);

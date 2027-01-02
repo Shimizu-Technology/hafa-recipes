@@ -405,8 +405,8 @@ export default function RecordDetail() {
       {(() => { const other = duplicateOf(record, b.records, b.owner), name = other && loggedByName(other, b.state.bootstrap, b.owner);
         return !!other && !!name && name !== loggedByName(record, b.state.bootstrap, b.owner) && <Notice>{duplicateHint(other, b.state.bootstrap, b.owner)}</Notice>; })()}
       {/* Above who can see it, so it's on screen after saving something short. */}
-      {(record.kind === "journal" || record.kind === "question") && <Grouped><Row title="Your journal" detail="Your entries and doctor questions" icon="book-outline" onPress={() => openJournal(record.kind)} /></Grouped>}
-      {record.kind === "growth" && !!record.child_id && <Grouped><Row title="Growth chart" detail="Your measurements on CDC’s WHO charts" icon="trending-up-outline"
+      {(record.kind === "journal" || record.kind === "question") && <Grouped><Row title="Journal" detail="Your entries and doctor questions" icon="book-outline" onPress={() => openJournal(record.kind)} /></Grouped>}
+      {record.kind === "growth" && !!record.child_id && <Grouped><Row title="Growth" detail="Your measurements on CDC’s WHO charts" icon="trending-up-outline"
         onPress={() => router.push({ pathname: "/growth", params: { child: record.child_id! } })} /></Grouped>}
       {source ? <SourceMore record={record} onError={fail} onTiming={(relevance) => void update({ ...data, relevance })} /> : data.private_recovery ? <PrivateRecovery id={record.id} /> : <ShareToggle record={record} />}
       {/* Said to the parents, who chose it in Edit. A caregiver reading it already knows. */}

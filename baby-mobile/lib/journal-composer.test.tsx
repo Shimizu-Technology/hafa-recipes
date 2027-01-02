@@ -349,7 +349,7 @@ it("keeps a draft's own title through coming back to it offline", async () => {
   expect(input("Title, optional").props.value).toBe("Hospital bag");
   expect(input("Your entry").props.autoFocus).toBe(true);
   expect((await save(account)).title).toBe("Hospital bag");
-  expect(scope.toast).toHaveBeenCalledWith("Saved privately on this device.", expect.objectContaining({ label: "See journal" }));
+  expect(scope.toast).toHaveBeenCalledWith("Saved privately on this device.", expect.objectContaining({ label: "See in Journal" }));
 });
 it("says what's missing, right by Save, when there's nothing to keep", async () => {
   const account = setup();

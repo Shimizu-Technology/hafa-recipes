@@ -238,6 +238,20 @@ describe("hospital visits, checks, outcomes and one-tap notes (Leon & Kami, Dec 
   const field = (label: string) => all("Field").find((node) => node.props.label === label)!;
   const reasonChip = (label: string) => renderer!.root.findAll((node) => String(node.type) === "PressTarget" && node.props.accessibilityRole === "checkbox" && node.props.accessibilityLabel === label)[0];
 
+  it.each([
+    ["the phone of whoever the family said is expecting", "My", { expecting_member: "kami", expecting_confirmed: true }, {}],
+    ["her phone after the birth", "My", { expecting_member: "kami", expecting_confirmed: true }, { birth_date: "2026-12-08" }],
+    ["the other parent's phone", "Her", { expecting_member: "leon", expecting_confirmed: true }, {}],
+    ["a guess nobody confirmed", "Her", { expecting_member: "kami", expecting_confirmed: false }, {}],
+    ["a family that hasn't said", "Her", {}, {}],
+  ])("names the weight on a Check for %s: %s weight", async (_, whose, details, child) => {
+    setup("parent", { ...expecting, ...child, details } as unknown as Child);
+    await mount();
+    await press(button("Check"));
+    expect(field(`${whose} weight, lb (optional)`)).toBeDefined();
+    expect(field(`${whose === "My" ? "Her" : "My"} weight, lb (optional)`)).toBeUndefined();
+  });
+
   it("logs a Check with cm range, effacement, station, weight (following unit setting), note, photo slot, and shows Last check prominently without moving buttons (UI-07)", async () => {
     await mount();
     await expectNothingAboveMoves(renderer!, button("Check"), () => button("Check")(renderer!.root)!.props.onPress(), { ignore: ["Modal"] });

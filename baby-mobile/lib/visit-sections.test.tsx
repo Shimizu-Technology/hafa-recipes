@@ -1102,7 +1102,7 @@ describe("the visit page (D3a)", () => {
   });
   describe("Growth chart from the visit", () => {
     const mia = { id: "baby", name: "Mia", birth_date: "2026-09-01", space_id: "fam" };
-    const growth = () => all("Row").find((n) => n.props.title === "Growth chart");
+    const growth = () => all("Row").find((n) => n.props.title === "Growth");
     it("opens this baby's own chart, beside the doctor summary, before the visit", async () => {
       at("2026-10-20");
       setup([{ ...visit, space_id: "fam" }]);

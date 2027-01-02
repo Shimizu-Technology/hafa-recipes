@@ -29,10 +29,14 @@ export function drawingHeight(windowHeight: number, fontScale: number, tight = f
 function useKeyboardHeight() {
   const [height, setHeight] = useState(() => Keyboard.metrics?.()?.height ?? 0);
   useEffect(() => {
-    const ios = Platform.OS === "ios",
-      show = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", (event) => setHeight(event.endCoordinates.height)),
-      hide = Keyboard.addListener(ios ? "keyboardWillHide" : "keyboardDidHide", () => setHeight(0));
-    return () => { show.remove(); hide.remove(); };
+    // "Will" moves it with the keyboard, on iOS only. "Did" is for a drawing that arrives while the keyboard is on its way: a
+    // quick Search puts it here after the keyboard said it will close, while its height still reads as open.
+    const events = Platform.OS === "ios" ? ["Will", "Did"] as const : ["Did"] as const,
+      heard = events.flatMap((when) => [Keyboard.addListener(`keyboard${when}Show`, (event) => setHeight(event.endCoordinates.height)),
+        Keyboard.addListener(`keyboard${when}Hide`, () => setHeight(0))]);
+    // It may have finished between the first draw and now.
+    setHeight(Keyboard.metrics?.()?.height ?? 0);
+    return () => heard.forEach((one) => one.remove());
   }, []);
   return height;
 }

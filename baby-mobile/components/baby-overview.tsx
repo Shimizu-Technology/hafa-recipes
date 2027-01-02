@@ -110,7 +110,7 @@ interface Line { key: HomeLine | DetailField; title: string; detail: string; lin
  * sees what they can open already: no Edit details, no Birth record, and only the photos a parent showed them.
  *
  * With child homes on (#1205), siblings switch here in place, the route keeping whose page it is through back and reload,
- * and every place for this child is a row away: an older child's visits and results lead, and their baby years stay.
+ * and every place for this child is a row away: an older child's visits and shots lead, and their baby years stay.
  */
 export function BabyOverview({ child }: { child: Child }) {
   const b = useBaby(), c = useColors(), { fontScale } = useWindowDimensions(), bootstrap = b.state.bootstrap!, timeZone = bootstrap.profile.timezone, now = new Date(),
@@ -132,7 +132,7 @@ export function BabyOverview({ child }: { child: Child }) {
     { key: "visit", title: "Next visit", icon: "medkit-outline", lines: 2,
       detail: visit ? `${visit.title}\n${eventWhen(visit, todayKey, timeZone)}` : "No visit booked\nAdd a visit",
       open: () => visit ? openEvent(visit) : router.push({ pathname: "/edit", params: { kind: "event", day: todayKey, child: child.id } }) },
-    { key: "growth", title: "Measurements & growth", icon: "trending-up-outline", detail: born ? lastGrowth(growth.all, child, todayKey, timeZone, visitInfo, now, b.units) ?? "Nothing measured yet" : later,
+    { key: "growth", title: "Growth", icon: "trending-up-outline", detail: born ? lastGrowth(growth.all, child, todayKey, timeZone, visitInfo, now, b.units) ?? "Nothing measured yet" : later,
       open: () => router.push({ pathname: "/growth", params: { child: child.id } }) },
     // Tracker's Stats on this baby, over Tracker, so Back comes here and Today's baby stays as it was.
     ...(born ? [{ key: "stats" as const, title: "Stats", icon: "stats-chart-outline" as const, detail: "Feeds, diapers and sleep by day",
@@ -146,7 +146,7 @@ export function BabyOverview({ child }: { child: Child }) {
       detail: [`Born ${shortDay(child.birth_date, todayKey)}`, ...atBirthWords(growth.all, child, timeZone, b.units, true)].join(" · "),
       open: () => router.push({ pathname: "/birth-record", params: { id: child.id } }) }] : []),
     ...(homes && born ? [
-      { key: "results" as const, title: "Visits & results", icon: "clipboard-outline" as const, detail: "Checkups, completed tests and their results",
+      { key: "results" as const, title: "Well visits & shots", icon: "clipboard-outline" as const, detail: "Checkups, completed tests and their results",
         open: () => router.push({ pathname: "/well-visits", params: { child: child.id } }) },
       { key: "summary" as const, title: "Doctor summary", icon: "document-outline" as const, detail: `${name}’s page to bring to an appointment`,
         open: () => router.push({ pathname: "/doctor-summary", params: { child: child.id } }) },

@@ -11,7 +11,7 @@ import { feedTotals, retimedActions, runningFeed, runningLimit, touchedRecently,
 import { careGlance, nextSide } from "@/lib/care-glance";
 import { amendCare, bottleStart, careWrite, changeUnit, holdLonger, lastAmountUnit, logCare, queueSleepEnds, sleepsChanged, stepAmount, takeBack, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
 import { volumeUnit } from "../lib/units";
-import { nbsp, dots, careSummary, contentWords, diaperColorSwatches, duration, friendlyTime, hasPoo, textureNoteLimit, textureOptions, withDiaperTexture, type PoopColor } from "@/lib/care-format";
+import { nbsp, dots, careSummary, contentWords, diaperColorSwatches, diaperWords, duration, friendlyTime, hasPoo, textureNoteLimit, textureOptions, withDiaperTexture, type PoopColor } from "@/lib/care-format";
 import { activeTimer, clockText, type FeedSide } from "@/lib/feed-timer";
 import { feedWrite, queueFeedTap, startFeed, type FeedControl, undoGrace, undoShown } from "@/lib/running-feed";
 import { router } from "expo-router";
@@ -1008,11 +1008,12 @@ export function useQuickLog({ child, rows, absentFeeds, dayRows, now, pastDay, w
     return save(`${choice.contents ? contentWords[choice.contents] : "Bottle"}, ${choice.amount} ${choice.unit === "oz" ? "oz" : "mL"}`,
       () => logCare(b, record, undefined, undefined, true), { recordId: record.id, at: record.occurred_at });
   }
-  function diaper(label: string, type: DiaperType) {
+  function diaper(type: DiaperType) {
     const time = when();
     if (!time) return;
     const record = careWrite("diaper", child.id, { type }, time);
-    return save(label, () => logCare(b, record, undefined, undefined, true), { recordId: record.id, at: record.occurred_at, follow: hasPoo(type) ? "color" : "note" });
+    // "Both" is the small button's word. Away from Pee and Poo beside it, what was saved says which two.
+    return save(diaperWords[type], () => logCare(b, record, undefined, undefined, true), { recordId: record.id, at: record.occurred_at, follow: hasPoo(type) ? "color" : "note" });
   }
   /**
    * A diaper with a photo, colour, texture or a note, saved once from its own page: for this baby, at the time chosen
@@ -1161,7 +1162,7 @@ export function QuickPanels({ quick, keepsPlace, section = "all", pageSays, twoC
       rows={quick.bottleRows} childId={child.id} detail={whose} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change} onSave={(choice) => void bottle(choice)} twoColumns={twoColumns} />}
     {panel === "diaper" && <Panel title="Diaper" detail={whose} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        {diaperChoices.map((choice) => <Option key={choice.type} label={choice.label} twoColumns={twoColumns} onPress={() => void diaper(choice.label, choice.type)} />)}
+        {diaperChoices.map((choice) => <Option key={choice.type} label={choice.label} twoColumns={twoColumns} onPress={() => void diaper(choice.type)} />)}
       </View>
       {/* On its own row under the four, so a quick tap still saves in one, and none of them moves. */}
       <View style={{ flexDirection: "row" }}>

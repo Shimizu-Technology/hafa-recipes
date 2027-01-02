@@ -1,6 +1,7 @@
 import * as Native from "../modules/hafa-baby-care/src";
 import type { PendingCareTap } from "../modules/hafa-baby-care/src";
 import { ApiError } from "./api";
+import { diaperWords } from "./care-format";
 import { careGlance, glanceChild, nextSide } from "./care-glance";
 import { feedActivityState, newestFirst, orderActions, runningFeed, withRecordAction } from "./feed-reducer";
 import type { BabyRecord, Bootstrap, Child, DeviceState } from "./models";
@@ -191,13 +192,13 @@ export const careTapCount = (owner: string): number | null => {
 };
 
 
-/** "Wet diaper", "Feed started", "Switched sides", "Undo diaper": what a queued widget tap was, without its details. */
+/** "Diaper · Pee", "Feed started", "Switched sides", "Undo diaper": what a queued widget tap was, without its details. */
 export function careTapLabel(tap: Pick<PendingCareTap, "kind" | "body">) {
   const body = tap.body as { kind?: string; data?: { type?: string }; action?: string };
   if (tap.kind === "log") {
     if (body.kind === "feeding") return "Feed started";
     const type = body.data?.type;
-    return type === "both" ? "Wet and dirty diaper" : type === "dirty" ? "Dirty diaper" : "Wet diaper";
+    return `Diaper · ${type === "both" || type === "dirty" ? diaperWords[type] : diaperWords.wet}`;
   }
   if (tap.kind === "feed_action") {
     if (body.action === "pause") return "Feed paused";

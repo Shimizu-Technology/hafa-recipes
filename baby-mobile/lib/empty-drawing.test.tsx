@@ -42,3 +42,17 @@ it("leaves the words in sight while she types, and comes back with the keyboard 
   await act(async () => m.heard.keyboardWillShow!({ endCoordinates: { height: 260 } }));
   expect(size()).toBe(0);
 });
+it("comes back after a quick Search, when it arrives with the keyboard already closing (and steps aside for one still opening)", async () => {
+  const size = () => renderer!.root.findAllByType("Image" as never)[0]?.props.style.height ?? 0;
+  Object.assign(m, { height: 667, keyboard: 260 });
+  // "Will hide" has been and gone by now, and the height still reads as open until it has closed.
+  await draw("saved");
+  expect(size()).toBe(0);
+  m.keyboard = 0;
+  await act(async () => m.heard.keyboardDidHide!());
+  expect(size()).toBe(112);
+  await act(async () => renderer!.unmount());
+  await draw("saved");
+  await act(async () => m.heard.keyboardDidShow!({ endCoordinates: { height: 260 } }));
+  expect(size()).toBe(0);
+});

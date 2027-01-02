@@ -150,7 +150,7 @@ function Keep({ child }: { child?: Child }) {
     {/* Quiet, under the tiles, so none of them moves: every photo she's kept, in one album, by its one name (#909). */}
     {child && <QuietRow title="Photos & papers" onPress={() => router.replace({ pathname: "/photos", params: { child: child.id } })} />}
     {/* Quiet, under the tiles: what she's already written is right beside them. */}
-    <QuietRow title="Your journal" detail="Past entries and doctor questions" onPress={() => router.replace(journalHome())} />
+    <QuietRow title="Journal" detail="Past entries and doctor questions" onPress={() => router.replace(journalHome())} />
   </View>;
 }
 
