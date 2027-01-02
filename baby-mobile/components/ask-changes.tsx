@@ -126,8 +126,8 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
     // As every delete and timer tap here: Undo's time starts once it's written, and what it takes back waits a moment past it.
     if (waits.length) await holdLonger(b, waits, Date.now() + undoShown(reader) + undoGrace).catch(() => undefined);
     toast(open.every((change) => change.action === "delete") ? "Deleted." : "Saved.");
-    const spitUp = callFor(b.latest?.() ?? b.state, open).spitUp;
-    if (spitUp) spitUpAlert({ call: spitUp.call, childId: spitUp.child, bootstrap: b.state.bootstrap, openHelp, failed: toast });
+    const after = b.latest?.() ?? b.state, spitUp = callFor(after, open).spitUp;
+    if (spitUp) spitUpAlert({ call: spitUp.call, childId: spitUp.child, bootstrap: after.bootstrap, openHelp, failed: toast });
     const reminds = open.find((change) => { const data = (change.now ?? change.entry)?.data; return change.kind === "routine" ? data?.enabled : change.kind === "event" && data?.reminder_minutes?.length; });
     if (reminds && (await askToNotify("event").catch(() => "granted" as const)) !== "granted") toast("Saved. To be reminded, turn on notifications for Håfa Baby in your phone’s Settings.");
   });

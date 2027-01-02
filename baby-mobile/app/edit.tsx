@@ -1258,17 +1258,19 @@ export default function Edit() {
           }
         }
         if (!b.current()) return;
-        if (gone.current) {
-          void b.sync();
-          return;
-        }
         const rows = history ?? pendingRecords(b.latest?.() ?? b.state),
           previous = d.existing ? saved : undefined;
         callForSpitUp = !previous || !spitUpCall(previous, rows) ||
           (!!entry.data.bile && !previous.data.bile) || (!!entry.data.blood && !previous.data.blood) ? spitUpCall(entry, rows) : null;
       }
-      const showSpitUpCall = (openEntry: () => void) => callForSpitUp && spitUpAlert({ call: callForSpitUp, childId: d.child_id,
+      const showSpitUpCall = (openEntry?: () => void) => callForSpitUp && spitUpAlert({ call: callForSpitUp, childId: d.child_id,
         bootstrap: b.latest?.().bootstrap ?? b.state.bootstrap, then: openEntry, openHelp: () => router.navigate("/help"), failed: toast });
+      // She left while it was saving: it's still said, and takes her nowhere.
+      if (gone.current && mutation.type === "save" && mutation.record.kind === "spit_up") {
+        showSpitUpCall();
+        void b.sync();
+        return;
+      }
       if (d.kind === "event") {
         const timezone = b.state.bootstrap!.profile.timezone, today = dayKey(profileToday(new Date(), timezone));
         toast(d.event_edit?.scope === "future" ? "Saved. This date and later ones changed."

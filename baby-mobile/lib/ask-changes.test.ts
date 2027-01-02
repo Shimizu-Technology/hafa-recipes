@@ -365,6 +365,10 @@ it("shows the same call lines as the app's own forms", async () => {
   await saveAskChanges(b, [hot, green, { ...bottle, id: "c8", record_id: "n8" }], 8500, NOW);
   expect(callFor(b.state, [hot, green])).toEqual({ spitUp: { child: "juniper", call: "bile" }, fever: "juniper", stool: [] });
   expect(callFor(b.state, [{ ...bottle, id: "c8", record_id: "n8" }])).toEqual({ spitUp: null, fever: null, stool: [] });
+  const bloody = change({ id: "c6", record_id: "n6", kind: "spit_up", entry: { body: "", data: { type: "spit_up", size: "most", blood: true } as never } });
+  await saveAskChanges(b, [bloody], 8500, NOW);
+  expect(callFor(b.state, [bloody]).spitUp).toEqual({ child: "juniper", call: "blood" });
+  expect(callFor(b.state, [bloody, green]).spitUp).toEqual({ child: "juniper", call: "bile" });
   const white = change({ id: "c9", record_id: "n9", kind: "diaper", entry: { body: "", data: { type: "dirty", color: "white" } as never } });
   await saveAskChanges(b, [white], 8500, NOW);
   expect(callFor(b.state, [white])).toEqual({ spitUp: null, fever: null, stool: [{ child: "juniper", line: "white" }] });

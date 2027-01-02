@@ -507,7 +507,7 @@ function babyDoctors(bootstrap: Account) {
     const doctor = child.details?.doctor;
     if (!dialable(doctor)) continue;
     // Both numbers: a doctor may have only an after-hours one, and two babies sharing an office line may have different after-hours ones.
-    const key = `${digitsIn(doctor.phone ?? "")}:${digitsIn(doctor.after_hours_phone ?? "")}`, found = groups.get(key);
+    const key = `${numberKey(doctor.phone) ?? ""}:${numberKey(doctor.after_hours_phone) ?? ""}`, found = groups.get(key);
     if (found) found.names.push(babyLabel(child, bootstrap));
     else groups.set(key, { names: [babyLabel(child, bootstrap)], contact: doctor });
   }
@@ -515,25 +515,34 @@ function babyDoctors(bootstrap: Account) {
 }
 const personLine = (person: Person): CallLine =>
   ({ key: `person:${person.id}`, heading: person.name?.trim() ?? "", contact: { name: person.name, phone: person.phone }, ...(person.note ? { note: person.note } : {}), dial: person.call });
-/** The digits a number dials, without the country's 1, so "+1 671 …" and "671-…" are one number. */
-const dials = (phone: string | null | undefined) => dialUrl(phone)?.replace(/^tel:\+?(?:1(?=\d{10}$))?/, "") ?? null;
+/** One number however it's typed: "+1 (671) …" and "671-…" are the same, and an extension makes another. */
+function numberKey(phone: string | null | undefined) {
+  const url = dialUrl(phone), extension = url && /(?:x|ext\.?|extension|#|,+)\s*([0-9]+)$/i.exec(plainPhone(phone!))?.[1];
+  return url && `${url.replace(/^tel:\+?(?:1(?=\d{10}$))?/, "")}${extension ? `x${extension}` : ""}`;
+}
+const nameWords = (name: string | null | undefined) => (name ?? "").toLowerCase().replace(/[’']s\b/g, "").match(/[\p{L}\p{N}]+/gu) ?? [];
+const says = (words: string[], name: string) => { const wanted = nameWords(name); return !!wanted.length && wanted.every((word) => words.includes(word)); };
 /**
  * A baby's doctor who's also someone to call is listed once, in that person's place and with their words, saying whose
- * doctor it is and with the after-hours number. Any other doctor follows, so no number on Help is ever lost.
+ * doctor it is and with the after-hours number. It takes the same office number and the same name: a clinic's line or
+ * someone else there stays its own entry. Any other doctor follows, so no number or name on Help is ever lost.
  */
 function withBabyDoctors(people: CallLine[], doctors: ReturnType<typeof babyDoctors>): CallLine[] {
   const lines = [...people], taken = new Set<number>();
   const rest = doctors.filter(({ heading, names, contact }) => {
-    const main = dials(contact.phone) ?? dials(contact.after_hours_phone),
-      at = lines.findIndex((line, index) => !taken.has(index) && line.dial !== false && !!main && dials(line.contact.phone) === main);
+    const office = numberKey(contact.phone), doctor = contact.name?.trim(),
+      named = (line: CallLine) => names.every((name) => says(nameWords(line.heading), name)),
+      at = lines.findIndex((line, index) => !taken.has(index) && line.dial !== false && !!office && numberKey(line.contact.phone) === office
+        && (!line.heading || !doctor || named(line) || says(nameWords(line.heading), doctor) || says(nameWords(doctor), line.heading)));
     if (at < 0) return true;
     taken.add(at);
-    const line = lines[at]!, late = dials(contact.phone) ? contact.after_hours_phone : undefined,
-      listed = people.some((one) => one.dial !== false && !!late && dials(one.contact.phone) === dials(late));
+    const line = lines[at]!, late = numberKey(contact.after_hours_phone),
+      listed = people.some((one) => one.dial !== false && !!late && numberKey(one.contact.phone) === late);
     lines[at] = {
       ...line,
-      heading: !line.heading ? heading : names.every((name) => line.heading.toLowerCase().includes(name.toLowerCase())) ? line.heading : `${line.heading}, ${heading}`,
-      contact: { ...line.contact, ...(late && !listed ? { after_hours_phone: late } : {}) },
+      heading: !line.heading ? heading : named(line) ? line.heading : `${line.heading}, ${heading}`,
+      // The button has the doctor's own name, whatever she called the entry.
+      contact: { ...line.contact, ...(doctor ? { name: doctor } : {}), ...(late && !listed ? { after_hours_phone: contact.after_hours_phone } : {}) },
     };
     return false;
   });

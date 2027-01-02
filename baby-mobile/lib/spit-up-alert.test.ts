@@ -19,6 +19,8 @@ beforeEach(() => { vi.clearAllMocks(); m.open.mockResolvedValue(undefined); });
 it("has this baby's doctor to call, the after-hours number first, and Help with no number saved", () => {
   expect(show({ name: "Dr. Marigold", phone: office }).names).toEqual([`Call ${office}`, "OK"]);
   expect(show({ name: "Dr. Marigold", phone: office, after_hours_phone: late }).names).toEqual([`Call after hours ${late}`, `Call office ${office}`, "OK"]);
+  // One number in both boxes still says which is which.
+  expect(show({ phone: office, after_hours_phone: office }).names).toEqual([`Call after hours ${office}`, `Call office ${office}`, "OK"]);
   for (const none of [show({ name: "Dr. Marigold" }), show(undefined), show({ phone: office }, "blood", null)]) expect(none.names).toEqual(["Open Help", "OK"]);
 });
 it("names the ER only for green or yellow, and can't be dismissed by a tap outside", () => {

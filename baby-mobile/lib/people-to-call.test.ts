@@ -35,24 +35,28 @@ describe("Help and the call sheet", () => {
     expect(lines.map((line) => [line.heading, line.note, line.dial])).toEqual([
       ["Dr. Sheih’s clinic", "Not sure if it’s time, office hours", true], ["Dr. Sheih", "Emergencies", true], ["Guam Memorial", "Where we’re delivering", false], ["Kai’s doctor", undefined, undefined]]);
   });
-  it("a baby's doctor who's also someone to call is listed once, and never loses a number", () => {
-    const help = (entries: Person[], ...doctors: object[]) => callLines({ ...withList(list(entries)), children: doctors.map((doctor, at) => ({ id: `k${at}`, name: ["Kai", "Noa"][at], revision: 1, birth_date: "2026-11-01", details: { doctor } })) } as Bootstrap, today)
-      .map((line) => [line.heading, line.note, line.contact.phone, line.contact.after_hours_phone]);
-    const lee: Person = { id: "l", name: "Dr. Lee", phone: "+1 (671) 555-0102", note: "Ask for Ana", call: true }, late = "671-555-0188";
-    expect(help([lee, hospital], { name: "Dr. Lee", phone: "671-555-0102", after_hours_phone: late })).toEqual([
-      ["Dr. Lee, Kai’s doctor", "Ask for Ana", lee.phone, late], ["Guam Memorial", "Where we’re delivering", "671-555-0103", undefined]]);
-    // Already said, or no name at all.
-    expect(help([{ ...lee, name: "Kai’s pediatrician" }], { phone: "671-555-0102" })[0]![0]).toBe("Kai’s pediatrician");
-    expect(help([{ ...lee, name: "" }], { phone: "671-555-0102" })[0]![0]).toBe("Kai’s doctor");
+  it("a baby's doctor who's also someone to call is listed once, and never loses a number, a name or whose it is", () => {
+    const names = ["Kai", "Noa"], help = (entries: Person[], ...doctors: object[]) => callLines({ ...withList(list(entries)), children: doctors.map((doctor, at) => ({ id: `k${at}`, name: names[at], revision: 1, birth_date: "2026-11-01", details: { doctor } })) } as Bootstrap, today)
+      .map((line) => [line.heading, line.contact.name, line.contact.phone, line.contact.after_hours_phone]);
+    const lee: Person = { id: "l", name: "Dr. Lee", phone: "+1 (671) 555-0102", note: "Ask for Ana", call: true }, office = "671-555-0102", late = "671-555-0188", doctor = { name: "Dr. Lee", phone: office };
+    expect(help([lee, hospital], { ...doctor, after_hours_phone: late })).toEqual([
+      ["Dr. Lee, Kai’s doctor", "Dr. Lee", lee.phone, late], ["Guam Memorial", "Guam Memorial", "671-555-0103", undefined]]);
+    expect(callLines({ ...withList(list([lee])), children: [{ id: "k", name: "Kai", revision: 1, birth_date: "2026-11-01", details: { doctor } }] } as Bootstrap, today)[0]!.note).toBe("Ask for Ana");
+    // Already says whose, or has no name: the button still has the doctor's.
+    expect(help([{ ...lee, name: "Kai’s pediatrician" }], doctor)).toEqual([["Kai’s pediatrician", "Dr. Lee", lee.phone, undefined]]);
+    expect(help([{ ...lee, name: "" }], doctor)).toEqual([["Kai’s doctor", "Dr. Lee", lee.phone, undefined]]);
+    // "Kailani" isn't Kai.
+    expect(help([{ ...lee, name: "Dr. Kailani" }], { phone: office })[0]![0]).toBe("Dr. Kailani, Kai’s doctor");
     // The after-hours number is someone of its own, so it isn't said again.
-    expect(help([lee, { ...lee, id: "n", name: "Nurse line", phone: late }], { phone: "671-555-0102", after_hours_phone: late })).toEqual([
-      ["Dr. Lee, Kai’s doctor", "Ask for Ana", lee.phone, undefined], ["Nurse line", "Ask for Ana", late, undefined]]);
-    // Only the after-hours one matches, there's no call button, or it's another number: both stay.
-    expect(help([{ ...lee, phone: late }], { phone: "671-555-0102", after_hours_phone: late })).toHaveLength(2);
-    expect(help([{ ...lee, call: false }], { phone: "671-555-0102" })).toHaveLength(2);
-    expect(help([lee], { phone: "671-555-0103" })).toHaveLength(2);
-    // Two babies at one office with different after-hours lines keep both.
-    expect(help([lee], { phone: "671-555-0102", after_hours_phone: late }, { phone: "671-555-0102", after_hours_phone: "671-555-0177" }).map((line) => line[3])).toEqual([late, "671-555-0177"]);
+    expect(help([lee, { ...lee, id: "n", name: "Nurse line", phone: late }], { ...doctor, after_hours_phone: late }).map((line) => line[3])).toEqual([undefined, undefined]);
+    // Someone else at that number, another extension, only the after-hours one, no call button, or another number: both stay, whole.
+    for (const [entry, kept] of [[{ ...lee, name: "FHP Clinic" }, doctor], [{ ...lee, phone: `${office} ext 101` }, { ...doctor, phone: `${office} ext 205` }], [lee, { ...doctor, phone: `${office} x2` }],
+      [{ ...lee, phone: late }, { ...doctor, after_hours_phone: late }], [{ ...lee, phone: late }, { name: "Dr. Lee", after_hours_phone: late }], [{ ...lee, call: false }, doctor], [lee, { ...doctor, phone: "671-555-0103" }]] as [Person, { name: string; phone?: string; after_hours_phone?: string }][])
+      expect(help([entry], kept)).toEqual([[entry.name, entry.name, entry.phone, undefined], ["Kai’s doctor", "Dr. Lee", kept.phone, kept.after_hours_phone]]);
+    expect(help([lee], { ...doctor, after_hours_phone: `${office} ext 9` })[0]![3]).toBe(`${office} ext 9`);
+    // Two babies share one doctor however it was typed, and keep two after-hours lines.
+    expect(help([lee], doctor, { ...doctor, phone: "+1 671-555-0102" })).toEqual([["Dr. Lee, Kai and Noa’s doctor", "Dr. Lee", lee.phone, undefined]]);
+    expect(help([lee], { ...doctor, after_hours_phone: late }, { ...doctor, after_hours_phone: "671-555-0177" }).map((line) => line[3])).toEqual([late, "671-555-0177"]);
   });
   it("the call sheet has only those she chose, in her order", () => {
     expect(callSheetLines(withList(list([clinic, sheih, hospital], ["c", "s"])), today).map((line) => line.heading)).toEqual(["Dr. Sheih’s clinic", "Dr. Sheih"]);

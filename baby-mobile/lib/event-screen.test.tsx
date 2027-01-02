@@ -2648,7 +2648,7 @@ it.each(["timeout", "unreachable", "offline"])("finishes a vomit save from local
   expect(mock.replace).toHaveBeenCalledOnce();
 });
 
-it("does not alert or navigate after leaving the editor during the vomiting read", async () => {
+it("does not navigate after leaving the editor during the vomiting read", async () => {
   mock.focus = true;
   const b = openSpitUp([], true);
   let answer!: (page: RecordPage) => void;
@@ -2664,6 +2664,28 @@ it("does not alert or navigate after leaving the editor during the vomiting read
   expect(mock.back).not.toHaveBeenCalled();
   expect(mock.replace).not.toHaveBeenCalled();
   expect(mock.dismissTo).not.toHaveBeenCalled();
+});
+
+it.each(["blood", "a third vomit"])("still says to call about %s when she leaves while it saves, and takes her nowhere", async reason => {
+  mock.focus = true;
+  const earlier = [spitEntry("a", "2026-11-07T22:00Z"), spitEntry("b", "2026-11-07T23:00Z")], b = openSpitUp(reason === "blood" ? [] : earlier, true);
+  let answer!: (page: RecordPage) => void, land!: () => void;
+  const response = new Promise<RecordPage>(resolve => { answer = resolve; }), commit = b.commit;
+  b.api.records = ({ kinds }: { kinds: string[] }) => kinds.includes("spit_up") ? response : Promise.resolve({ items: [], has_more: false });
+  await mount(Edit);
+  await act(async () => { spitType().props.onChange(reason === "blood" ? "spit_up" : "vomit"); spitSize().props.onChange("half"); });
+  if (reason === "blood") {
+    await act(async () => found("Choice", p => p.label === "Blood").props.onPress());
+    b.commit = async (next: Parameters<typeof commit>[0]) => { await new Promise<void>(resolve => { land = resolve; }); return commit(next); };
+  }
+  await press("Button", "Save spit-up");
+  expect(mock.alerts).toEqual([]);
+  await act(async () => { renderer!.unmount(); renderer = undefined; });
+  await act(async () => { if (land) land(); else answer({ items: earlier, total: 2, has_more: false }); });
+  await act(async () => {});
+  expect(mock.alerts.at(-1)[0]).toBe("Call your pediatrician now");
+  expect(mock.alerts.at(-1)[2].at(-1)).toMatchObject({ text: "OK", onPress: undefined });
+  for (const move of [mock.back, mock.replace, mock.dismissTo]) expect(move).not.toHaveBeenCalled();
 });
 
 it("reads feed and spit-up history on open without starting polling intervals", async () => {

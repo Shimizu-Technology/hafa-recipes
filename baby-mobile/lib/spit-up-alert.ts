@@ -15,10 +15,10 @@ export function spitUpAlert({ call, childId, bootstrap, then, openHelp, failed }
 }) {
   const doctor = bootstrap?.children.find((one) => one.id === childId)?.details?.doctor,
     dials = feverCallNumber(bootstrap?.children.find((one) => one.id === childId), bootstrap)?.dials ?? [],
-    // The number itself is in the button. Which one it is comes first, short enough for an alert's one line.
-    which = (phone: string) => phone === doctor?.after_hours_phone ? "Call after hours " : dials.length > 1 ? "Call office " : "Call ";
+    // The after-hours one is first when there's one (`feverCallNumber`), and the button says so, short enough for an alert's one line.
+    which = (at: number) => !at && dialUrl(doctor?.after_hours_phone) ? "Call after hours " : dials.length > 1 ? "Call office " : "Call ";
   Alert.alert(spitUpCallTitle, [call === "bile" && spitUpErLine, spitUpCallLine].filter(Boolean).join("\n\n"), [
-    ...dials.map(({ phone }) => ({ text: `${which(phone)}${phone}`, onPress: () => {
+    ...dials.map(({ phone }, at) => ({ text: `${which(at)}${phone}`, onPress: () => {
       then?.();
       void Linking.openURL(dialUrl(phone)!).catch(() => failed(`This device couldn’t do that. The number is ${phone}.`));
     } })),

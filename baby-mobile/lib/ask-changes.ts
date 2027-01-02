@@ -363,11 +363,11 @@ export function callFor(state: DeviceState, changes: readonly AskChange[]) {
     return row ? [{ row, change }] : [];
   });
   return {
-    // The first one that wasn't already said before this change, for its alert.
+    // One that wasn't already said before this change, for its alert: green or yellow first, since only it says where to go. Today has them all.
     spitUp: saved.flatMap(({ row, change }) => {
       const call = row.kind === "spit_up" ? spitUpCall(row, rows) : null;
       return call && !(change.was && spitUpCall({ ...row, ...change.was, data: { ...row.data, ...change.was.data } }, rows) && !change.now?.data.blood && !change.now?.data.bile) ? [{ child: row.child_id ?? null, call }] : [];
-    })[0] ?? null,
+    }).sort((a, b) => Number(b.call === "bile") - Number(a.call === "bile"))[0] ?? null,
     fever: saved.find(({ row }) => doctorLine(row, state.bootstrap, rows) === "fever")?.row.child_id ?? null,
     // Each baby it was saved for, by child id, once for each colour. One saved with no baby on it (null) still has the line, with Help in place of a doctor.
     stool: saved.flatMap(({ row }) => {

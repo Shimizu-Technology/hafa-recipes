@@ -825,11 +825,10 @@ async function keepFieldInView(box: Measurable | null, page: PageScroll, seen: {
   // the next line measures from, and that line would be lost.
   if (y > at) scroller.scrollTo({ y, animated: focusing && !reduced });
 }
-/** Brings part of the page she's being asked about back under the header, or only up from the bottom edge (`least`); never animated under Reduce Motion. */
+/** Brings part of the page she's being asked about back under the header; never animated under Reduce Motion. */
 export function useShowOnPage() {
   const page = useContext(PageScrollContext);
-  return (box: View | null, least = false) => {
-    if (least) return void (page && keepFieldInView(box, page, {}, true, () => true));
+  return (box: View | null) => {
     const scroller = page?.scroller.current, frame = scroller?.getNativeScrollRef(), inside = page?.inner.current;
     if (!page || !box || !scroller || !frame || !inside) return;
     void Promise.all([spanOf(frame), spanOf(inside as unknown as Measurable), spanOf(box), AccessibilityInfo.isReduceMotionEnabled().catch(() => false)]).then(([view, inner, part, reduced]) => {

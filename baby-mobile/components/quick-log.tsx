@@ -15,7 +15,7 @@ import { nbsp, dots, careSummary, contentWords, diaperColorSwatches, duration, f
 import { activeTimer, clockText, type FeedSide } from "@/lib/feed-timer";
 import { feedWrite, queueFeedTap, startFeed, type FeedControl, undoGrace, undoShown } from "@/lib/running-feed";
 import { router } from "expo-router";
-import { Button, Card, Chips, Copy, Icon, KeyboardDone, PressTarget, easeOut, fonts, radii, tap, typeScale, undoSettle, useColors, useShowOnPage, useToast, type IconName } from "./ui";
+import { Button, Card, Chips, Copy, Icon, KeyboardDone, PressTarget, easeOut, fonts, radii, tap, typeScale, undoSettle, useColors, useToast, type IconName } from "./ui";
 import { useReducedMotion } from "./motion";
 import { useSecondClock } from "./feed-timer";
 import { TimeChip, TimeChoices, type PastDay } from "./quick-time";
@@ -27,7 +27,8 @@ import { amountWords, bottleFits, bottleGoodFor, bottleInHand, bottleMax, formul
 import type { BottleSize } from "../lib/models";
 import { HeldLine } from "./held-line";
 import { StoolLine } from "./doctor-line";
-import { doctorLine, isStoolCall } from "../lib/doctor-line";
+import { doctorLine, isStoolCall, type StoolCall } from "../lib/doctor-line";
+import { stoolLines } from "../lib/medical-wording";
 import { useBoundaryClock } from "./care-glance";
 import { wordsLimit } from "../lib/text-limit";
 
@@ -629,10 +630,13 @@ export function SavedRow({ saved, compact, under, over, within, color, texture, 
   </Animated.View></>;
 }
 
-/** What a tap just brought up, scrolled to if it came up under the edge of the page: at the largest text a warning under the colours did. */
-function ComesIntoView({ children }: { children: React.ReactNode }) {
-  const box = useRef<View>(null), show = useShowOnPage();
-  useEffect(() => { show(box.current, true); }, []);
+/**
+ * The line under the colours. At the largest text it can come up under the edge of the page, so a message over the page
+ * says it too: scrolling to it would move the colours from under her finger (UI-07).
+ */
+function SaidInSight({ line, children }: { line: StoolCall; children: React.ReactNode }) {
+  const box = useRef<View>(null), toast = useToast(), { height } = useWindowDimensions();
+  useEffect(() => { box.current?.measureInWindow?.((_x, y, _width, tall) => { if (y + Math.min(tall, 160) > height - 100) toast(stoolLines[line]); }); }, []);
   return <View ref={box} collapsable={false}>{children}</View>;
 }
 
@@ -1098,7 +1102,7 @@ export function QuickPanels({ quick, keepsPlace, section = "all", pageSays, twoC
   const call = showStatus && !pageSays && !!saved && !saved.faded && savedRow && doctorLine(savedRow, b.state.bootstrap, b.records),
     // Read top-down, it goes straight under the colours, and grows only what's below the one she tapped.
     underColors = topDown && saved?.follow === "color" && !flow.panel;
-  const doctor = !!call && isStoolCall(call) && (underColors ? <ComesIntoView key={call}><StoolLine compact line={call} childId={savedRow!.child_id} /></ComesIntoView>
+  const doctor = !!call && isStoolCall(call) && (underColors ? <SaidInSight key={call} line={call}><StoolLine compact line={call} childId={savedRow!.child_id} /></SaidInSight>
     : <Card style={{ paddingTop: 12, paddingBottom: 2, paddingHorizontal: 14 }}>{/* Read top-down, Today's own card waits while this says it, so this has the doctor to call. */}
       <StoolLine compact line={call} childId={topDown ? savedRow!.child_id : undefined} /></Card>);
   const justSaved = showStatus && !!saved && <SavedRow key={saved.key} saved={saved.held && !saved.held.every((id) => undoable(b.state.outbox.find((m) => m.id === id))) ? { ...saved, undo: undefined } : saved} compact={!!flow.panel} under={underColors && doctor}
